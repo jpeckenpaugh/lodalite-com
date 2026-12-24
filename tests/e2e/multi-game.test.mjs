@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
+import { GAMES } from "../../shared/games.js";
 
 const STATIC_BASE = process.env.STATIC_BASE_URL || `http://localhost:${process.env.STATIC_PORT || 4173}`;
 const WIRE_HTTP = process.env.WIRE_HTTP_URL || `http://localhost:${process.env.WIRE_PORT || 8787}`;
@@ -26,6 +27,19 @@ const BITS = {
 const CODE_RE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/;
 const VACUUM_TOWN_VISIBLE = ["A", "B", "DOWN", "LEFT", "RIGHT", "START", "UP"];
 const VACUUM_TOWN_HIDDEN = ["SELECT", "X", "Y"];
+
+const EXPECTED_GAME_PAGES = [
+  { id: "game-pending", path: "/game-pending/", ready: "game-pending" },
+  { id: "vacuum-town", path: "/vacuum-town/", ready: "vacuum-town" },
+  { id: "rooftop-rush", path: "/rooftop-rush/", ready: "rooftop-rush" },
+  { id: "cupcake-2048", path: "/cupcake-2048/", ready: "cupcake-2048" },
+  { id: "scale-shift", path: "/scale-shift/", ready: "scale-shift" },
+  { id: "river-rush", path: "/river-rush/", ready: "river-rush" },
+  { id: "lumentera", path: "/lumentera/", ready: "lumentera" },
+  { id: "threat-sweep", path: "/threat-sweep/", ready: "threat-sweep" },
+  { id: "minesweeper", path: "/minesweeper/", ready: "minesweeper" },
+  { id: "turbo-tails", path: "/turbo-tails/", ready: "turbo-tails" },
+];
 
 let browser;
 
@@ -402,7 +416,54 @@ async function assertVacuumProfile(controller) {
   assert.equal(info.controls.START.ariaPressed, "false");
 }
 
-test("home menu: root shows both games, links work, and game pages load without errors or 404s", { timeout: 30_000 }, async (t) => {
+async function waitForGameReady(page, gameId, timeout = 12_000) {
+  const predicates = {
+    "game-pending": () =>
+      window.__LODALITE_DISPLAY_TEST__?.getState?.().game?.state === "title",
+    "vacuum-town": () =>
+      globalThis.vacuumTown?.control?.getState?.().state === "ready" &&
+      Boolean(window.__LODALITE_DISPLAY_TEST__),
+    "rooftop-rush": () =>
+      globalThis.rooftopRush?.control?.getState?.().state === "ready" &&
+      Boolean(window.__LODALITE_DISPLAY_TEST__),
+    "cupcake-2048": () =>
+      Boolean(globalThis.cupcake?.control) &&
+      globalThis.cupcake.control.getState().board.length === 16 &&
+      Boolean(window.__LODALITE_DISPLAY_TEST__),
+    "scale-shift": () =>
+      globalThis.scaleShift?.control?.getState?.().state === "menu" &&
+      Boolean(window.__LODALITE_DISPLAY_TEST__),
+    "river-rush": () =>
+      globalThis.riverRush?.control?.getState?.().state === "ready" &&
+      Boolean(window.__LODALITE_DISPLAY_TEST__),
+    lumentera: () => {
+      const s = globalThis.lumentera?.control?.getState?.();
+      return Boolean(
+        s &&
+          s.booting === false &&
+          s.running === true &&
+          window.__LODALITE_DISPLAY_TEST__,
+      );
+    },
+    "threat-sweep": () =>
+      globalThis.threatSweep?.control?.snapshot?.().screen === "home" &&
+      Boolean(window.__LODALITE_DISPLAY_TEST__),
+    minesweeper: () => {
+      const s = globalThis.minesweeper?.control?.snapshot?.();
+      return Boolean(
+        s && s.contractResolved && s.board && window.__LODALITE_DISPLAY_TEST__,
+      );
+    },
+    "turbo-tails": () =>
+      globalThis.turboTails?.control?.getState?.().page === "home" &&
+      Boolean(window.__LODALITE_DISPLAY_TEST__),
+  };
+  const predicate = predicates[gameId];
+  if (!predicate) throw new Error(`No ready predicate for game ${gameId}`);
+  await page.waitForFunction(predicate, null, { timeout });
+}
+
+test("home menu: root shows all ten games, links work, and game pages load without errors or 404s", { timeout: 90_000 }, async (t) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -413,44 +474,60 @@ test("home menu: root shows both games, links work, and game pages load without 
     Array.from(document.querySelectorAll("a.game-card")).map((card) => ({
       href: card.getAttribute("href"),
       title: card.querySelector("h3")?.textContent?.trim() || "",
+      genre: card.querySelector(".card-genre")?.textContent?.trim() || "",
       text: card.textContent.replace(/\s+/g, " ").trim(),
     })),
   );
-  assert.equal(cards.length, 2, "home menu should present two game cards");
-  assert.deepEqual(cards.map((card) => card.href).sort(), ["/game-pending/", "/vacuum-town/"]);
-  const pendingCard = cards.find((card) => card.href === "/game-pending/");
-  const vacuumCard = cards.find((card) => card.href === "/vacuum-town/");
-  assert.equal(pendingCard.title, "Game Pending");
-  assert.equal(vacuumCard.title, "Vacuum Town");
-  assert.match(pendingCard.text, /CONNECT CONTROLLER|Play Game Pending/i);
-  assertNoErrors(errors);
+  const expected = Object.values(GAMES).map((game) => ({
+    href: game.path,
+    title: game.title,
+    genre: game.genre,
+  }));
+  assert.equal(cards.length, 10, "home menu should present all ten game cards");
+  assert.equal(new Set(cards.map((card) => card.href)).size, 10, "card hrefs should be unique");
+  for (const game of expected) {
+    const card = cards.find((entry) => entry.href === game.href);
+    assert.ok(card, `home menu should link to ${game.href}`);
+    assert.equal(card.title, game.title, `${game.href} title should match shared/games.js`);
+    assert.equal(card.genre, game.genre, `${game.href} genre should match shared/games.js`);
+    assert.match(card.text, /Connect Controller/i, `${game.href} card should advertise Connect Controller`);
+  }
 
-  await Promise.all([
-    page.waitForURL((url) => url.pathname === "/game-pending/"),
-    page.locator('a.game-card[href="/game-pending/"]').click(),
-  ]);
-  await page.waitForFunction(
-    () =>
-      Boolean(window.__LODALITE_DISPLAY_TEST__) &&
-      window.__LODALITE_DISPLAY_TEST__.getState().game?.state === "title",
-    null,
-    { timeout: 10_000 },
-  );
-  assertNoErrors(errors);
-
-  await page.goto(`${STATIC_BASE}/`, { waitUntil: "load" });
-  await Promise.all([
-    page.waitForURL((url) => url.pathname === "/vacuum-town/"),
-    page.locator('a.game-card[href="/vacuum-town/"]').click(),
-  ]);
-  await page.waitForFunction(
-    () =>
-      Boolean(window.__LODALITE_DISPLAY_TEST__) &&
-      Boolean(globalThis.vacuumTown?.control?.getState) &&
-      globalThis.vacuumTown.control.getState().state === "ready",
-    null,
-    { timeout: 10_000 },
-  );
+  for (const game of Object.values(GAMES)) {
+    await page.goto(`${STATIC_BASE}/`, { waitUntil: "load" });
+    await page.locator(`a.game-card[href="${game.path}"]`).waitFor({ state: "visible" });
+    await Promise.all([
+      page.waitForURL((url) => url.pathname === game.path),
+      page.locator(`a.game-card[href="${game.path}"]`).click(),
+    ]);
+    await waitForGameReady(page, game.id);
+    if (game.id === "game-pending") {
+      const disconnect = await page.evaluate(async () => {
+        const mod = await import("/game-pending/src/customize.js");
+        const item = mod.titleButtonLayout().find((entry) => entry.id === "connectController");
+        return item ? { label: item.label, y: item.y } : null;
+      });
+      assert.ok(disconnect, "Game Pending title layout should include connectController");
+      assert.equal(disconnect.label.toUpperCase(), "CONNECT CONTROLLER");
+    } else {
+      await page.locator("#connect-controller").waitFor({ state: "visible" });
+      const connectInfo = await page.evaluate(() => {
+        const el = document.getElementById("connect-controller");
+        return el
+          ? {
+              text: (el.textContent || "").replace(/\s+/g, " ").trim(),
+              aria: el.getAttribute("aria-label") || "",
+            }
+          : null;
+      });
+      assert.ok(connectInfo, `${game.id} missing #connect-controller`);
+      assert.match(
+        `${connectInfo.text} ${connectInfo.aria}`,
+        /connect/i,
+        `${game.id} should expose a Connect Controller control`,
+      );
+    }
+  }
   assertNoErrors(errors);
 });
 

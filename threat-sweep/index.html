@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#050b14" />
+    <meta name="description" content="Threat Sweep: an offline tactical security puzzle." />
+    <title>Threat Sweep — Browser Edition</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <link rel="icon" type="image/x-icon" href="favicon.ico">
+  </head>
+  <body>
+    <div class="app-shell">
+      <div class="display-toolbar">
+        <button id="connect-controller" class="connect-button" type="button" aria-label="Connect Controller">Connect Controller</button>
+      </div>
+      <div id="app" aria-live="polite"></div>
+    </div>
+    <script type="module" src="./app.js"></script>
+    <script type="module" src="./display/integration.js"></script>
+  </body>
+</html>

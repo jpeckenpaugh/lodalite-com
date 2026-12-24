@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SCALE//SHIFT</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud">
+    <div class="hud-left">
+      <div id="level-label" class="mono">01 // PULSE</div>
+      <div class="hud-subrow">
+        <span id="attempt-label" class="mono">ATTEMPT 01</span>
+        <span id="diamond-label" class="mono">◆ 00</span>
+      </div>
+    </div>
+
+    <div class="hud-center">
+      <div class="progress-track">
+        <div id="progress-fill"></div>
+      </div>
+      <div id="progress-pct" class="mono">0%</div>
+      <div id="word-slots" class="word-slots mono"></div>
+      <div id="bonus-pill" class="bonus-pill mono hidden"></div>
+    </div>
+
+    <div class="hud-right">
+      <div class="level-pills" id="level-pills">
+        <button class="pill active" data-level="0">1</button>
+        <button class="pill" data-level="1">2</button>
+        <button class="pill" data-level="2">3</button>
+        <button class="pill" data-level="3">4</button>
+        <button class="pill" data-level="4">5</button>
+      </div>
+      <button id="pause-btn" class="icon-btn mono" title="Pause (P)">PAUSE</button>
+      <button id="shop-btn" class="icon-btn mono" title="Cosmetics Shop">SHOP</button>
+      <button id="ranks-btn" class="icon-btn mono" title="Leaderboard">RANKS</button>
+      <button id="bgm-btn" class="icon-btn mono" title="Toggle Music">BGM: ON</button>
+      <button id="mute-btn" class="icon-btn mono" title="Toggle Sound">SFX: ON</button>
+    </div>
+  </div>
+
+  <div id="overlay" class="overlay">
+    <div class="overlay-card">
+      <h1 class="title">SCALE<span>//</span>SHIFT</h1>
+      <p id="overlay-subtitle" class="subtitle">HOLD <strong>SPACE</strong>, <strong>CLICK</strong>, OR <strong>TOUCH</strong> TO SHRINK.<br />RELEASE TO EXPAND.</p>
+      <div id="overlay-stats" class="stats mono hidden"></div>
+      <div id="speed-selector" class="speed-selector mono">
+        <button class="speed-btn" data-speed="0.8">SLOW</button>
+        <button class="speed-btn active" data-speed="1">MEDIUM</button>
+        <button class="speed-btn" data-speed="1.25">FAST</button>
+      </div>
+      <div class="overlay-actions">
+        <button id="start-btn" class="start-btn mono">PLAY</button>
+        <button id="overlay-shop-btn" class="icon-btn mono" style="padding: 12px 20px; font-size: 13px;">SHOP</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause Modal -->
+  <div id="pause-modal" class="overlay hidden">
+    <div class="overlay-card">
+      <h2 class="title" style="font-size: 26px;">PAUSED</h2>
+      <div class="overlay-actions">
+        <button id="resume-btn" class="start-btn mono">RESUME</button>
+        <button id="restart-btn" class="icon-btn mono" style="padding: 12px 20px; font-size: 13px;">RESTART</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shop Modal -->
+  <div id="shop-modal" class="overlay hidden">
+    <div class="overlay-card modal-card">
+      <div class="modal-header">
+        <h2 class="modal-title mono">COSMETIC SHOP</h2>
+        <span id="shop-diamonds" class="mono" style="color:#facc15">◆ 00</span>
+      </div>
+      <div id="shop-grid" class="shop-grid"></div>
+      <button id="close-shop-btn" class="start-btn mono">CLOSE</button>
+    </div>
+  </div>
+
+  <!-- Leaderboard Modal -->
+  <div id="ranks-modal" class="overlay hidden">
+    <div class="overlay-card modal-card">
+      <div class="modal-header">
+        <h2 class="modal-title mono">HIGH SCORES</h2>
+      </div>
+      <div id="ranks-list" class="ranks-list mono"></div>
+      <button id="close-ranks-btn" class="start-btn mono">CLOSE</button>
+    </div>
+  </div>
+
+  <button id="connect-controller" class="connect-controller mono" type="button" aria-label="Connect Controller">CONNECT CONTROLLER</button>
+
+  <script src="game.js"></script>
+  <script type="module" src="./display/integration.js"></script>
+</body>
+</html>

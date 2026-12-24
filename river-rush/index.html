@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>River Rush</title>
+  <link rel="icon" href="../favicon.ico">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <canvas aria-label="River course"></canvas>
+  <header>
+    <strong>≋ River Rush</strong>
+    <span id="score">0 m</span>
+    <span id="loot">0 coins</span>
+    <button id="connect-controller" class="connect-button" type="button" aria-label="Connect controller">Connect Controller</button>
+  </header>
+  <aside id="status">Willow Creek</aside>
+  <section>
+    <h1>River<br>Rush</h1>
+    <p id="message">Grab floating magnets near whirlpools. At waterfalls, hold to flip, release to freeze, and land upright.</p>
+    <label class="pace">Starting speed <select id="pace"><option value="85">Cruise</option><option value="105" selected>Swift</option><option value="140">Rapids</option></select></label>
+    <button id="start">Launch boat</button>
+    <button id="shopButton">Boat Shop</button>
+  </section>
+  <dialog aria-labelledby="shopTitle">
+    <h2 id="shopTitle">Boat Shop</h2>
+    <p id="balance"></p>
+    <div id="goods"></div>
+    <button id="closeShop">Back to river</button>
+  </dialog>
+  <div id="pauseOverlay" class="pause-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+    <div class="pause-card">
+      <h2 id="pauseTitle">Paused</h2>
+      <p id="pauseMessage">Press Start to resume the river.</p>
+      <button id="resumeRun" type="button">Resume</button>
+    </div>
+  </div>
+  <div id="restartOverlay" class="pause-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="restartTitle">
+    <div class="pause-card">
+      <h2 id="restartTitle">Restart run?</h2>
+      <p>Your current river run will be replaced with a fresh launch.</p>
+      <div class="overlay-actions">
+        <button id="restartConfirmYes" type="button">Restart</button>
+        <button id="restartConfirmNo" type="button" class="secondary">Cancel</button>
+      </div>
+    </div>
+  </div>
+  <footer>Hold Space or touch to steer right · Release to steer left</footer>
+</main>
+<script src="shop.js"></script>
+<script src="game.js"></script>
+<script type="module" src="./display/integration.js"></script>
+</body>
+</html>

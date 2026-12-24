@@ -1,37 +1,41 @@
 # Lodalite.com
 
 Lodalite.com turns a laptop into the game display and a phone into a landscape
-gamepad. After pairing once, the player can start, play, pause, and restart
-without touching the laptop.
+gamepad. Pick a game from the lobby, pair a phone once, and play without
+touching the laptop.
 
 ## Live
 
-- Games menu: <https://lodalite.com/>
-- Game Pending: <https://lodalite.com/game-pending/>
-- Vacuum Town: <https://lodalite.com/vacuum-town/>
-- Phone controller: <https://lodalite.com/controller/>
+- Games lobby: <https://lodalite.com/>
+- Controller: <https://lodalite.com/controller/>
 - Relay Worker: `wss://wire.lodalite.com` (`GET /health` for a health check)
 
-## Games
+### Games
 
-- **Game Pending** — run, jump, glide, shoot, and spend power-ups across
-  procedural arenas. Phone controls: D-pad, A/B/X/Y, Start, Select.
-- **Vacuum Town** — steer a hungry hole through a procedural town, swallow
-  props to grow, and eat the city in two-minute rounds. Phone controls:
-  D-pad, A (start/confirm), B (back/pause), Start (pause/resume).
+| Game | Path | Phone controls |
+| --- | --- | --- |
+| **Game Pending** | `/game-pending/` | D-pad, A jump/glide, B attack, X dash, Y power-ups, Start pause, Select restart |
+| **Vacuum Town** | `/vacuum-town/` | D-pad, A start/confirm, B back/pause, Start pause |
+| **Rooftop Rush** | `/rooftop-rush/` | D-pad lanes/jump, A jump, B crouch, Start pause, Select shop |
+| **Cupcake 2048** | `/cupcake-2048/` | D-pad slide/merge, A new game, B style, Start restart |
+| **SCALE//SHIFT** | `/scale-shift/` | D-pad menus, A hold to shrink, B back, Start pause, Select shop |
+| **River Rush** | `/river-rush/` | D-pad or A/B held steering, Start pause, Select restart |
+| **Lumentera** | `/lumentera/` | D-pad move/powers, A jump/glide, B fire, Start pause, Select restart |
+| **Threat Sweep** | `/threat-sweep/` | D-pad cursor, A use tool, B cycle/back, X scan, Y clear, Select mark, Start pause |
+| **Minesweeper** | `/minesweeper/` | D-pad cursor, A reveal, B flag, X flag mode, Y new board, Start pause, Select mode |
+| **Turbo Tails** | `/turbo-tails/` | D-pad steer/gas/brake, A boost, B item, X drift, Y special, Start pause, Select restart |
 
 ## How it works
 
-1. Open <https://lodalite.com/> and pick a game.
-2. Choose **Connect Controller** (Game Pending title screen, or the header
-   **Connect** button in Vacuum Town).
+1. Open <https://lodalite.com/> and choose a game.
+2. Choose **Connect Controller** in the game.
 3. Scan the QR code with the phone, or open the controller page and enter the
    6-character pairing code. The pairing code is single-use and expires after
    5 minutes.
-4. Play. The controller adapts its button layout and labels to the chosen game.
+4. Play. The controller adapts its button layout and labels to the game.
 5. If the controller disconnects or goes silent for 500 ms, the display clears
-   its input and pauses gameplay. The phone reconnects automatically with its
-   reconnect token; a neutral state is sent first and **Start** resumes.
+   its input and pauses or gates gameplay. The phone reconnects automatically
+   with its reconnect token; a neutral state is sent first and **Start** resumes.
 
 Keyboard play and each game's direct touch controls remain available. Press `F`
 (or use the display HUD button) to toggle fullscreen. The controller has a
@@ -40,16 +44,15 @@ display FPS.
 
 ## Architecture
 
-- **Home menu** — static `index.html` + `home.css` game cards.
-- **Games** — zero-build ES-module game pages under `game-pending/` and
-  `vacuum-town/`, each with a small display adapter under its `display/`
-  directory.
+- **Lobby** — static `index.html` + `home.css` + `home.js` 10-tile game grid.
+- **Games** — zero-build game pages at root `/<game-id>/`, each with a display
+  adapter under its `display/` directory and optional game-side remote seams.
 - **Shared display shell** — `shared/display/` provides session creation,
   pairing QR overlay, connection/reconnect handling, HUD, fullscreen, FPS
   reporting, and the controller relay test hook.
 - **Shared protocol/registry** — `shared/protocol.js` defines button bits,
-  timing constants, and endpoint resolution; `shared/games.js` defines game
-  metadata and controller profiles.
+  timing constants, and endpoint resolution; `shared/games.js` defines the game
+  catalog and controller profiles.
 - **Controller app** — `controller/index.html`, a dependency-free mobile
   touch gamepad that applies the active game profile and sends the full button
   bitmask with increasing sequence numbers on every change and every 100 ms.
@@ -88,9 +91,9 @@ npm test
 ```
 
 The Playwright suite starts its own static server and `wrangler dev --local`,
-then tests the home menu, Game Pending and Vacuum Town pairing/gameplay over
-real WebSockets, controller profiles, disconnects/reconnects, menus, portrait
-handling, diagnostics, and Worker endpoints. See
+then tests the 10-game lobby, pairing profiles, gameplay over real WebSockets,
+disconnect/reconnect gating, controller reloads, portrait handling,
+diagnostics, MIME types, and Worker endpoints. See
 [`tests/README.md`](tests/README.md) for Chromium/port options. Lower-level
 Worker protocol smoke tests live in [`worker/test/smoke.mjs`](worker/test/smoke.mjs).
 

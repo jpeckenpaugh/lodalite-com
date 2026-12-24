@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>2048 Cupcakes</title>
+  <link rel="icon" href="../favicon.ico">
+  <link rel="stylesheet" href="style.css?v=81">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>2048 <em>Cupcakes</em></h1>
+      <p>Merge matching cupcakes to make White Chocolate Peppermint.</p>
+    </header>
+    <div class="toolbar">
+      <div class="score">Score <strong id="score">0</strong> kcal</div>
+      <div class="toolbar-actions">
+        <button id="connect-controller" class="connect-button" type="button" aria-label="Connect Controller">Connect Controller</button>
+        <button id="restart" type="button">New game</button>
+      </div>
+    </div>
+    <div class="appearance">
+      <label for="cupcake-style">Cupcake style</label>
+      <select id="cupcake-style">
+        <option value="illustrated">Illustrated</option>
+        <option value="photo">Photorealistic</option>
+        <option value="halloween">Halloween</option>
+        <option value="halloween-photo">Halloween (Photorealistic)</option>
+        <option value="christmas">Christmas</option>
+        <option value="christmas-photo">Christmas (Photorealistic)</option>
+      </select>
+    </div>
+    <div class="board-stage">
+      <div id="board" aria-label="Cupcake board" role="group"></div>
+      <div id="game-over" class="game-over" aria-hidden="true" hidden>
+        <div class="game-over-card">
+          <strong>Game Over</strong>
+          <span id="final-score"></span>
+        </div>
+      </div>
+    </div>
+    <p id="status" role="status"></p>
+    <div class="controls" aria-label="Move cupcakes" role="group">
+      <button data-move="ArrowLeft" aria-label="Move left">←</button>
+      <button data-move="ArrowUp" aria-label="Move up">↑</button>
+      <button data-move="ArrowDown" aria-label="Move down">↓</button>
+      <button data-move="ArrowRight" aria-label="Move right">→</button>
+    </div>
+    <p class="help">Use the arrow keys or buttons. Each merge adds the new cupcake’s calories to your score.</p>
+  </main>
+  <script src="game.js"></script>
+  <script type="module" src="./display/integration.js"></script>
+</body>
+</html>
