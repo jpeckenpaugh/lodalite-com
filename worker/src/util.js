@@ -2,6 +2,17 @@
 
 export const PAIRING_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const PAIRING_CODE_LENGTH = 6;
+export const DEFAULT_GAME_ID = "game-pending";
+
+const GAME_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
+
+export function isValidGameId(value) {
+  return typeof value === "string" && GAME_ID_PATTERN.test(value);
+}
+
+export function normalizeGameId(value) {
+  return isValidGameId(value) ? value : DEFAULT_GAME_ID;
+}
 
 export const CLOSE_CODE = Object.freeze({
   REPLACED: 4000,

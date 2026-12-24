@@ -171,10 +171,11 @@ async function expectMessage(client, expected, timeout = 2500) {
   return actual;
 }
 
-async function expectPaired(client, { resumed, token = null }) {
+async function expectPaired(client, { resumed, token = null, game = "game-pending" }) {
   const msg = await client.nextMessage();
   assert.equal(msg.type, "paired", `${client.name}: expected paired, got ${JSON.stringify(msg)}`);
   assert.equal(msg.resumed, resumed, `${client.name}: resumed flag`);
+  assert.equal(msg.game, game, `${client.name}: game`);
   assert.match(
     msg.reconnectToken,
     /^[0-9a-f]{64}$/,
@@ -183,7 +184,7 @@ async function expectPaired(client, { resumed, token = null }) {
   if (token !== null) assert.equal(msg.reconnectToken, token);
   assert.deepEqual(
     Object.keys(msg).sort(),
-    ["reconnectToken", "resumed", "type"],
+    ["game", "reconnectToken", "resumed", "type"],
     `${client.name}: paired keys`,
   );
   return msg.reconnectToken;
@@ -264,6 +265,19 @@ async function createSession(origin = null) {
     "session response keys",
   );
   return { ...data, headers: res.headers };
+}
+
+async function createSessionWithBody(body, origin = null) {
+  const headers = { "Content-Type": "application/json" };
+  if (origin) headers.Origin = origin;
+  const payload = typeof body === "string" ? body : JSON.stringify(body);
+  return fetch(`${BASE}/api/session`, { method: "POST", headers, body: payload });
+}
+
+async function expectInvalidGameRequest(res, label) {
+  assert.equal(res.status, 400, `${label}: expected 400`);
+  const data = await res.json();
+  assert.ok(typeof data.error === "string" && data.error.length > 0, `${label}: error body`);
 }
 
 function displayUrl(code, token) {
@@ -376,6 +390,109 @@ async function testHealthAndCors() {
   console.log("PASS health, CORS, preflight, 404/405/426");
 }
 
+async function testGameMetadata() {
+  // Invalid JSON and invalid game slugs are rejected with 400.
+  const invalidCases = [
+    ["invalid JSON", "{not json"],
+    ["trailing JSON garbage", '{"game":"vacuum-town"} extra'],
+    ["JSON array body", []],
+    ["JSON null body", null],
+    ["JSON string body", "vacuum-town"],
+    ["numeric game", { game: 7 }],
+    ["null game", { game: null }],
+    ["empty game", { game: "" }],
+    ["uppercase game", { game: "Vacuum-Town" }],
+    ["space in game", { game: "vacuum town" }],
+    ["underscore in game", { game: "vacuum_town" }],
+    ["too long game", { game: "a".repeat(33) }],
+  ];
+  for (const [label, body] of invalidCases) {
+    const res = await createSessionWithBody(body);
+    await expectInvalidGameRequest(res, label);
+  }
+
+  // Empty body and {} still create a default game-pending session.
+  const emptyObjRes = await createSessionWithBody({});
+  assert.equal(emptyObjRes.status, 200, "{} body defaults to game-pending");
+  const emptyObj = await emptyObjRes.json();
+  assert.match(emptyObj.code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/);
+  assert.deepEqual(
+    Object.keys(emptyObj).sort(),
+    ["code", "displayToken", "expiresAt"],
+    "{} response keys",
+  );
+  const emptyBodyRes = await createSessionWithBody("");
+  assert.equal(emptyBodyRes.status, 200, "empty body defaults to game-pending");
+  const emptyBody = await emptyBodyRes.json();
+  assert.match(emptyBody.code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/);
+
+  // Custom game is persisted and returned in waiting + paired messages.
+  const customRes = await createSessionWithBody({ game: "vacuum-town" });
+  assert.equal(customRes.status, 200, "custom game session creation status");
+  const custom = await customRes.json();
+  assert.match(custom.code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/);
+  assert.deepEqual(
+    Object.keys(custom).sort(),
+    ["code", "displayToken", "expiresAt"],
+    "custom session response keys",
+  );
+
+  const display = new TestClient(
+    displayUrl(custom.code, custom.displayToken),
+    "custom-game-display",
+  );
+  await display.waitOpen();
+  await expectMessage(display, {
+    type: "waiting",
+    code: custom.code,
+    expiresAt: custom.expiresAt,
+    game: "vacuum-town",
+  });
+
+  const controller = new TestClient(controllerUrl(custom.code), "custom-game-controller");
+  await controller.waitOpen();
+  const token = await expectPaired(controller, { resumed: false, game: "vacuum-town" });
+  await expectMessage(display, { type: "controllerConnected", resumed: false });
+
+  controller.close();
+  await expectClose(controller, 1000);
+  await expectMessage(display, { type: "controllerDisconnected" });
+
+  const reconnected = new TestClient(
+    controllerUrl(custom.code, token),
+    "custom-game-reconnect",
+  );
+  await reconnected.waitOpen();
+  await expectPaired(reconnected, { resumed: true, token, game: "vacuum-town" });
+  await expectMessage(display, { type: "controllerReconnected" });
+
+  reconnected.close();
+  await expectClose(reconnected, 1000);
+  await expectMessage(display, { type: "controllerDisconnected" });
+  display.close();
+  await expectClose(display, 1000);
+
+  // Unknown but well-formed game slugs are accepted by the Worker.
+  const unknownRes = await createSessionWithBody({ game: "future-game-9" });
+  assert.equal(unknownRes.status, 200, "unknown valid game slug accepted");
+  const unknown = await unknownRes.json();
+  const unknownDisplay = new TestClient(
+    displayUrl(unknown.code, unknown.displayToken),
+    "unknown-game-display",
+  );
+  await unknownDisplay.waitOpen();
+  await expectMessage(unknownDisplay, {
+    type: "waiting",
+    code: unknown.code,
+    expiresAt: unknown.expiresAt,
+    game: "future-game-9",
+  });
+  unknownDisplay.close();
+  await expectClose(unknownDisplay, 1000);
+
+  console.log("PASS game metadata: default, custom waiting/paired/reconnect, 400 validation");
+}
+
 async function testMainFlow() {
   const session = await createSession("https://lodalite.com");
   const { code, expiresAt, displayToken } = session;
@@ -389,7 +506,12 @@ async function testMainFlow() {
   // Display connects and receives waiting.
   const display1 = new TestClient(displayUrl(code, displayToken), "display1");
   await display1.waitOpen();
-  await expectMessage(display1, { type: "waiting", code, expiresAt });
+  await expectMessage(display1, {
+    type: "waiting",
+    code,
+    expiresAt,
+    game: "game-pending",
+  });
 
   // Controller pairs without token.
   const c1 = new TestClient(controllerUrl(code), "controller1");
@@ -597,7 +719,12 @@ async function testTtl() {
   const s2 = await createSession();
   const display = new TestClient(displayUrl(s2.code, s2.displayToken), "ttl-display");
   await display.waitOpen();
-  await expectMessage(display, { type: "waiting", code: s2.code, expiresAt: s2.expiresAt });
+  await expectMessage(display, {
+    type: "waiting",
+    code: s2.code,
+    expiresAt: s2.expiresAt,
+    game: "game-pending",
+  });
   await sleep(1200);
   const lateController = new TestClient(controllerUrl(s2.code), "late-controller");
   await expectClose(lateController, 4001);
@@ -608,7 +735,12 @@ async function testTtl() {
   const s3 = await createSession();
   const disp = new TestClient(displayUrl(s3.code, s3.displayToken), "paired-ttl-display");
   await disp.waitOpen();
-  await expectMessage(disp, { type: "waiting", code: s3.code, expiresAt: s3.expiresAt });
+  await expectMessage(disp, {
+    type: "waiting",
+    code: s3.code,
+    expiresAt: s3.expiresAt,
+    game: "game-pending",
+  });
   const ctl = new TestClient(controllerUrl(s3.code), "paired-ttl-controller");
   await ctl.waitOpen();
   const token = await expectPaired(ctl, { resumed: false });
@@ -631,6 +763,7 @@ async function main() {
   const mode = process.argv[2] || "main";
   if (mode === "main") {
     await testHealthAndCors();
+    await testGameMetadata();
     await testMainFlow();
     await testPreUpgradeAndOrigins();
   } else if (mode === "ttl") {

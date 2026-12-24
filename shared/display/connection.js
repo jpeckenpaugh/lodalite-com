@@ -1,7 +1,7 @@
 // Display side of the Lodalite wire protocol: creates a pairing session,
 // attaches the display WebSocket, validates server frames, answers pings
 // immediately, and reports display FPS while a controller is attached.
-import { PAIRING_TTL_MS, resolveControllerUrl, resolveWireUrl } from "../shared/protocol.js";
+import { PAIRING_TTL_MS, resolveControllerUrl, resolveWireUrl } from "../protocol.js";
 
 function resolveEndpoints(wireUrl) {
   const base = String(wireUrl || "").trim().replace(/\/+$/, "");
@@ -25,15 +25,17 @@ function safeControllerBase() {
   }
 }
 
-function controllerUrlFor(base, code) {
+function controllerUrlFor(base, code, gameId) {
   if (!code) return "";
   try {
     const url = new URL(base, window.location.href);
     url.searchParams.set("code", code);
+    if (gameId) url.searchParams.set("game", gameId);
     return url.toString();
   } catch {
     const separator = String(base).includes("?") ? "&" : "?";
-    return `${base}${separator}code=${encodeURIComponent(code)}`;
+    const gamePart = gameId ? `&game=${encodeURIComponent(gameId)}` : "";
+    return `${base}${separator}code=${encodeURIComponent(code)}${gamePart}`;
   }
 }
 
@@ -43,8 +45,9 @@ function friendlyError(error) {
   return message;
 }
 
-export function createDisplayConnection(callbacks = {}) {
+export function createDisplayConnection({ gameId = "game-pending", ...callbacks } = {}) {
   const state = {
+    gameId,
     phase: "idle", // idle | creating | waiting | connected | disconnected | expired | error
     code: "",
     expiresAt: 0,
@@ -66,7 +69,7 @@ export function createDisplayConnection(callbacks = {}) {
     return {
       ...state,
       controllerBase,
-      controllerUrl: controllerUrlFor(controllerBase, state.code),
+      controllerUrl: controllerUrlFor(controllerBase, state.code, gameId),
       socketOpen: Boolean(socket && socket.readyState === WebSocket.OPEN),
       lastMessageAt,
     };
@@ -361,7 +364,11 @@ export function createDisplayConnection(callbacks = {}) {
     fetchAbort = controller;
     fetch(`${endpoints.httpBase}/api/session`, {
       method: "POST",
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ game: gameId }),
       signal: controller.signal,
     })
       .then(async (response) => {

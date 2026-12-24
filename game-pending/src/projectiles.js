@@ -1,7 +1,7 @@
 // Owns player-fired projectiles, weapon aiming, projectile lifetime, and shot
 // collision with enemies. Drone missiles share the homing update path here.
 import { customization, enemies, game, keys, player, powerUps, projectiles, remote, setPlayerFaceMood, states, touches, world } from "./state.js";
-import { BUTTON_BITS } from "../shared/protocol.js";
+import { BUTTON_BITS } from "../../shared/protocol.js";
 import { nearestEnemy } from "./targeting.js";
 import { isDucking, markMirrorShot } from "./player.js";
 import { defeatEnemy } from "./enemies.js";

@@ -1,6 +1,5 @@
 // Pairing overlay UI: shows the locally generated QR code, short code, controller
 // URL, status, and Cancel/Retry/Continue controls above the game canvas.
-import { ui } from "../src/state.js";
 import { createQrSvg } from "./qr.js";
 import { ensureStyles } from "./styles.js";
 
@@ -13,6 +12,15 @@ let expiryInterval = null;
 let renderedQrUrl = "";
 let lastShownPhase = "";
 let confirmationArmed = false;
+let openChangeHandler = null;
+
+function notifyOpenChange(open) {
+  try {
+    openChangeHandler?.(Boolean(open));
+  } catch (error) {
+    console.error("[lodalite] pairing overlay listener failed", error);
+  }
+}
 
 function ensureOverlay() {
   if (overlay) return refs;
@@ -389,8 +397,9 @@ function showDisconnectedState(snap) {
   });
 }
 
-export function initPairingUI(displayConnection) {
+export function initPairingUI(displayConnection, { onOpenChange } = {}) {
   connection = displayConnection;
+  openChangeHandler = typeof onOpenChange === "function" ? onOpenChange : null;
   ensureOverlay();
 }
 
@@ -404,7 +413,7 @@ export function openPairingOverlay() {
   overlay.hidden = false;
   overlay.setAttribute("aria-hidden", "false");
   overlayVisible = true;
-  ui.pairingOpen = true;
+  notifyOpenChange(true);
   setOverlayState({
     status: "Connecting…",
     kind: "waiting",
@@ -430,7 +439,7 @@ function dismissPairingOverlay() {
   }
   overlayVisible = false;
   lastShownPhase = "";
-  ui.pairingOpen = false;
+  notifyOpenChange(false);
 }
 
 export function closePairingOverlay() {

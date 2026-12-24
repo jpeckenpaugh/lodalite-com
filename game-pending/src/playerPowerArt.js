@@ -1,7 +1,7 @@
 // Owns player-attached power-up visuals: boots thrust, Specs, Shield amulet/pulse,
 // Radar watch, and held weapon angle. Base body art stays in playerCharacters.js.
 import { camera, ctx, customization, enemies, keys, player, powerUps, remote, touches } from "./state.js";
-import { BUTTON_BITS } from "../shared/protocol.js";
+import { BUTTON_BITS } from "../../shared/protocol.js";
 import { activeColorTheme, themedColor } from "./colorThemes.js";
 import { isDucking } from "./player.js";
 import { drawWeapon } from "./weapons.js";

@@ -3,42 +3,88 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Game Pending</title>
-    <style>
-      html,
-      body {
-        margin: 0;
-        min-height: 100%;
-        background: #fff;
-        color: #000;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      }
-
-      body {
-        overflow: hidden;
-      }
-
-      canvas {
-        display: block;
-        width: 100vw;
-        height: 100vh;
-        height: 100dvh;
-        touch-action: none;
-        background: #fff;
-      }
-
-      /* The INDEX companion floats above the page at the bottom-right, where
-         the touch controls live. While a run is active the canvas moves above
-         it so every control stays tappable; menus hand priority back. */
-      body.game-active canvas {
-        position: relative;
-        z-index: 1000000;
-      }
-    </style>
-    <link rel="icon" type="image/x-icon" href="favicon.ico">
-</head>
+    <title>Lodalite — Play with your laptop + phone</title>
+    <meta
+      name="description"
+      content="Lodalite turns your laptop into the game screen and your phone into the controller. Pick a game, scan the pairing code, and play."
+    >
+    <meta name="theme-color" content="#080b12">
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/home.css">
+  </head>
   <body>
-    <canvas id="gameCanvas" aria-label="Black and white stick figure side-scroller game"></canvas>
-    <script type="module" src="src/main.js"></script>
-</body>
+    <a class="skip-link" href="#games">Skip to the games</a>
+    <div class="page">
+      <header class="hero">
+        <div class="brand">
+          <span class="brand-gem" aria-hidden="true"></span>
+          <span class="brand-name">Lodalite</span>
+        </div>
+        <p class="eyebrow">Laptop screen + phone gamepad</p>
+        <h1>Play with your<br>
+          <span class="headline-accent">laptop + phone</span></h1>
+        <p class="lede">
+          Open a game on this screen, then use your phone as a controller. Scan a QR
+          code to pair over the wire — no app to install. Keyboard play still works,
+          and the phone gets big, touch-friendly buttons.
+        </p>
+        <div class="hero-points" aria-label="How it works">
+          <span class="point">1. Open a game here</span>
+          <span class="point">2. Connect Controller</span>
+          <span class="point">3. Play from your phone</span>
+        </div>
+      </header>
+
+      <main id="games" class="games" aria-labelledby="games-heading">
+        <div class="section-head">
+          <h2 id="games-heading">Pick a game</h2>
+          <p class="section-note">Two small worlds. One borrowed phone.</p>
+        </div>
+
+        <div class="game-grid">
+          <a class="game-card game-card--pending" href="/game-pending/">
+            <span class="card-glow" aria-hidden="true"></span>
+            <span class="card-top">
+              <span class="card-index" aria-hidden="true">01</span>
+              <span class="card-tag">Side-scroller</span>
+            </span>
+            <h3>Game Pending</h3>
+            <p class="card-tagline">A little name pending. A big side-scroller.</p>
+            <p class="card-description">
+              Run, jump, glide, shoot, and spend power-ups across procedural arenas.
+            </p>
+            <span class="card-cta">Play Game Pending <span class="arrow" aria-hidden="true">→</span></span>
+            <span class="card-art card-art--pending" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </span>
+          </a>
+
+          <a class="game-card game-card--vacuum" href="/vacuum-town/">
+            <span class="card-glow" aria-hidden="true"></span>
+            <span class="card-top">
+              <span class="card-index" aria-hidden="true">02</span>
+              <span class="card-tag">Arcade gobbler</span>
+            </span>
+            <h3>Vacuum Town</h3>
+            <p class="card-tagline">A little hole, a big appetite.</p>
+            <p class="card-description">
+              Swallow the small stuff, grow your hole, and eat the whole town in two minutes.
+            </p>
+            <span class="card-cta">Play Vacuum Town <span class="arrow" aria-hidden="true">→</span></span>
+            <span class="card-art card-art--vacuum" aria-hidden="true">
+              <span></span>
+            </span>
+          </a>
+        </div>
+      </main>
+
+      <footer class="footer">
+        <p class="footer-line">
+          <span class="footer-badge">Phone = controller</span>
+          Pair from inside either game with <strong>Connect Controller</strong>.
+        </p>
+        <p class="footer-meta">lodalite.com — play on the laptop, steer with the phone.</p>
+      </footer>
+    </div>
+  </body>
 </html>

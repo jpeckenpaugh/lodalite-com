@@ -6,7 +6,12 @@
 //   GET  /ws/controller?code=...[&token=...]
 // Each pairing code maps to its own SessionRoom Durable Object.
 
-import { generatePairingCode, normalizeCode } from "./util.js";
+import {
+  DEFAULT_GAME_ID,
+  generatePairingCode,
+  isValidGameId,
+  normalizeCode,
+} from "./util.js";
 import { SessionRoom } from "./session-room.js";
 
 export { SessionRoom };
@@ -80,10 +85,40 @@ function disallowedCorsOrigin(origin) {
   return Boolean(origin) && !isCorsOriginAllowed(origin);
 }
 
+async function parseSessionGame(request) {
+  let raw;
+  try {
+    raw = await request.text();
+  } catch {
+    return { error: "invalid request body" };
+  }
+  if (typeof raw !== "string" || raw.trim() === "") return { game: DEFAULT_GAME_ID };
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { error: "invalid JSON body" };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { error: "invalid request body" };
+  }
+  if (!Object.prototype.hasOwnProperty.call(parsed, "game")) {
+    return { game: DEFAULT_GAME_ID };
+  }
+  if (!isValidGameId(parsed.game)) {
+    return { error: "invalid game id" };
+  }
+  return { game: parsed.game };
+}
+
 async function handleCreateSession(request, env, origin) {
   if (disallowedCorsOrigin(origin)) {
     return plainError(403, "origin not allowed", null);
   }
+
+  const { game, error } = await parseSessionGame(request);
+  if (error) return plainError(400, error, origin);
 
   for (let attempt = 0; attempt < SESSION_CREATE_ATTEMPTS; attempt++) {
     const code = generatePairingCode();
@@ -92,7 +127,7 @@ async function handleCreateSession(request, env, origin) {
     let response;
     try {
       response = await stub.fetch(
-        `https://session.internal/init?code=${encodeURIComponent(code)}`,
+        `https://session.internal/init?code=${encodeURIComponent(code)}&game=${encodeURIComponent(game)}`,
         { method: "POST", headers: { "Content-Type": "application/json" } },
       );
     } catch {

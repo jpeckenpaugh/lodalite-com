@@ -1,7 +1,7 @@
 // Owns player movement, collision with walkable surfaces/ladders, jump buffering,
 // stomp checks, teleport triggering, and Boots glide movement.
 import { customization, game, keys, mirrorQueue, player, powerUps, remote, setPlayerFaceMood, states, touches, world } from "./state.js";
-import { BUTTON_BITS } from "../shared/protocol.js";
+import { BUTTON_BITS } from "../../shared/protocol.js";
 import { groundAt, ladderAt, ladderEntryAt, ladderExitSurfaceAt, landingSurfaceAt, oppositeTeleport, teleportAt } from "./terrain.js";
 import { playJump } from "./audio.js";
 import { bootsGlideMax, primaryPowerLevel } from "./powerups.js";

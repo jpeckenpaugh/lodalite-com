@@ -1,13 +1,16 @@
 // Fullscreen affordance: a small top-left DOM button and the F keyboard key.
-// F is ignored while typing in Customize text fields and never intercepts game keys.
-import { customization, game, states } from "../src/state.js";
+// F never intercepts game keys; by default it is ignored while typing in
+// focused form fields, and games can supply their own ignore predicate.
 import { ensureHud } from "./hud.js";
 
 let initialized = false;
 
-function isTypingInCustomize() {
-  return game.state === states.CUSTOMIZE
-    && (customization.selectedField === "name" || customization.selectedField === "tagline");
+function defaultShouldIgnoreShortcut() {
+  const active = document.activeElement;
+  if (!active) return false;
+  const tag = String(active.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return Boolean(active.isContentEditable);
 }
 
 export function toggleFullscreen() {
@@ -24,9 +27,12 @@ export function toggleFullscreen() {
   }
 }
 
-export function initFullscreen() {
+export function initFullscreen({ shouldIgnoreShortcut } = {}) {
   if (initialized) return;
   initialized = true;
+  const ignoreShortcut = typeof shouldIgnoreShortcut === "function"
+    ? shouldIgnoreShortcut
+    : defaultShouldIgnoreShortcut;
   const { container } = ensureHud();
 
   const button = document.createElement("button");
@@ -53,7 +59,7 @@ export function initFullscreen() {
   window.addEventListener("keydown", (event) => {
     if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     if (String(event.key || "").toLowerCase() !== "f") return;
-    if (isTypingInCustomize()) return;
+    if (ignoreShortcut(event)) return;
     event.preventDefault();
     toggleFullscreen();
   });

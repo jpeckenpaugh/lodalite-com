@@ -6,7 +6,7 @@ import { shoot } from "./projectiles.js";
 import { cancelCustomize, customizeActionAt, cycleCustomizeOption, handleCustomizeKey, openCustomize, saveCustomize, selectCustomizeField, titleButtonAt } from "./customize.js";
 import { playMenuSelect } from "./audio.js";
 import { detectGamepad, gamepadButtonAt } from "./gamepad.js";
-import { closePairingOverlay, openPairingOverlay } from "../display/pairing.js";
+import { closePairingOverlay, openPairingOverlay } from "../../shared/display/pairing.js";
 import { cancelRestartModal, confirmRestartModal } from "../display/restart-modal.js";
 
 const TITLE_ITEM_COUNT = 4;

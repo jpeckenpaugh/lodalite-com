@@ -71,7 +71,7 @@ function displayUrl() {
     controllerBase: CONTROLLER_BASE,
     test: "1",
   });
-  return `${STATIC_BASE}/?${params.toString()}`;
+  return `${STATIC_BASE}/game-pending/?${params.toString()}`;
 }
 
 function controllerUrl(code) {
@@ -167,7 +167,7 @@ async function waitDisplayPaired(page, timeout = 8000) {
 
 async function openPairingOverlay(page) {
   const titleItems = await page.evaluate(async () => {
-    const mod = await import("/src/customize.js");
+    const mod = await import("/game-pending/src/customize.js");
     return mod.titleButtonLayout().map(({ id, label, y }) => ({ id, label, y }));
   });
   assert.equal(titleItems.length, 4, "title layout should have four items");
@@ -380,7 +380,7 @@ test("baseline: game loads cleanly, title has four items, keyboard starts play",
   const { page, errors } = await openDisplay(t);
 
   const labels = await page.evaluate(async () => {
-    const mod = await import("/src/customize.js");
+    const mod = await import("/game-pending/src/customize.js");
     return mod.titleButtonLayout().map((item) => item.label);
   });
   assert.deepEqual(labels, ["NEW GAME", "CUSTOMIZE", "HOW TO PLAY", "CONNECT CONTROLLER"]);
@@ -415,14 +415,15 @@ test("pairing overlay: shows code, QR, URL and creates a session", { timeout: 30
   assert.equal(info.pairingStatus, "Waiting for phone");
   assert.equal(info.pairingStatusKind, "waiting");
   assert.equal(info.pairingCode, info.code);
-  assert.equal(info.controllerUrl, `${CONTROLLER_BASE}?code=${info.code}`);
+  assert.equal(info.controllerUrl, `${CONTROLLER_BASE}?code=${info.code}&game=game-pending`);
   assert.equal(info.pairingUrl, info.controllerUrl);
+  assert.equal(new URL(info.controllerUrl).searchParams.get("game"), "game-pending");
   assert.ok(info.qrSvgCount >= 1, "QR SVG should be rendered");
   assert.ok(info.qrPathCount >= 1, "QR should contain a module path");
   assert.ok(info.cancelVisible, "Cancel button should be visible");
 
   const qrMatchesUrl = await page.evaluate(async (url) => {
-    const { createQrSvg } = await import("/display/qr.js");
+    const { createQrSvg } = await import("/shared/display/qr.js");
     const expectedHtml = createQrSvg(url, {
       margin: 2,
       errorCorrectionLevel: "M",
@@ -440,6 +441,7 @@ test("pairing overlay: shows code, QR, URL and creates a session", { timeout: 30
   assert.equal(qrMatchesUrl, true, "rendered QR should encode the controller pairing URL");
 
   const snap = (await displayState(page)).connection;
+  assert.equal(snap.gameId, "game-pending");
   assert.equal(snap.phase, "waiting");
   assert.equal(snap.socketOpen, true);
   assert.match(snap.code, CODE_RE);
@@ -471,6 +473,7 @@ test("pairing flow: controller connects, confirms, display auto-dismisses and fo
 
   const controllerSnap = await controllerState(controller);
   assert.equal(controllerSnap.code, code);
+  assert.equal(controllerSnap.game, "game-pending");
   assert.equal(controllerSnap.paired, true);
   assert.equal(controllerSnap.connected, true);
   assert.equal(controllerSnap.gamepadVisible, true);

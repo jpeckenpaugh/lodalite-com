@@ -2,7 +2,7 @@
 // While open it pauses gameplay (if needed) and suppresses other input.
 import { game, states, ui } from "../src/state.js";
 import { beginNewGame, pauseGame, resumeGame } from "../src/level.js";
-import { ensureStyles } from "./styles.js";
+import { ensureStyles } from "../../shared/display/styles.js";
 
 let overlay = null;
 let modalState = null;

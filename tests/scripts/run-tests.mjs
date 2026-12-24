@@ -17,7 +17,6 @@ const STATIC_PORT = readPort("STATIC_PORT", 4173);
 const WIRE_PORT = readPort("WIRE_PORT", 8787);
 const STATIC_HOST = "127.0.0.1";
 const WIRE_HOST = "127.0.0.1";
-const TEST_FILE = process.env.TEST_FILE || "e2e/remote-controller.test.mjs";
 
 function readPort(name, fallback) {
   const raw = process.env[name];
@@ -229,13 +228,33 @@ async function stopProcessGroup(child) {
   }
 }
 
-function runTests(env) {
+async function discoverTestFiles() {
+  if (process.env.TEST_FILE) {
+    return process.env.TEST_FILE.split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+  }
+  const e2eDir = path.join(TESTS_DIR, "e2e");
+  let entries = [];
+  try {
+    entries = await fsp.readdir(e2eDir);
+  } catch {
+    entries = [];
+  }
+  const files = entries
+    .filter((name) => name.endsWith(".test.mjs"))
+    .sort()
+    .map((name) => path.join("e2e", name));
+  return files.length > 0 ? files : ["e2e/remote-controller.test.mjs"];
+}
+
+function runTests(env, testFiles) {
   return new Promise((resolve) => {
     const args = ["--test", "--test-reporter=spec", "--test-concurrency=1"];
     if (process.env.TEST_NAME_PATTERN) {
       args.push("--test-name-pattern", process.env.TEST_NAME_PATTERN);
     }
-    args.push(TEST_FILE);
+    args.push(...testFiles);
     const testProc = spawn(process.execPath, args, {
       cwd: TESTS_DIR,
       env: { ...process.env, ...env },
@@ -298,16 +317,21 @@ async function main() {
     wrangler = startWrangler();
     await waitForWorker(wrangler.child, wrangler.getLogs);
 
+    const testFiles = await discoverTestFiles();
     console.log(`Static server: http://localhost:${STATIC_PORT}`);
     console.log(`Worker:        http://localhost:${WIRE_PORT} (${wrangler.child.pid})`);
+    console.log(`Test files:    ${testFiles.join(", ")}`);
 
-    exitCode = await runTests({
-      STATIC_PORT: String(STATIC_PORT),
-      WIRE_PORT: String(WIRE_PORT),
-      STATIC_BASE_URL: `http://localhost:${STATIC_PORT}`,
-      WIRE_HTTP_URL: `http://localhost:${WIRE_PORT}`,
-      WIRE_WS_URL: `ws://localhost:${WIRE_PORT}`,
-    });
+    exitCode = await runTests(
+      {
+        STATIC_PORT: String(STATIC_PORT),
+        WIRE_PORT: String(WIRE_PORT),
+        STATIC_BASE_URL: `http://localhost:${STATIC_PORT}`,
+        WIRE_HTTP_URL: `http://localhost:${WIRE_PORT}`,
+        WIRE_WS_URL: `ws://localhost:${WIRE_PORT}`,
+      },
+      testFiles,
+    );
 
     if (exitCode !== 0) {
       console.error("\n--- wrangler log tail (for failure diagnostics) ---");

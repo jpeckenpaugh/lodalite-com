@@ -200,12 +200,128 @@ example via an internal request) so code uniqueness is enforced.
 - Controller must work on modern iOS Safari and Android Chrome; no external
   runtime dependencies.
 
+## Multi-game extension (Game Pending + Vacuum Town)
+
+### Site layout and shared registry
+
+- `/` — static Lodalite home/game menu (`index.html`, `home.css`) linking to the
+  `game-pending/`. `/game-pending/` — Game Pending vendored under `game-pending/`.
+- `/vacuum-town/` — Vacuum Town vendored under `vacuum-town/`.
+- `/controller/` — shared phone controller.
+- `shared/games.js` is the PM-owned registry: `GAMES`, `DEFAULT_GAME_ID`,
+  `getGame(id)`, `isKnownGame(id)`. Game ids: `game-pending` (default) and
+  `vacuum-town`. Game pages resolve their own absolute paths; local dev serves
+  the repo root.
+
+### Shared display shell (`shared/display/`)
+
+Move the generic display modules from root `display/` into `shared/display/`:
+`connection.js`, `pairing.js`, `qr.js`, `hud.js`, `styles.js`,
+`fullscreen.js`, and a new generic `session.js`.
+
+- `createDisplayConnection({ gameId = "game-pending", ...callbacks } = {})`
+  POSTs JSON `{ "game": gameId }` to `/api/session`; snapshot includes
+  `gameId`; `controllerUrl` appends both `code` and `game` query params.
+- `pairing.js` must not import Game Pending state. It exposes
+  `initPairingUI(connection, { onOpenChange } = {})`,
+  `openPairingOverlay()`, `closePairingOverlay()`,
+  `updatePairingOverlay(snapshot)`, `isPairingOverlayOpen()`.
+- `fullscreen.js` must not import Game Pending state; accept
+  `initFullscreen({ shouldIgnoreShortcut } = {})` with a default that ignores
+  typing in focused form fields.
+- `session.js` exports:
+  - `initDisplaySession({ gameId, adapter, shouldIgnoreShortcut } = {})`
+  - `displaySessionTick()` — call every animation frame to enforce the 500 ms
+    controller silence timeout.
+  - `displaySessionAfterRender(frameTime)` — call after each rendered frame to
+    clear one-frame latches and measure/report FPS (~1/s via `displayStatus`).
+  - `getDisplaySessionFps()`, `getDisplayConnection()`.
+  The session wires connection, pairing overlay, HUD pill/toast, fullscreen,
+  FPS reporting, and `window.__LODALITE_DISPLAY_TEST__` with the same shape the
+  existing tests expect (`getState/getConnection/getRemote/getGame/getFps`,
+  `openPairing/closePairing`, optional restart-modal helpers delegated to the
+  adapter, `toggleFullscreen`, and the `remote` helper methods).
+- Adapter interface passed to `initDisplaySession`:
+  - required: `getRemoteState()`, `controllerConnected()`,
+    `controllerReconnected()`, `controllerDisconnected()`,
+    `handleInput(seq, buttons, now)`, `noteActivity(now)`,
+    `checkSilence(now)`, `afterFrame()`
+  - optional: `onControllerConnected()`, `getGameSnapshot()`,
+    `onPairingOpenChange(open)`, `isRestartModalOpen()`,
+    `openRestartModal()`, `confirmRestartModal()`, `cancelRestartModal()`.
+  HUD pill logic/toasts remain the same as the single-game implementation.
+- Game Pending moves `src/**`, `display/integration.js`,
+  `display/remote-input.js`, and `display/restart-modal.js` under
+  `game-pending/`, importing the shared shell from
+  `../../../shared/display/`. Its behavior, controls, and test hook shape must
+  remain unchanged. `favicon.ico` stays at repo root and game pages reference
+  `../favicon.ico`.
+
+### Worker and controller profiles
+
+- `POST /api/session` accepts optional JSON body `{ "game": "<id>" }`.
+  Empty/no body defaults to `game-pending`. Unknown/invalid game slugs are
+  rejected with 400 (worker validates slug format
+  `^[a-z0-9-]{1,32}$`; clients should send ids from `shared/games.js`).
+- The session Durable Object persists `game`, returns it from `/init`, includes
+  it in `waiting`, and includes `"game": "<id>"` in every `paired` message
+  (initial and resumed). Backward compatibility: no game means `game-pending`.
+- The controller reads `?game=` if present and applies
+  `getGame(gameId).controller` before pairing, then re-applies authoritative
+  `message.game` from `paired`. Controller profile support:
+  - hide buttons not listed in `controller.buttons` (and clear/ignore their
+    presses); update button labels/hints from `controller.labels` and
+    `controller.hint`;
+  - Game Pending: all 10 controls, unchanged labels/behavior.
+  - Vacuum Town: UP/DOWN/LEFT/RIGHT/A/B/START only (hide X, Y, SELECT); keep the
+    layout usable/polished with only A+B+Start on the right/middle.
+  - Include `game` in `window.__CONTROLLER_TEST__.getState()`.
+- Existing worker/controller tests must be updated for the new `game` field.
+
+### Vacuum Town (`vacuum-town/`)
+
+- Vendor `index.html`, `style.css`, `game.js`, `economy.js` from
+  `jpeckenpaugh/vt-livive-net`. Drop the external `idx.getops.net` script.
+  Add `<script type="module" src="./display/integration.js"></script>` after
+  the classic scripts.
+- Add a minimal remote seam in `game.js`:
+  `globalThis.vacuumTown.control.setRemoteInput({ up, down, left, right })`
+  merged with keyboard/pointer axes in the frame loop (clear it in `start()` /
+  `finish()` as appropriate). Keep keyboard/mouse/touch play intact. Add
+  local gesture audio unlock if straightforward.
+- `display/integration.js` implements the adapter and shared session
+  (`gameId: "vacuum-town"`), and runs its own `requestAnimationFrame` loop
+  calling `displaySessionTick()` / `displaySessionAfterRender(ts)` because this
+  game's loop is a classic script.
+- Vacuum Town states from `globalThis.vacuumTown.control.getState().state` are
+  `ready`, `playing`, `paused`, `ended`; also listen to `vacuumTown:event`.
+  Remote mapping:
+  - D-pad directions (with one-frame tap latching) -> `setRemoteInput`.
+  - A: ready/ended -> click `#start`; paused -> click `#start` (resumes);
+    playing -> no-op.
+  - B: playing -> click `#pause`; paused -> click `#start` (resume) or close
+    the shop dialog if open; ready/ended -> no-op.
+  - START: playing -> click `#pause`; paused -> click `#start`; ready/ended ->
+    click `#start`.
+  - While the pairing overlay or shop dialog is open, do not drive gameplay.
+  - Disconnect/silence: clear remote input and pause if playing; pauses must
+    require START after reconnect before gameplay resumes (A must not resume
+    while `requireStart`). Reconnected neutral state must never leave movement
+    stuck. Map/mouth/extra selection stays on the laptop for this version.
+- Game Pending's Select/restart modal stays Game Pending-only.
+
 ## File ownership (parallel agents)
 
-- **Worker agent** may edit/create: `worker/**`, `wrangler.jsonc`.
-- **Controller agent** may edit/create: `controller/**`.
-- **Display agent** may edit/create: `index.html`, `favicon.ico`, `src/**`,
-  `display/**`, and vendor the Game Pending files.
-- The project manager owns `shared/**`, `docs/**`, `README.md`, `concept.md`,
-  `.gitignore`, and later integration tests. Do not edit another agent's files
-  or run git commit/push. Add small helpers only under your own directories.
+- **Core/display agent** may edit/create: root `index.html`, `home.css`,
+  `shared/display/**`, `game-pending/**`; remove/move old root `src/**`
+  and `display/**` as needed. Do not edit `shared/games.js`,
+  `shared/protocol.js`, `worker/**`, `controller/**`, `vacuum-town/**`,
+  `tests/**`, `docs/**`, `README.md`, `wrangler.jsonc`.
+- **Worker/controller agent** may edit/create: `worker/**`, `controller/**`.
+  Read `shared/games.js` but do not edit it.
+- **Vacuum Town agent** may edit/create: `vacuum-town/**`. Read shared
+  contract/APIs but do not edit other files.
+- The project manager owns `shared/games.js`, `shared/protocol.js`, `docs/**`,
+  `README.md`, `concept.md`, `.gitignore`, and integration tests. Do not edit
+  another agent's files or run git commit/push. Add small helpers only under
+  your own directories.

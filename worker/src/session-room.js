@@ -6,6 +6,7 @@ import { BUTTON_MASK, PAIRING_TTL_MS } from "../../shared/protocol.js";
 import {
   CLOSE_CODE,
   normalizeCode,
+  normalizeGameId,
   randomToken,
 } from "./util.js";
 
@@ -60,6 +61,10 @@ function sendJson(ws, payload) {
   } catch {
     return false;
   }
+}
+
+function sessionGame(session) {
+  return normalizeGameId(session && session.game);
 }
 
 export class SessionRoom {
@@ -120,8 +125,10 @@ export class SessionRoom {
     if (oldDisplay) this.rejectSocket(oldDisplay, CLOSE_CODE.EXPIRED, "session expired");
     if (oldController) this.rejectSocket(oldController, CLOSE_CODE.EXPIRED, "session expired");
 
+    const game = normalizeGameId(url.searchParams.get("game"));
     const session = {
       code,
+      game,
       createdAt: now,
       expiresAt: now + this.pairingTtlMs(),
       displayToken: randomToken(),
@@ -132,6 +139,7 @@ export class SessionRoom {
     this.state = session;
     return jsonResponse({
       code: session.code,
+      game: session.game,
       expiresAt: session.expiresAt,
       displayToken: session.displayToken,
     });
@@ -175,6 +183,7 @@ export class SessionRoom {
         type: "waiting",
         code: session.code,
         expiresAt: session.expiresAt,
+        game: sessionGame(session),
       });
     } else if (this.controllerSocket && !this.rejectedSockets.has(this.controllerSocket)) {
       sendJson(server, { type: "controllerConnected", resumed: true });
@@ -228,6 +237,7 @@ export class SessionRoom {
       const reconnectToken = randomToken();
       const updated = {
         ...session,
+        game: sessionGame(session),
         paired: true,
         controllerToken: reconnectToken,
         pairedAt: now,
@@ -256,6 +266,7 @@ export class SessionRoom {
         type: "paired",
         reconnectToken,
         resumed: false,
+        game: sessionGame(updated),
       });
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -281,6 +292,7 @@ export class SessionRoom {
       type: "paired",
       reconnectToken: session.controllerToken,
       resumed: true,
+      game: sessionGame(session),
     });
     return new Response(null, { status: 101, webSocket: client });
   }

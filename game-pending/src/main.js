@@ -1,7 +1,7 @@
 // Owns the main loop and high-level update order. Most domain behavior lives in
 // focused modules; this file coordinates camera, phase flow, and system updates.
 import { camera, canvas, ctx, customization, drops, enemies, game, player, powerUps, projectiles, remote, states, touches, updatePlayerFaceMood, world } from "./state.js";
-import { BUTTON_BITS } from "../shared/protocol.js";
+import { BUTTON_BITS } from "../../shared/protocol.js";
 import { draw } from "./render.js";
 import { resizeCanvas, groundAt, worldContentBounds } from "./terrain.js";
 import { setupInput } from "./input.js";

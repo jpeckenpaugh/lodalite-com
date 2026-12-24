@@ -1,7 +1,7 @@
 // Maps controller bitmask input onto the existing game actions and menus.
 // Remote-held state lives in state.js (`remote.held`/`remote.latched`) so it
 // never collides with physical keyboard keys or the in-canvas touch gamepad.
-import { BUTTON_BITS, BUTTON_MASK, DISCONNECT_TIMEOUT_MS } from "../shared/protocol.js";
+import { BUTTON_BITS, BUTTON_MASK, DISCONNECT_TIMEOUT_MS } from "../../shared/protocol.js";
 import { game, remote, states, ui } from "../src/state.js";
 import {
   beginNewGame,

@@ -4,6 +4,7 @@ import {
   INPUT_HEARTBEAT_MS,
   resolveWireUrl,
 } from "../shared/protocol.js";
+import { DEFAULT_GAME_ID, getGame, isKnownGame } from "../shared/games.js";
 
 const CODE_PATTERN = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/;
 const TOKEN_KEY_PREFIX = "lodalite:token:";
@@ -35,6 +36,7 @@ const els = {
   confirmTitle: $("confirm-title"),
   confirmSubtitle: $("confirm-subtitle"),
   gamepadScreen: $("gamepad-screen"),
+  controllerHint: $("controller-hint"),
   reconnectNotice: $("reconnect-notice"),
   // Diagnostics
   diagToggle: $("diag-toggle"),
@@ -50,6 +52,17 @@ const controlEls = Array.from(document.querySelectorAll("#gamepad-screen [data-b
 const actionControlEls = Array.from(
   document.querySelectorAll("#gamepad-screen .action-btn, #gamepad-screen .pill-btn"),
 );
+
+// Capture the static markup labels before any game profile overrides them.
+const baseControlLabels = new Map();
+for (const el of controlEls) {
+  const name = el.dataset.button;
+  if (!name) continue;
+  baseControlLabels.set(name, {
+    ariaLabel: el.getAttribute("aria-label") || name,
+    hint: el.querySelector(".action-hint")?.textContent || "",
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Mutable state
@@ -72,6 +85,13 @@ let flashToken = 0;
 let reconnectNoticeVisible = false;
 let diagOpen = false;
 let errorText = "";
+
+// Active game profile (defaults to Game Pending until applied at boot).
+let currentGameId = DEFAULT_GAME_ID;
+let currentGame = getGame(DEFAULT_GAME_ID);
+let activeProfile = currentGame.controller;
+let allowedButtons = new Set(activeProfile.buttons);
+let profileApplied = false;
 
 // Input / protocol state
 let seq = 0;
@@ -157,6 +177,7 @@ function clearCodeFromUrl() {
 function computeMask() {
   let mask = 0;
   for (const name of presses.values()) {
+    if (!allowedButtons.has(name)) continue;
     mask |= BUTTON_BITS[name] || 0;
   }
   return mask & BUTTON_MASK;
@@ -168,6 +189,86 @@ function canSend() {
 
 function canAcceptInput() {
   return canSend();
+}
+
+function resolveGameId(rawGameId) {
+  const candidate = typeof rawGameId === "string" ? rawGameId.trim() : "";
+  return isKnownGame(candidate) ? candidate : DEFAULT_GAME_ID;
+}
+
+function readGameFromLocation() {
+  try {
+    return resolveGameId(new URLSearchParams(window.location.search).get("game"));
+  } catch {
+    return DEFAULT_GAME_ID;
+  }
+}
+
+function updateProfileDom() {
+  const labels = (activeProfile && activeProfile.labels) || {};
+  for (const el of controlEls) {
+    const name = el.dataset.button;
+    if (!name) continue;
+    const allowed = allowedButtons.has(name);
+    el.hidden = !allowed;
+
+    const base = baseControlLabels.get(name) || { ariaLabel: name, hint: "" };
+    const hasLabel = Object.prototype.hasOwnProperty.call(labels, name);
+    const label = hasLabel ? String(labels[name]) : "";
+    const hintEl = el.querySelector(".action-hint");
+    if (hintEl) hintEl.textContent = hasLabel ? label : base.hint;
+    el.setAttribute(
+      "aria-label",
+      hasLabel ? `${base.ariaLabel} — ${label}` : base.ariaLabel,
+    );
+
+    if (!allowed) {
+      el.classList.remove("is-pressed");
+      el.setAttribute("aria-pressed", "false");
+    }
+  }
+
+  if (els.controllerHint) {
+    const hint = activeProfile && typeof activeProfile.hint === "string" ? activeProfile.hint : "";
+    els.controllerHint.textContent = hint;
+    els.controllerHint.hidden = !hint;
+  }
+  if (els.gamepadScreen) els.gamepadScreen.dataset.game = currentGameId;
+  if (document.body) document.body.dataset.game = currentGameId;
+}
+
+function applyGameProfile(rawGameId, { clearInputs = true } = {}) {
+  const gameId = resolveGameId(rawGameId);
+  const nextGame = getGame(gameId);
+  const nextProfile = nextGame.controller;
+  const changed = !profileApplied || gameId !== currentGameId || nextProfile !== activeProfile;
+
+  if (changed && clearInputs) {
+    // Drop presses/captures from the previous layout before switching profiles.
+    clearAllInputs({ sendNeutral: false });
+  }
+
+  currentGameId = gameId;
+  currentGame = nextGame;
+  activeProfile = nextProfile;
+  allowedButtons = new Set(nextProfile.buttons);
+  profileApplied = true;
+
+  for (const [key, name] of Array.from(presses.entries())) {
+    if (!allowedButtons.has(name)) presses.delete(key);
+  }
+  for (const [pointerId, direction] of Array.from(dpadPointers.entries())) {
+    if (direction && !allowedButtons.has(direction)) dpadPointers.set(pointerId, null);
+  }
+
+  updateProfileDom();
+  syncPressedVisuals();
+
+  if (changed && clearInputs && canSend()) {
+    // Reflect the cleared/neutral state over the wire after a profile switch.
+    sendInput();
+  }
+  return changed;
 }
 
 // ---------------------------------------------------------------------------
@@ -372,13 +473,14 @@ function handleMaskChange(previousMask) {
 
 function updateDpadPointer(pointerId, direction) {
   if (!dpadPointers.has(pointerId)) return;
+  const allowedDirection = direction && allowedButtons.has(direction) ? direction : null;
   const previous = dpadPointers.get(pointerId) ?? null;
-  if (previous === direction) return;
+  if (previous === allowedDirection) return;
 
   const previousMask = computeMask();
-  dpadPointers.set(pointerId, direction);
+  dpadPointers.set(pointerId, allowedDirection);
   const key = `dpad:${pointerId}`;
-  if (direction) presses.set(key, direction);
+  if (allowedDirection) presses.set(key, allowedDirection);
   else presses.delete(key);
   handleMaskChange(previousMask);
 }
@@ -498,6 +600,7 @@ function onControlPointerDown(event) {
   if (event.pointerType === "mouse" && event.button !== 0) return;
   const name = el.dataset.button;
   if (!name || !(name in BUTTON_BITS)) return;
+  if (!allowedButtons.has(name)) return;
 
   event.preventDefault();
   const pointerId = event.pointerId;
@@ -630,6 +733,9 @@ function handlePaired(msg) {
   if (typeof msg.reconnectToken === "string" && msg.reconnectToken.length > 0) {
     writeToken(currentCode, msg.reconnectToken);
   }
+  const authoritativeGame =
+    typeof msg.game === "string" && msg.game.length > 0 ? msg.game : currentGameId;
+  applyGameProfile(authoritativeGame);
   paired = true;
   fatal = false;
   offlineReason = null;
@@ -1091,6 +1197,7 @@ function initFromLocation() {
 
 function getTestState() {
   const mask = computeMask();
+  const allButtons = controlEls.map((el) => el.dataset.button).filter(Boolean);
   return Object.freeze({
     code: currentCode,
     codeInput: els.codeInput.value,
@@ -1107,6 +1214,12 @@ function getTestState() {
     rttMs,
     inputRate: computeInputRate(),
     displayFps,
+    game: currentGameId,
+    gameTitle: currentGame ? currentGame.title : currentGameId,
+    gameHint: activeProfile ? activeProfile.hint : "",
+    visibleButtons: Object.freeze(allButtons.filter((name) => allowedButtons.has(name))),
+    hiddenButtons: Object.freeze(allButtons.filter((name) => !allowedButtons.has(name))),
+    labels: Object.freeze({ ...(activeProfile && activeProfile.labels ? activeProfile.labels : {}) }),
     error: errorText,
     statusTitle: els.statusTitle.textContent,
     statusMessage: els.statusMessage.textContent,
@@ -1130,5 +1243,6 @@ window.__CONTROLLER_TEST__ = Object.freeze({
 setupInput();
 setupDiagnostics();
 setupCodeForm();
+applyGameProfile(readGameFromLocation());
 resetDiagnostics();
 initFromLocation();

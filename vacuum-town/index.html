@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#172b2b">
+  <title>Vacuum Town — a little hole, a big appetite</title>
+  <link rel="icon" href="../favicon.ico">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="game" aria-label="Vacuum Town game map"></canvas>
+  <header><a class="brand" href="./"><span class="brand-icon">◉</span> VACUUM TOWN<span class="edition">THE LITTLE CITY WITH A BIG PROBLEM</span></a><div class="audio-controls"><button id="shop-open" class="wallet" aria-label="Open coin shop">◈ <span id="wallet">100</span><span class="shop-word"> · Shop</span></button><button id="sound" class="sound-button" aria-label="Mute sound effects" aria-pressed="true">♪ On</button><button id="connect-controller" class="connect-button" type="button" aria-label="Connect controller">Connect</button><button id="pause" class="icon-button" aria-label="Pause game" hidden>Ⅱ</button></div></header>
+  <div id="hud" hidden><div class="stat"><span>SWALLOWED</span><strong id="score">0</strong></div><div class="clock" id="time">2:00</div><div class="stat right"><span>HOLE SIZE</span><strong id="size">1.0<span>×</span></strong></div><div class="round-coins" id="round-coins" aria-label="Coins earned this round">◈ +0 this round</div><div class="progress"><div id="progress"></div></div></div>
+  <main id="overlay"><section class="card"><div class="eyebrow" id="eyebrow">SMALL HOLE. BIG APPETITE.</div><h1 id="title">Down the<br><em>rabbit hole.</em></h1><p id="description">A quiet little town. A very hungry hole.<br>Swallow the small stuff, grow bigger, eat the city.</p><div class="setup" id="setup"><label>YOUR PLAYGROUND<select id="level"><option value="city">City · leafy neighborhood</option><option value="beach">Beach · sun & sand</option><option value="downtown">Downtown · big city appetite</option></select></label><label>YOUR MOUTH<select id="mouth"><option value="classic">◉ Classic vortex</option><option value="cosmic">✦ Cosmic purple</option><option value="shark">🦈 Shark bite</option><option value="monster">👾 Green monster</option></select></label><label class="extra-choice">EXTRA<select id="extra"><option value="none">No extra</option><option value="goldtrail">✧ Golden Wake</option><option value="amber">◎ Amber Aura</option></select></label><div id="level-note">Parks, colorful homes, and a little everyday chaos.</div></div><button id="new-round" class="secondary" hidden>Choose another map</button><button id="start" class="primary">Let's eat <span>◉</span></button><div id="earnings" class="earnings">100 welcome coins! Earn more by swallowing objects and growing.</div><div class="instructions"><span>⌨ <b>WASD / Arrow keys</b></span><span>◎ <b>Mouse / Touch</b></span></div><div id="best" class="best">TWO MINUTES. HOW MUCH CAN YOU SWALLOW?</div></section></main>
+  <footer><span id="hint">A little chaos looks good on you.</span><span>MADE FOR A LITTLE DOWNTIME <span class="spark">✳</span></span></footer>
+  <dialog id="shop" aria-labelledby="shop-title"><div class="shop-header"><div><div class="eyebrow">A LITTLE TREAT FOR YOUR APPETITE</div><h2 id="shop-title">The corner shop.</h2></div><button id="shop-close" class="icon-button" aria-label="Close shop">×</button></div><div class="shop-balance">◈ <strong id="shop-wallet">100</strong> coins <span>Earned by playing. No real money.</span></div><p class="shop-help">Every object earns coins. Grow for bonus coins, and finish a round for 25 more. Maps and mouths stay unlocked forever in this browser.</p><div id="shop-items" class="shop-grid"></div><p id="shop-message" role="status" aria-live="polite"></p><p class="shop-footnote">Saved on this device. Clearing browser data resets coins and purchases.</p></dialog>
+  <script src="economy.js"></script>
+  <script src="game.js"></script>
+  <script type="module" src="./display/integration.js"></script>
+</body>
+</html>
