@@ -1138,6 +1138,18 @@ function rebuildForSeed() {
   setMode(state.mode);
 }
 
+function newRandomSeed() {
+  state.seed = Math.floor(Math.random() * 0xffffffff) >>> 0;
+  rebuildForSeed();
+  if (state.paused) {
+    state.menuFocusId = 'pause-new-seed';
+    state.pauseMessage = `New seed ${state.seed} — press Start to resume.`;
+    syncPauseOverlay();
+    applyMenuFocus(true);
+  }
+  return state.seed;
+}
+
 
 /* ================================================= LODALITE CONTROLLER API == */
 
@@ -1186,6 +1198,13 @@ function ensurePauseOverlay() {
   reset.dataset.pauseNav = 'pause-reset';
   reset.textContent = 'RESET BOARD';
   reset.addEventListener('click', () => resetActive(true));
+  const newSeed = document.createElement('button');
+  newSeed.type = 'button';
+  newSeed.id = 'pause-new-seed';
+  newSeed.className = 'btn';
+  newSeed.dataset.pauseNav = 'pause-new-seed';
+  newSeed.textContent = 'NEW RANDOM SEED';
+  newSeed.addEventListener('click', () => newRandomSeed());
   const mode = document.createElement('button');
   mode.type = 'button';
   mode.id = 'pause-mode';
@@ -1193,7 +1212,7 @@ function ensurePauseOverlay() {
   mode.dataset.pauseNav = 'pause-mode';
   mode.textContent = 'NEXT MODE';
   mode.addEventListener('click', () => cycleModeWhilePaused());
-  actions.append(resume, reset, mode);
+  actions.append(resume, reset, newSeed, mode);
 
   const hint = document.createElement('p');
   hint.className = 'mines-pause-hint';
@@ -1582,6 +1601,7 @@ const api = {
   secondaryAction,
   toggleFlagMode: toggleFlagModeAction,
   resetActive,
+  newRandomSeed,
   cycleMode,
   pause: pauseGame,
   resume: resumeGame,
@@ -1663,8 +1683,7 @@ async function boot() {
     tab.addEventListener('keydown', (e) => onTabKeydown(e, tabs));
   }
   $('new-seed').addEventListener('click', () => {
-    state.seed = Math.floor(Math.random() * 0xffffffff) >>> 0;
-    rebuildForSeed();
+    newRandomSeed();
   });
   $('seed-input').addEventListener('change', (e) => {
     const n = Number.parseInt(e.target.value, 10);

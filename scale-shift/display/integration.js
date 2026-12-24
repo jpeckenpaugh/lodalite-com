@@ -1,6 +1,8 @@
 // SCALE//SHIFT display adapter: maps the shared remote bitmask onto the
 // one-button runner, implements real pause/resume on disconnect/silence, and
-// provides D-pad/A/B focus navigation for its menus, shop, and pause modal.
+// provides D-pad/A/B focus navigation for its menus, shop, ranks, and pause
+// modal. Remote X toggles mute; Y opens/closes the ranks modal (pausing play
+// while it is open); Select opens the shop; B backs out of modals.
 import {
   BUTTON_BITS,
   BUTTON_MASK,
@@ -13,7 +15,7 @@ import {
 } from "../../shared/display/session.js";
 import { openPairingOverlay } from "../../shared/display/pairing.js";
 
-const { UP, DOWN, LEFT, RIGHT, A, B, START, SELECT } = BUTTON_BITS;
+const { UP, DOWN, LEFT, RIGHT, A, B, X, Y, START, SELECT } = BUTTON_BITS;
 const DIRECTION_BITS = [
   [UP, "up"],
   [DOWN, "down"],
@@ -26,6 +28,7 @@ let pairingOpen = false;
 let held = 0;
 let latched = 0;
 let shopPausedFromPlay = false;
+let ranksPausedFromPlay = false;
 let lastRemoteHold = false;
 
 const control = {
@@ -63,6 +66,14 @@ function element(id) {
 
 function isOpen(node) {
   return Boolean(node && !node.classList.contains("hidden"));
+}
+
+function muteLabel() {
+  return element("mute-btn")?.textContent?.trim() || "";
+}
+
+function isMuted() {
+  return /OFF/i.test(muteLabel());
 }
 
 function clickElement(node) {
@@ -252,9 +263,29 @@ function restoreAfterShopClose() {
   syncRemoteHold();
 }
 
+function restoreAfterRanksClose() {
+  if (!ranksPausedFromPlay) {
+    syncRemoteHold();
+    return;
+  }
+  ranksPausedFromPlay = false;
+  if (control.requireStart) {
+    applyRemoteHold(false);
+    return;
+  }
+  if (gameStateName() === "paused") {
+    try {
+      api()?.resume?.();
+    } catch (error) {
+      console.error("[lodalite] failed to resume SCALE//SHIFT after ranks", error);
+    }
+  }
+  syncRemoteHold();
+}
+
 function openShopRemote() {
   if (isOpen(element("shop-modal"))) return true;
-  if (isOpen(element("ranks-modal"))) clickById("close-ranks-btn");
+  if (isOpen(element("ranks-modal"))) closeRanksRemote();
 
   if (gameStateName() === "playing") {
     const paused = api()?.pause?.({ showModal: false });
@@ -268,6 +299,29 @@ function closeShopRemote() {
   if (!isOpen(element("shop-modal"))) return false;
   // The game's own listener hides the modal; our close listener restores play.
   return clickById("close-shop-btn");
+}
+
+function openRanksRemote() {
+  if (isOpen(element("ranks-modal"))) return true;
+  if (isOpen(element("shop-modal"))) closeShopRemote();
+
+  if (gameStateName() === "playing") {
+    const paused = api()?.pause?.({ showModal: false });
+    if (paused) ranksPausedFromPlay = true;
+  }
+  clickById("ranks-btn");
+  return isOpen(element("ranks-modal"));
+}
+
+function closeRanksRemote() {
+  if (!isOpen(element("ranks-modal"))) return false;
+  // The game's own listener hides the modal; our close listener restores play.
+  return clickById("close-ranks-btn");
+}
+
+function onYPressed() {
+  if (isOpen(element("ranks-modal"))) return closeRanksRemote();
+  return openRanksRemote();
 }
 
 function onStartPressed() {
@@ -334,7 +388,7 @@ function onBPressed() {
     return closeShopRemote();
   }
   if (isOpen(element("ranks-modal"))) {
-    return clickById("close-ranks-btn");
+    return closeRanksRemote();
   }
   if (isOpen(element("pause-modal"))) {
     if (gameStateName() === "paused") {
@@ -359,7 +413,7 @@ function onBPressed() {
 
 function onSelectPressed() {
   if (isOpen(element("shop-modal"))) return closeShopRemote();
-  if (isOpen(element("ranks-modal"))) clickById("close-ranks-btn");
+  if (isOpen(element("ranks-modal"))) closeRanksRemote();
   return openShopRemote();
 }
 
@@ -375,6 +429,8 @@ function handleEdges(edge) {
   if (edge & START) onStartPressed();
   if (edge & B) onBPressed();
   if (edge & SELECT) onSelectPressed();
+  if (edge & X) clickById("mute-btn");
+  if (edge & Y) onYPressed();
   if (edge & A) onAPressed();
   for (const [bit, direction] of DIRECTION_BITS) {
     if (edge & bit) {
@@ -533,8 +589,12 @@ function getGameSnapshot() {
     pauseModalOpen: snapshot.pauseModalOpen ?? isOpen(element("pause-modal")),
     shopOpen: snapshot.shopOpen ?? isOpen(element("shop-modal")),
     ranksOpen: snapshot.ranksOpen ?? isOpen(element("ranks-modal")),
+    muted: isMuted(),
+    mute: isMuted(),
+    muteLabel: muteLabel(),
     pairingOpen,
     shopPausedFromPlay,
+    ranksPausedFromPlay,
     remoteHolding: lastRemoteHold,
   };
 }
@@ -568,9 +628,12 @@ export function initScaleShiftDisplay() {
   if (initialized) return;
   initialized = true;
 
-  // The game binds its own close handler first; this runs after it.
+  // The game binds its own close handlers first; these run after them.
   element("close-shop-btn")?.addEventListener("click", () => {
     restoreAfterShopClose();
+  });
+  element("close-ranks-btn")?.addEventListener("click", () => {
+    restoreAfterRanksClose();
   });
 
   initDisplaySession({

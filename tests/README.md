@@ -130,3 +130,40 @@ Threat Sweep, Minesweeper, and Turbo Tails.
 - Static server: all existing/new routes and MIME types (including
   `application/wasm` and image/font/icon types), content-length, no-store
   header, wasm magic bytes, and directory redirect.
+
+Polish pass (`e2e/polish.test.mjs`):
+
+- Shared HUD on all ten game pages: `#lodalite-home-link` exists, is visible,
+  has `href="/"`, text `All games` and accessible label `Back to all games`,
+  stays inside the viewport and is the top hit target alongside
+  `#lodalite-fullscreen-btn`; `#lodalite-connection-pill` exists. Clicking the
+  link on representative pages (and pressing Enter on Lumentera) navigates to
+  `/` and shows the ten-card lobby. No console/page/HTTP errors.
+- HUD layout at 1280x800 and 390x844 with a real connected controller socket
+  and after disconnect: link, fullscreen and pill stay inside the viewport, do
+  not overlap each other, and do not overlap per-game key UI/controls (connect
+  buttons, headers, HUD rows, title cards, consoles, home action buttons) for
+  all ten games. (Catches the Turbo Tails mobile home-screen row overlap.)
+- Offline/external request guard on all ten game pages on load: no request
+  leaves localhost, no console/page/HTTP errors. Vacuum Town loads only local
+  `/vacuum-town/fonts/*.woff2` with computed DM Sans / Space Grotesk families
+  loaded and no Google Fonts requests. Minesweeper default PLAY loads local
+  `policy.js` but no ORT runtime or ONNX model, and stays fully local.
+- Minesweeper AI and RACE over a real controller + Worker connection import the
+  vendored `minesweeper/vendor/onnxruntime-web` module/loader/wasm and local
+  `models/policy-*.onnx`, use the real backend badge (not stub fallback), make
+  AI moves and reveal race AI cells, with zero external requests.
+- SCALE//SHIFT shared profile includes visible X (`Mute`) / Y (`Ranks`);
+  controller X toggles `#mute-btn` text and snapshot `muted`/`muteLabel`, Y
+  opens ranks (pausing) and closes/resumes, B and Start close ranks/resume,
+  and after disconnect/reconnect `requireStart` blocks X and Y until Start.
+- Turbo Tails seeded active Grand Prix series: controller D-pad/A navigates
+  Home → Adventure → Retire cup, inline confirm/cancel DOM appears with safe
+  Cancel default focus, B cancels while preserving series in memory/localStorage,
+  D-pad/A confirm clears series in memory/localStorage, and no native
+  `confirm()` dialog/call occurs.
+- Minesweeper pause overlay: `#pause-new-seed` is visible and reachable via
+  D-pad from Resume, A generates a new random seed and rebuilds a fresh paused
+  board (status message, seed URL/input updated, counts reset), Start resumes,
+  Y reset preserves the new seed, and the laptop-only numeric `#seed-input`
+  still works via keyboard without being inside the controller pause overlay.

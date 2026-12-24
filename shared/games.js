@@ -73,9 +73,13 @@ export const GAMES = Object.freeze({
       "Shrink and expand at the right moment to slip through a 2.5D obstacle course across five levels.",
     path: "/scale-shift/",
     controller: Object.freeze({
-      buttons: Object.freeze(["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]),
-      labels: Object.freeze({ A: "Hold Shrink", B: "Back", START: "Pause", SELECT: "Shop" }),
-      hint: "Hold A to shrink, release to expand. D-pad/A navigates menus; Start pauses.",
+      buttons: Object.freeze([
+        "UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y", "START", "SELECT",
+      ]),
+      labels: Object.freeze({
+        A: "Hold Shrink", B: "Back", X: "Mute", Y: "Ranks", START: "Pause", SELECT: "Shop",
+      }),
+      hint: "Hold A to shrink. X mutes, Y opens ranks, Start pauses, Select shops.",
     }),
   }),
   "river-rush": Object.freeze({

@@ -45,6 +45,8 @@
     #tutorial .panel { max-height: 96%; overflow: auto; }
     .tutorial-list { text-align: left; padding-left: 20px; color: #364e60; font-size: 14px; line-height: 1.6; }
     .hidden { display: none; }
+    /* Keep the shared session HUD clear of Rooftop Rush's top HUD. */
+    #lodalite-hud { top: calc(env(safe-area-inset-top, 0px) + 150px); left: max(12px, env(safe-area-inset-left)); max-width: calc(100vw - 24px); }
     @media (max-width: 600px) { .brand { left: 15px; top: 15px; font-size: 10px; } .wallet { left: 15px; top: 44px; } .wallet button, .connect-button { padding: 7px 10px; font-size: 11px; } .scorebox { right: 15px; top: 15px; } .score { font-size: 25px; } .hint { bottom: 11px; font-size: 9px; } }
   </style>
 </head>

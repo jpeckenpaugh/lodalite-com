@@ -106,6 +106,7 @@ function trophies(){
  return '<h1>Trophy case</h1>'+series.map((s,i)=>(p.champions[i]?'🏆 ':'🔒 ')+s.name).join(' · ')+'<p>'+Object.keys(p.cups).length+' / '+tracks.length*levels.length+' podiums • Best finish per difficulty</p>'+tracks.map((n,i)=>'<div class="panel">'+(i===6&&!accessible(i)?'???':n)+' · '+tiers[i]+'<div class="row">'+levels.map((l,j)=>'<div style="flex:1"><div class="big">'+(medals[p.cups[i+'-'+j]-1]||'<span style="opacity:.22">🏆</span>')+'</div>'+l+'</div>').join('')+'</div></div>').join('')+go('setup','Race now','yellow')
 }
 function show(name){
+ if(name!=='adventure')retireCupPending=false
  if(name==='home'){mode='quick';if(!accessible(track))track=0}
  if(name==='events'||name==='adventure'||name==='trophies'||(name==='garage'&&page==='results'))mode='quick'
  page=name;document.body.dataset.screen=page;clearRemoteInput();save();bar();tone()
@@ -154,6 +155,8 @@ function gameSnapshot(){
   canvasVisible:Boolean(canvas&&canvas.style.display!=='none'),
   trackName:circuits[track]?.name||null,
   points:p.points,cashTotal:p.cash,
+  series:p.series?{...p.series,scores:[...p.series.scores]}:null,
+  retireConfirmOpen:Boolean(p.series&&retireCupPending),
   remoteKeys:{...remoteKeys}
  }
 }

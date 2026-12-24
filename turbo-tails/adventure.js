@@ -13,7 +13,7 @@ const series=[
  {name:'World Cup',route:[2,5,4,6],car:9}
 ]
 const bosses=[{name:'Bruno',track:1,move:'Quake sends rocks onto the road'},{name:'Luna',track:5,move:'Storm fires rapid bombs'}]
-let mode='quick',region=0,boss=0
+let mode='quick',region=0,boss=0,retireCupPending=false
 function dayKey(){
  const now=new Date()
  return Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())/86400000
@@ -43,7 +43,11 @@ function chest(){
  if(!p.visited.includes(region)||p.chests.includes(region))return
  p.chests.push(region);p.cash+=12;p.total+=12;show('adventure')
 }
+function retireCupPrompt(){retireCupPending=true;show('adventure')}
+function retireCupCancel(){retireCupPending=false;show('adventure')}
+function retireCupConfirm(){p.series=null;retireCupPending=false;show('adventure')}
 function adventure(){
+ if(!p.series)retireCupPending=false
  const order=[0,3,1,4,2,5,6]
  const positions=[[10,70],[23,26],[38,62],[51,24],[64,68],[77,36],[91,68]]
  const path=positions.map(pt=>pt.join(',')).join(' ')
@@ -61,7 +65,11 @@ function adventure(){
  '<div class="row wrap">'+go('events','Game modes')+go('challenges','Daily challenges')+go('garage','Garage')+'</div>'+
  '<h2>Boss duels</h2><small>Win their racer and kart. Beat both to reveal the hidden circuit.</small><div class="row wrap">'+events+'</div>'+
  '<h2>Grand Prix</h2><small>Four races per cup. Highest total wins a trophy and exclusive kart. Final race breaks ties.</small><div class="row wrap">'+
- (p.series?btn('Resume '+series[p.series.id].name+' · '+(p.series.round+1)+'/4','nextCup()','yellow')+btn('Retire cup',"if(confirm('Retire this championship? Standings will be lost.')){p.series=null;show('adventure')}"):cups)+'</div>'
+ (p.series
+  ?(retireCupPending
+    ?'<div class="retire-confirm" data-retire-confirm="true"><p class="retire-warning">Retire this championship? Standings will be lost.</p><div class="row wrap">'+btn('Confirm retire','retireCupConfirm()','retire-confirm-yes')+btn('Cancel','retireCupCancel()','retire-confirm-cancel yellow')+'</div></div>'
+    :btn('Resume '+series[p.series.id].name+' · '+(p.series.round+1)+'/4','nextCup()','yellow')+btn('Retire cup','retireCupPrompt()'))
+  :cups)+'</div>'
 }
 function events(){
  return '<h1>Game modes</h1><div class="events">'+Object.entries(modes).map(([key,[title,info]])=>btn(title+'<small>'+info+'</small>',"mode='"+key+"';show('setup')",'card')).join('')+'</div><div class="row">'+go('adventure','Adventure','yellow')+'</div>'

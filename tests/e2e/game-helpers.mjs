@@ -237,8 +237,9 @@ export async function openPairingOverlay(page) {
   });
 }
 
-export async function pairGame(t, browser, gameId) {
+export async function pairGame(t, browser, gameId, { beforePair } = {}) {
   const display = await openDisplay(t, browser, gameId);
+  if (typeof beforePair === "function") await beforePair(display.page);
   const info = await openPairingOverlay(display.page);
   const controllerContext = await newControllerContext(browser, t);
   const controller = await controllerContext.newPage();

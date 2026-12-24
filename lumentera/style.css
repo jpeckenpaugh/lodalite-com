@@ -394,4 +394,17 @@ kbd {
   .pause-card p {
     font-size: 12px;
   }
+  /* Keep the shared display HUD (pill + All games + Fullscreen) below the
+     Connect Controller button and above the title card. The stage is centered
+     with height min(100dvh - 20px, 700px), so derive its top offset directly. */
+  #lodalite-hud {
+    top: calc(
+      env(safe-area-inset-top, 0px) +
+      max(52px, calc((100vh - min(100vh - 20px, 700px)) / 2 + 42px))
+    );
+    top: calc(
+      env(safe-area-inset-top, 0px) +
+      max(52px, calc((100dvh - min(100dvh - 20px, 700px)) / 2 + 42px))
+    );
+  }
 }

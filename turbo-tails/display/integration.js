@@ -315,7 +315,20 @@ function focusElement(element, { scroll = true } = {}) {
   return element;
 }
 
+function pendingConfirmButtons() {
+  const pending = document.querySelector("[data-retire-confirm]");
+  if (!pending) return [];
+  return [...pending.querySelectorAll("button")].filter(isRendered);
+}
+
 function pickDefaultFocus(elements) {
+  const pendingButtons = pendingConfirmButtons();
+  if (pendingButtons.length) {
+    const preferred =
+      pendingButtons.find((element) => element.classList.contains("retire-confirm-cancel")) ||
+      pendingButtons[0];
+    if (preferred && elements.includes(preferred)) return preferred;
+  }
   return (
     elements.find((element) => element.classList.contains("yellow")) ||
     elements.find((element) => element.classList.contains("selected")) ||
@@ -387,6 +400,13 @@ function activateMenuFocus() {
   if (!target) return false;
   focusElement(target, { scroll: false });
   if (typeof target.click === "function") target.click();
+  const pendingButtons = pendingConfirmButtons();
+  if (pendingButtons.length) {
+    const preferred =
+      pendingButtons.find((element) => element.classList.contains("retire-confirm-cancel")) ||
+      pendingButtons[0];
+    focusElement(preferred, { scroll: false });
+  }
   return true;
 }
 
@@ -396,6 +416,13 @@ function skipCinematic() {
   const skip = scene.querySelector("button");
   if (skip && typeof skip.click === "function") skip.click();
   else scene.remove();
+  return true;
+}
+
+function cancelPendingPrompt() {
+  const cancel = document.querySelector("[data-retire-confirm] .retire-confirm-cancel");
+  if (!cancel || typeof cancel.click !== "function") return false;
+  cancel.click();
   return true;
 }
 
@@ -425,7 +452,24 @@ function handleMenuEdge(edge, snap) {
     }
     return;
   }
+  const pendingButtons = pendingConfirmButtons();
+  if (pendingButtons.length && (edge & (UP | DOWN | LEFT | RIGHT))) {
+    const active = document.activeElement;
+    const index = pendingButtons.indexOf(active);
+    if (index < 0) {
+      const preferred =
+        pendingButtons.find((element) => element.classList.contains("retire-confirm-cancel")) ||
+        pendingButtons[0];
+      focusElement(preferred, { scroll: false });
+      return;
+    }
+    const forward = Boolean(edge & (RIGHT | DOWN));
+    const nextIndex = (index + (forward ? 1 : -1) + pendingButtons.length) % pendingButtons.length;
+    focusElement(pendingButtons[nextIndex], { scroll: false });
+    return;
+  }
   if (edge & B) {
+    if (cancelPendingPrompt()) return;
     backMenu(snap);
     return;
   }

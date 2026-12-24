@@ -11,15 +11,13 @@
 // Runtime configuration (REQUIRED for GitHub Pages / static hosting)
 // ---------------------------------------------------------------------------
 // GitHub Pages cannot send the COOP/COEP headers that enable SharedArrayBuffer,
-// so the ORT WASM backend MUST run single-threaded. This wrapper pins
-// onnxruntime-web to a versioned CDN URL and forces:
+// so the ORT WASM backend MUST run single-threaded. The onnxruntime-web runtime
+// is vendored locally under vendor/onnxruntime-web/ (MIT; see its LICENSE) so
+// the game makes no external network requests. This wrapper forces:
 //
 //   ort.env.wasm.numThreads = 1;    // no SharedArrayBuffer / no cross-origin isolation
 //   ort.env.wasm.proxy     = false; // run on the main thread (no nested worker)
-//   ort.env.wasm.wasmPaths = <pinned CDN dist dir>;
-//
-// If you prefer to vendor the runtime, drop the onnxruntime-web dist/ files
-// under vendor/onnxruntime-web/ and point ORT_BASE_URL at that folder instead.
+//   ort.env.wasm.wasmPaths = <local vendor dir>;
 //
 // ---------------------------------------------------------------------------
 // Determinism
@@ -34,8 +32,8 @@
 import { encode as encodeRef } from "./featurize.js";
 
 export const ORT_VERSION = "1.19.2";
-export const ORT_BASE_URL = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
-const ORT_MODULE_URL = `${ORT_BASE_URL}ort.wasm.min.mjs`;
+export const ORT_BASE_URL = new URL("../vendor/onnxruntime-web/", import.meta.url).href;
+const ORT_MODULE_URL = new URL("ort.wasm.min.mjs", ORT_BASE_URL).href;
 
 let _ortPromise = null;
 

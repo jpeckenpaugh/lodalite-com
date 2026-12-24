@@ -222,10 +222,20 @@ button.remote-focus,a.remote-focus,select.remote-focus{outline:4px solid var(--g
 
 @media(max-width:620px){
  .overlay{padding-bottom:78px}
- .home{padding-bottom:76px}
+ /* Reserve the bottom HUD band on portrait home screens and keep the
+    connection pill on one row so wrapped status text cannot expand into UI. */
+ .home{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 154px)}
+ .home .yellow{margin-bottom:10px}
+ .home .extras{margin-top:8px}
  #connect-controller.connect-button{left:4%;bottom:12px;max-width:96px;padding:8px 10px;font-size:12px;line-height:1.15;text-align:center;white-space:normal}
  body[data-screen="race"] #connect-controller.connect-button{left:50%;right:auto;top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 66px);transform:translateX(-50%);max-width:96px;padding:6px 9px;font-size:11px;line-height:1.12;border-radius:13px;white-space:normal}
  body[data-screen="race"] #connect-controller.connect-button:hover{transform:translateX(-50%) translateY(-2px)}
- #lodalite-hud{bottom:calc(env(safe-area-inset-bottom,0px) + 112px)}
+ #lodalite-hud{flex-wrap:nowrap;bottom:calc(env(safe-area-inset-bottom,0px) + 112px)}
  #lodalite-toast{bottom:calc(env(safe-area-inset-bottom,0px) + 156px)}
 }
+
+/* Inline Grand Prix retirement confirmation (controller-friendly two-step). */
+.retire-confirm{flex:1 1 100%;display:grid;gap:10px;justify-items:center}
+.retire-warning{margin:0;color:#fff5c4;font-weight:700}
+.retire-confirm .row{margin:0}
+.retire-confirm-yes{background:#ffb4a5}

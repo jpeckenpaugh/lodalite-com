@@ -176,15 +176,22 @@ const CSS = `
   left: max(10px, env(safe-area-inset-left));
   z-index: 2147482000;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
+  box-sizing: border-box;
   max-width: calc(100vw - 20px);
   pointer-events: none;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
+.lodalite-hud.lodalite-hud-narrow {
+  flex-wrap: wrap;
+}
 
 .lodalite-pill {
   display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   max-width: min(360px, calc(100vw - 100px));
@@ -227,11 +234,13 @@ const CSS = `
 .lodalite-pill[data-state="disconnected"] .lodalite-pill-dot,
 .lodalite-pill[data-state="silent"] .lodalite-pill-dot { background: #ef4444; }
 
+.lodalite-home-link,
 .lodalite-fullscreen-btn {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   min-height: 34px;
   padding: 5px 10px;
   border: 1.5px solid #111;
@@ -244,12 +253,28 @@ const CSS = `
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
   white-space: nowrap;
 }
+.lodalite-home-link {
+  text-decoration: none;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+.lodalite-fullscreen-btn { flex: 0 0 auto; }
+.lodalite-home-link:hover,
+.lodalite-home-link:focus-visible,
 .lodalite-fullscreen-btn:hover,
 .lodalite-fullscreen-btn:focus-visible {
   background: #111;
   color: #fff;
   outline: 2px solid #3b82f6;
   outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .lodalite-home-link,
+  .lodalite-fullscreen-btn {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
 }
 
 .lodalite-toast {

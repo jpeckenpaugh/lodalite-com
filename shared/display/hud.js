@@ -25,6 +25,19 @@ export function ensureHud() {
   text.className = "lodalite-pill-text";
   pill.append(dot, text);
 
+  const homeLink = document.createElement("a");
+  homeLink.id = "lodalite-home-link";
+  homeLink.className = "lodalite-home-link";
+  homeLink.href = "/";
+  homeLink.textContent = "All games";
+  homeLink.title = "Back to all games";
+  homeLink.setAttribute("aria-label", "Back to all games");
+  // Games install global key handlers (e.g. Enter to activate); keep native
+  // anchor activation working while the link is focused.
+  homeLink.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+  });
+
   const toast = document.createElement("div");
   toast.id = "lodalite-toast";
   toast.className = "lodalite-toast";
@@ -32,10 +45,19 @@ export function ensureHud() {
   toast.setAttribute("aria-live", "polite");
   toast.hidden = true;
 
-  container.appendChild(pill);
+  container.append(pill, homeLink);
   document.body.append(container, toast);
 
-  hud = { container, pill, text, toast, toastTimer: null };
+  // Keep the controls on one line by letting the pill truncate; only wrap in
+  // games that constrain the HUD wrapper to a very narrow box.
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(() => {
+      container.classList.toggle("lodalite-hud-narrow", container.clientWidth < 280);
+    });
+    observer.observe(container);
+  }
+
+  hud = { container, pill, text, toast, toastTimer: null, homeLink };
   return hud;
 }
 

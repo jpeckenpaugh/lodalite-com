@@ -65,6 +65,21 @@ The full protocol and behavior contract is in
 [`docs/implementation-contract.md`](docs/implementation-contract.md); the
 original product brief is in [`concept.md`](concept.md).
 
+## Sources & licenses
+
+The ten games are vendored from their upstream repositories. See
+[`docs/game-sources.md`](docs/game-sources.md) for source snapshots, live
+origins, license status, controller profiles, and known laptop-only gaps (for
+example, Vacuum Town's map/mouth/extra selectors and shop items, Lumentera's
+world/mute/record hotkeys, and Minesweeper's seed/model controls). Bundled
+third-party components and fonts are documented in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) with license texts under
+[`LICENSES/`](LICENSES/). The site itself is MIT-licensed under
+[`LICENSE`](LICENSE).
+
+CI runs JavaScript syntax checks and the Playwright end-to-end suite on every
+push and pull request via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
 ## Local development
 
 Requires Node.js 20+ and Wrangler authentication for deployment (local dev does
