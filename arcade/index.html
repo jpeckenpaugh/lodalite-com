@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#070b16">
+    <title>Retro Arcade — Lodalite</title>
+    <link rel="icon" href="../favicon.ico">
+    <link rel="stylesheet" href="./style.css">
+  </head>
+  <body>
+    <div id="arcade-app" class="arcade-app" data-view="library">
+      <header class="arcade-header">
+        <div class="brand-cluster">
+          <span class="brand-mark" aria-hidden="true">
+            <span class="brand-pixel"></span>
+          </span>
+          <div class="brand-text">
+            <span class="brand-kicker">LODALITE</span>
+            <span class="brand-title">RETRO ARCADE</span>
+          </div>
+        </div>
+        <div class="header-actions">
+          <span class="cabinet-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+          <button id="connect-controller" class="btn btn-connect" type="button">Connect Controller</button>
+        </div>
+      </header>
+
+      <div class="hud-clearance" aria-hidden="true"></div>
+
+      <main class="arcade-main">
+        <section id="library-view" class="library-view" aria-label="Retro Arcade library">
+          <div class="library-top">
+            <div class="library-heading">
+              <div class="library-title-block">
+                <span class="eyebrow">20 ORIGINAL CARTRIDGES · ONE PHONE CONTROLLER</span>
+                <h1>Choose your next high score.</h1>
+                <p>Short, original arcade rounds. Favorite what you love and jump back in with one button.</p>
+              </div>
+              <div id="library-tabs" class="library-tabs" role="tablist" aria-label="Library views"></div>
+            </div>
+            <div class="library-prompt-bar">
+              <div id="library-prompts" class="prompt-strip" aria-label="Library controls"></div>
+              <p class="library-prompt-hint">D-pad moves · A launches · X favorites · Y/START switches views</p>
+            </div>
+          </div>
+
+          <div class="library-layout">
+            <section class="library-grid-panel" aria-label="Cartridges">
+              <div id="library-grid-wrap" class="library-grid-wrap">
+                <div id="library-grid" class="library-grid" role="listbox" aria-label="Games"></div>
+                <div id="library-empty" class="library-empty" hidden></div>
+              </div>
+            </section>
+            <aside id="library-detail" class="library-detail" aria-live="polite" aria-label="Selected game details"></aside>
+          </div>
+        </section>
+
+        <section id="game-view" class="game-view" aria-label="Game stage" hidden>
+          <div class="game-hud-row">
+            <div class="game-ident">
+              <span id="game-ldl" class="game-ldl">LDL-001</span>
+              <h1 id="game-title" class="game-title">Pulse Court</h1>
+            </div>
+            <div class="game-stats" aria-label="Game status">
+              <div class="stat-chip"><span class="stat-label">SCORE</span><strong id="hud-score">0</strong></div>
+              <div class="stat-chip"><span class="stat-label">BEST</span><strong id="hud-best">0</strong></div>
+              <div class="stat-chip"><span class="stat-label">LIVES</span><strong id="hud-lives">—</strong></div>
+              <div class="stat-chip"><span class="stat-label">TIME</span><strong id="hud-time">—</strong></div>
+              <div class="stat-chip stat-chip-label"><span class="stat-label">STATUS</span><strong id="hud-label">—</strong></div>
+            </div>
+            <div class="game-quick-actions">
+              <button id="game-pause-btn" class="btn btn-small" type="button">Pause</button>
+              <button id="game-home-btn" class="btn btn-small" type="button">Library</button>
+            </div>
+          </div>
+
+          <div class="stage-area">
+            <div class="stage-bezel">
+              <div class="bezeltop" aria-hidden="true">
+                <span class="bezel-led"></span>
+                <span class="bezel-marquee">RETRO ARCADE SYSTEM</span>
+                <span class="bezel-led"></span>
+              </div>
+              <div class="canvas-frame">
+                <canvas id="game-canvas" width="320" height="240" aria-label="Game screen"></canvas>
+                <div id="loading-overlay" class="stage-overlay stage-overlay-loading" hidden>
+                  <div class="overlay-card overlay-card-small">
+                    <span class="overlay-kicker">LOADING CARTRIDGE</span>
+                    <h2 id="loading-title">Loading…</h2>
+                    <p>Slotting the cartridge into the console.</p>
+                  </div>
+                </div>
+                <div id="pause-overlay" class="stage-overlay" hidden>
+                  <div class="overlay-card">
+                    <span class="overlay-kicker">GAME PAUSED</span>
+                    <h2>Paused</h2>
+                    <p id="pause-note" class="overlay-note">Press START to resume.</p>
+                    <div class="overlay-actions">
+                      <button id="pause-resume-btn" class="btn btn-primary" type="button">Resume <span class="key-tag">START</span></button>
+                      <button id="pause-home-btn" class="btn btn-secondary" type="button">Library <span class="key-tag">B</span></button>
+                    </div>
+                  </div>
+                </div>
+                <div id="result-overlay" class="stage-overlay" hidden>
+                  <div class="overlay-card overlay-result">
+                    <span id="result-kicker" class="overlay-kicker">ROUND OVER</span>
+                    <h2 id="result-title">Pulse Court</h2>
+                    <p id="result-message" class="overlay-note">Round complete.</p>
+                    <div class="result-stats">
+                      <div class="result-stat"><span>SCORE</span><strong id="result-score">0</strong></div>
+                      <div class="result-stat"><span>BEST</span><strong id="result-best">0</strong></div>
+                    </div>
+                    <span id="result-newbest" class="new-best" hidden>★ NEW BEST ★</span>
+                    <p id="result-gate" class="overlay-gate" hidden>Reconnected — press START to retry.</p>
+                    <div class="overlay-actions">
+                      <button id="result-retry-btn" class="btn btn-primary" type="button">Retry <span class="key-tag">A / START</span></button>
+                      <button id="result-home-btn" class="btn btn-secondary" type="button">Library <span class="key-tag">B / HOME</span></button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="bezel-bottom" aria-hidden="true">
+                <span class="bezel-vent"></span>
+                <span class="bezel-vent"></span>
+                <span class="bezel-vent"></span>
+                <span class="bezel-vent"></span>
+                <span class="bezel-vent"></span>
+              </div>
+            </div>
+
+            <div class="game-meta">
+              <div id="game-prompts" class="prompt-strip game-prompts" aria-label="Game controls"></div>
+              <p id="game-hint" class="game-hint"></p>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="arcade-footer">
+        <span class="footer-brand">RETRO ARCADE · LODALITE.COM</span>
+        <span class="footer-keys">Keyboard: Arrows/WASD · Z/J = A · X/K = B · Enter = Start · Esc = Pause · H = Home · Space = Favorite</span>
+      </footer>
+    </div>
+    <script type="module" src="./console.js"></script>
+  </body>
+</html>

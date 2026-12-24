@@ -1,6 +1,8 @@
 // Game registry shared by the home menu, display pages, and phone controller.
 // Dependency-free static ES module.
 
+import { ARCADE_GAMES, ARCADE_LIBRARY } from "./arcade-games.js";
+
 export const DEFAULT_GAME_ID = "game-pending";
 
 export const GAMES = Object.freeze({
@@ -164,6 +166,8 @@ export const GAMES = Object.freeze({
       hint: "D-pad steers, Up gas, Down brake. A boost, X drift, Y special, B item, Start pauses.",
     }),
   }),
+  ...ARCADE_GAMES,
+  [ARCADE_LIBRARY.id]: ARCADE_LIBRARY,
 });
 
 export function isKnownGame(gameId) {

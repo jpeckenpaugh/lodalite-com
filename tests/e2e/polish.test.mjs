@@ -29,7 +29,9 @@ import {
   watchPage,
 } from "./game-helpers.mjs";
 
-const GAME_IDS = Object.values(GAMES).map((game) => game.id);
+const GAME_IDS = Object.values(GAMES)
+  .filter((game) => !game.arcade)
+  .map((game) => game.id);
 const VIEWPORTS = [
   { name: "desktop", width: 1280, height: 800 },
   { name: "mobile", width: 390, height: 844 },

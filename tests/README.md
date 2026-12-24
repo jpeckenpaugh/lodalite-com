@@ -1,9 +1,9 @@
 # Lodalite end-to-end tests
 
 Playwright-driven Chromium tests for the display, phone controller, relay
-Worker, and all ten Lodalite games. They run against the real local
-`wrangler dev --local` Worker and a local static server rooted at the
-repository root.
+Worker, the ten Lodalite games, and the 20-game Retro Arcade console. They run
+against the real local `wrangler dev --local` Worker and a local static server
+rooted at the repository root.
 
 ## Prerequisites
 
@@ -36,8 +36,8 @@ Use `TEST_NAME_PATTERN="new game" npm test` or
 The static test server serves the whole repo root with explicit MIME types for
 HTML, JS/MJS, CSS, JSON, SVG, PNG/JPEG, ICO, WOFF/WOFF2, ONNX, and
 `application/wasm` for `.wasm`, `Cache-Control: no-store`, and directory
-redirects for the per-game routes. `tests/fixtures/` holds tiny extension
-fixtures used by the MIME assertions.
+redirects for the per-game routes plus `/arcade/`. `tests/fixtures/` holds tiny
+extension fixtures used by the MIME assertions.
 
 ## Coverage
 
@@ -60,10 +60,12 @@ Game Pending (`e2e/remote-controller.test.mjs`):
 Multi-game home menu, Vacuum Town, and session metadata
 (`e2e/multi-game.test.mjs`):
 
-- Home menu at `/`: all ten cards match `shared/games.js` hrefs, titles, and
-  genres; every card advertises Connect Controller; clicking each card loads
-  its game page with the game-specific Connect Controller control and no
-  console/page/HTTP errors or 404s (Game Pending exposes its canvas title item)
+- Home menu at `/`: the ten non-arcade cards match `shared/games.js` hrefs,
+  titles, and genres; every card advertises Connect Controller; clicking each
+  card loads its game page with the game-specific Connect Controller control
+  and no console/page/HTTP errors or 404s (Game Pending exposes its canvas title
+  item); the visible `a.arcade-entry[href="/arcade/"]` banner loads the 20-tile
+  Retro Arcade library cleanly
 - Vacuum Town pairing via `#connect-controller`: overlay code, QR, returned
   controller URL with `game=vacuum-town`, connected confirmation, auto-dismiss,
   status pill, and cancel
@@ -130,6 +132,51 @@ Threat Sweep, Minesweeper, and Turbo Tails.
 - Static server: all existing/new routes and MIME types (including
   `application/wasm` and image/font/icon types), content-length, no-store
   header, wasm magic bytes, and directory redirect.
+
+Retro Arcade console (`e2e/arcade.test.mjs`):
+
+- Root lobby Retro Arcade entry: visible `a.arcade-entry[href="/arcade/"]`,
+  loads the 20-game library with zero console/page/HTTP errors and no external
+  requests; 20 distinct pixel-art cover canvases (non-blank, unique data URLs)
+  and LDL-001..LDL-020 titles/LDL numbers matching `shared/arcade-games.js`;
+  accessible All Games / Favorites / Recently Played tabs
+- Persistent Wire session: `/arcade/?wire=...&controllerBase=...` pairs to the
+  `arcade-library` profile; launching with controller A, pausing/resuming,
+  shell retry, switching to another game, and Home all reuse the same pairing
+  code, single display WebSocket, and single `/api/session` request; controller
+  profile labels/visible buttons/hints update to each game and back to
+  `arcade-library`; Home from a non-All library view resets to All Games
+- Library controller model: D-pad selection, A launch, X favorite toggle,
+  Y/START view cycling, B back to All Games; Favorites and Recently Played
+  filtering/order; exact `localStorage` persistence and reload survival
+- Stage lifecycle (Marsh Crossing + Gravity Foundry): canvas backing 320x240,
+  4:3 visible non-blank canvas with smoothing disabled; HUD title/LDL/score/
+  best/lives/time/label and prompt strip/hint match the shared profile; START
+  pauses (updates frozen, remote input neutral) and resumes; pause B/Home and
+  result B/Home return to the library; Gravity Foundry hard-drop game over shows
+  result overlay, saves best score in state + `localStorage`, updates library
+  tile/detail after reload, and A/START retries with a fresh seed/reset state
+- Deep link `?game=ldl-001&seed=42` launches with the requested seed; full
+  keyboard fallback covers arrows/WASD navigation, Z/J = A, X/K = B, Enter =
+  START, Escape pause/resume, and H home
+- Disconnect/reconnect (Dust Circuit): holding accelerate then closing the
+  controller clears held/latched input, pauses/freezes the game, sets
+  `requireStart`, and shows disconnected status; token reopen (including a
+  full controller reload) resumes the profile, A cannot bypass the gate, START
+  resumes neutral and time advances; library reconnect also gates A/D-pad
+  until the first START unlock without cycling views
+- Pairing overlay blocks both local keyboard and remote-hook input in the
+  library and active game, pauses an active game on open, and does not
+  auto-resume on close
+- Controller diagnostics: RTT/jitter/input-rate/display-FPS state and DOM panel
+  (jitter finite and `>= 0`, `ms` readout); visible universal Home control sends
+  one `home` frame on release without altering the input bitmask
+- All 20 cartridges launch through the shell in Chromium with a distinct seed,
+  controller profile sync, 320x240 non-blank canvas, mapped D-pad + A/B inputs,
+  observable state/canvas response, no errors, and no external requests
+- Direct Worker relay probe: `arcade-library` session, display->controller
+  canonical `{type:"game",game}` frames, and controller->display `{type:"home"}`
+  frame while keeping input relay alive
 
 Polish pass (`e2e/polish.test.mjs`):
 

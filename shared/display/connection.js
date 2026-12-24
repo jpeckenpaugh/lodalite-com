@@ -265,6 +265,15 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
         }
         break;
       }
+      case "home": {
+        lastMessageAt = Date.now();
+        try {
+          callbacks.onHome?.();
+        } catch (error) {
+          console.error("[lodalite] home listener failed", error);
+        }
+        break;
+      }
       case "ping": {
         if (typeof message.id !== "number" || !Number.isFinite(message.id)) return;
         if (typeof message.t0 !== "number" || !Number.isFinite(message.t0)) return;

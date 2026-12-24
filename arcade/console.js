@@ -1,0 +1,1417 @@
+// Retro Arcade console shell: one shared Wire display session for the library
+// and all 20 cartridges, controller/local input routing, fixed-step game loop,
+// pause/result overlays, wake lock, local persistence, and QA test hooks.
+import {
+  BUTTON_BITS,
+  BUTTON_MASK,
+  DISCONNECT_TIMEOUT_MS,
+} from "../shared/protocol.js";
+import { ARCADE_GAMES, LIBRARY_GAME_ID } from "../shared/arcade-games.js";
+import {
+  initDisplaySession,
+  displaySessionTick,
+  displaySessionAfterRender,
+  getDisplayConnection,
+} from "../shared/display/session.js";
+import { openPairingOverlay, isPairingOverlayOpen } from "../shared/display/pairing.js";
+import { showToast } from "../shared/display/hud.js";
+import { FIXED_DT } from "./engine/constants.js";
+import { createArcadeInput } from "./engine/input.js";
+import { beep, unlockAudio } from "./engine/audio.js";
+import { createLibrary, LIBRARY_VIEWS } from "./library.js";
+import { renderPromptStrip } from "./prompts.js";
+import { getCoverPalette } from "./covers.js";
+import { saveLastRun } from "./storage.js";
+
+const { UP, DOWN, LEFT, RIGHT, A, B, X, Y, START } = BUTTON_BITS;
+const MAX_CATCHUP_STEPS = 5;
+const INPUT_LOG_LIMIT = 640;
+const LIBRARY_VIEW_ALIASES = Object.freeze({
+  all: "all",
+  games: "all",
+  favorites: "favorites",
+  favourite: "favorites",
+  favourites: "favorites",
+  "recent": "recent",
+  recents: "recent",
+  "recently-played": "recent",
+  "recently played": "recent",
+  "recently_played": "recent",
+  recentlyplayed: "recent",
+  recently: "recent",
+  "all games": "all",
+});
+
+const KEY_TO_BIT = Object.freeze({
+  ArrowUp: UP,
+  KeyW: UP,
+  ArrowDown: DOWN,
+  KeyS: DOWN,
+  ArrowLeft: LEFT,
+  KeyA: LEFT,
+  ArrowRight: RIGHT,
+  KeyD: RIGHT,
+  KeyZ: A,
+  KeyJ: A,
+  KeyX: B,
+  KeyK: B,
+  Enter: START,
+  NumpadEnter: START,
+});
+
+const SPECIAL_KEY_CODES = new Set(["Escape", "Backspace", "KeyH"]);
+
+const appEl = document.getElementById("arcade-app");
+const libraryViewEl = document.getElementById("library-view");
+const gameViewEl = document.getElementById("game-view");
+const canvas = document.getElementById("game-canvas");
+const ctx = canvas?.getContext("2d") || null;
+const pauseOverlayEl = document.getElementById("pause-overlay");
+const pauseNoteEl = document.getElementById("pause-note");
+const pauseResumeBtn = document.getElementById("pause-resume-btn");
+const pauseHomeBtn = document.getElementById("pause-home-btn");
+const resultOverlayEl = document.getElementById("result-overlay");
+const resultKickerEl = document.getElementById("result-kicker");
+const resultTitleEl = document.getElementById("result-title");
+const resultMessageEl = document.getElementById("result-message");
+const resultScoreEl = document.getElementById("result-score");
+const resultBestEl = document.getElementById("result-best");
+const resultNewBestEl = document.getElementById("result-newbest");
+const resultGateEl = document.getElementById("result-gate");
+const resultRetryBtn = document.getElementById("result-retry-btn");
+const resultHomeBtn = document.getElementById("result-home-btn");
+const loadingOverlayEl = document.getElementById("loading-overlay");
+const loadingTitleEl = document.getElementById("loading-title");
+const gamePauseBtn = document.getElementById("game-pause-btn");
+const gameHomeBtn = document.getElementById("game-home-btn");
+const connectButton = document.getElementById("connect-controller");
+const gameTitleEl = document.getElementById("game-title");
+const gameLdlEl = document.getElementById("game-ldl");
+const gamePromptsEl = document.getElementById("game-prompts");
+const gameHintEl = document.getElementById("game-hint");
+const hudScoreEl = document.getElementById("hud-score");
+const hudBestEl = document.getElementById("hud-best");
+const hudLivesEl = document.getElementById("hud-lives");
+const hudTimeEl = document.getElementById("hud-time");
+const hudLabelEl = document.getElementById("hud-label");
+
+const arcadeInput = createArcadeInput();
+const control = {
+  generation: 0,
+  lastSeq: -1,
+  active: false,
+  silent: false,
+  requireStart: false,
+  lastActivity: 0,
+};
+
+let library = null;
+let view = "library";
+let paused = false;
+let currentGame = null; // { id, mod, instance, seed, inputLog, tick, ended, failed, finalState, best, isNewBest, lastState, error }
+let accumulator = 0;
+let lastFrameTime = 0;
+let launchToken = 0;
+let initialSeedUsed = false;
+let urlSeed = null;
+let pairingOpen = false;
+let wakeLock = null;
+let audioUnlocked = false;
+
+// Remote controller state.
+let remoteButtons = 0; // last physical bitmask from controller (for edge + release tracking)
+let remoteHeld = 0; // effective held mask
+let remoteSuppressedUntilRelease = false;
+let latchedMask = 0; // one-frame edge latch for diagnostics
+
+// Local keyboard state.
+const localDown = new Set();
+let localSuppressedUntilRelease = false;
+
+let lastRenderErrorLogged = 0;
+
+function parseSeed(raw) {
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  const numeric = Number(text);
+  if (Number.isFinite(numeric)) {
+    const value = Math.trunc(numeric);
+    if (value >= 0 && value <= 0x7fffffff) return value;
+    const wrapped = ((value % 0x7fffffff) + 0x7fffffff) % 0x7fffffff;
+    return wrapped || 1;
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) || 1;
+}
+
+function freshSeed(exclude = null) {
+  const timePart = (Date.now() & 0x7fffffff) || 1;
+  const randomPart = Math.floor(Math.random() * 0x7fffffff);
+  let seed = ((timePart ^ (randomPart << 1)) & 0x7fffffff) || 1;
+  if (seed === exclude) seed = (seed + 1) & 0x7fffffff || 1;
+  return seed;
+}
+
+function pickLaunchSeed(explicitSeed) {
+  if (explicitSeed !== undefined && explicitSeed !== null) {
+    const parsed = parseSeed(explicitSeed);
+    if (parsed !== null) {
+      initialSeedUsed = true;
+      return parsed;
+    }
+  }
+  if (!initialSeedUsed) {
+    initialSeedUsed = true;
+    return urlSeed !== null ? urlSeed : 1;
+  }
+  return freshSeed();
+}
+
+function rawLocalMask() {
+  if (localDown.size === 0) return 0;
+  let mask = 0;
+  for (const code of localDown) {
+    const bit = KEY_TO_BIT[code];
+    if (bit) mask |= bit;
+  }
+  return mask & BUTTON_MASK;
+}
+
+function effectiveLocalHeld() {
+  return localSuppressedUntilRelease ? 0 : rawLocalMask();
+}
+
+function gameIsRunning() {
+  return Boolean(
+    view === "game" &&
+      currentGame &&
+      !paused &&
+      !currentGame.ended &&
+      !currentGame.failed &&
+      !pairingOpen,
+  );
+}
+
+function syncArcadeInput() {
+  if (!arcadeInput) return;
+  if (gameIsRunning()) {
+    arcadeInput.setHeld((remoteHeld | effectiveLocalHeld()) & BUTTON_MASK);
+  } else {
+    arcadeInput.clear();
+  }
+}
+
+// Clear effective input and require all physically held buttons/keys to be
+// released before new edges/held input are accepted.
+function suppressInputsUntilRelease() {
+  remoteHeld = 0;
+  remoteSuppressedUntilRelease = remoteButtons !== 0;
+  localSuppressedUntilRelease = localDown.size > 0;
+  latchedMask = 0;
+  arcadeInput.clear();
+}
+
+function applyRemoteHeldMask(next) {
+  if (remoteSuppressedUntilRelease) {
+    if (next === 0) {
+      remoteSuppressedUntilRelease = false;
+      remoteHeld = 0;
+    } else {
+      remoteHeld = 0;
+    }
+    return;
+  }
+  remoteHeld = next & BUTTON_MASK;
+}
+
+function sendGameProfile(gameId = null) {
+  const id = gameId || (view === "game" && currentGame ? currentGame.id : LIBRARY_GAME_ID);
+  try {
+    const connection = getDisplayConnection();
+    if (!connection || typeof connection.send !== "function") return false;
+    return connection.send({ type: "game", game: id }) === true;
+  } catch {
+    return false;
+  }
+}
+
+function currentProfileId() {
+  return view === "game" && currentGame ? currentGame.id : LIBRARY_GAME_ID;
+}
+
+function playUiSound(name) {
+  if (!audioUnlocked) return;
+  try {
+    if (name === "move") beep(260, 0.025, { gain: 0.015 });
+    else if (name === "view") beep(390, 0.04, { gain: 0.02 });
+    else if (name === "favorite") beep(880, 0.06, { gain: 0.024 });
+    else if (name === "unfavorite") beep(520, 0.05, { gain: 0.02 });
+    else if (name === "launch") beep(620, 0.09, { gain: 0.028, slide: 880 });
+    else if (name === "pause") beep(300, 0.06, { gain: 0.022 });
+    else if (name === "resume") beep(560, 0.06, { gain: 0.022 });
+    else if (name === "won") beep(660, 0.16, { gain: 0.03, slide: 1040 });
+    else if (name === "over") beep(190, 0.18, { gain: 0.03, slide: 110 });
+  } catch {
+    // Audio is best-effort.
+  }
+}
+
+function unlockAudioOnce() {
+  if (audioUnlocked) return;
+  audioUnlocked = true;
+  unlockAudio();
+}
+
+// ---------------------------------------------------------------------------
+// Overlays / view chrome
+// ---------------------------------------------------------------------------
+
+function formatScore(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? String(Math.max(0, Math.floor(n))) : "0";
+}
+
+function setText(el, value) {
+  if (!el) return;
+  const text = String(value ?? "");
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function applyViewDom() {
+  if (appEl) appEl.dataset.view = view;
+  if (libraryViewEl) libraryViewEl.hidden = view !== "library";
+  if (gameViewEl) gameViewEl.hidden = view !== "game";
+  document.body.classList.toggle("arcade-playing", view === "game");
+}
+
+function setupGameChrome(id) {
+  const game = ARCADE_GAMES[id];
+  if (!game) return;
+  setText(gameLdlEl, game.ldlId);
+  setText(gameTitleEl, game.title);
+  setText(gameHintEl, game.controller.hint);
+  if (gamePromptsEl) renderPromptStrip(gamePromptsEl, game.controller);
+  if (canvas) canvas.setAttribute("aria-label", `${game.ldlId} ${game.title} game screen`);
+  if (resultTitleEl) resultTitleEl.textContent = game.title;
+  const palette = getCoverPalette(id);
+  if (gameViewEl && palette) {
+    gameViewEl.style.setProperty("--game-accent", palette.a);
+    gameViewEl.style.setProperty("--game-primary", palette.p);
+    gameViewEl.style.setProperty("--game-secondary", palette.s);
+  }
+  hudCache = {};
+}
+
+let hudCache = {};
+
+function updateGameHud(state) {
+  if (!currentGame || view !== "game") return;
+  const st = state && typeof state === "object" ? state : {};
+  currentGame.lastState = st;
+  const score = Number.isFinite(Number(st.score)) ? Math.max(0, Math.floor(Number(st.score))) : 0;
+  currentGame.lastScore = score;
+  const savedBest = library ? library.getBest(currentGame.id) : 0;
+  const liveBest = Math.max(savedBest, currentGame.ended ? Math.max(savedBest, score) : savedBest);
+  const lives = st.lives;
+  const time = st.time;
+  const label = st.label;
+  const values = {
+    score: formatScore(score),
+    best: formatScore(liveBest),
+    lives: Number.isFinite(Number(lives)) ? formatScore(lives) : "—",
+    time: Number.isFinite(Number(time)) ? String(Math.max(0, Math.ceil(Number(time)))) : "—",
+    label: label !== undefined && label !== null && String(label).trim() !== "" ? String(label) : "—",
+  };
+  if (hudCache.score !== values.score) setText(hudScoreEl, values.score);
+  if (hudCache.best !== values.best) setText(hudBestEl, values.best);
+  if (hudCache.lives !== values.lives) setText(hudLivesEl, values.lives);
+  if (hudCache.time !== values.time) setText(hudTimeEl, values.time);
+  if (hudCache.label !== values.label) setText(hudLabelEl, values.label);
+  hudCache = values;
+}
+
+function updateResultOverlay() {
+  if (!resultOverlayEl) return;
+  if (!currentGame || view !== "game" || !currentGame.ended) return;
+  const game = ARCADE_GAMES[currentGame.id];
+  const st = currentGame.finalState || currentGame.lastState || {};
+  const won = st.state === "won";
+  const score = currentGame.lastScore || 0;
+  const best = currentGame.best ?? (library ? library.getBest(currentGame.id) : 0);
+  setText(resultKickerEl, won ? "STAGE CLEAR" : "ROUND OVER");
+  setText(resultTitleEl, game ? `${game.ldlId} · ${game.title}` : "Round over");
+  const fallbackMessage = won ? "Round cleared. Nicely played." : "Round over. Give it another go?";
+  setText(resultMessageEl, st.message ? String(st.message) : fallbackMessage);
+  setText(resultScoreEl, formatScore(score));
+  setText(resultBestEl, formatScore(Math.max(best, score)));
+  if (resultNewBestEl) resultNewBestEl.hidden = !currentGame.isNewBest;
+  if (resultGateEl) {
+    const gated = control.requireStart && !pairingOpen;
+    resultGateEl.hidden = !gated;
+    if (gated) {
+      resultGateEl.textContent = control.silent || !control.active
+        ? "Controller disconnected — reconnect, then press START to retry."
+        : "Controller reconnected — press START to retry.";
+    }
+  }
+}
+
+function updatePauseNote() {
+  if (!pauseNoteEl) return;
+  if (pairingOpen) {
+    pauseNoteEl.textContent = "Finish pairing the controller to continue.";
+  } else if (control.silent || (!control.active && control.requireStart)) {
+    pauseNoteEl.textContent = "Controller disconnected — press START to resume after reconnecting.";
+  } else if (control.requireStart) {
+    pauseNoteEl.textContent = "Controller reconnected — press START to resume.";
+  } else {
+    pauseNoteEl.textContent = "Press START to resume.";
+  }
+}
+
+function updateOverlays() {
+  const inGame = view === "game" && Boolean(currentGame);
+  const showPause = inGame && paused && !currentGame.ended && !currentGame.failed;
+  const showResult = inGame && currentGame.ended;
+  if (pauseOverlayEl) pauseOverlayEl.hidden = !showPause;
+  if (resultOverlayEl) resultOverlayEl.hidden = !showResult;
+  if (showPause) updatePauseNote();
+  if (showResult) updateResultOverlay();
+  if (gamePauseBtn) {
+    const label = paused ? "Resume" : "Pause";
+    if (gamePauseBtn.textContent !== label) gamePauseBtn.textContent = label;
+    gamePauseBtn.disabled = !inGame || currentGame.ended || control.requireStart || pairingOpen;
+  }
+  if (gameHomeBtn) {
+    gameHomeBtn.disabled = !inGame || pairingOpen;
+  }
+}
+
+function setLoading(visible, id = null) {
+  if (!loadingOverlayEl) return;
+  loadingOverlayEl.hidden = !visible;
+  if (visible) {
+    const game = id ? ARCADE_GAMES[id] : null;
+    setText(loadingTitleEl, game ? `Loading ${game.ldlId} ${game.title}…` : "Loading cartridge…");
+  }
+}
+
+function updateUrlGame(id) {
+  try {
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("game", id);
+    else url.searchParams.delete("game");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // History may be unavailable in embedded contexts.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Wake lock
+// ---------------------------------------------------------------------------
+
+async function requestWakeLock() {
+  try {
+    if (typeof navigator === "undefined" || !navigator.wakeLock || typeof navigator.wakeLock.request !== "function") return;
+    if (document.visibilityState !== "visible") return;
+    if (view !== "game" || !currentGame || currentGame.ended) return;
+    if (wakeLock) return;
+    const sentinel = await navigator.wakeLock.request("screen");
+    if (view !== "game" || !currentGame || currentGame.ended || document.visibilityState !== "visible") {
+      try {
+        await sentinel.release?.();
+      } catch {
+        // Ignore.
+      }
+      return;
+    }
+    wakeLock = sentinel;
+    sentinel.addEventListener?.("release", () => {
+      if (wakeLock === sentinel) wakeLock = null;
+    });
+  } catch {
+    wakeLock = null;
+  }
+}
+
+function releaseWakeLock() {
+  const current = wakeLock;
+  wakeLock = null;
+  try {
+    const result = current?.release?.();
+    if (result && typeof result.catch === "function") result.catch(() => {});
+  } catch {
+    // Ignore.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Game lifecycle
+// ---------------------------------------------------------------------------
+
+function stopCurrentGame() {
+  const game = currentGame;
+  currentGame = null;
+  accumulator = 0;
+  paused = false;
+  arcadeInput.clear();
+  if (loadingOverlayEl) loadingOverlayEl.hidden = true;
+  if (pauseOverlayEl) pauseOverlayEl.hidden = true;
+  if (resultOverlayEl) resultOverlayEl.hidden = true;
+  if (game) {
+    try {
+      if (typeof game.instance?.destroy === "function") game.instance.destroy();
+    } catch {
+      // Optional cleanup hook.
+    }
+  }
+}
+
+function isEndedState(state) {
+  return Boolean(state && (state.state === "won" || state.state === "over"));
+}
+
+function readGameStateSafe() {
+  if (!currentGame || !currentGame.instance || typeof currentGame.instance.getState !== "function") return null;
+  try {
+    const st = currentGame.instance.getState();
+    return st && typeof st === "object" ? st : {};
+  } catch (error) {
+    handleRuntimeError(error, "getState");
+    return null;
+  }
+}
+
+function handleRuntimeError(error, phase = "update") {
+  if (!currentGame || currentGame.ended) {
+    const now = performance.now();
+    if (now - lastRenderErrorLogged > 2000) {
+      lastRenderErrorLogged = now;
+      console.warn(`[arcade] ${phase} error`, error);
+    }
+    return;
+  }
+  console.warn(`[arcade] ${currentGame.id} ${phase} error`, error);
+  currentGame.error = error;
+  currentGame.failed = true;
+  const fallback = {
+    ...(currentGame.lastState || {}),
+    state: "over",
+    score: currentGame.lastScore || currentGame.lastState?.score || 0,
+    message: "Cartridge stopped unexpectedly. Retry or return to the library.",
+  };
+  finishGame(fallback);
+}
+
+function finishGame(state) {
+  if (!currentGame || currentGame.ended) return;
+  currentGame.ended = true;
+  currentGame.finalState = { ...state };
+  paused = false;
+  accumulator = 0;
+  suppressInputsUntilRelease();
+  syncArcadeInput();
+  const score = Number.isFinite(Number(state.score)) ? Math.max(0, Math.floor(Number(state.score))) : 0;
+  currentGame.lastScore = score;
+  const result = library.setBestScore(currentGame.id, score);
+  currentGame.best = result.best;
+  currentGame.isNewBest = result.isNewBest;
+  updateResultOverlay();
+  updateOverlays();
+  updateGameHud(state);
+  setLoading(false);
+  releaseWakeLock();
+  playUiSound(state.state === "won" ? "won" : "over");
+  try {
+    saveLastRun({
+      gameId: currentGame.id,
+      seed: currentGame.seed,
+      state: state.state || "over",
+      score,
+      message: state.message || "",
+      at: Date.now(),
+      inputLog: currentGame.inputLog.slice(-INPUT_LOG_LIMIT),
+    });
+  } catch {
+    // Last-run logging is optional.
+  }
+}
+
+function pauseGame() {
+  if (view !== "game" || !currentGame || paused || currentGame.ended) return false;
+  paused = true;
+  accumulator = 0;
+  suppressInputsUntilRelease();
+  syncArcadeInput();
+  updateOverlays();
+  playUiSound("pause");
+  return true;
+}
+
+function resumeGame() {
+  if (view !== "game" || !currentGame || !paused || currentGame.ended) return false;
+  if (control.requireStart) return false;
+  paused = false;
+  accumulator = 0;
+  lastFrameTime = performance.now();
+  suppressInputsUntilRelease();
+  syncArcadeInput();
+  updateOverlays();
+  playUiSound("resume");
+  requestWakeLock();
+  return true;
+}
+
+function retryGame() {
+  if (view !== "game" || !currentGame) return false;
+  const id = currentGame.id;
+  const previousSeed = currentGame.seed;
+  const seed = freshSeed(previousSeed);
+  try {
+    if (typeof currentGame.instance.reset !== "function") throw new Error("Cartridge has no reset()");
+    currentGame.instance.reset(seed);
+  } catch (error) {
+    console.warn(`[arcade] retry failed for ${id}`, error);
+    showToast("Could not restart the cartridge", 2200);
+    return false;
+  }
+  currentGame.seed = seed;
+  currentGame.inputLog = [];
+  currentGame.tick = 0;
+  currentGame.ended = false;
+  currentGame.failed = false;
+  currentGame.finalState = null;
+  currentGame.lastState = null;
+  currentGame.lastScore = 0;
+  currentGame.best = undefined;
+  currentGame.isNewBest = false;
+  currentGame.error = null;
+  paused = false;
+  accumulator = 0;
+  lastFrameTime = performance.now();
+  suppressInputsUntilRelease();
+  syncArcadeInput();
+  if (pauseOverlayEl) pauseOverlayEl.hidden = true;
+  if (resultOverlayEl) resultOverlayEl.hidden = true;
+  setLoading(false);
+  setupGameChrome(id);
+  const st = readGameStateSafe();
+  if (st) {
+    updateGameHud(st);
+    if (isEndedState(st)) finishGame(st);
+  }
+  updateOverlays();
+  sendGameProfile(id);
+  playUiSound("launch");
+  requestWakeLock();
+  return true;
+}
+
+function goHome() {
+  if (view !== "game") return false;
+  launchToken += 1;
+  stopCurrentGame();
+  view = "library";
+  paused = false;
+  suppressInputsUntilRelease();
+  syncArcadeInput();
+  applyViewDom();
+  updateOverlays();
+  releaseWakeLock();
+  if (library) library.renderAll();
+  sendGameProfile(LIBRARY_GAME_ID);
+  updateUrlGame(null);
+  return true;
+}
+
+async function launchGame(id, options = {}) {
+  if (typeof id !== "string" || !Object.prototype.hasOwnProperty.call(ARCADE_GAMES, id)) {
+    showToast("Unknown cartridge", 1800);
+    return false;
+  }
+  const token = ++launchToken;
+  setLoading(true, id);
+
+  let mod = null;
+  try {
+    mod = await import(`./games/${id}.js`);
+  } catch (error) {
+    if (token !== launchToken) return false;
+    console.warn(`[arcade] could not load cartridge ${id}`, error);
+    setLoading(false);
+    showToast(`Could not load ${ARCADE_GAMES[id].ldlId} ${ARCADE_GAMES[id].title}`, 2800);
+    return false;
+  }
+  if (token !== launchToken) return false;
+  if (!mod || typeof mod.createGame !== "function") {
+    setLoading(false);
+    console.warn(`[arcade] cartridge ${id} is missing createGame()`);
+    showToast(`Cartridge ${ARCADE_GAMES[id].ldlId} is not ready`, 2400);
+    return false;
+  }
+
+  const seed = pickLaunchSeed(options.seed);
+  let instance = null;
+  try {
+    instance = mod.createGame({ seed });
+  } catch (error) {
+    setLoading(false);
+    console.warn(`[arcade] cartridge ${id} failed to start`, error);
+    showToast(`${ARCADE_GAMES[id].title} could not start`, 2400);
+    return false;
+  }
+  if (
+    !instance ||
+    typeof instance.update !== "function" ||
+    typeof instance.render !== "function" ||
+    typeof instance.getState !== "function" ||
+    typeof instance.reset !== "function"
+  ) {
+    setLoading(false);
+    console.warn(`[arcade] cartridge ${id} has an invalid interface`);
+    showToast(`${ARCADE_GAMES[id].title} cartridge is invalid`, 2400);
+    return false;
+  }
+
+  // Switch away from any previous game only once the new cartridge is ready.
+  if (currentGame) stopCurrentGame();
+  currentGame = {
+    id,
+    mod,
+    instance,
+    seed,
+    inputLog: [],
+    tick: 0,
+    ended: false,
+    failed: false,
+    finalState: null,
+    lastState: null,
+    lastScore: 0,
+    best: undefined,
+    isNewBest: false,
+    error: null,
+  };
+  view = "game";
+  paused = false;
+  accumulator = 0;
+  lastFrameTime = performance.now();
+  suppressInputsUntilRelease();
+  syncArcadeInput();
+  applyViewDom();
+  setupGameChrome(id);
+  setLoading(false);
+  if (pauseOverlayEl) pauseOverlayEl.hidden = true;
+  if (resultOverlayEl) resultOverlayEl.hidden = true;
+  library.addRecent(id);
+  if (ctx) ctx.imageSmoothingEnabled = false;
+  const initialState = readGameStateSafe();
+  if (initialState) {
+    updateGameHud(initialState);
+    if (isEndedState(initialState)) finishGame(initialState);
+  }
+  updateOverlays();
+  sendGameProfile(id);
+  updateUrlGame(id);
+  playUiSound("launch");
+  requestWakeLock();
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Input routing
+// ---------------------------------------------------------------------------
+
+function handleEdges(edge, source = "remote") {
+  if (!edge || pairingOpen) return;
+
+  // Reconnect / disconnect gate: only START unlocks; A must never bypass.
+  if (control.requireStart) {
+    if (edge & START) {
+      control.requireStart = false;
+      if (view === "game" && currentGame) {
+        if (paused && !currentGame.ended) {
+          resumeGame();
+        } else if (currentGame.ended) {
+          retryGame();
+        }
+      }
+      updateOverlays();
+    }
+    return;
+  }
+
+  if (view === "library") {
+    if (edge & LEFT) library.moveSelection(-1, 0);
+    if (edge & RIGHT) library.moveSelection(1, 0);
+    if (edge & UP) library.moveSelection(0, -1);
+    if (edge & DOWN) library.moveSelection(0, 1);
+    if (edge & A) library.launchSelected();
+    if (edge & B) library.backToAll();
+    if (edge & X) library.toggleFavorite();
+    if (edge & (Y | START)) library.cycleView();
+    return;
+  }
+
+  if (view === "game" && currentGame) {
+    if (currentGame.ended) {
+      if (edge & (A | START)) retryGame();
+      else if (edge & B) goHome();
+      return;
+    }
+    if (paused) {
+      if (edge & START) resumeGame();
+      else if (edge & B) goHome();
+      // A, X, Y and directions are ignored while paused.
+      return;
+    }
+    if (edge & START) pauseGame();
+    // Other buttons flow into the cartridge through the fixed-step InputFrame.
+  }
+}
+
+function triggerHome(source = "remote") {
+  if (pairingOpen) return false;
+  if (view === "game") return goHome();
+  if (library) {
+    library.homeTop();
+    playUiSound("view");
+  }
+  return true;
+}
+
+function handleEscapeKey() {
+  if (pairingOpen || control.requireStart) return;
+  if (view !== "game" || !currentGame || currentGame.ended) return;
+  if (paused) resumeGame();
+  else pauseGame();
+}
+
+function resolveEventCode(event) {
+  const code = typeof event.code === "string" ? event.code : "";
+  if (code === "Space") return "Space";
+  if (code && (KEY_TO_BIT[code] || SPECIAL_KEY_CODES.has(code))) return code;
+  const key = typeof event.key === "string" ? event.key : "";
+  if (key === "Escape") return "Escape";
+  if (key === "Backspace") return "Backspace";
+  if (key === "Enter") return "Enter";
+  if (key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight") return key;
+  if (key.length === 1) {
+    const lower = key.toLowerCase();
+    if (lower === "w") return "KeyW";
+    if (lower === "s") return "KeyS";
+    if (lower === "a") return "KeyA";
+    if (lower === "d") return "KeyD";
+    if (lower === "z") return "KeyZ";
+    if (lower === "j") return "KeyJ";
+    if (lower === "x") return "KeyX";
+    if (lower === "k") return "KeyK";
+    if (lower === "h") return "KeyH";
+  }
+  return "";
+}
+
+function isTypingTarget(target) {
+  if (!(target instanceof Element)) return false;
+  const tag = String(target.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (target.isContentEditable) return true;
+  return false;
+}
+
+function isInteractiveTarget(target) {
+  if (!(target instanceof Element)) return false;
+  const interactive = target.closest("button, a, input, select, textarea, [contenteditable='true']");
+  return Boolean(interactive);
+}
+
+function pressLocalBit(code) {
+  if (localDown.has(code)) return;
+  const wasSuppressed = localSuppressedUntilRelease;
+  const previous = rawLocalMask();
+  localDown.add(code);
+  const next = rawLocalMask();
+  if (!wasSuppressed && !pairingOpen) {
+    const edge = next & ~previous;
+    if (edge) handleEdges(edge, "local");
+  }
+  syncArcadeInput();
+}
+
+function releaseLocalBit(code) {
+  if (!localDown.has(code)) return;
+  localDown.delete(code);
+  if (localDown.size === 0) localSuppressedUntilRelease = false;
+  syncArcadeInput();
+}
+
+function onKeyDown(event) {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const code = resolveEventCode(event);
+  if (!code) return;
+  if (isTypingTarget(event.target)) return;
+  unlockAudioOnce();
+
+  if (isInteractiveTarget(event.target) && (code === "Enter" || event.key === " ")) {
+    // Let native button/link activation work while keyboard focus is on a control.
+    return;
+  }
+
+  if (pairingOpen) return;
+
+  if (code === "Space") {
+    if (view === "library" && !control.requireStart) {
+      event.preventDefault();
+      if (!event.repeat) library.toggleFavorite();
+    }
+    return;
+  }
+
+  if (code === "Escape" || code === "Backspace" || code === "KeyH") {
+    event.preventDefault();
+    if (event.repeat) return;
+    if (code === "Escape") handleEscapeKey();
+    else triggerHome("local");
+    return;
+  }
+
+  const bit = KEY_TO_BIT[code];
+  if (!bit) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  pressLocalBit(code);
+}
+
+function onKeyUp(event) {
+  const code = resolveEventCode(event);
+  if (!code) return;
+  if (KEY_TO_BIT[code] || code === "Escape") {
+    // Prevent Backspace fallback navigation; keyup itself is harmless.
+    if (code === "Backspace") event.preventDefault();
+  }
+  if (localDown.has(code)) {
+    releaseLocalBit(code);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Display adapter (shared session -> console shell)
+// ---------------------------------------------------------------------------
+
+function markerLost({ silent = false, now = performance.now() } = {}) {
+  control.active = false;
+  control.silent = Boolean(silent);
+  control.requireStart = true;
+  control.lastActivity = now;
+  remoteHeld = 0;
+  remoteSuppressedUntilRelease = remoteButtons !== 0;
+  localSuppressedUntilRelease = localDown.size > 0;
+  latchedMask = 0;
+  arcadeInput.clear();
+  if (view === "game" && currentGame && !currentGame.ended) {
+    if (!paused) {
+      paused = true;
+      accumulator = 0;
+    }
+    playUiSound("pause");
+  }
+  updateOverlays();
+}
+
+const adapter = {
+  getRemoteState() {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    return {
+      generation: control.generation,
+      lastSeq: control.lastSeq,
+      active: control.active,
+      connected: control.active && !control.silent,
+      silent: control.silent,
+      requireStart: control.requireStart,
+      held: remoteHeld,
+      latched: latchedMask,
+      localHeld: effectiveLocalHeld(),
+      lastActivity: control.lastActivity,
+      lastActivityAgeMs: Math.max(0, now - control.lastActivity),
+      pairingOpen,
+    };
+  },
+
+  controllerConnected(now = performance.now()) {
+    control.generation += 1;
+    control.lastSeq = -1;
+    control.active = true;
+    control.silent = false;
+    control.requireStart = false;
+    control.lastActivity = now;
+    remoteButtons = 0;
+    remoteHeld = 0;
+    remoteSuppressedUntilRelease = false;
+    localSuppressedUntilRelease = localDown.size > 0;
+    latchedMask = 0;
+    arcadeInput.clear();
+    updateOverlays();
+    sendGameProfile(currentProfileId());
+    return true;
+  },
+
+  controllerReconnected(now = performance.now()) {
+    control.generation += 1;
+    control.lastSeq = -1;
+    control.active = true;
+    control.silent = false;
+    control.requireStart = true;
+    control.lastActivity = now;
+    remoteButtons = 0;
+    remoteHeld = 0;
+    remoteSuppressedUntilRelease = false;
+    localSuppressedUntilRelease = localDown.size > 0;
+    latchedMask = 0;
+    arcadeInput.clear();
+    if (view === "game" && currentGame && !currentGame.ended) {
+      if (!paused) {
+        paused = true;
+        accumulator = 0;
+        playUiSound("pause");
+      }
+    }
+    updateOverlays();
+    sendGameProfile(currentProfileId());
+    return true;
+  },
+
+  controllerDisconnected(now = performance.now()) {
+    const wasActive = control.active || control.silent;
+    remoteButtons = 0;
+    markerLost({ silent: false, now });
+    remoteSuppressedUntilRelease = false;
+    return wasActive;
+  },
+
+  handleInput(seq, buttons, now = performance.now()) {
+    if (!Number.isInteger(seq) || !Number.isInteger(buttons)) return false;
+    if (!control.active && !control.silent) return false;
+    if (control.silent) {
+      control.silent = false;
+      control.active = true;
+    }
+    control.lastActivity = now;
+    if (seq <= control.lastSeq) return false;
+    control.lastSeq = seq;
+
+    const next = buttons & BUTTON_MASK;
+    const previous = remoteButtons;
+    const edge = next & ~previous;
+    remoteButtons = next;
+
+    if (pairingOpen) {
+      remoteHeld = 0;
+      remoteSuppressedUntilRelease = next !== 0;
+      latchedMask = 0;
+      arcadeInput.clear();
+      return true;
+    }
+
+    applyRemoteHeldMask(next);
+    if (edge) {
+      latchedMask |= edge;
+      handleEdges(edge, "remote");
+    }
+    syncArcadeInput();
+    return true;
+  },
+
+  noteActivity(now = performance.now()) {
+    if (!control.active && !control.silent) return false;
+    if (control.silent) {
+      control.silent = false;
+      control.active = true;
+      updateOverlays();
+    }
+    control.lastActivity = now;
+    return true;
+  },
+
+  checkSilence(now = performance.now()) {
+    if (!control.active || control.silent) return false;
+    if (now - control.lastActivity <= DISCONNECT_TIMEOUT_MS) return false;
+    markerLost({ silent: true, now });
+    return true;
+  },
+
+  afterFrame() {
+    latchedMask = 0;
+  },
+
+  onHome() {
+    triggerHome("remote");
+  },
+
+  onPairingOpenChange(open) {
+    pairingOpen = Boolean(open);
+    if (pairingOpen) {
+      remoteHeld = 0;
+      remoteSuppressedUntilRelease = remoteButtons !== 0;
+      localSuppressedUntilRelease = localDown.size > 0;
+      latchedMask = 0;
+      arcadeInput.clear();
+      if (view === "game" && currentGame && !currentGame.ended && !paused) {
+        paused = true;
+        accumulator = 0;
+      }
+    } else {
+      remoteHeld = 0;
+      remoteSuppressedUntilRelease = remoteButtons !== 0;
+      localSuppressedUntilRelease = localDown.size > 0;
+      latchedMask = 0;
+      arcadeInput.clear();
+    }
+    syncArcadeInput();
+    updateOverlays();
+  },
+
+  getGameSnapshot() {
+    if (view !== "game" || !currentGame) {
+      return {
+        view: "library",
+        gameId: null,
+        ldlId: null,
+        title: null,
+        state: null,
+        score: 0,
+        best: 0,
+        lives: null,
+        time: null,
+        label: "",
+        message: "",
+        paused: false,
+        requireStart: control.requireStart,
+        seed: null,
+        ended: false,
+        error: null,
+      };
+    }
+    const game = ARCADE_GAMES[currentGame.id];
+    let st = null;
+    if (!currentGame.failed) {
+      try {
+        st = currentGame.instance.getState();
+      } catch {
+        st = currentGame.finalState || currentGame.lastState || null;
+      }
+    } else {
+      st = currentGame.finalState || currentGame.lastState || null;
+    }
+    st = st && typeof st === "object" ? st : {};
+    const score = Number.isFinite(Number(st.score)) ? Math.max(0, Math.floor(Number(st.score))) : currentGame.lastScore || 0;
+    const best = Math.max(library ? library.getBest(currentGame.id) : 0, currentGame.best ?? 0, currentGame.ended ? score : 0);
+    return {
+      view: "game",
+      gameId: currentGame.id,
+      ldlId: game?.ldlId ?? null,
+      title: game?.title ?? null,
+      state: st.state ?? null,
+      score,
+      best,
+      lives: st.lives ?? null,
+      time: st.time ?? null,
+      label: st.label ?? "",
+      message: st.message ?? "",
+      paused,
+      requireStart: control.requireStart,
+      seed: currentGame.seed,
+      ended: currentGame.ended,
+      error: currentGame.error ? String(currentGame.error?.message || currentGame.error) : null,
+    };
+  },
+};
+
+// ---------------------------------------------------------------------------
+// QA / test hook
+// ---------------------------------------------------------------------------
+
+function buildPublicState() {
+  const lib = library ? library.getState() : null;
+  const gameSnap = adapter.getGameSnapshot();
+  let connection = null;
+  try {
+    connection = getDisplayConnection()?.getSnapshot?.() || null;
+  } catch {
+    connection = null;
+  }
+  return {
+    view,
+    libraryView: lib?.view || "all",
+    selectedIndex: lib ? lib.selectedIndex : -1,
+    selectedGameId: lib ? lib.selectedGameId : null,
+    selectedId: lib ? lib.selectedId : null,
+    favorites: lib ? [...lib.favorites] : [],
+    recent: lib ? [...lib.recent] : [],
+    bestScores: lib ? { ...lib.bestScores } : {},
+    currentGameId: view === "game" && currentGame ? currentGame.id : null,
+    gameId: view === "game" && currentGame ? currentGame.id : null,
+    game: gameSnap,
+    gameState: gameSnap.state,
+    state: gameSnap.state,
+    score: gameSnap.score,
+    best: gameSnap.best,
+    lives: gameSnap.lives,
+    time: gameSnap.time,
+    label: gameSnap.label,
+    paused,
+    requireStart: control.requireStart,
+    pairingOpen: Boolean(pairingOpen || isPairingOverlayOpen()),
+    silent: control.silent,
+    connection,
+    library: lib,
+    remote: adapter.getRemoteState(),
+  };
+}
+
+function exposeArcadeTestHook() {
+  window.__ARCADE_TEST__ = {
+    getState: () => buildPublicState(),
+    getSnapshot: () => buildPublicState(),
+    snapshot: () => buildPublicState(),
+    launchGame: (id, options) => launchGame(id, options || {}),
+    home: () => triggerHome("test"),
+    selectGame: (id) => {
+      if (typeof id !== "string" || !Object.prototype.hasOwnProperty.call(ARCADE_GAMES, id)) return false;
+      if (!library) return false;
+      let ok = library.selectId(id, { silent: true });
+      if (!ok) {
+        library.setView("all", { silent: true });
+        ok = library.selectId(id, { silent: true });
+      }
+      return ok;
+    },
+    setLibraryView: (nextView) => {
+      if (!library) return null;
+      const normalized = LIBRARY_VIEW_ALIASES[String(nextView || "").toLowerCase()] || String(nextView || "").toLowerCase();
+      if (!LIBRARY_VIEWS.includes(normalized)) return library.getState().view;
+      library.setView(normalized, { silent: true });
+      return library.getState().view;
+    },
+    toggleFavorite: (id) => {
+      if (!library) return false;
+      return library.toggleFavorite(id || library.getSelectedId());
+    },
+    // Extra helpers useful for QA/debugging.
+    pause: () => pauseGame(),
+    resume: () => resumeGame(),
+    retry: () => retryGame(),
+    openPairing: () => openPairingOverlay(),
+    getRemoteState: () => adapter.getRemoteState(),
+    getGame: () => adapter.getGameSnapshot(),
+    getConnection: () => getDisplayConnection()?.getSnapshot?.() || null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Frame loop
+// ---------------------------------------------------------------------------
+
+function frameLoop(now) {
+  requestAnimationFrame(frameLoop);
+  const t = typeof now === "number" && Number.isFinite(now) ? now : performance.now();
+  const previous = lastFrameTime || t;
+  const elapsed = Math.min(0.25, Math.max(0, (t - previous) / 1000));
+  lastFrameTime = t;
+  // Shared silence check + HUD refresh each animation frame.
+  displaySessionTick();
+  if (view === "game" && currentGame) {
+    if (!paused && !currentGame.ended && !currentGame.failed) {
+      accumulator += elapsed;
+      let steps = 0;
+      let st = readGameStateSafe();
+      if (currentGame && !currentGame.failed && !currentGame.ended && st && isEndedState(st)) {
+        finishGame(st);
+      } else if (currentGame && !currentGame.failed && !currentGame.ended) {
+        while (
+          accumulator >= FIXED_DT &&
+          steps < MAX_CATCHUP_STEPS &&
+          currentGame &&
+          !paused &&
+          !currentGame.ended &&
+          !currentGame.failed &&
+          !pairingOpen
+        ) {
+          const inputFrame = arcadeInput.snapshot();
+          currentGame.tick = (currentGame.tick || 0) + 1;
+          if (
+            (inputFrame.held | inputFrame.pressed | inputFrame.released) !== 0 &&
+            currentGame.inputLog.length < INPUT_LOG_LIMIT
+          ) {
+            currentGame.inputLog.push({
+              tick: currentGame.tick,
+              held: inputFrame.held,
+              pressed: inputFrame.pressed,
+              released: inputFrame.released,
+            });
+          }
+          try {
+            currentGame.instance.update(inputFrame, FIXED_DT);
+          } catch (error) {
+            handleRuntimeError(error, "update");
+            break;
+          }
+          accumulator -= FIXED_DT;
+          steps += 1;
+          if (!currentGame || currentGame.ended || currentGame.failed) break;
+          st = readGameStateSafe();
+          if (!currentGame || currentGame.ended || currentGame.failed) break;
+          if (st) {
+            updateGameHud(st);
+            if (isEndedState(st)) {
+              finishGame(st);
+              break;
+            }
+          }
+        }
+        // Cap catch-up: discard excess backlog after MAX_CATCHUP_STEPS.
+        if (accumulator >= FIXED_DT) accumulator = 0;
+      }
+    } else {
+      accumulator = 0;
+    }
+    if (currentGame && !currentGame.failed) {
+      try {
+        if (ctx) ctx.imageSmoothingEnabled = false;
+        currentGame.instance.render(ctx);
+      } catch (error) {
+        handleRuntimeError(error, "render");
+      }
+    }
+  }
+  displaySessionAfterRender(t);
+}
+
+// ---------------------------------------------------------------------------
+// Initialization
+// ---------------------------------------------------------------------------
+
+function bindUi() {
+  connectButton?.addEventListener("click", (event) => {
+    event.preventDefault();
+    connectButton.blur?.();
+    unlockAudioOnce();
+    openPairingOverlay();
+  });
+
+  pauseResumeBtn?.addEventListener("click", (event) => {
+    event.preventDefault();
+    pauseResumeBtn.blur?.();
+    if (pairingOpen) return;
+    if (control.requireStart) {
+      showToast("Press START to resume", 1600);
+      return;
+    }
+    resumeGame();
+  });
+
+  pauseHomeBtn?.addEventListener("click", (event) => {
+    event.preventDefault();
+    pauseHomeBtn.blur?.();
+    if (pairingOpen) return;
+    goHome();
+  });
+
+  resultRetryBtn?.addEventListener("click", (event) => {
+    event.preventDefault();
+    resultRetryBtn.blur?.();
+    if (pairingOpen) return;
+    if (control.requireStart) {
+      showToast("Press START to retry", 1600);
+      return;
+    }
+    retryGame();
+  });
+
+  resultHomeBtn?.addEventListener("click", (event) => {
+    event.preventDefault();
+    resultHomeBtn.blur?.();
+    if (pairingOpen) return;
+    goHome();
+  });
+
+  gamePauseBtn?.addEventListener("click", (event) => {
+    event.preventDefault();
+    gamePauseBtn.blur?.();
+    if (pairingOpen || control.requireStart || view !== "game" || !currentGame || currentGame.ended) return;
+    if (paused) resumeGame();
+    else pauseGame();
+  });
+
+  gameHomeBtn?.addEventListener("click", (event) => {
+    event.preventDefault();
+    gameHomeBtn.blur?.();
+    if (pairingOpen) return;
+    goHome();
+  });
+
+  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("pointerdown", unlockAudioOnce, { passive: true });
+  window.addEventListener("blur", () => {
+    if (localDown.size > 0) {
+      localDown.clear();
+      localSuppressedUntilRelease = false;
+      syncArcadeInput();
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      releaseWakeLock();
+    } else if (document.visibilityState === "visible") {
+      requestWakeLock();
+    }
+  });
+}
+
+async function init() {
+  if (typeof window === "undefined" || !appEl) return;
+  const params = new URLSearchParams(window.location.search);
+  urlSeed = parseSeed(params.get("seed") ?? params.get("SEED"));
+  const deepLinkGame = params.get("game") || params.get("GAME") || "";
+
+  library = createLibrary({
+    onLaunch: (id) => {
+      launchGame(id);
+    },
+    onSound: playUiSound,
+    isLocked: () => pairingOpen || control.requireStart,
+    onLocked: () => {
+      if (pairingOpen) return;
+      showToast(control.requireStart ? "Press START to resume" : "Input locked", 1500);
+    },
+  });
+
+  bindUi();
+  applyViewDom();
+  updateOverlays();
+  exposeArcadeTestHook();
+
+  initDisplaySession({
+    gameId: LIBRARY_GAME_ID,
+    adapter,
+    shouldIgnoreShortcut: (event) => isTypingTarget(event.target),
+  });
+
+  lastFrameTime = performance.now();
+  requestAnimationFrame(frameLoop);
+
+  if (deepLinkGame) {
+    if (Object.prototype.hasOwnProperty.call(ARCADE_GAMES, deepLinkGame)) {
+      await launchGame(deepLinkGame);
+    } else {
+      showToast("Unknown cartridge in link", 2200);
+    }
+  }
+}
+
+init();

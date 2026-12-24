@@ -493,6 +493,105 @@ async function testGameMetadata() {
   console.log("PASS game metadata: default, custom waiting/paired/reconnect, 400 validation");
 }
 
+async function testArcadeRelay() {
+  const res = await createSessionWithBody({ game: "arcade-library" });
+  assert.equal(res.status, 200, "arcade-library session creation status");
+  const session = await res.json();
+  const { code, displayToken, expiresAt } = session;
+
+  const display = new TestClient(displayUrl(code, displayToken), "arcade-display");
+  await display.waitOpen();
+  await expectMessage(display, {
+    type: "waiting",
+    code,
+    expiresAt,
+    game: "arcade-library",
+  });
+
+  const controller = new TestClient(controllerUrl(code), "arcade-controller");
+  await controller.waitOpen();
+  const token = await expectPaired(controller, {
+    resumed: false,
+    game: "arcade-library",
+  });
+  await expectMessage(display, { type: "controllerConnected", resumed: false });
+
+  // Display -> controller: canonical game relay with extra fields stripped.
+  display.send({ type: "game", game: "ldl-001", junk: true });
+  await expectMessage(controller, { type: "game", game: "ldl-001" });
+  display.send({ type: "game", game: "arcade-library" });
+  await expectMessage(controller, { type: "game", game: "arcade-library" });
+
+  // Controller -> display: canonical home relay (no bitmask).
+  controller.send({ type: "home" });
+  await expectMessage(display, { type: "home" });
+  // Home is valid activity; the connection stays open and relays input.
+  controller.send({ type: "input", seq: 1, buttons: 0 });
+  await expectMessage(display, { type: "input", seq: 1, buttons: 0 });
+
+  // Non-canonical home frames (extra fields/bitmask junk) close with 4005.
+  controller.send({ type: "home", buttons: 16 });
+  await expectClose(controller, 4005);
+  await expectMessage(display, { type: "controllerDisconnected" });
+
+  // Reconnect token survives and keeps the initial session metadata.
+  const controller2 = new TestClient(controllerUrl(code, token), "arcade-controller-2");
+  await controller2.waitOpen();
+  await expectPaired(controller2, { resumed: true, token, game: "arcade-library" });
+  await expectMessage(display, { type: "controllerReconnected" });
+  display.send({ type: "game", game: "ldl-020" });
+  await expectMessage(controller2, { type: "game", game: "ldl-020" });
+
+  // Malformed display -> controller game frames close the display with 4005.
+  let activeDisplay = display;
+  const malformedGames = [
+    ["uppercase slug", { type: "game", game: "LDL-001" }],
+    ["empty slug", { type: "game", game: "" }],
+    ["non-string slug", { type: "game", game: 7 }],
+    ["missing slug", { type: "game" }],
+    ["too-long slug", { type: "game", game: "a".repeat(33) }],
+    ["invalid characters", { type: "game", game: "ldl 001" }],
+  ];
+  for (let i = 0; i < malformedGames.length; i++) {
+    const [label, frame] = malformedGames[i];
+    if (i > 0) {
+      activeDisplay = new TestClient(
+        displayUrl(code, displayToken),
+        `arcade-display-bad-${i}`,
+      );
+      await activeDisplay.waitOpen();
+      await expectMessage(activeDisplay, {
+        type: "controllerConnected",
+        resumed: true,
+      });
+    }
+    activeDisplay.send(frame);
+    const closeInfo = await expectClose(activeDisplay, 4005);
+    assert.ok(label && closeInfo, "malformed game frame rejected");
+    await expectMessage(controller2, { type: "displayDisconnected" });
+  }
+
+  // A fresh display can still attach and relay after the rejected frames.
+  const displayAfter = new TestClient(
+    displayUrl(code, displayToken),
+    "arcade-display-after",
+  );
+  await displayAfter.waitOpen();
+  await expectMessage(displayAfter, { type: "controllerConnected", resumed: true });
+  displayAfter.send({ type: "game", game: "ldl-007" });
+  await expectMessage(controller2, { type: "game", game: "ldl-007" });
+
+  controller2.close();
+  await expectClose(controller2, 1000);
+  await expectMessage(displayAfter, { type: "controllerDisconnected" });
+  displayAfter.close();
+  await expectClose(displayAfter, 1000);
+
+  console.log(
+    "PASS arcade relay: game display->controller, home controller->display, malformed 4005",
+  );
+}
+
 async function testMainFlow() {
   const session = await createSession("https://lodalite.com");
   const { code, expiresAt, displayToken } = session;
@@ -764,6 +863,7 @@ async function main() {
   if (mode === "main") {
     await testHealthAndCors();
     await testGameMetadata();
+    await testArcadeRelay();
     await testMainFlow();
     await testPreUpgradeAndOrigins();
   } else if (mode === "ttl") {

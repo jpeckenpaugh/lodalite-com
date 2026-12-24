@@ -151,6 +151,9 @@ export function initDisplaySession({ gameId = "game-pending", adapter: displayAd
       adapter.noteActivity(performance.now());
       refreshHud();
     },
+    onHome() {
+      adapter.onHome?.();
+    },
   });
 
   initPairingUI(connection, {

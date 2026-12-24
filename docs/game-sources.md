@@ -51,7 +51,7 @@ complete pairing.
 | Lumentera | D-pad, A, B, START, SELECT. D-pad moves; A jump/glide; B fires; Up/Down invoke powers; START pause; SELECT restart modal. Title world selection, pause, campaign advance, and restart are remote-navigable. | Live world switching (`1`–`4`), mute (`M`), reset (`R`), input record/replay (`G`/`P`), debug overlay (`F3`), and touch/host debug controls remain laptop-only. |
 | Threat Sweep | All 10 buttons. D-pad cursor/menu; A use tool/activate; B cycle tool/back; X scan; Y clear; SELECT mark; START pause. Mission queue, mission play, pause, and result actions are remote-navigable. | The sound on/off toggle in the header/home screen remains laptop-only (pointer/keyboard). Direct mouse/touch grid input remains available locally. |
 | Minesweeper | All 10 buttons. D-pad cursor/menu; A reveal/activate; B flag/back; X flag mode; Y new board; START pause; SELECT cycles the five modes. Pause overlay navigation works from the controller. | Seed entry, checkpoint/model selection, LINK copy, heatmap/flag/mask toggles, AI/concurrent speed sliders, and model/tab detail panels remain laptop-only; choosing a specific seed or ONNX model requires the laptop UI or URL. |
-| Turbo Tails | All 10 buttons. D-pad steers/gas/brake; A boost; B item; X drift; Y special; START pause; SELECT restart modal. DOM menus are focus-navigable with D-pad/A/B and cinematic skips with A/B/START. | Returning to the garage/track via browser `confirm()` (Retire cup) cannot be driven from the controller; it needs laptop keyboard/pointer confirmation. Keyboard (WASD/arrows/Shift/Q/E/P) and touch controls remain laptop-local. |
+| Turbo Tails | All 10 buttons. D-pad steers/gas/brake; A boost; B item; X drift; Y special; START pause; SELECT restart modal. DOM menus are focus-navigable with D-pad/A/B and cinematic skips with A/B/START. | Some exotic side flows remain laptop-keyboard/pointer oriented (e.g. custom model-related flows); Retire Cup now uses an inline controller-navigable confirm/cancel flow. Keyboard (WASD/arrows/Shift/Q/E/P) and touch controls remain laptop-local. |
 
 ## Per-game source notes
 
@@ -111,3 +111,12 @@ complete pairing.
   (`lilita-license.txt`, `nunito-license.txt`) were not present in the local
   vendored folder; copies are provided in `LICENSES/`. The OFL grant covers
   only the two fonts, not the game code or art.
+
+## Retro Arcade originals
+
+The 20 Retro Arcade cartridges (`arcade/games/ldl-001.js` through
+`ldl-020.js`), the shared arcade engine, cartridge covers, and console shell
+are original implementations created for Lodalite.com and are covered by the
+site's MIT license in `LICENSE`. Sprint references (Pong, Breakout, etc.) are
+mechanical shorthand only; all names, artwork, and code are original. See
+`docs/arcade-contract.md` for the cartridge interface and controller mappings.

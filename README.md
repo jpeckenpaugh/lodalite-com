@@ -7,6 +7,7 @@ touching the laptop.
 ## Live
 
 - Games lobby: <https://lodalite.com/>
+- Retro Arcade library: <https://lodalite.com/arcade/>
 - Controller: <https://lodalite.com/controller/>
 - Relay Worker: `wss://wire.lodalite.com` (`GET /health` for a health check)
 
@@ -24,6 +25,27 @@ touching the laptop.
 | **Threat Sweep** | `/threat-sweep/` | D-pad cursor, A use tool, B cycle/back, X scan, Y clear, Select mark, Start pause |
 | **Minesweeper** | `/minesweeper/` | D-pad cursor, A reveal, B flag, X flag mode, Y new board, Start pause, Select mode |
 | **Turbo Tails** | `/turbo-tails/` | D-pad steer/gas/brake, A boost, B item, X drift, Y special, Start pause, Select restart |
+
+### Retro Arcade
+
+The **Retro Arcade** at `/arcade/` is a single-page console with 20 original
+320×240 pixel-art cartridges (`LDL-001`–`LDL-020`): Pulse Court, Crystal
+Cascade, Orbital Defense, Drift Sector, Circuit Crawler, Marsh Crossing,
+Gravity Foundry, Lantern Labyrinth, Star Swarm, Skyshield, Garden Siege, Deep
+Excavation, Prism Hopper, Clocktower Climb, Sky Lancers, Frontier Patrol, Fuse
+Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
+
+- Pair the phone once in the Arcade shell; pairing persists while browsing,
+  launching, pausing, retrying, returning Home, and switching cartridges.
+- Browse **All Games**, **Favorites**, and **Recently Played** with the D-pad;
+  A launches, B goes back, X favorites, Y/Start cycles views. Each cover has
+  original pixel art and its LDL number.
+- The phone keeps a universal **Home** button to return to the library from any
+  game. Each game maps to the D-pad plus at most two actions (A/B), START
+  pauses/resumes, and labels/prompts update with the active cartridge.
+- Best scores, favorites, recent order, and last-run seeds/inputs are stored
+  locally. The full cartridge/engine contract is in
+  [`docs/arcade-contract.md`](docs/arcade-contract.md).
 
 ## How it works
 
@@ -44,9 +66,13 @@ display FPS.
 
 ## Architecture
 
-- **Lobby** — static `index.html` + `home.css` + `home.js` 10-tile game grid.
+- **Lobby** — static `index.html` + `home.css` + `home.js` 10-tile game grid plus
+  a Retro Arcade collection entry.
 - **Games** — zero-build game pages at root `/<game-id>/`, each with a display
   adapter under its `display/` directory and optional game-side remote seams.
+- **Retro Arcade console** — `arcade/` with a shared 320×240 fixed-60Hz engine
+  (`arcade/engine/`), 20 cartridge modules (`arcade/games/ldl-001.js` …
+  `ldl-020.js`), cartridge covers, and the persistent-pairing library shell.
 - **Shared display shell** — `shared/display/` provides session creation,
   pairing QR overlay, connection/reconnect handling, HUD, fullscreen, FPS
   reporting, and the controller relay test hook.
@@ -106,9 +132,10 @@ npm test
 ```
 
 The Playwright suite starts its own static server and `wrangler dev --local`,
-then tests the 10-game lobby, pairing profiles, gameplay over real WebSockets,
-disconnect/reconnect gating, controller reloads, portrait handling,
-diagnostics, MIME types, and Worker endpoints. See
+then tests the root lobby, Retro Arcade library and all 20 cartridges, pairing
+profiles, gameplay over real WebSockets, disconnect/reconnect gating, controller
+Home/profile switching, reload handling, portrait behavior, diagnostics, MIME
+types, and Worker endpoints. See
 [`tests/README.md`](tests/README.md) for Chromium/port options. Lower-level
 Worker protocol smoke tests live in [`worker/test/smoke.mjs`](worker/test/smoke.mjs).
 

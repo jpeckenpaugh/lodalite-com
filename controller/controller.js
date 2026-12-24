@@ -11,6 +11,7 @@ const TOKEN_KEY_PREFIX = "lodalite:token:";
 const RECONNECT_BASE_MS = 250;
 const RECONNECT_MAX_MS = 3000;
 const PING_INTERVAL_MS = 1000;
+const MAX_RTT_SAMPLES = 12;
 const PAIR_FLASH_MS = 850;
 const RESUME_FLASH_MS = 550;
 const WS_CONNECTING = 0;
@@ -42,10 +43,12 @@ const els = {
   diagToggle: $("diag-toggle"),
   diagPanel: $("diag-panel"),
   diagRtt: $("diag-rtt"),
+  diagJitter: $("diag-jitter"),
   diagRate: $("diag-rate"),
   diagFps: $("diag-fps"),
   // Controls
   dpad: $("dpad"),
+  homeBtn: $("home-btn"),
 };
 
 const controlEls = Array.from(document.querySelectorAll("#gamepad-screen [data-button]"));
@@ -100,6 +103,7 @@ let pingTimer = null;
 let pingId = 0;
 const pendingPings = new Map();
 let rttMs = null;
+let rttSamples = [];
 let displayFps = null;
 let inputSendTimes = [];
 
@@ -107,6 +111,10 @@ let inputSendTimes = [];
 const presses = new Map(); // key -> button name
 const dpadPointers = new Map(); // pointerId -> direction name | null
 const capturedPointers = new Map(); // pointerId -> element
+const homePointers = new Set(); // pointerId currently pressing Home
+let suppressNextHomeClick = false;
+let suppressNextHomeClickTimer = null;
+let homeSendCount = 0;
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -290,9 +298,23 @@ function computeInputRate() {
   return count;
 }
 
+function computeJitter() {
+  if (rttSamples.length < 2) return null;
+  let total = 0;
+  for (let i = 1; i < rttSamples.length; i += 1) {
+    total += Math.abs(rttSamples[i] - rttSamples[i - 1]);
+  }
+  return total / (rttSamples.length - 1);
+}
+
 function renderDiagnostics() {
   if (!els.diagRtt) return;
   els.diagRtt.textContent = rttMs == null ? "—" : `${Math.max(0, Math.round(rttMs))} ms`;
+  if (els.diagJitter) {
+    const jitter = computeJitter();
+    els.diagJitter.textContent =
+      jitter == null ? "—" : `${Math.max(0, Math.round(jitter))} ms`;
+  }
   els.diagRate.textContent = `${computeInputRate().toFixed(1)} /s`;
   if (displayFps == null) {
     els.diagFps.textContent = "—";
@@ -305,6 +327,7 @@ function renderDiagnostics() {
 function resetDiagnostics() {
   pendingPings.clear();
   rttMs = null;
+  rttSamples = [];
   displayFps = null;
   inputSendTimes = [];
   renderDiagnostics();
@@ -525,6 +548,7 @@ function clearAllInputs({ sendNeutral = true } = {}) {
   const hadState =
     presses.size > 0 || dpadPointers.size > 0 || capturedPointers.size > 0;
 
+  clearHomePresses();
   presses.clear();
   dpadPointers.clear();
 
@@ -545,6 +569,120 @@ function clearAllInputs({ sendNeutral = true } = {}) {
     sendInput();
   }
   return hadState;
+}
+
+// ---------------------------------------------------------------------------
+// Universal Home control (not part of the 10-bit input mask)
+// ---------------------------------------------------------------------------
+
+function syncHomeVisual() {
+  const btn = els.homeBtn;
+  if (!btn) return;
+  const pressed = homePointers.size > 0;
+  btn.classList.toggle("is-pressed", pressed);
+  btn.setAttribute("aria-pressed", pressed ? "true" : "false");
+}
+
+function releaseHomePointer(pointerId) {
+  if (!els.homeBtn || !homePointers.delete(pointerId)) return;
+  try {
+    if (els.homeBtn.hasPointerCapture?.(pointerId)) {
+      els.homeBtn.releasePointerCapture(pointerId);
+    }
+  } catch {
+    // Pointer may already be gone.
+  }
+  syncHomeVisual();
+}
+
+function clearHomePresses() {
+  const btn = els.homeBtn;
+  if (!btn) return;
+  const pointers = Array.from(homePointers);
+  homePointers.clear();
+  syncHomeVisual();
+  for (const pointerId of pointers) {
+    try {
+      if (btn.hasPointerCapture?.(pointerId)) btn.releasePointerCapture(pointerId);
+    } catch {
+      // Pointer may already be gone.
+    }
+  }
+}
+
+function sendHome() {
+  if (!canSend()) return false;
+  try {
+    ws.send(JSON.stringify({ type: "home" }));
+  } catch {
+    return false;
+  }
+  homeSendCount += 1;
+  return true;
+}
+
+function onHomePointerDown(event) {
+  const btn = els.homeBtn;
+  if (!btn) return;
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  if (homePointers.has(event.pointerId)) releaseHomePointer(event.pointerId);
+  if (event.cancelable) event.preventDefault();
+  try {
+    btn.setPointerCapture(event.pointerId);
+  } catch {
+    // Window pointerup/cancel fallback still releases the visual state.
+  }
+  homePointers.add(event.pointerId);
+  syncHomeVisual();
+}
+
+function onHomePointerEnd(event) {
+  const btn = els.homeBtn;
+  if (!btn || !homePointers.has(event.pointerId)) return;
+  if (event.type === "lostpointercapture") {
+    if (btn.hasPointerCapture?.(event.pointerId)) return;
+  }
+  const activate = event.type === "pointerup";
+  homePointers.delete(event.pointerId);
+  try {
+    if (btn.hasPointerCapture?.(event.pointerId)) {
+      btn.releasePointerCapture(event.pointerId);
+    }
+  } catch {
+    // Pointer may already be gone.
+  }
+  syncHomeVisual();
+  if (activate) {
+    suppressNextHomeClick = true;
+    if (suppressNextHomeClickTimer) clearTimeout(suppressNextHomeClickTimer);
+    // The browser's synthesized click (if any) follows the pointer sequence
+    // in the same task; clear the guard shortly after so keyboard activation
+    // and programmatic clicks stay responsive.
+    suppressNextHomeClickTimer = setTimeout(() => {
+      suppressNextHomeClick = false;
+      suppressNextHomeClickTimer = null;
+    }, 0);
+    sendHome();
+  }
+}
+
+function onGlobalHomePointerEnd(event) {
+  if (homePointers.has(event.pointerId)) releaseHomePointer(event.pointerId);
+}
+
+function onHomeClick(event) {
+  if (event) event.preventDefault();
+  if (suppressNextHomeClick) {
+    suppressNextHomeClick = false;
+    if (suppressNextHomeClickTimer) {
+      clearTimeout(suppressNextHomeClickTimer);
+      suppressNextHomeClickTimer = null;
+    }
+    return;
+  }
+  // Mouse/touch clicks have already been handled on pointerup.
+  if (event && event.detail > 0) return;
+  sendHome();
 }
 
 function onDpadPointerDown(event) {
@@ -691,6 +829,8 @@ function handlePong(msg) {
   if (sentAt === undefined) return;
   pendingPings.delete(msg.id);
   rttMs = Math.max(0, performance.now() - sentAt);
+  rttSamples.push(rttMs);
+  if (rttSamples.length > MAX_RTT_SAMPLES) rttSamples.shift();
   renderDiagnostics();
 }
 
@@ -700,6 +840,13 @@ function handleDisplayStatus(msg) {
   if (!Number.isFinite(fps) || fps < 0) return;
   displayFps = fps;
   renderDiagnostics();
+}
+
+function handleGameMessage(msg) {
+  if (!msg || typeof msg.game !== "string") return;
+  const gameId = msg.game.trim();
+  if (!gameId) return;
+  applyGameProfile(gameId);
 }
 
 function handleMessage(raw) {
@@ -719,6 +866,9 @@ function handleMessage(raw) {
       break;
     case "displayStatus":
       handleDisplayStatus(msg);
+      break;
+    case "game":
+      handleGameMessage(msg);
       break;
     case "displayDisconnected":
       handleDisplayDisconnected();
@@ -1063,7 +1213,18 @@ function setupInput() {
     el.addEventListener("contextmenu", (event) => event.preventDefault());
   }
 
+  if (els.homeBtn) {
+    els.homeBtn.addEventListener("pointerdown", onHomePointerDown);
+    els.homeBtn.addEventListener("pointerup", onHomePointerEnd);
+    els.homeBtn.addEventListener("pointercancel", onHomePointerEnd);
+    els.homeBtn.addEventListener("lostpointercapture", onHomePointerEnd);
+    els.homeBtn.addEventListener("click", onHomeClick);
+    els.homeBtn.addEventListener("contextmenu", (event) => event.preventDefault());
+  }
+
   window.addEventListener("pointermove", onDpadPointerMove);
+  window.addEventListener("pointerup", onGlobalHomePointerEnd);
+  window.addEventListener("pointercancel", onGlobalHomePointerEnd);
   window.addEventListener("pointerup", onGlobalPointerEnd);
   window.addEventListener("pointercancel", onGlobalPointerEnd);
   window.addEventListener("blur", () => {
@@ -1212,8 +1373,12 @@ function getTestState() {
     gamepadVisible: !els.gamepadScreen.hidden,
     diagnosticsOpen: diagOpen,
     rttMs,
+    jitterMs: computeJitter(),
     inputRate: computeInputRate(),
     displayFps,
+    hasHomeControl: Boolean(els.homeBtn),
+    homePressed: homePointers.size > 0,
+    homeSendCount,
     game: currentGameId,
     gameTitle: currentGame ? currentGame.title : currentGameId,
     gameHint: activeProfile ? activeProfile.hint : "",

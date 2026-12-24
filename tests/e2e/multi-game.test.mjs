@@ -463,11 +463,31 @@ async function waitForGameReady(page, gameId, timeout = 12_000) {
   await page.waitForFunction(predicate, null, { timeout });
 }
 
-test("home menu: root shows all ten games, links work, and game pages load without errors or 404s", { timeout: 90_000 }, async (t) => {
+test("home menu: root shows ten classic games plus Retro Arcade entry, links work, and game pages load without errors or 404s", { timeout: 90_000 }, async (t) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   t.after(() => context.close());
   const page = await context.newPage();
   const errors = watchPage(page, "home");
+
+  const ownGames = Object.values(GAMES).filter((game) => !game.arcade);
+  assert.equal(ownGames.length, 10, "shared/games.js should keep ten non-arcade root games");
+
+  await page.goto(`${STATIC_BASE}/`, { waitUntil: "load" });
+
+  const arcadeEntry = page.locator('a.arcade-entry[href="/arcade/"]');
+  await arcadeEntry.waitFor({ state: "visible" });
+  assert.match((await arcadeEntry.textContent()) || "", /RETRO ARCADE/i);
+  await Promise.all([
+    page.waitForURL((url) => url.pathname === "/arcade/"),
+    arcadeEntry.click(),
+  ]);
+  await page.waitForFunction(
+    () => Boolean(window.__ARCADE_TEST__?.getState) && document.querySelectorAll(".game-tile").length === 20,
+    null,
+    { timeout: 8000 },
+  );
+  assert.equal(await page.locator(".game-tile").count(), 20, "arcade entry should load the 20-game library");
+  assertNoErrors(errors);
 
   await page.goto(`${STATIC_BASE}/`, { waitUntil: "load" });
   const cards = await page.evaluate(() =>
@@ -478,12 +498,12 @@ test("home menu: root shows all ten games, links work, and game pages load witho
       text: card.textContent.replace(/\s+/g, " ").trim(),
     })),
   );
-  const expected = Object.values(GAMES).map((game) => ({
+  const expected = ownGames.map((game) => ({
     href: game.path,
     title: game.title,
     genre: game.genre,
   }));
-  assert.equal(cards.length, 10, "home menu should present all ten game cards");
+  assert.equal(cards.length, 10, "home menu should present all ten non-arcade game cards");
   assert.equal(new Set(cards.map((card) => card.href)).size, 10, "card hrefs should be unique");
   for (const game of expected) {
     const card = cards.find((entry) => entry.href === game.href);
@@ -493,7 +513,7 @@ test("home menu: root shows all ten games, links work, and game pages load witho
     assert.match(card.text, /Connect Controller/i, `${game.href} card should advertise Connect Controller`);
   }
 
-  for (const game of Object.values(GAMES)) {
+  for (const game of ownGames) {
     await page.goto(`${STATIC_BASE}/`, { waitUntil: "load" });
     await page.locator(`a.game-card[href="${game.path}"]`).waitFor({ state: "visible" });
     await Promise.all([

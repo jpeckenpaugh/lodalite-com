@@ -618,11 +618,17 @@ test("gameplay: buttons, d-pad, multitouch, short taps, menus and restart modal 
 
   // Move away from spawn and spend ammo so restart has a visible effect,
   // then SELECT + A confirms a fresh run at the spawn point with full ammo.
-  const preRestartMoveX = (await gameState(displayPage)).playerX;
+  // Wait and assert against the same spawnX baseline so timing/load cannot
+  // leave the player inside the post-wait assertion margin.
   const preRestartRight = { ...(await centerOf(controller, '[data-button="RIGHT"]')), id: 1 };
   await touchStart(cdp, [preRestartRight]);
   await waitControllerButtons(controller, BITS.RIGHT);
-  await waitUntil(displayPage, (x0) => window.__GAME_TEST__().playerX > x0 + 60, preRestartMoveX, 2500);
+  await waitUntil(
+    displayPage,
+    (spawn) => window.__GAME_TEST__().playerX > spawn + 60,
+    spawnX,
+    5000,
+  );
   await releaseAllTouches(controller, cdp);
   await waitUntil(displayPage, () => (window.__LODALITE_DISPLAY_TEST__.getState().remote.held & 8) === 0);
 

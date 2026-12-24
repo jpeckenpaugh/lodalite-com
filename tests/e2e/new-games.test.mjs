@@ -1930,7 +1930,14 @@ test("lumentera reconnect: paused/frozen on disconnect, reconnect requires Start
     { timeout: 2000 },
   );
   const resumedTicks = (await lumenteraState(page)).ticks;
-  await page.waitForTimeout(260);
+  await page.waitForFunction(
+    (ticks) => {
+      const s = globalThis.lumentera.control.getState();
+      return s.paused === false && s.ticks > ticks;
+    },
+    resumedTicks,
+    { timeout: 3000 },
+  );
   const advancing = await lumenteraState(page);
   assert.ok(advancing.ticks > resumedTicks, "resumed world should advance ticks");
   const settled = await lumenteraState(page);
@@ -2303,6 +2310,13 @@ test("controller reload during held input: saved token auto-reconnects, re-appli
 test("static server: serves all game asset types with correct MIME, lengths, and new-route support", { timeout: 15_000 }, async () => {
   const cases = [
     ["/index.html", "text/html"],
+    ["/arcade/", "text/html"],
+    ["/arcade/index.html", "text/html"],
+    ["/arcade/console.js", "text/javascript"],
+    ["/arcade/style.css", "text/css"],
+    ["/arcade/engine/draw.js", "text/javascript"],
+    ["/arcade/games/ldl-001.js", "text/javascript"],
+    ["/shared/arcade-games.js", "text/javascript"],
     ["/rooftop-rush/", "text/html"],
     ["/turbo-tails/index.html", "text/html"],
     ["/shared/games.js", "text/javascript"],
@@ -2349,7 +2363,9 @@ test("static server: serves all game asset types with correct MIME, lengths, and
   assert.deepEqual([...wasmMagic], [0x00, 0x61, 0x73, 0x6d], "guest.wasm should keep wasm bytes intact");
 
   // New game directory redirect/normalisation is supported by the static server.
-  const noSlash = await fetch(`${STATIC_BASE}/rooftop-rush`, { redirect: "manual" });
-  assert.equal(noSlash.status, 301);
-  assert.equal(noSlash.headers.get("location"), "/rooftop-rush/");
+  for (const route of ["/rooftop-rush", "/arcade"]) {
+    const noSlash = await fetch(`${STATIC_BASE}${route}`, { redirect: "manual" });
+    assert.equal(noSlash.status, 301, `${route} should redirect to trailing slash`);
+    assert.equal(noSlash.headers.get("location"), `${route}/`);
+  }
 });

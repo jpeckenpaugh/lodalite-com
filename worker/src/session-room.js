@@ -5,6 +5,7 @@
 import { BUTTON_MASK, PAIRING_TTL_MS } from "../../shared/protocol.js";
 import {
   CLOSE_CODE,
+  isValidGameId,
   normalizeCode,
   normalizeGameId,
   randomToken,
@@ -51,6 +52,12 @@ function isFiniteNumber(value) {
 
 function isNonNegativeFiniteNumber(value) {
   return isFiniteNumber(value) && value >= 0;
+}
+
+// A canonical `{ "type": "home" }` frame has no extra fields (and no bitmask).
+function isCanonicalHomeFrame(msg) {
+  const keys = Object.keys(msg);
+  return keys.length === 1 && keys[0] === "type";
 }
 
 function sendJson(ws, payload) {
@@ -341,6 +348,14 @@ export class SessionRoom {
       this.relayToController({ type: "displayStatus", fps: msg.fps });
       return;
     }
+    if (msg.type === "game") {
+      if (!isValidGameId(msg.game)) {
+        this.rejectSocket(ws, CLOSE_CODE.INVALID_MESSAGE, "invalid game");
+        return;
+      }
+      this.relayToController({ type: "game", game: msg.game });
+      return;
+    }
     this.rejectSocket(ws, CLOSE_CODE.INVALID_MESSAGE, "unsupported message");
   }
 
@@ -373,6 +388,14 @@ export class SessionRoom {
         return;
       }
       this.relayToDisplay({ type: "ping", id: msg.id, t0: msg.t0 });
+      return;
+    }
+    if (msg.type === "home") {
+      if (!isCanonicalHomeFrame(msg)) {
+        this.rejectSocket(ws, CLOSE_CODE.INVALID_MESSAGE, "invalid home");
+        return;
+      }
+      this.relayToDisplay({ type: "home" });
       return;
     }
     this.rejectSocket(ws, CLOSE_CODE.INVALID_MESSAGE, "unsupported message");
