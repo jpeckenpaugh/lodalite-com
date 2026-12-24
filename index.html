@@ -3,88 +3,350 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Lodalite — Play with your laptop + phone</title>
+    <title>Lodalite — Game Lobby</title>
     <meta
       name="description"
-      content="Lodalite turns your laptop into the game screen and your phone into the controller. Pick a game, scan the pairing code, and play."
+      content="Lodalite game lobby. Pick a game on the laptop, then Connect Controller with your phone."
     >
-    <meta name="theme-color" content="#080b12">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#070b16">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <link rel="stylesheet" href="/home.css">
   </head>
   <body>
     <a class="skip-link" href="#games">Skip to the games</a>
-    <div class="page">
-      <header class="hero">
-        <div class="brand">
-          <span class="brand-gem" aria-hidden="true"></span>
-          <span class="brand-name">Lodalite</span>
+
+    <div class="app">
+      <header class="hud">
+        <div class="hud-left">
+          <div class="brand">
+            <svg class="brand-gem" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+              <defs>
+                <linearGradient id="hud-gem-warm" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#fff3d6"/>
+                  <stop offset=".45" stop-color="#ffbe63"/>
+                  <stop offset="1" stop-color="#e57a2e"/>
+                </linearGradient>
+                <linearGradient id="hud-gem-teal" x1="1" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#8ef5e3"/>
+                  <stop offset="1" stop-color="#2b9c9a"/>
+                </linearGradient>
+              </defs>
+              <path d="M16 2.5 27 11l-4.2 14.5L16 29.5 9.2 25.5 5 11z" fill="url(#hud-gem-warm)"/>
+              <path d="M16 2.5 27 11l-11 4z" fill="url(#hud-gem-teal)" opacity=".88"/>
+              <path d="M27 11 23 25.5 16 29.5 16 15z" fill="#c9611f" opacity=".5"/>
+              <path d="M16 2.5 5 11l11 4z" fill="#fff" opacity=".28"/>
+              <path d="M5 11h22M16 2.5 11 15l5 14.5L21 15z" fill="none" stroke="rgba(255,255,255,.35)" stroke-width=".6"/>
+            </svg>
+            <span class="brand-name">Lodalite</span>
+          </div>
+          <span class="hud-context">Laptop + phone</span>
         </div>
-        <p class="eyebrow">Laptop screen + phone gamepad</p>
-        <h1>Play with your<br>
-          <span class="headline-accent">laptop + phone</span></h1>
-        <p class="lede">
-          Open a game on this screen, then use your phone as a controller. Scan a QR
-          code to pair over the wire — no app to install. Keyboard play still works,
-          and the phone gets big, touch-friendly buttons.
-        </p>
-        <div class="hero-points" aria-label="How it works">
-          <span class="point">1. Open a game here</span>
-          <span class="point">2. Connect Controller</span>
-          <span class="point">3. Play from your phone</span>
+
+        <div class="hud-right">
+          <span class="hud-pill" title="Use your phone as a controller">
+            <span class="pill-dot" aria-hidden="true"></span>
+            <span>Phone controller</span>
+          </span>
+          <button
+            id="fullscreen-btn"
+            class="hud-icon-btn"
+            type="button"
+            aria-label="Enter fullscreen"
+            title="Enter fullscreen"
+            aria-pressed="false"
+          >
+            <svg class="icon-svg icon-enter" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <svg class="icon-svg icon-exit" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
         </div>
       </header>
 
-      <main id="games" class="games" aria-labelledby="games-heading">
-        <div class="section-head">
-          <h2 id="games-heading">Pick a game</h2>
-          <p class="section-note">Two small worlds. One borrowed phone.</p>
-        </div>
+      <main id="games" class="lobby" tabindex="-1" aria-labelledby="games-heading">
+        <h2 id="games-heading" class="sr-only">Games</h2>
 
         <div class="game-grid">
           <a class="game-card game-card--pending" href="/game-pending/">
-            <span class="card-glow" aria-hidden="true"></span>
-            <span class="card-top">
-              <span class="card-index" aria-hidden="true">01</span>
-              <span class="card-tag">Side-scroller</span>
+            <span class="card-status" aria-hidden="true"></span>
+
+            <span class="card-copy">
+              <span class="card-genre">Side-scroller</span>
+              <h3>Game Pending</h3>
+              <span class="card-stats">
+                <span class="card-stat"><strong>1 player</strong> · Phone + keyboard</span>
+                <span class="card-stat"><span class="stat-accent">Connect Controller</span> in game</span>
+              </span>
             </span>
-            <h3>Game Pending</h3>
-            <p class="card-tagline">A little name pending. A big side-scroller.</p>
-            <p class="card-description">
-              Run, jump, glide, shoot, and spend power-ups across procedural arenas.
-            </p>
-            <span class="card-cta">Play Game Pending <span class="arrow" aria-hidden="true">→</span></span>
-            <span class="card-art card-art--pending" aria-hidden="true">
-              <span></span><span></span><span></span>
+
+            <span class="card-art" aria-hidden="true">
+              <svg viewBox="0 0 240 240" focusable="false">
+                <defs>
+                  <clipPath id="gp-clip"><rect x="6" y="6" width="228" height="228" rx="34"/></clipPath>
+                  <linearGradient id="gp-bg" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#12203a"/>
+                    <stop offset=".55" stop-color="#0b1428"/>
+                    <stop offset="1" stop-color="#0a1f24"/>
+                  </linearGradient>
+                  <radialGradient id="gp-glow-a" cx=".75" cy=".18" r=".6">
+                    <stop offset="0" stop-color="#5eead4" stop-opacity=".34"/>
+                    <stop offset="1" stop-color="#5eead4" stop-opacity="0"/>
+                  </radialGradient>
+                  <radialGradient id="gp-glow-b" cx=".2" cy=".86" r=".55">
+                    <stop offset="0" stop-color="#b7f34a" stop-opacity=".2"/>
+                    <stop offset="1" stop-color="#b7f34a" stop-opacity="0"/>
+                  </radialGradient>
+                  <linearGradient id="gp-ground" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#1d3b4d"/>
+                    <stop offset="1" stop-color="#0c1c2e"/>
+                  </linearGradient>
+                  <linearGradient id="gp-lime" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0" stop-color="#b7f34a"/>
+                    <stop offset="1" stop-color="#5eead4"/>
+                  </linearGradient>
+                  <linearGradient id="gp-orange" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0" stop-color="#ffb454"/>
+                    <stop offset="1" stop-color="#fb7185"/>
+                  </linearGradient>
+                  <linearGradient id="gp-portal" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#b7f34a"/>
+                    <stop offset=".55" stop-color="#5eead4"/>
+                    <stop offset="1" stop-color="#3b82f6"/>
+                  </linearGradient>
+                </defs>
+                <rect x="6" y="6" width="228" height="228" rx="34" fill="url(#gp-bg)"/>
+                <g clip-path="url(#gp-clip)">
+                  <rect x="6" y="6" width="228" height="228" fill="url(#gp-glow-a)"/>
+                  <rect x="6" y="6" width="228" height="228" fill="url(#gp-glow-b)"/>
+                  <g stroke="#9dc0ff" stroke-opacity=".08" stroke-width="1">
+                    <path d="M30 48h180M30 88h180M30 128h180M30 168h180M54 28v192M90 28v192M126 28v192M162 28v192M198 28v192"/>
+                  </g>
+                  <g fill="#d7e6ff">
+                    <circle cx="38" cy="36" r="1.6" opacity=".55"/>
+                    <circle cx="86" cy="58" r="1.2" opacity=".4"/>
+                    <circle cx="176" cy="126" r="1.5" opacity=".45"/>
+                    <circle cx="52" cy="148" r="1.2" opacity=".4"/>
+                    <circle cx="154" cy="28" r="1.3" opacity=".5"/>
+                  </g>
+
+                  <path d="M6 188 56 152 96 178 142 146 194 182 234 156v78H6z" fill="#0c1a31" opacity=".72"/>
+
+                  <!-- glimmering portal on the far ledge -->
+                  <g>
+                    <rect x="177" y="44" width="38" height="62" rx="19" fill="#081426" stroke="url(#gp-portal)" stroke-width="4"/>
+                    <rect x="185" y="52" width="22" height="46" rx="11" fill="url(#gp-portal)" opacity=".24"/>
+                    <path d="M196 58c11 10 11 26 0 36" fill="none" stroke="#b7f34a" stroke-width="3" stroke-linecap="round" opacity=".85"/>
+                    <circle cx="196" cy="76" r="6" fill="#eaffd0" opacity=".9"/>
+                    <circle cx="196" cy="76" r="13" fill="none" stroke="#5eead4" stroke-width="1.5" opacity=".45"/>
+                  </g>
+
+                  <!-- floating right platform -->
+                  <rect x="148" y="108" width="62" height="12" rx="6" fill="#122f3a" stroke="#5eead4" stroke-opacity=".55" stroke-width="1.5"/>
+                  <rect x="156" y="108" width="46" height="4" rx="2" fill="url(#gp-lime)" opacity=".9"/>
+
+                  <!-- ladder -->
+                  <g stroke="url(#gp-orange)" stroke-width="3.5" stroke-linecap="round">
+                    <path d="M42 132v62M62 132v62"/>
+                    <path d="M42 146h20M42 160h20M42 174h20" stroke-width="3"/>
+                  </g>
+
+                  <!-- left platform -->
+                  <rect x="30" y="126" width="82" height="13" rx="6.5" fill="#13333d" stroke="#b7f34a" stroke-opacity=".5" stroke-width="1.5"/>
+                  <rect x="38" y="126" width="66" height="4" rx="2" fill="url(#gp-lime)" opacity=".88"/>
+
+                  <!-- ground -->
+                  <rect x="6" y="192" width="228" height="42" fill="url(#gp-ground)"/>
+                  <rect x="6" y="192" width="228" height="4" fill="url(#gp-lime)" opacity=".75"/>
+
+                  <!-- crate -->
+                  <g transform="rotate(-6 162 186)">
+                    <rect x="150" y="174" width="24" height="24" rx="4" fill="#132a40" stroke="#ffb454" stroke-opacity=".5" stroke-width="1.5"/>
+                    <path d="M155 181l14 10M169 181l-14 10" stroke="#ffb454" stroke-width="2" opacity=".6"/>
+                  </g>
+
+                  <!-- jump arc -->
+                  <path d="M76 118C100 42 142 34 164 98" fill="none" stroke="#5eead4" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 7" opacity=".75"/>
+                  <path d="M162 86l4 13-12-4" fill="none" stroke="#5eead4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/>
+
+                  <!-- dash trail -->
+                  <g stroke="#ffb454" stroke-width="2.4" stroke-linecap="round" opacity=".75">
+                    <path d="M98 88h-14"/>
+                    <path d="M104 100H86"/>
+                    <path d="M100 112H82"/>
+                  </g>
+
+                  <!-- stick figure mid-jump -->
+                  <g fill="none" stroke="#d9ffb0" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="128" cy="72" r="8.5" fill="#b7f34a" stroke="#0b1428" stroke-width="2.5"/>
+                    <path d="M125 83 118 102"/>
+                    <path d="M124 87 108 79"/>
+                    <path d="M124 87 143 80"/>
+                    <path d="M118 102 105 115l4 10"/>
+                    <path d="M118 102 133 111l2 13"/>
+                  </g>
+
+                  <!-- pickups and ammo -->
+                  <g>
+                    <rect x="70" y="74" width="12" height="12" rx="2.5" fill="#ffb454" transform="rotate(45 76 80)"/>
+                    <rect x="76" y="46" width="9" height="9" rx="2" fill="#5eead4" transform="rotate(45 80.5 50.5)" opacity=".9"/>
+                    <circle cx="148" cy="56" r="6" fill="none" stroke="#ffb454" stroke-width="3"/>
+                  </g>
+
+                  <g fill="#5eead4" opacity=".35">
+                    <circle cx="28" cy="214" r="2"/>
+                    <circle cx="70" cy="208" r="1.5"/>
+                    <circle cx="116" cy="214" r="2"/>
+                    <circle cx="202" cy="210" r="1.5"/>
+                  </g>
+                </g>
+                <rect x="6" y="6" width="228" height="228" rx="34" fill="none" stroke="rgba(160,190,255,.24)" stroke-width="1.5"/>
+              </svg>
             </span>
           </a>
 
           <a class="game-card game-card--vacuum" href="/vacuum-town/">
-            <span class="card-glow" aria-hidden="true"></span>
-            <span class="card-top">
-              <span class="card-index" aria-hidden="true">02</span>
-              <span class="card-tag">Arcade gobbler</span>
+            <span class="card-status" aria-hidden="true"></span>
+
+            <span class="card-copy">
+              <span class="card-genre">Arcade gobbler</span>
+              <h3>Vacuum Town</h3>
+              <span class="card-stats">
+                <span class="card-stat"><strong>2 min</strong> rounds · <span class="stat-nowrap">Phone gamepad</span></span>
+                <span class="card-stat"><span class="stat-accent">Connect Controller</span> in game</span>
+              </span>
             </span>
-            <h3>Vacuum Town</h3>
-            <p class="card-tagline">A little hole, a big appetite.</p>
-            <p class="card-description">
-              Swallow the small stuff, grow your hole, and eat the whole town in two minutes.
-            </p>
-            <span class="card-cta">Play Vacuum Town <span class="arrow" aria-hidden="true">→</span></span>
-            <span class="card-art card-art--vacuum" aria-hidden="true">
-              <span></span>
+
+            <span class="card-art" aria-hidden="true">
+              <svg viewBox="0 0 240 240" focusable="false">
+                <defs>
+                  <clipPath id="vt-clip"><rect x="6" y="6" width="228" height="228" rx="34"/></clipPath>
+                  <linearGradient id="vt-bg" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#251a34"/>
+                    <stop offset=".5" stop-color="#0c1226"/>
+                    <stop offset="1" stop-color="#1b1424"/>
+                  </linearGradient>
+                  <radialGradient id="vt-glow-amber" cx=".18" cy=".2" r=".62">
+                    <stop offset="0" stop-color="#ffb454" stop-opacity=".3"/>
+                    <stop offset="1" stop-color="#ffb454" stop-opacity="0"/>
+                  </radialGradient>
+                  <radialGradient id="vt-glow-cyan" cx=".82" cy=".78" r=".58">
+                    <stop offset="0" stop-color="#5eead4" stop-opacity=".22"/>
+                    <stop offset="1" stop-color="#5eead4" stop-opacity="0"/>
+                  </radialGradient>
+                  <radialGradient id="vt-hole" cx=".5" cy=".42" r=".62">
+                    <stop offset="0" stop-color="#02040a"/>
+                    <stop offset=".62" stop-color="#090b18"/>
+                    <stop offset="1" stop-color="#2a1628"/>
+                  </radialGradient>
+                  <linearGradient id="vt-rim" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#ffb454"/>
+                    <stop offset=".5" stop-color="#fb7185"/>
+                    <stop offset="1" stop-color="#5eead4"/>
+                  </linearGradient>
+                  <linearGradient id="vt-road" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#1c2440"/>
+                    <stop offset="1" stop-color="#0b1022"/>
+                  </linearGradient>
+                </defs>
+                <rect x="6" y="6" width="228" height="228" rx="34" fill="url(#vt-bg)"/>
+                <g clip-path="url(#vt-clip)">
+                  <rect x="6" y="6" width="228" height="228" fill="url(#vt-glow-amber)"/>
+                  <rect x="6" y="6" width="228" height="228" fill="url(#vt-glow-cyan)"/>
+
+                  <g fill="#e7e2ff">
+                    <circle cx="32" cy="30" r="1.5" opacity=".5"/>
+                    <circle cx="102" cy="24" r="1.2" opacity=".45"/>
+                    <circle cx="212" cy="46" r="1.6" opacity=".5"/>
+                    <circle cx="222" cy="122" r="1.2" opacity=".4"/>
+                    <circle cx="28" cy="112" r="1.3" opacity=".4"/>
+                  </g>
+
+                  <!-- street -->
+                  <path d="M6 178c42-12 80-8 122-5s74 2 106-5v66H6z" fill="url(#vt-road)"/>
+                  <path d="M24 214h34M86 220h26M146 217h38M198 222h18" stroke="#8794b8" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 8" opacity=".35"/>
+
+                  <!-- suction swirls -->
+                  <g fill="none" stroke-linecap="round">
+                    <path d="M38 170c-20-46 20-90 76-90 46 0 84 24 94 58" stroke="url(#vt-rim)" stroke-width="2.5" opacity=".5" stroke-dasharray="3 8"/>
+                    <path d="M60 154c-4-40 30-68 68-62 34 5 56 28 62 56" stroke="#ffb454" stroke-width="2" opacity=".45"/>
+                    <path d="M190 158c8-34-14-64-52-72" stroke="#5eead4" stroke-width="2" opacity=".45" stroke-dasharray="2 7"/>
+                  </g>
+
+                  <!-- house, left, tipping in -->
+                  <g transform="rotate(-18 62 84)">
+                    <rect x="40" y="70" width="40" height="32" rx="3" fill="#ffe3ba"/>
+                    <path d="M36 72 60 50l24 22z" fill="#fb7185"/>
+                    <rect x="66" y="46" width="7" height="14" rx="1.5" fill="#a78bfa"/>
+                    <rect x="53" y="84" width="10" height="18" rx="1.5" fill="#7c3f58"/>
+                    <rect x="44" y="78" width="9" height="9" rx="1.5" fill="#ffb454"/>
+                    <rect x="67" y="78" width="9" height="9" rx="1.5" fill="#ffb454"/>
+                  </g>
+
+                  <!-- house, right, tipping in -->
+                  <g transform="rotate(24 180 78)">
+                    <rect x="160" y="66" width="38" height="30" rx="3" fill="#d9f7ff"/>
+                    <path d="M156 68 179 48l23 20z" fill="#f59e0b"/>
+                    <rect x="172" y="78" width="10" height="18" rx="1.5" fill="#35526b"/>
+                    <rect x="163" y="73" width="8" height="8" rx="1.5" fill="#5eead4"/>
+                  </g>
+
+                  <!-- tree being pulled up by the roots -->
+                  <g transform="rotate(-30 112 58)">
+                    <rect x="108" y="58" width="6" height="22" rx="2" fill="#b9824e"/>
+                    <circle cx="111" cy="50" r="16" fill="#2dd4bf"/>
+                    <circle cx="101" cy="57" r="10" fill="#14b8a6"/>
+                    <circle cx="121" cy="56" r="10" fill="#5eead4" opacity=".9"/>
+                  </g>
+
+                  <!-- car sliding toward the hole -->
+                  <g transform="rotate(26 78 132)">
+                    <rect x="58" y="124" width="42" height="16" rx="6" fill="#38bdf8"/>
+                    <path d="M66 124l6-10h18l8 10z" fill="#bae6fd"/>
+                    <circle cx="68" cy="141" r="5.5" fill="#0b1224" stroke="#e2e8ff" stroke-width="2"/>
+                    <circle cx="92" cy="141" r="5.5" fill="#0b1224" stroke="#e2e8ff" stroke-width="2"/>
+                    <rect x="92" y="126" width="5" height="5" rx="1.5" fill="#ffe08a"/>
+                  </g>
+
+                  <!-- coins and debris circling -->
+                  <g>
+                    <circle cx="126" cy="94" r="9" fill="#ffd166" stroke="#b45309" stroke-width="2"/>
+                    <circle cx="126" cy="94" r="4" fill="none" stroke="#fff3c4" stroke-width="1.6"/>
+                    <circle cx="158" cy="118" r="7" fill="#ffd166" stroke="#b45309" stroke-width="2"/>
+                    <circle cx="158" cy="118" r="3" fill="none" stroke="#fff3c4" stroke-width="1.4"/>
+                    <circle cx="104" cy="64" r="6" fill="#ffd166" stroke="#b45309" stroke-width="1.8"/>
+                    <rect x="190" y="128" width="8" height="8" rx="2" fill="#fb7185" transform="rotate(28 194 132)"/>
+                    <rect x="46" y="140" width="7" height="7" rx="2" fill="#5eead4" transform="rotate(-22 49.5 143.5)"/>
+                  </g>
+
+                  <!-- vortex -->
+                  <ellipse cx="130" cy="168" rx="47" ry="30" fill="url(#vt-hole)"/>
+                  <ellipse cx="130" cy="168" rx="47" ry="30" fill="none" stroke="url(#vt-rim)" stroke-width="4"/>
+                  <ellipse cx="130" cy="168" rx="34" ry="20" fill="none" stroke="#fb7185" stroke-width="2" opacity=".55" stroke-dasharray="8 6"/>
+                  <ellipse cx="130" cy="168" rx="20" ry="11" fill="none" stroke="#5eead4" stroke-width="1.8" opacity=".45" stroke-dasharray="5 5"/>
+
+                  <!-- vortex arms -->
+                  <g fill="none" stroke-linecap="round">
+                    <path d="M88 158c-3-21 14-35 34-35" stroke="#ffb454" stroke-width="3" opacity=".8"/>
+                    <path d="M175 152c6 14-4 28-22 32" stroke="#fb7185" stroke-width="3" opacity=".75"/>
+                    <path d="M112 192c-16-2-26-12-27-25" stroke="#5eead4" stroke-width="3" opacity=".7"/>
+                  </g>
+                </g>
+                <rect x="6" y="6" width="228" height="228" rx="34" fill="none" stroke="rgba(160,190,255,.24)" stroke-width="1.5"/>
+              </svg>
             </span>
           </a>
         </div>
-      </main>
 
-      <footer class="footer">
-        <p class="footer-line">
-          <span class="footer-badge">Phone = controller</span>
-          Pair from inside either game with <strong>Connect Controller</strong>.
+        <p class="lobby-hint">
+          <span class="hint-dot" aria-hidden="true"></span>
+          Open a game, then Connect Controller
         </p>
-        <p class="footer-meta">lodalite.com — play on the laptop, steer with the phone.</p>
-      </footer>
+      </main>
     </div>
+
+    <script src="/home.js" defer></script>
   </body>
 </html>
