@@ -47,6 +47,10 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
 - The phone keeps a universal **Home** button to return to the library from any
   game. Each game maps to the D-pad plus at most two actions (A/B), START
   pauses/resumes, and labels/prompts update with the active cartridge.
+- On a phone or touch-first mobile device, the arcade shell automatically shows
+  an on-screen gamepad with the same profile-aware controls (D-pad, A/B when the
+  game uses them, START), so games can also be played natively without a second
+  device. Layouts adapt to portrait and landscape, with ≥44px touch targets.
 - Best scores, favorites, recent order, and last-run seeds/inputs are stored
   locally. The full cartridge/engine contract is in
   [`docs/arcade-contract.md`](docs/arcade-contract.md).

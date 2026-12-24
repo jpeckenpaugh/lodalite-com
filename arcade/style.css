@@ -1087,7 +1087,7 @@ body.arcade-playing .stage-area {
 }
 
 .overlay-actions .btn {
-  min-height: 36px;
+  min-height: 44px;
   padding: 6px 12px;
   font-size: 12px;
 }
@@ -1442,7 +1442,7 @@ body.arcade-playing .stage-area {
   }
 
   .overlay-actions .btn {
-    min-height: 34px;
+    min-height: 44px;
     padding: 5px 9px;
     font-size: 11px;
   }
@@ -1575,9 +1575,9 @@ body.arcade-playing .stage-area {
   }
 
   .overlay-actions .btn {
-    min-height: 28px;
-    padding: 3px 6px;
-    font-size: 10px;
+    min-height: 44px;
+    padding: 4px 8px;
+    font-size: 10.5px;
     border-width: 1px;
   }
 
@@ -1621,6 +1621,301 @@ body.arcade-playing .stage-area {
   .pause-controls {
     margin-top: 6px;
     padding: 5px 8px;
+  }
+}
+
+/* Native on-screen gamepad (touch-first mobile play) ----------------------- */
+
+.mobile-gamepad {
+  --pad-dpad: clamp(142px, min(37vw, 38vh), 152px);
+  --pad-dpad: clamp(142px, min(37vw, 38dvh), 152px);
+  --pad-action: clamp(56px, min(18vw, 18vh), 68px);
+  --pad-action: clamp(56px, min(18vw, 18dvh), 68px);
+  --pad-border: rgba(165, 194, 255, 0.28);
+  --pad-ink: #eef2ff;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  color: var(--pad-ink);
+}
+
+.mobile-gamepad[hidden] {
+  display: none !important;
+}
+
+.mobile-pad-side {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.mobile-dpad {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  width: var(--pad-dpad);
+  height: var(--pad-dpad);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.mobile-pad-btn {
+  -webkit-appearance: none;
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--pad-border);
+  border-radius: 15px;
+  background: linear-gradient(180deg, rgba(26, 39, 73, 0.94), rgba(9, 14, 30, 0.96));
+  color: var(--pad-ink);
+  font-family: var(--sans);
+  text-align: center;
+  box-shadow:
+    0 4px 10px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 60ms ease,
+    background-color 60ms ease,
+    border-color 60ms ease,
+    box-shadow 60ms ease,
+    color 60ms ease;
+}
+
+.mobile-pad-btn.is-pressed {
+  transform: scale(0.95);
+  border-color: rgba(255, 226, 176, 0.92);
+  background: linear-gradient(180deg, #ffd591, #ffb454);
+  color: #2a1704;
+  box-shadow:
+    0 0 18px rgba(255, 180, 84, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+.mobile-dpad-btn {
+  color: #dbe4ff;
+  border-radius: 16px;
+}
+
+.mobile-dpad-up {
+  grid-area: 1 / 2;
+}
+
+.mobile-dpad-left {
+  grid-area: 2 / 1;
+}
+
+.mobile-dpad-right {
+  grid-area: 2 / 3;
+}
+
+.mobile-dpad-down {
+  grid-area: 3 / 2;
+}
+
+.mobile-pad-glyph {
+  display: block;
+  font-size: clamp(15px, 4.2vw, 20px);
+  line-height: 1;
+}
+
+.mobile-dpad-hub {
+  grid-area: 2 / 2;
+  place-self: center;
+  width: 58%;
+  height: 58%;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle at 36% 30%, #273655, #0b1222 72%);
+  border: 1px solid rgba(165, 194, 255, 0.15);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.48);
+}
+
+.mobile-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: max-content;
+  pointer-events: none;
+}
+
+.mobile-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.mobile-action-btn {
+  width: var(--pad-action);
+  height: var(--pad-action);
+  border-radius: 50%;
+  pointer-events: auto;
+}
+
+.mobile-pad-key {
+  display: block;
+  font: 800 clamp(16px, 4.4vw, 21px) / 1 var(--mono);
+  letter-spacing: 0.02em;
+}
+
+.mobile-pad-label {
+  display: block;
+  max-width: 88%;
+  overflow: hidden;
+  color: var(--text-muted);
+  font: 700 clamp(8px, 2vw, 10px) / 1.08 var(--sans);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.mobile-pad-btn.is-pressed .mobile-pad-label {
+  color: rgba(42, 23, 4, 0.82);
+}
+
+.mobile-start-btn {
+  flex-direction: row;
+  gap: 6px;
+  min-width: calc(var(--pad-action) * 1.72);
+  height: clamp(46px, 11vh, 50px);
+  padding: 0 12px;
+  border-radius: 999px;
+  pointer-events: auto;
+}
+
+.mobile-start-btn .mobile-pad-key {
+  font-size: clamp(9px, 2.4vw, 11px);
+  letter-spacing: 0.08em;
+}
+
+.mobile-start-btn .mobile-pad-label {
+  max-width: none;
+  font-size: clamp(9px, 2.4vw, 11px);
+  white-space: nowrap;
+}
+
+/* Portrait: canvas sits under the auto-hiding bar; controls live in the
+   vertical letterbox below it as a wide two-sided control deck. */
+.mobile-gamepad[data-layout="portrait"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding:
+    calc(env(safe-area-inset-top, 0px) + 52px + 75vw)
+    max(14px, env(safe-area-inset-right, 0px))
+    max(26px, calc(env(safe-area-inset-bottom, 0px) + 18px))
+    max(14px, env(safe-area-inset-left, 0px));
+}
+
+/* Landscape with room beside the centered 4:3 canvas: D-pad left, actions right. */
+.mobile-gamepad[data-layout="landscape-side"] .mobile-pad-side-left {
+  position: absolute;
+  top: 50%;
+  left: calc((100vw - min(100vw, 100vh * 4 / 3)) / 4);
+  left: calc((100vw - min(100vw, 100dvh * 4 / 3)) / 4);
+  transform: translate(-50%, -50%);
+}
+
+.mobile-gamepad[data-layout="landscape-side"] .mobile-pad-side-right {
+  position: absolute;
+  top: 50%;
+  right: calc((100vw - min(100vw, 100vh * 4 / 3)) / 4);
+  right: calc((100vw - min(100vw, 100dvh * 4 / 3)) / 4);
+  transform: translate(50%, -50%);
+}
+
+/* Narrow landscape: translucent corner controls over the playfield. */
+.mobile-gamepad[data-layout="landscape-overlay"] {
+  --pad-dpad: clamp(142px, min(34vh, 22vw), 148px);
+  --pad-dpad: clamp(142px, min(34dvh, 22vw), 148px);
+  --pad-action: clamp(56px, min(16vh, 14vw), 62px);
+  --pad-action: clamp(56px, min(16dvh, 14vw), 62px);
+}
+
+.mobile-gamepad[data-layout="landscape-overlay"] .mobile-actions {
+  gap: 8px;
+}
+
+.mobile-gamepad[data-layout="landscape-overlay"] .mobile-pad-side-left {
+  position: absolute;
+  left: max(10px, env(safe-area-inset-left, 0px));
+  bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) + 10px));
+}
+
+.mobile-gamepad[data-layout="landscape-overlay"] .mobile-pad-side-right {
+  position: absolute;
+  right: max(10px, env(safe-area-inset-right, 0px));
+  bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) + 10px));
+}
+
+.mobile-gamepad[data-layout="landscape-overlay"] .mobile-pad-btn {
+  background: linear-gradient(180deg, rgba(26, 39, 73, 0.82), rgba(9, 14, 30, 0.86));
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.mobile-gamepad[data-layout="landscape-overlay"] .mobile-action-row {
+  gap: 8px;
+}
+
+@media (orientation: portrait) {
+  .arcade-app.native-touch[data-view="game"] .stage-area,
+  body.arcade-playing .arcade-app.native-touch .stage-area {
+    align-items: flex-start;
+    padding-top: calc(env(safe-area-inset-top, 0px) + 52px);
+  }
+
+  .arcade-app.native-touch[data-view="game"] .stage-bezel {
+    align-items: flex-start;
+  }
+
+  .arcade-app.native-touch[data-view="game"] .rotate-hint {
+    display: none;
+  }
+
+  .arcade-app.native-touch[data-view="game"] .game-meta {
+    top: calc(env(safe-area-inset-top, 0px) + 52px + 75vw + 8px);
+    bottom: auto;
+    transform: translateX(-50%) translateY(-8px);
+  }
+
+  .arcade-app.native-touch[data-view="game"] .game-meta.is-visible {
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+@media (max-width: 480px) and (orientation: portrait) {
+  .mobile-gamepad[data-layout="portrait"] .mobile-action-row {
+    gap: 8px;
+  }
+
+  .mobile-gamepad[data-layout="portrait"] .mobile-actions {
+    gap: 8px;
   }
 }
 

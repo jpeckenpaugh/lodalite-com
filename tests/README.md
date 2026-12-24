@@ -238,6 +238,46 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   canonical `{type:"game",game}` frames, and controller->display `{type:"home"}`
   frame while keeping input relay alive
 
+Native mobile gamepad (`e2e/arcade.test.mjs`):
+
+- Touch-mode detection/overrides: fine-pointer desktop contexts keep
+  `touchMode:false` with no visible pad and unchanged input; `?touch=1` on a
+  desktop context shows the pad and drives D-pad/A/START via pointer input;
+  `?touch=0` hides it on a real coarse-pointer mobile context. State shape
+  checks cover `touchMode`, `touchHeld`, `inputHeld`, `nativeGamepad`
+  (`enabled/visible/buttons/pressed/pressedMask/held/labels/layout/profileId`),
+  and `remote` (`held/remoteHeld/touchHeld/touchRawHeld/localHeld`).
+- Mobile library + profiles (390x844 touch context): library pad hidden
+  (also while pairing and while a cartridge is loading), Favorites/All tabs,
+  favorite star and tile taps work without accidental launch; all 20
+  cartridges sync pad button sets/labels/aria from `shared/games.js`
+  (`ldl-001` D-pad+A+B+START; `ldl-006`/`ldl-013` D-pad+START only with
+  hidden, unpressable A/B); Home restores the `arcade-library` profile.
+- Mobile gameplay: real CDP touch START confirms title, D-pad hold/slide/
+  diagonal maps bits and pressed DOM classes, multitouch D-pad diagonal + A +
+  B ORs into `touchHeld`/`inputHeld`/`remote.held`, A/B taps, pointercancel,
+  window blur and visibility hidden clear all bits/captures with no stuck
+  input; Dust Circuit D-pad hold accelerates and advances state/canvas.
+- Mobile lifecycle: touch START pause overlay, touch Resume returns with no
+  stuck bits, Gravity Foundry hard-drop game over, touch Retry restarts with
+  a fresh seed and launch tip, Home returns to library with pad hidden,
+  title touch A starts the run, and repeated pad touches do not keep the
+  auto-hiding overlay bar visible past ~4s.
+- Mobile reconnect: paired controller disconnect/reconnect sets
+  `requireStart`, gated pause keeps the pad visible for touch START, pause
+  overlay sits above the overlapping narrow-landscape pad, touch A is blocked
+  and time frozen, touch START clears the gate and resumes with no stuck bits.
+- Mobile layout at 390x844, 320x568, 844x390 and 667x375: library pad hidden;
+  portrait 390/320 canvases full-width (~292/240px tall) with the pad deck
+  below; 844x390 canvas 520x390 centered with D-pad in the left letterbox and
+  actions in the right letterbox (no canvas/pad overlap); 667x375
+  landscape-overlay controls in bottom corners without overflow; all visible
+  pad controls inside viewport, no document/body horizontal overflow, canvas
+  center not intercepted by the pad layer, overlays above pad z-index, no
+  console/page/HTTP errors. A dedicated assertion verifies visible pad controls
+  and overlay action buttons are at least 44px on each tested viewport (D-pad
+  buttons >=44px, START >=46-50px, overlay Resume/Library/Retry actions >=44px).
+
 Wave 2 pure-module simulation (`e2e/arcade-wave2.test.mjs`, Node only):
 
 - Imports all 20 `arcade/games/ldl-*.js` ES modules directly with a Canvas-2D

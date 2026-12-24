@@ -6,7 +6,7 @@ import {
   BUTTON_MASK,
   DISCONNECT_TIMEOUT_MS,
 } from "../shared/protocol.js";
-import { ARCADE_GAMES, LIBRARY_GAME_ID } from "../shared/arcade-games.js";
+import { ARCADE_GAMES, ARCADE_LIBRARY, LIBRARY_GAME_ID } from "../shared/arcade-games.js";
 import {
   initDisplaySession,
   displaySessionTick,
@@ -20,6 +20,7 @@ import { FIXED_DT } from "./engine/constants.js";
 import { createArcadeInput } from "./engine/input.js";
 import { beep, unlockAudio } from "./engine/audio.js";
 import { createLibrary, LIBRARY_VIEWS } from "./library.js";
+import { createMobilePad, detectNativeTouchMode } from "./mobile-pad.js";
 import { renderPromptStrip } from "./prompts.js";
 import { getCoverPalette } from "./covers.js";
 import { saveLastRun } from "./storage.js";
@@ -131,6 +132,9 @@ let urlSeed = null;
 let pairingOpen = false;
 let wakeLock = null;
 let audioUnlocked = false;
+let touchMode = false;
+let mobilePad = null;
+let loadingVisible = false;
 
 // Transient game chrome timers/state.
 let overlayBarHideTimer = null;
@@ -148,6 +152,10 @@ let latchedMask = 0; // one-frame edge latch for diagnostics
 // Local keyboard state.
 const localDown = new Set();
 let localSuppressedUntilRelease = false;
+
+// On-screen touch gamepad state (native mobile play).
+let touchRawMask = 0;
+let touchSuppressedUntilRelease = false;
 
 let lastRenderErrorLogged = 0;
 
@@ -207,6 +215,10 @@ function effectiveLocalHeld() {
   return localSuppressedUntilRelease ? 0 : rawLocalMask();
 }
 
+function effectiveTouchHeld() {
+  return touchSuppressedUntilRelease ? 0 : touchRawMask;
+}
+
 function gameIsRunning() {
   return Boolean(
     view === "game" &&
@@ -221,7 +233,9 @@ function gameIsRunning() {
 function syncArcadeInput() {
   if (!arcadeInput) return;
   if (gameIsRunning()) {
-    arcadeInput.setHeld((remoteHeld | effectiveLocalHeld()) & BUTTON_MASK);
+    arcadeInput.setHeld(
+      (remoteHeld | effectiveLocalHeld() | effectiveTouchHeld()) & BUTTON_MASK,
+    );
   } else {
     arcadeInput.clear();
   }
@@ -233,8 +247,39 @@ function suppressInputsUntilRelease() {
   remoteHeld = 0;
   remoteSuppressedUntilRelease = remoteButtons !== 0;
   localSuppressedUntilRelease = localDown.size > 0;
+  touchSuppressedUntilRelease = touchRawMask !== 0;
   latchedMask = 0;
   arcadeInput.clear();
+}
+
+function clearTouchInputs() {
+  try {
+    mobilePad?.clear?.();
+  } catch {
+    // Clearing controls should never break shell transitions.
+  }
+  touchRawMask = 0;
+  touchSuppressedUntilRelease = false;
+  syncArcadeInput();
+}
+
+function applyTouchMask(nextMask) {
+  const next = Number.isFinite(nextMask) ? (nextMask | 0) & BUTTON_MASK : 0;
+  const previous = touchRawMask;
+  touchRawMask = next;
+  if (touchSuppressedUntilRelease) {
+    if (next === 0) touchSuppressedUntilRelease = false;
+    syncArcadeInput();
+    return;
+  }
+  if (pairingOpen) {
+    touchSuppressedUntilRelease = next !== 0;
+    syncArcadeInput();
+    return;
+  }
+  const edge = next & ~previous;
+  if (edge) handleEdges(edge, "touch");
+  syncArcadeInput();
 }
 
 function applyRemoteHeldMask(next) {
@@ -510,11 +555,64 @@ function applyViewDom() {
   if (libraryViewEl) libraryViewEl.hidden = view !== "library";
   if (gameViewEl) gameViewEl.hidden = view !== "game";
   document.body.classList.toggle("arcade-playing", view === "game");
+  updateNativeGamepad();
+}
+
+function computeNativePadVisible() {
+  if (!touchMode || view !== "game" || !currentGame || pairingOpen || loadingVisible) {
+    return false;
+  }
+  if (currentGame.failed) return false;
+  if (currentGame.ended) {
+    // Reconnect gate on the result overlay: keep the pad available so touch
+    // START (only) can unlock and retry. The overlay stays above it.
+    return Boolean(control.requireStart) && !paused;
+  }
+  if (paused) {
+    return Boolean(control.requireStart);
+  }
+  const phase = currentGamePhase();
+  return phase === "title" || phase === "playing";
+}
+
+function updateNativeGamepad() {
+  const padVisible = computeNativePadVisible();
+  if (mobilePad) {
+    mobilePad.setEnabled(touchMode);
+    mobilePad.setVisible(padVisible);
+  }
+  if (appEl) {
+    appEl.classList.toggle("native-touch", touchMode);
+    appEl.classList.toggle("touch-native", touchMode);
+    appEl.dataset.touchMode = touchMode ? "true" : "false";
+    appEl.dataset.padVisible = padVisible ? "true" : "false";
+  }
+  if (document.body) {
+    document.body.classList.toggle("native-touch", touchMode);
+    document.body.classList.toggle("touch-native", touchMode);
+    document.body.dataset.touchMode = touchMode ? "true" : "false";
+  }
+}
+
+function setTouchMode(nextMode) {
+  const next = Boolean(nextMode);
+  if (next === touchMode && mobilePad) {
+    updateNativeGamepad();
+    return;
+  }
+  touchMode = next;
+  if (!touchMode) clearTouchInputs();
+  updateNativeGamepad();
+}
+
+function refreshTouchMode() {
+  setTouchMode(detectNativeTouchMode());
 }
 
 function setupGameChrome(id) {
   const game = ARCADE_GAMES[id];
   if (!game) return;
+  if (mobilePad) mobilePad.setProfile(game.controller, id);
   setText(gameTitleEl, game.title);
   setText(gameHintEl, game.controller.hint);
   if (gamePromptsEl) renderPromptStrip(gamePromptsEl, game.controller);
@@ -681,15 +779,17 @@ function updateOverlays() {
     hideLaunchTip();
   }
   updateConnectionChrome(true);
+  updateNativeGamepad();
 }
 
 function setLoading(visible, id = null) {
-  if (!loadingOverlayEl) return;
-  loadingOverlayEl.hidden = !visible;
-  if (visible) {
+  loadingVisible = Boolean(visible);
+  if (loadingOverlayEl) loadingOverlayEl.hidden = !loadingVisible;
+  if (loadingVisible) {
     const game = id ? ARCADE_GAMES[id] : null;
     setText(loadingTitleEl, game ? `Loading ${game.title}…` : "Loading cartridge…");
   }
+  updateNativeGamepad();
 }
 
 function updateUrlGame(id) {
@@ -752,6 +852,7 @@ function stopCurrentGame() {
   accumulator = 0;
   paused = false;
   arcadeInput.clear();
+  clearTouchInputs();
   if (loadingOverlayEl) loadingOverlayEl.hidden = true;
   if (pauseOverlayEl) pauseOverlayEl.hidden = true;
   if (resultOverlayEl) resultOverlayEl.hidden = true;
@@ -764,6 +865,7 @@ function stopCurrentGame() {
       // Optional cleanup hook.
     }
   }
+  updateNativeGamepad();
 }
 
 function isEndedState(state) {
@@ -809,6 +911,7 @@ function finishGame(state) {
   paused = false;
   accumulator = 0;
   suppressInputsUntilRelease();
+  clearTouchInputs();
   syncArcadeInput();
   const score = Number.isFinite(Number(state.score)) ? Math.max(0, Math.floor(Number(state.score))) : 0;
   currentGame.lastScore = score;
@@ -842,6 +945,7 @@ function pauseGame() {
   paused = true;
   accumulator = 0;
   suppressInputsUntilRelease();
+  clearTouchInputs();
   syncArcadeInput();
   updateOverlays();
   playUiSound("pause");
@@ -855,6 +959,7 @@ function resumeGame() {
   accumulator = 0;
   lastFrameTime = performance.now();
   suppressInputsUntilRelease();
+  clearTouchInputs();
   syncArcadeInput();
   updateOverlays();
   playUiSound("resume");
@@ -884,6 +989,7 @@ function startRunFromTitle() {
     return false;
   }
   suppressInputsUntilRelease();
+  clearTouchInputs();
   syncArcadeInput();
   const next = readGameStateSafe();
   if (next) {
@@ -924,6 +1030,7 @@ function retryGame() {
   accumulator = 0;
   lastFrameTime = performance.now();
   suppressInputsUntilRelease();
+  clearTouchInputs();
   syncArcadeInput();
   if (pauseOverlayEl) pauseOverlayEl.hidden = true;
   if (resultOverlayEl) resultOverlayEl.hidden = true;
@@ -958,6 +1065,8 @@ function goHome() {
   releaseWakeLock();
   if (library) library.renderAll();
   sendGameProfile(LIBRARY_GAME_ID);
+  if (mobilePad) mobilePad.setProfile(ARCADE_LIBRARY.controller, LIBRARY_GAME_ID);
+  updateNativeGamepad();
   updateUrlGame(null);
   return true;
 }
@@ -1035,6 +1144,7 @@ async function launchGame(id, options = {}) {
   accumulator = 0;
   lastFrameTime = performance.now();
   suppressInputsUntilRelease();
+  clearTouchInputs();
   syncArcadeInput();
   applyViewDom();
   setupGameChrome(id);
@@ -1258,6 +1368,9 @@ function markerLost({ silent = false, now = performance.now() } = {}) {
   remoteHeld = 0;
   remoteSuppressedUntilRelease = remoteButtons !== 0;
   localSuppressedUntilRelease = localDown.size > 0;
+  touchRawMask = 0;
+  touchSuppressedUntilRelease = false;
+  mobilePad?.clear?.();
   latchedMask = 0;
   arcadeInput.clear();
   if (
@@ -1279,6 +1392,7 @@ function markerLost({ silent = false, now = performance.now() } = {}) {
 const adapter = {
   getRemoteState() {
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const touchHeld = effectiveTouchHeld();
     return {
       generation: control.generation,
       lastSeq: control.lastSeq,
@@ -1286,9 +1400,12 @@ const adapter = {
       connected: control.active && !control.silent,
       silent: control.silent,
       requireStart: control.requireStart,
-      held: remoteHeld,
+      held: (remoteHeld | touchHeld) & BUTTON_MASK,
+      remoteHeld,
       latched: latchedMask,
-      localHeld: effectiveLocalHeld(),
+      localHeld: (effectiveLocalHeld() | touchHeld) & BUTTON_MASK,
+      touchHeld,
+      touchRawHeld: touchRawMask,
       lastActivity: control.lastActivity,
       lastActivityAgeMs: Math.max(0, now - control.lastActivity),
       pairingOpen,
@@ -1306,6 +1423,9 @@ const adapter = {
     remoteHeld = 0;
     remoteSuppressedUntilRelease = false;
     localSuppressedUntilRelease = localDown.size > 0;
+    touchRawMask = 0;
+    touchSuppressedUntilRelease = false;
+    mobilePad?.clear?.();
     latchedMask = 0;
     arcadeInput.clear();
     updateOverlays();
@@ -1324,6 +1444,9 @@ const adapter = {
     remoteHeld = 0;
     remoteSuppressedUntilRelease = false;
     localSuppressedUntilRelease = localDown.size > 0;
+    touchRawMask = 0;
+    touchSuppressedUntilRelease = false;
+    mobilePad?.clear?.();
     latchedMask = 0;
     arcadeInput.clear();
     if (
@@ -1420,6 +1543,9 @@ const adapter = {
       remoteHeld = 0;
       remoteSuppressedUntilRelease = remoteButtons !== 0;
       localSuppressedUntilRelease = localDown.size > 0;
+      touchRawMask = 0;
+      touchSuppressedUntilRelease = false;
+      mobilePad?.clear?.();
       latchedMask = 0;
       arcadeInput.clear();
       if (
@@ -1437,6 +1563,9 @@ const adapter = {
       remoteHeld = 0;
       remoteSuppressedUntilRelease = remoteButtons !== 0;
       localSuppressedUntilRelease = localDown.size > 0;
+      touchRawMask = 0;
+      touchSuppressedUntilRelease = false;
+      mobilePad?.clear?.();
       latchedMask = 0;
       arcadeInput.clear();
     }
@@ -1548,6 +1677,22 @@ function buildPublicState() {
     connection,
     library: lib,
     remote: adapter.getRemoteState(),
+    touchMode: Boolean(touchMode),
+    touchHeld: effectiveTouchHeld(),
+    inputHeld: (remoteHeld | effectiveLocalHeld() | effectiveTouchHeld()) & BUTTON_MASK,
+    nativeGamepad: mobilePad
+      ? mobilePad.getState()
+      : {
+          enabled: false,
+          visible: false,
+          buttons: [],
+          pressed: [],
+          pressedMask: 0,
+          held: 0,
+          labels: {},
+          layout: "none",
+          profileId: null,
+        },
   };
 }
 
@@ -1675,6 +1820,14 @@ function frameLoop(now) {
 // Initialization
 // ---------------------------------------------------------------------------
 
+function isMobilePadTarget(target) {
+  return Boolean(mobilePad?.root && target instanceof Node && mobilePad.root.contains(target));
+}
+
+function isMobilePadActivity(event) {
+  return isMobilePadTarget(event?.target) || Boolean(mobilePad?.hasPointers?.());
+}
+
 function bindUi() {
   connectButton?.addEventListener("click", (event) => {
     event.preventDefault();
@@ -1757,7 +1910,8 @@ function bindUi() {
   );
   window.addEventListener(
     "pointerdown",
-    () => {
+    (event) => {
+      if (isMobilePadTarget(event.target)) return;
       unlockAudioOnce();
       noteGameActivity();
     },
@@ -1765,20 +1919,23 @@ function bindUi() {
   );
   window.addEventListener(
     "pointermove",
-    () => {
+    (event) => {
+      if (isMobilePadActivity(event)) return;
       noteGameActivity();
     },
     { passive: true },
   );
   window.addEventListener(
     "touchstart",
-    () => {
+    (event) => {
+      if (isMobilePadTarget(event.target)) return;
       noteGameActivity();
     },
     { passive: true },
   );
   document.addEventListener("focusin", (event) => {
     if (view !== "game") return;
+    if (isMobilePadTarget(event.target)) return;
     if (gameOverlayBarEl && event.target instanceof Node && gameOverlayBarEl.contains(event.target)) {
       overlayBarFocusInside = true;
       revealGameBar({ persist: true });
@@ -1799,16 +1956,53 @@ function bindUi() {
     if (localDown.size > 0) {
       localDown.clear();
       localSuppressedUntilRelease = false;
-      syncArcadeInput();
     }
+    clearTouchInputs();
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
+      clearTouchInputs();
       releaseWakeLock();
     } else if (document.visibilityState === "visible") {
       requestWakeLock();
     }
   });
+
+  // Re-evaluate native touch mode on orientation/pointer/viewport changes.
+  for (const query of [
+    "(pointer: coarse)",
+    "(hover: none)",
+    "(any-pointer: coarse)",
+    "(any-hover: hover)",
+  ]) {
+    try {
+      const mq = window.matchMedia?.(query);
+      if (typeof mq?.addEventListener === "function") {
+        mq.addEventListener("change", refreshTouchMode);
+      } else if (typeof mq?.addListener === "function") {
+        mq.addListener(refreshTouchMode);
+      }
+    } catch {
+      // Optional pointer capability query.
+    }
+  }
+  window.addEventListener("resize", refreshTouchMode);
+  window.addEventListener("orientationchange", refreshTouchMode);
+  window.visualViewport?.addEventListener("resize", refreshTouchMode);
+  window.addEventListener(
+    "pointerdown",
+    () => {
+      refreshTouchMode();
+    },
+    { capture: true, passive: true },
+  );
+  window.addEventListener(
+    "touchstart",
+    () => {
+      refreshTouchMode();
+    },
+    { capture: true, passive: true },
+  );
 }
 
 async function init() {
@@ -1829,6 +2023,14 @@ async function init() {
     },
   });
 
+  mobilePad = createMobilePad({
+    container: gameViewEl,
+    onMaskChange: (mask) => applyTouchMask(mask),
+    onGesture: () => unlockAudioOnce(),
+  });
+  mobilePad.setProfile(ARCADE_LIBRARY.controller, LIBRARY_GAME_ID);
+  touchMode = detectNativeTouchMode();
+  updateNativeGamepad();
   bindUi();
   applyViewDom();
   updateFullscreenChrome();

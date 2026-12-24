@@ -308,6 +308,20 @@ export async function touchEnd(cdp, remainingPoints = []) {
   });
 }
 
+export async function touchMove(cdp, points) {
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: points.map((point) => cdpPoint(point, point.id ?? 1)),
+  });
+}
+
+export async function touchCancel(cdp) {
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchCancel",
+    touchPoints: [],
+  });
+}
+
 export async function centerOf(page, selector) {
   const box = await page.locator(selector).boundingBox();
   assert.ok(

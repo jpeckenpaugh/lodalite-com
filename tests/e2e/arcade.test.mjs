@@ -24,7 +24,9 @@ import {
   openPairingOverlay,
   quickTapButton,
   reopenControllerWithToken,
+  touchCancel,
   touchEnd,
+  touchMove,
   touchStart,
   waitControllerButtons,
   waitControllerGamepad,
@@ -35,6 +37,8 @@ import {
 } from "./game-helpers.mjs";
 
 const ALL_BUTTONS = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y", "START", "SELECT"];
+const MOBILE_PAD_SUPPORTED = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START"];
+const MOBILE_PAD_DIRECTIONS = ["UP", "DOWN", "LEFT", "RIGHT"];
 const STORAGE_KEYS = {
   favorites: "lodalite.arcade.v1.favorites",
   recent: "lodalite.arcade.v1.recent",
@@ -585,6 +589,194 @@ async function pairArcade(t, browser, options = {}) {
     net: display.net,
     cdp: await controllerContext.newCDPSession(controller),
   };
+}
+
+async function openArcadeViewport(t, browser, { viewport, mobile = false, game, seed, extra = {} } = {}) {
+  const context = await browser.newContext({
+    viewport,
+    ...(mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 1 } : {}),
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const errors = watchPage(
+    page,
+    `arcade-${mobile ? "mobile" : "desktop"}-${viewport.width}x${viewport.height}`,
+  );
+  await page.goto(arcadeUrl({ game, seed, extra }), { waitUntil: "load" });
+  await page.waitForFunction(
+    () =>
+      Boolean(window.__ARCADE_TEST__?.getState) &&
+      document.querySelectorAll(".game-tile").length === 20,
+    null,
+    { timeout: 10000 },
+  );
+  if (game) {
+    await waitGameOpen(page, game);
+    await waitGameTitle(page, game);
+  } else {
+    await waitArcadeLibrary(page);
+  }
+  const cdp = await context.newCDPSession(page);
+  return { context, page, errors, cdp };
+}
+
+function openMobileArcade(t, browser, options = {}) {
+  return openArcadeViewport(t, browser, {
+    viewport: { width: 390, height: 844 },
+    ...options,
+    mobile: true,
+  });
+}
+
+function expectedMobilePadButtons(profile) {
+  const allowed = new Set(["UP", "DOWN", "LEFT", "RIGHT", "START"]);
+  if (profile.buttons.includes("A")) allowed.add("A");
+  if (profile.buttons.includes("B")) allowed.add("B");
+  return MOBILE_PAD_SUPPORTED.filter((name) => allowed.has(name));
+}
+
+function padButtonSelector(name) {
+  return `#mobile-gamepad [data-button="${name}"]`;
+}
+
+async function padButtonPoint(page, name, id = 1) {
+  const box = await page.locator(padButtonSelector(name)).boundingBox();
+  assert.ok(
+    box && box.width > 0 && box.height > 0,
+    `expected visible mobile pad button ${name}`,
+  );
+  return {
+    x: Math.round(box.x + box.width / 2),
+    y: Math.round(box.y + box.height / 2),
+    id,
+  };
+}
+
+async function tapPadButton(page, cdp, name, id = 1, settle = 35) {
+  const point = await padButtonPoint(page, name, id);
+  await touchStart(cdp, [point]);
+  if (settle) await page.waitForTimeout(settle);
+  await touchEnd(cdp, []);
+  if (settle) await page.waitForTimeout(settle);
+  return point;
+}
+
+async function waitPadCleared(page, timeout = 2500) {
+  await waitArcade(
+    page,
+    () => {
+      const s = window.__ARCADE_TEST__.getState();
+      return (
+        s.touchHeld === 0 &&
+        s.inputHeld === 0 &&
+        s.nativeGamepad.pressedMask === 0 &&
+        s.nativeGamepad.held === 0 &&
+        s.nativeGamepad.pressed.length === 0 &&
+        s.remote.touchHeld === 0 &&
+        s.remote.touchRawHeld === 0 &&
+        s.remote.held === 0
+      );
+    },
+    null,
+    timeout,
+  );
+}
+
+async function pairMobileArcade(t, browser, options = {}) {
+  const display = await openMobileArcade(t, browser, options);
+  const page = display.page;
+  const info = await openPairingOverlay(page);
+  const controllerContext = await newControllerContext(browser, t, LANDSCAPE);
+  const controller = await controllerContext.newPage();
+  const controllerErrors = watchPage(controller, "arcade-mobile-controller");
+  await controller.goto(controllerLocationFromPairing(info.controllerUrl), {
+    waitUntil: "load",
+  });
+  await controller.waitForFunction(
+    () => window.__CONTROLLER_TEST__?.getState?.().paired === true,
+    null,
+    { timeout: 6000 },
+  );
+  await Promise.all([
+    page.waitForFunction(
+      () => {
+        const s = window.__LODALITE_DISPLAY_TEST__?.getState?.();
+        return Boolean(
+          s &&
+            s.connection?.phase === "connected" &&
+            s.connection.controllerConnected &&
+            document.getElementById("pairingStatus")?.textContent === "Controller connected",
+        );
+      },
+      null,
+      { timeout: 6000 },
+    ),
+    waitControllerGamepad(controller),
+  ]);
+  await page.waitForFunction(
+    () => {
+      const s = window.__LODALITE_DISPLAY_TEST__?.getState?.();
+      const overlay = document.getElementById("pairingOverlay");
+      return Boolean(!s?.pairingOpen && overlay && overlay.hidden);
+    },
+    null,
+    { timeout: 5000 },
+  );
+  await waitDisplayPaired(page);
+  return {
+    display,
+    page,
+    errors: display.errors,
+    context: display.context,
+    cdp: display.cdp,
+    controllerContext,
+    controller,
+    controllerErrors,
+    code: info.code,
+    info,
+  };
+}
+
+function mobilePadSnapshot(page) {
+  return page.evaluate(() => {
+    const s = window.__ARCADE_TEST__.getState();
+    const pad = document.getElementById("mobile-gamepad");
+    const controls = {};
+    for (const el of pad?.querySelectorAll("[data-button]") || []) {
+      const r = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      controls[el.dataset.button] = {
+        hiddenAttr: Boolean(el.hidden),
+        width: r.width,
+        height: r.height,
+        visible:
+          r.width > 0 &&
+          r.height > 0 &&
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          Number(style.opacity) > 0,
+        ariaLabel: el.getAttribute("aria-label") || "",
+        ariaPressed: el.getAttribute("aria-pressed") || "",
+        labelText: el.querySelector(".mobile-pad-label")?.textContent || "",
+        keyText: el.querySelector(".mobile-pad-key")?.textContent || "",
+        glyphText: el.querySelector(".mobile-pad-glyph")?.textContent || "",
+        title: el.title || "",
+        isPressed: el.classList.contains("is-pressed"),
+      };
+    }
+    return {
+      state: s.nativeGamepad,
+      touchMode: s.touchMode,
+      view: s.view,
+      currentGameId: s.currentGameId,
+      padHidden: Boolean(pad?.hidden),
+      padVisibleAttr: pad?.dataset.visible || "",
+      padLayout: pad?.dataset.layout || "",
+      padAriaHidden: pad?.getAttribute("aria-hidden") || "",
+      actionRowHidden: Boolean(pad?.querySelector(".mobile-action-row")?.hidden),
+      controls,
+    };
+  });
 }
 
 function externalRequests(urls) {
@@ -3687,4 +3879,1544 @@ test("arcade worker relay: display->controller game profile frames and controlle
     controller.close();
     display.close();
   }
+});
+
+// ---------------------------------------------------------------------------
+// Native on-screen gamepad (touch-first mobile)
+// ---------------------------------------------------------------------------
+
+test("arcade native touch detection and override: desktop fine pointer stays off, ?touch=1 shows working pad, mobile ?touch=0 hides it", { timeout: 60_000 }, async (t) => {
+  const desktop = await openArcadeViewport(t, browser, {
+    viewport: { width: 1280, height: 800 },
+    game: "ldl-001",
+    seed: 2,
+  });
+  const d = await arcadeState(desktop.page);
+  assert.equal(d.touchMode, false, "desktop fine pointer should keep touchMode off");
+  assert.equal(d.touchHeld, 0);
+  assert.equal(d.inputHeld, 0);
+  assert.equal(d.remote.touchHeld, 0);
+  assert.equal(d.remote.touchRawHeld, 0);
+  assert.equal(d.remote.remoteHeld, 0);
+  assert.equal(d.remote.held, 0);
+  assert.equal(d.remote.localHeld, 0);
+  assert.equal(d.nativeGamepad.enabled, false);
+  assert.equal(d.nativeGamepad.visible, false);
+  assert.deepEqual(d.nativeGamepad.pressed, []);
+  assert.equal(d.nativeGamepad.pressedMask, 0);
+  assert.equal(d.nativeGamepad.held, 0);
+  assert.equal(d.nativeGamepad.profileId, "ldl-001");
+  assert.deepEqual(d.nativeGamepad.buttons, MOBILE_PAD_SUPPORTED);
+  assert.deepEqual(d.nativeGamepad.labels, { ...GAMES["ldl-001"].controller.labels });
+  const stateShape = await desktop.page.evaluate(() => {
+    const s = window.__ARCADE_TEST__.getState();
+    const app = document.getElementById("arcade-app");
+    const pad = document.getElementById("mobile-gamepad");
+    return {
+      stateKeys: Object.keys(s),
+      padKeys: Object.keys(s.nativeGamepad),
+      remoteKeys: Object.keys(s.remote),
+      padHidden: Boolean(pad?.hidden),
+      appNative: app.classList.contains("native-touch"),
+      appTouchNative: app.classList.contains("touch-native"),
+      appTouchMode: app.dataset.touchMode,
+      appPadVisible: app.dataset.padVisible,
+      bodyNative: document.body.classList.contains("native-touch"),
+      bodyTouchNative: document.body.classList.contains("touch-native"),
+      bodyTouchMode: document.body.dataset.touchMode,
+    };
+  });
+  for (const key of ["touchMode", "touchHeld", "inputHeld", "nativeGamepad"]) {
+    assert.ok(stateShape.stateKeys.includes(key), `arcade state should expose ${key}`);
+  }
+  for (const key of [
+    "enabled",
+    "visible",
+    "buttons",
+    "pressed",
+    "pressedMask",
+    "held",
+    "labels",
+    "layout",
+    "profileId",
+  ]) {
+    assert.ok(stateShape.padKeys.includes(key), `nativeGamepad should expose ${key}`);
+  }
+  for (const key of ["held", "remoteHeld", "touchHeld", "touchRawHeld", "localHeld"]) {
+    assert.ok(stateShape.remoteKeys.includes(key), `remote state should expose ${key}`);
+  }
+  assert.equal(stateShape.padHidden, true, "desktop pad hidden");
+  assert.equal(stateShape.appNative, false);
+  assert.equal(stateShape.appTouchNative, false);
+  assert.equal(stateShape.appTouchMode, "false");
+  assert.equal(stateShape.appPadVisible, "false");
+  assert.equal(stateShape.bodyNative, false);
+  assert.equal(stateShape.bodyTouchNative, false);
+  assert.equal(stateShape.bodyTouchMode, "false");
+  assert.equal(await desktop.page.locator("#mobile-gamepad").isHidden(), true);
+  assertNoErrors(desktop.errors);
+
+  // Desktop fine-pointer context with the ?touch=1 override shows a usable pad.
+  const override = await openArcadeViewport(t, browser, {
+    viewport: { width: 390, height: 844 },
+    game: "ldl-001",
+    seed: 3,
+    extra: { touch: "1" },
+  });
+  const page = override.page;
+  const op = await arcadeState(page);
+  assert.equal(
+    await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+    false,
+    "override context should still be fine-pointer",
+  );
+  assert.equal(op.touchMode, true, "?touch=1 should force touchMode");
+  assert.equal(op.nativeGamepad.enabled, true);
+  assert.equal(op.nativeGamepad.visible, true);
+  assert.equal(op.nativeGamepad.profileId, "ldl-001");
+  assert.deepEqual(op.nativeGamepad.buttons, MOBILE_PAD_SUPPORTED);
+  assert.equal(await page.locator("#mobile-gamepad").isVisible(), true);
+  const overrideChrome = await page.evaluate(() => {
+    const app = document.getElementById("arcade-app");
+    return {
+      native: app.classList.contains("native-touch"),
+      touchNative: app.classList.contains("touch-native"),
+      touchMode: app.dataset.touchMode,
+      padVisible: app.dataset.padVisible,
+      bodyNative: document.body.classList.contains("native-touch"),
+      bodyTouchNative: document.body.classList.contains("touch-native"),
+      bodyTouchMode: document.body.dataset.touchMode,
+    };
+  });
+  assert.deepEqual(overrideChrome, {
+    native: true,
+    touchNative: true,
+    touchMode: "true",
+    padVisible: "true",
+    bodyNative: true,
+    bodyTouchNative: true,
+    bodyTouchMode: "true",
+  });
+  for (const name of MOBILE_PAD_SUPPORTED) {
+    const box = await page.locator(padButtonSelector(name)).boundingBox();
+    assert.ok(box && box.width > 0 && box.height > 0, `?touch=1 should show ${name}`);
+  }
+
+  // Mouse pointer input on the pad flows through the touch bitmask.
+  const upPoint = await padButtonPoint(page, "UP", 1);
+  await page.mouse.move(upPoint.x, upPoint.y);
+  await page.mouse.down();
+  await waitArcade(
+    page,
+    (bit) => {
+      const s = window.__ARCADE_TEST__.getState();
+      return (
+        s.touchHeld === bit &&
+        s.inputHeld === bit &&
+        s.nativeGamepad.pressedMask === bit
+      );
+    },
+    BITS.UP,
+    2500,
+  );
+  const upHeld = await arcadeState(page);
+  assert.deepEqual(upHeld.nativeGamepad.pressed, ["UP"]);
+  assert.equal(upHeld.nativeGamepad.held, BITS.UP);
+  assert.equal(upHeld.remote.touchHeld, BITS.UP);
+  assert.equal(upHeld.remote.remoteHeld, 0);
+  assert.equal(upHeld.remote.held, BITS.UP);
+  assert.equal(upHeld.remote.localHeld, BITS.UP);
+  assert.equal(await page.locator(padButtonSelector("UP")).getAttribute("aria-pressed"), "true");
+  assert.equal(
+    await page.locator(padButtonSelector("UP")).evaluate((el) => el.classList.contains("is-pressed")),
+    true,
+  );
+  await page.mouse.up();
+  await waitPadCleared(page);
+  assert.equal(
+    await page.locator(padButtonSelector("UP")).getAttribute("aria-pressed"),
+    "false",
+  );
+
+  // Mouse click START confirms the title; then A can be held while playing.
+  const startPoint = await padButtonPoint(page, "START", 2);
+  await page.mouse.move(startPoint.x, startPoint.y);
+  await page.mouse.down();
+  await page.waitForTimeout(35);
+  await page.mouse.up();
+  await waitGamePlaying(page, "ldl-001");
+  await waitPadCleared(page);
+  const aPoint = await padButtonPoint(page, "A", 3);
+  await page.mouse.move(aPoint.x, aPoint.y);
+  await page.mouse.down();
+  await waitArcade(
+    page,
+    (bit) => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.touchHeld === bit && s.inputHeld === bit;
+    },
+    BITS.A,
+    2500,
+  );
+  const aHeld = await arcadeState(page);
+  assert.deepEqual(aHeld.nativeGamepad.pressed, ["A"]);
+  assert.equal(aHeld.nativeGamepad.pressedMask, BITS.A);
+  await page.mouse.up();
+  await waitPadCleared(page);
+  assert.equal((await arcadeState(page)).gameState, "playing");
+  assertNoErrors(override.errors);
+
+  // A real mobile/touch context can force the pad off with ?touch=0.
+  const off = await openMobileArcade(t, browser, {
+    game: "ldl-006",
+    seed: 4,
+    extra: { touch: "0" },
+  });
+  const offState = await arcadeState(off.page);
+  assert.equal(
+    await off.page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+    true,
+    "mobile context should still be coarse-pointer",
+  );
+  assert.equal(offState.touchMode, false, "?touch=0 should override mobile detection");
+  assert.equal(offState.nativeGamepad.enabled, false);
+  assert.equal(offState.nativeGamepad.visible, false);
+  assert.equal(await off.page.locator("#mobile-gamepad").isHidden(), true);
+  const offChrome = await off.page.evaluate(() => {
+    const app = document.getElementById("arcade-app");
+    const pad = document.getElementById("mobile-gamepad");
+    return {
+      native: app.classList.contains("native-touch"),
+      touchNative: app.classList.contains("touch-native"),
+      touchMode: app.dataset.touchMode,
+      padVisible: app.dataset.padVisible,
+      padHidden: Boolean(pad?.hidden),
+    };
+  });
+  assert.deepEqual(offChrome, {
+    native: false,
+    touchNative: false,
+    touchMode: "false",
+    padVisible: "false",
+    padHidden: true,
+  });
+  assertNoErrors(off.errors);
+});
+
+test("arcade native mobile library and profiles: touch tabs/stars/tiles, pad hidden in library, all 20 cartridge profiles and aria labels", { timeout: 90_000 }, async (t) => {
+  const { page, errors } = await openMobileArcade(t, browser, {});
+  let state = await arcadeState(page);
+  assert.equal(state.touchMode, true);
+  assert.equal(state.view, "library");
+  assert.equal(state.nativeGamepad.enabled, true);
+  assert.equal(state.nativeGamepad.visible, false, "pad hidden in library");
+  assert.equal(state.nativeGamepad.profileId, "arcade-library");
+  assert.deepEqual(
+    state.nativeGamepad.buttons,
+    expectedMobilePadButtons(GAMES["arcade-library"].controller),
+  );
+  const libraryChrome = await page.evaluate(() => {
+    const app = document.getElementById("arcade-app");
+    const pad = document.getElementById("mobile-gamepad");
+    return {
+      view: app.dataset.view,
+      native: app.classList.contains("native-touch"),
+      touchNative: app.classList.contains("touch-native"),
+      touchMode: app.dataset.touchMode,
+      padVisible: app.dataset.padVisible,
+      padHidden: Boolean(pad?.hidden),
+      viewport: { width: innerWidth, height: innerHeight },
+      scrollWidth: document.documentElement.scrollWidth,
+      bodyScrollWidth: document.body.scrollWidth,
+    };
+  });
+  assert.equal(libraryChrome.view, "library");
+  assert.equal(libraryChrome.native, true);
+  assert.equal(libraryChrome.touchNative, true);
+  assert.equal(libraryChrome.touchMode, "true");
+  assert.equal(libraryChrome.padVisible, "false");
+  assert.equal(libraryChrome.padHidden, true);
+  assert.ok(libraryChrome.scrollWidth <= libraryChrome.viewport.width);
+  assert.ok(libraryChrome.bodyScrollWidth <= libraryChrome.viewport.width);
+
+  // Pairing overlay hides the pad and closing returns to the library state.
+  const pairingInfo = await openPairingOverlay(page);
+  assert.match(pairingInfo.code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/);
+  const pairingState = await arcadeState(page);
+  assert.equal(pairingState.pairingOpen, true);
+  assert.equal(pairingState.nativeGamepad.visible, false, "pad hidden while pairing");
+  assert.equal(await page.locator("#mobile-gamepad").isHidden(), true);
+  await page.evaluate(() => window.__LODALITE_DISPLAY_TEST__.closePairing());
+  await page.waitForFunction(
+    () => {
+      const s = window.__ARCADE_TEST__.getState();
+      const overlay = document.getElementById("pairingOverlay");
+      return s.pairingOpen === false && Boolean(overlay?.hidden);
+    },
+    null,
+    { timeout: 4000 },
+  );
+  assert.equal(await page.locator("#mobile-gamepad").isHidden(), true);
+
+  // Touch tabs, favorite star, and tiles all work without accidental launch.
+  await page.locator('.library-tab[data-library-view="favorites"]').tap();
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll(".game-tile").length === 0 &&
+      document.getElementById("library-empty")?.hidden === false,
+    null,
+    { timeout: 2500 },
+  );
+  assert.equal((await arcadeState(page)).libraryView, "favorites");
+  await page.locator('.library-tab[data-library-view="all"]').tap();
+  await page.waitForFunction(() => document.querySelectorAll(".game-tile").length === 20, null, {
+    timeout: 3000,
+  });
+  const star = page.locator('.game-tile[data-game-id="ldl-002"] .tile-favorite');
+  assert.equal(await star.getAttribute("aria-pressed"), "false");
+  await star.tap();
+  await page.waitForFunction(
+    () => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.view === "library" && s.favorites.includes("ldl-002");
+    },
+    null,
+    { timeout: 2500 },
+  );
+  assert.equal(await star.getAttribute("aria-pressed"), "true");
+  assert.equal((await arcadeState(page)).view, "library", "star tap must not launch");
+  await page.locator('.library-tab[data-library-view="favorites"]').tap();
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll(".game-tile").length === 1 &&
+      Boolean(document.querySelector('.game-tile[data-game-id="ldl-002"]')),
+    null,
+    { timeout: 2500 },
+  );
+  await page.locator('.library-tab[data-library-view="all"]').tap();
+  await page.waitForFunction(() => document.querySelectorAll(".game-tile").length === 20, null, {
+    timeout: 3000,
+  });
+  await page.locator('.game-tile[data-game-id="ldl-001"]').tap();
+  await waitGameOpen(page, "ldl-001");
+  await waitGameTitle(page, "ldl-001");
+  state = await arcadeState(page);
+  assert.equal(state.nativeGamepad.visible, true);
+  assert.equal(state.nativeGamepad.profileId, "ldl-001");
+
+  for (let index = 0; index < ARCADE_GAME_IDS.length; index += 1) {
+    const id = ARCADE_GAME_IDS[index];
+    const profile = GAMES[id].controller;
+    if (id === "ldl-018") {
+      let releaseLoad = null;
+      const loadGate = new Promise((resolve) => {
+        releaseLoad = resolve;
+      });
+      await page.route("**/arcade/games/ldl-018.js", async (route) => {
+        await loadGate;
+        await route.continue().catch(() => {});
+      });
+      const launchPromise = page.evaluate(
+        ({ gameId, seed }) => window.__ARCADE_TEST__.launchGame(gameId, { seed }),
+        { gameId: id, seed: 200 + index },
+      );
+      await page.waitForFunction(
+        () => {
+          const loading = document.getElementById("loading-overlay");
+          const s = window.__ARCADE_TEST__.getState();
+          return Boolean(loading && !loading.hidden && s.nativeGamepad.visible === false);
+        },
+        null,
+        { timeout: 3000 },
+      );
+      const loadingState = await arcadeState(page);
+      assert.equal(loadingState.nativeGamepad.visible, false, "pad hidden while loading");
+      assert.equal(
+        await page.locator("#mobile-gamepad").isHidden(),
+        true,
+        "pad hidden while loading cartridge",
+      );
+      releaseLoad();
+      await launchPromise;
+      await page.unroute("**/arcade/games/ldl-018.js");
+    } else {
+      await page.evaluate(
+        ({ gameId, seed }) => window.__ARCADE_TEST__.launchGame(gameId, { seed }),
+        { gameId: id, seed: 200 + index },
+      );
+    }
+    await waitGameOpen(page, id, 8000);
+    await waitGameTitle(page, id, 8000);
+    const info = await mobilePadSnapshot(page);
+    const expectedButtons = expectedMobilePadButtons(profile);
+    assert.equal(info.touchMode, true, `${id} touchMode`);
+    assert.equal(info.padHidden, false, `${id} pad should show on title`);
+    assert.equal(info.padVisibleAttr, "true", `${id} pad data-visible`);
+    assert.equal(info.padAriaHidden, "false", `${id} pad aria-hidden`);
+    assert.equal(info.state.enabled, true, `${id} pad enabled`);
+    assert.equal(info.state.visible, true, `${id} pad state visible`);
+    assert.equal(info.state.profileId, id, `${id} profile id`);
+    assert.equal(info.state.layout, "portrait", `${id} layout`);
+    assert.deepEqual(info.state.buttons, expectedButtons, `${id} pad button list`);
+    assert.deepEqual(info.state.labels, { ...profile.labels }, `${id} pad labels`);
+    assert.deepEqual(info.state.pressed, [], `${id} pressed reset`);
+    assert.equal(info.state.pressedMask, 0, `${id} pressedMask`);
+    assert.equal(info.state.held, 0, `${id} held`);
+
+    for (const direction of MOBILE_PAD_DIRECTIONS) {
+      const control = info.controls[direction];
+      assert.ok(control, `${id} renders ${direction}`);
+      assert.equal(control.visible, true, `${id} ${direction} visible`);
+      assert.equal(control.hiddenAttr, false, `${id} ${direction} not hidden`);
+      assert.equal(
+        control.ariaLabel,
+        direction.charAt(0) + direction.slice(1).toLowerCase(),
+        `${id} ${direction} aria label`,
+      );
+      assert.ok(control.glyphText.length > 0, `${id} ${direction} glyph`);
+    }
+
+    const allowedA = profile.buttons.includes("A");
+    const allowedB = profile.buttons.includes("B");
+    for (const name of ["A", "B"]) {
+      const allowed = profile.buttons.includes(name);
+      const control = info.controls[name];
+      assert.ok(control, `${id} renders ${name}`);
+      assert.equal(control.hiddenAttr, !allowed, `${id} ${name} hidden attr`);
+      assert.equal(control.visible, allowed, `${id} ${name} visibility`);
+      if (allowed) {
+        const expectedLabel = String(
+          profile.labels[name] ?? (name === "A" ? "Action" : "Back"),
+        );
+        assert.equal(control.labelText, expectedLabel, `${id} ${name} label`);
+        assert.equal(control.ariaLabel, `${name} — ${expectedLabel}`, `${id} ${name} aria`);
+        assert.equal(control.keyText, name, `${id} ${name} key`);
+      }
+    }
+    assert.equal(
+      info.actionRowHidden,
+      !(allowedA || allowedB),
+      `${id} action row hidden when no A/B`,
+    );
+    const startLabel = String(profile.labels.START ?? "Start");
+    const startControl = info.controls.START;
+    assert.ok(startControl, `${id} renders START`);
+    assert.equal(startControl.visible, true, `${id} START visible`);
+    assert.equal(startControl.hiddenAttr, false, `${id} START not hidden`);
+    assert.equal(startControl.labelText, startLabel, `${id} START label`);
+    assert.equal(startControl.keyText, "START", `${id} START key`);
+    assert.equal(startControl.ariaLabel, `START — ${startLabel}`, `${id} START aria`);
+
+    if (id === "ldl-006" || id === "ldl-013") {
+      assert.deepEqual(
+        info.state.buttons,
+        ["UP", "DOWN", "LEFT", "RIGHT", "START"],
+        `${id} D-pad + START only`,
+      );
+      assert.deepEqual(info.state.labels, { START: "Pause" }, `${id} labels`);
+      assert.equal(allowedA, false);
+      assert.equal(allowedB, false);
+      assert.equal(info.actionRowHidden, true);
+      assert.equal(info.controls.A.width, 0, `${id} A no hit target`);
+      assert.equal(info.controls.B.width, 0, `${id} B no hit target`);
+      const ignored = await page.evaluate(() => {
+        for (const name of ["A", "B"]) {
+          const el = document.querySelector(`#mobile-gamepad [data-button="${name}"]`);
+          el.dispatchEvent(
+            new PointerEvent("pointerdown", {
+              bubbles: true,
+              cancelable: true,
+              pointerId: 77,
+              pointerType: "touch",
+              button: 0,
+              clientX: 0,
+              clientY: 0,
+            }),
+          );
+        }
+        const during = window.__ARCADE_TEST__.getState();
+        for (const name of ["A", "B"]) {
+          const el = document.querySelector(`#mobile-gamepad [data-button="${name}"]`);
+          el.dispatchEvent(
+            new PointerEvent("pointerup", {
+              bubbles: true,
+              cancelable: true,
+              pointerId: 77,
+              pointerType: "touch",
+              button: 0,
+              clientX: 0,
+              clientY: 0,
+            }),
+          );
+        }
+        return {
+          touchHeld: during.touchHeld,
+          inputHeld: during.inputHeld,
+          pressed: during.nativeGamepad.pressedMask,
+        };
+      });
+      assert.deepEqual(ignored, { touchHeld: 0, inputHeld: 0, pressed: 0 });
+    }
+  }
+
+  await page.evaluate(() => window.__ARCADE_TEST__.home());
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
+  state = await arcadeState(page);
+  assert.equal(state.nativeGamepad.visible, false);
+  assert.equal(state.nativeGamepad.profileId, "arcade-library");
+  assert.equal(await page.locator("#mobile-gamepad").isHidden(), true);
+  assertNoErrors(errors);
+});
+
+test("arcade native mobile gameplay: touch START, D-pad hold/slide/diagonal, A/B multitouch, pointercancel/blur/visibility clear bits", { timeout: 75_000 }, async (t) => {
+  const { page, errors, cdp } = await openMobileArcade(t, browser, {
+    game: "ldl-001",
+    seed: 7,
+  });
+  let state = await arcadeState(page);
+  assert.equal(state.touchMode, true);
+  assert.equal(state.gameState, "title");
+  assert.equal(state.nativeGamepad.visible, true);
+  assert.equal(state.touchHeld, 0);
+  assert.equal(state.inputHeld, 0);
+
+  // Touch START confirms the title and leaves no stuck input.
+  await tapPadButton(page, cdp, "START", 1);
+  await waitGamePlaying(page, "ldl-001");
+  await waitPadCleared(page);
+  state = await arcadeState(page);
+  assert.equal(state.paused, false);
+  assert.equal(state.touchHeld, 0);
+  assert.equal(state.inputHeld, 0);
+  assert.equal(state.nativeGamepad.visible, true);
+
+  // D-pad press/hold: state, DOM pressed classes, and remote mirrors all sync.
+  const upPoint = await padButtonPoint(page, "UP", 1);
+  await touchStart(cdp, [upPoint]);
+  await waitArcade(
+    page,
+    (bit) => {
+      const s = window.__ARCADE_TEST__.getState();
+      return (
+        s.touchHeld === bit &&
+        s.inputHeld === bit &&
+        s.nativeGamepad.pressedMask === bit
+      );
+    },
+    BITS.UP,
+    2500,
+  );
+  let held = await arcadeState(page);
+  assert.equal(held.nativeGamepad.held, BITS.UP);
+  assert.deepEqual(held.nativeGamepad.pressed, ["UP"]);
+  assert.equal(held.remote.touchHeld, BITS.UP);
+  assert.equal(held.remote.touchRawHeld, BITS.UP);
+  assert.equal(held.remote.remoteHeld, 0);
+  assert.equal(held.remote.held, BITS.UP);
+  assert.equal(held.remote.localHeld, BITS.UP);
+  const upDom = await page.evaluate(() => {
+    const el = document.querySelector('#mobile-gamepad [data-button="UP"]');
+    const root = document.getElementById("mobile-gamepad");
+    return {
+      pressed: el.classList.contains("is-pressed"),
+      aria: el.getAttribute("aria-pressed"),
+      rootPressed: root.dataset.pressed,
+      rootMask: root.dataset.pressedMask,
+    };
+  });
+  assert.deepEqual(upDom, {
+    pressed: true,
+    aria: "true",
+    rootPressed: "UP",
+    rootMask: String(BITS.UP),
+  });
+
+  // Slide the held pointer from UP to RIGHT.
+  const rightPoint = await padButtonPoint(page, "RIGHT", 1);
+  await touchMove(cdp, [rightPoint]);
+  await waitArcade(
+    page,
+    (bit) => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.touchHeld === bit && s.nativeGamepad.pressedMask === bit;
+    },
+    BITS.RIGHT,
+    2500,
+  );
+  held = await arcadeState(page);
+  assert.deepEqual(held.nativeGamepad.pressed, ["RIGHT"]);
+  assert.equal(held.inputHeld, BITS.RIGHT);
+  const slideDom = await page.evaluate(() => ({
+    up: document.querySelector('#mobile-gamepad [data-button="UP"]').classList.contains("is-pressed"),
+    right: document
+      .querySelector('#mobile-gamepad [data-button="RIGHT"]')
+      .classList.contains("is-pressed"),
+    upAria: document
+      .querySelector('#mobile-gamepad [data-button="UP"]')
+      .getAttribute("aria-pressed"),
+  }));
+  assert.deepEqual(slideDom, { up: false, right: true, upAria: "false" });
+
+  // Diagonal slide inside the D-pad yields UP + RIGHT.
+  const dpadRect = await page.locator("#mobile-dpad").boundingBox();
+  assert.ok(dpadRect && dpadRect.width > 0 && dpadRect.height > 0);
+  const diagonalPoint = {
+    x: Math.round(dpadRect.x + dpadRect.width * 0.78),
+    y: Math.round(dpadRect.y + dpadRect.height * 0.22),
+    id: 1,
+  };
+  await touchMove(cdp, [diagonalPoint]);
+  const diagonalMask = BITS.UP | BITS.RIGHT;
+  await waitArcade(
+    page,
+    (mask) => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.touchHeld === mask && s.inputHeld === mask;
+    },
+    diagonalMask,
+    2500,
+  );
+  held = await arcadeState(page);
+  assert.equal(held.nativeGamepad.pressedMask, diagonalMask);
+  assert.deepEqual(held.nativeGamepad.pressed, ["UP", "RIGHT"]);
+
+  // Multitouch: hold the diagonal D-pad while adding A and B fingers.
+  const aPoint = await padButtonPoint(page, "A", 2);
+  await touchStart(cdp, [diagonalPoint, aPoint]);
+  const diagonalAMask = diagonalMask | BITS.A;
+  await waitArcade(
+    page,
+    (mask) => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.touchHeld === mask && s.inputHeld === mask;
+    },
+    diagonalAMask,
+    2500,
+  );
+  const bPoint = await padButtonPoint(page, "B", 3);
+  await touchStart(cdp, [diagonalPoint, aPoint, bPoint]);
+  const allMask = diagonalAMask | BITS.B;
+  await waitArcade(
+    page,
+    (mask) => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.touchHeld === mask && s.inputHeld === mask;
+    },
+    allMask,
+    2500,
+  );
+  const multi = await arcadeState(page);
+  assert.equal(multi.touchHeld, allMask);
+  assert.equal(multi.inputHeld, allMask);
+  assert.equal(multi.remote.held, allMask);
+  assert.equal(multi.nativeGamepad.pressedMask, allMask);
+  assert.deepEqual(multi.nativeGamepad.pressed, ["UP", "RIGHT", "A", "B"]);
+  const multiDom = await page.evaluate(() => {
+    const root = document.getElementById("mobile-gamepad");
+    return {
+      pressedClasses: root.querySelectorAll(".is-pressed").length,
+      pressedAttrTrue: root.querySelectorAll('[aria-pressed="true"]').length,
+      rootPressed: root.dataset.pressed,
+      rootMask: root.dataset.pressedMask,
+    };
+  });
+  assert.equal(multiDom.pressedClasses, 4, "D-pad diagonal + A + B all highlighted");
+  assert.equal(multiDom.pressedAttrTrue, 4);
+  assert.equal(multiDom.rootPressed, "UP RIGHT A B");
+  assert.equal(multiDom.rootMask, String(allMask));
+  await touchEnd(cdp, []);
+  await waitPadCleared(page);
+  const clearedDom = await page.evaluate(() => {
+    const root = document.getElementById("mobile-gamepad");
+    return {
+      pressedClasses: root.querySelectorAll(".is-pressed").length,
+      pressedAttrTrue: root.querySelectorAll('[aria-pressed="true"]').length,
+      rootPressed: root.dataset.pressed,
+      rootMask: root.dataset.pressedMask,
+    };
+  });
+  assert.deepEqual(clearedDom, {
+    pressedClasses: 0,
+    pressedAttrTrue: 0,
+    rootPressed: "",
+    rootMask: "0",
+  });
+
+  // Individual A and B taps map to their bits and release cleanly.
+  await touchStart(cdp, [aPoint]);
+  await waitArcade(
+    page,
+    (bit) => window.__ARCADE_TEST__.getState().touchHeld === bit,
+    BITS.A,
+    2000,
+  );
+  await touchEnd(cdp, []);
+  await waitPadCleared(page);
+  await touchStart(cdp, [bPoint]);
+  await waitArcade(
+    page,
+    (bit) => window.__ARCADE_TEST__.getState().touchHeld === bit,
+    BITS.B,
+    2000,
+  );
+  assert.deepEqual((await arcadeState(page)).nativeGamepad.pressed, ["B"]);
+  await touchEnd(cdp, []);
+  await waitPadCleared(page);
+
+  // pointercancel clears held D-pad input without leaving capture/classes.
+  await touchStart(cdp, [rightPoint]);
+  await waitArcade(
+    page,
+    (bit) => window.__ARCADE_TEST__.getState().touchHeld === bit,
+    BITS.RIGHT,
+    2000,
+  );
+  await touchCancel(cdp);
+  await waitPadCleared(page);
+  const afterCancel = await page.evaluate(() => {
+    const root = document.getElementById("mobile-gamepad");
+    return {
+      captured: Array.from(root.querySelectorAll("[data-button]")).some((el) =>
+        el.hasPointerCapture?.(1),
+      ),
+      pressedClasses: root.querySelectorAll(".is-pressed").length,
+      rootPressed: root.dataset.pressed,
+      rootMask: root.dataset.pressedMask,
+    };
+  });
+  assert.deepEqual(afterCancel, {
+    captured: false,
+    pressedClasses: 0,
+    rootPressed: "",
+    rootMask: "0",
+  });
+
+  // Window blur clears held input; pad works again afterwards.
+  await touchStart(cdp, [upPoint]);
+  await waitArcade(
+    page,
+    (bit) => window.__ARCADE_TEST__.getState().touchHeld === bit,
+    BITS.UP,
+    2000,
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await waitPadCleared(page);
+  await touchEnd(cdp, []);
+  await waitPadCleared(page);
+  await touchStart(cdp, [rightPoint]);
+  await waitArcade(
+    page,
+    (bit) => window.__ARCADE_TEST__.getState().touchHeld === bit,
+    BITS.RIGHT,
+    2000,
+  );
+  await touchEnd(cdp, []);
+  await waitPadCleared(page);
+
+  // Document visibility hidden clears held input; pad recovers afterwards.
+  await touchStart(cdp, [upPoint]);
+  await waitArcade(
+    page,
+    (bit) => window.__ARCADE_TEST__.getState().touchHeld === bit,
+    BITS.UP,
+    2000,
+  );
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await waitPadCleared(page);
+  await page.evaluate(() => {
+    delete document.visibilityState;
+  });
+  await touchEnd(cdp, []);
+  await waitPadCleared(page);
+  await touchStart(cdp, [aPoint]);
+  await waitArcade(
+    page,
+    (bit) => window.__ARCADE_TEST__.getState().touchHeld === bit,
+    BITS.A,
+    2000,
+  );
+  await touchEnd(cdp, []);
+  await waitPadCleared(page);
+  assertNoErrors(errors);
+
+  // D-pad hold on Dust Circuit accelerates and advances game state/canvas.
+  await page.goto(arcadeUrl({ game: "ldl-019", seed: 3 }), { waitUntil: "load" });
+  await page.waitForFunction(
+    () => {
+      const s = window.__ARCADE_TEST__?.getState?.();
+      return s && s.currentGameId === "ldl-019" && s.gameState === "title";
+    },
+    null,
+    { timeout: 10000 },
+  );
+  await tapPadButton(page, cdp, "START", 1);
+  await waitGamePlaying(page, "ldl-019");
+  await waitPadCleared(page);
+  const beforeMove = await arcadeState(page);
+  const beforeDist = Number(/DIST\s+(\d+)%/.exec(beforeMove.label || "")?.[1] || 0);
+  const beforeCanvas = await canvasInfo(page);
+  const upPoint2 = await padButtonPoint(page, "UP", 1);
+  await touchStart(cdp, [upPoint2]);
+  await waitArcade(
+    page,
+    ({ bit, before }) => {
+      const s = window.__ARCADE_TEST__.getState();
+      const match = /DIST\s+(\d+)%/.exec(s.label || "");
+      return s.inputHeld === bit && Boolean(match) && Number(match[1]) > before;
+    },
+    { bit: BITS.UP, before: beforeDist },
+    6000,
+  );
+  const duringMove = await arcadeState(page);
+  assert.equal(duringMove.paused, false);
+  assert.equal(duringMove.gameState, "playing");
+  assert.ok(duringMove.inputHeld & BITS.UP);
+  assert.notEqual(duringMove.label, beforeMove.label, "D-pad hold should change game state label");
+  await touchEnd(cdp, []);
+  await waitPadCleared(page);
+  const afterMove = await arcadeState(page);
+  const afterCanvas = await canvasInfo(page);
+  assert.notEqual(afterMove.game.seed, undefined);
+  assert.notEqual(afterCanvas.hash, beforeCanvas.hash, "D-pad hold should advance the canvas");
+  assert.match(afterMove.label, /DIST\s+\d+%/);
+  assert.equal(afterMove.touchHeld, 0);
+  assert.equal(afterMove.inputHeld, 0);
+  assertNoErrors(errors);
+});
+
+test("arcade native mobile lifecycle: pause Resume above pad, result Retry, launch tip/title, Home hides pad, pad touches do not pin overlay bar", { timeout: 90_000 }, async (t) => {
+  const { page, errors, cdp } = await openMobileArcade(t, browser, {
+    game: "ldl-007",
+    seed: 5,
+  });
+  assert.equal(await page.locator("#game-meta").getAttribute("aria-hidden"), "true");
+  assert.equal((await arcadeState(page)).nativeGamepad.visible, true);
+
+  // Touch START starts the run and reveals the transient launch tip.
+  await tapPadButton(page, cdp, "START", 1);
+  await waitGamePlaying(page, "ldl-007");
+  await waitPadCleared(page);
+  await waitLaunchTip(page, true, 1500);
+  assert.equal((await arcadeState(page)).nativeGamepad.visible, true);
+
+  // Touch START pauses; normal pause hides pad and overlay stays on top.
+  await tapPadButton(page, cdp, "START", 1);
+  await page.waitForFunction(
+    () => window.__ARCADE_TEST__.getState().paused === true,
+    null,
+    { timeout: 2500 },
+  );
+  await waitPadCleared(page);
+  const paused = await arcadeState(page);
+  assert.equal(paused.nativeGamepad.visible, false, "pad hidden on normal pause");
+  assert.equal(await page.locator("#mobile-gamepad").isHidden(), true);
+  assert.equal(await page.locator("#pause-overlay").isVisible(), true);
+  const pauseHit = await page.evaluate(() => {
+    const overlay = document.getElementById("pause-overlay");
+    const button = document.getElementById("pause-resume-btn");
+    const rect = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return {
+      buttonHit: hit === button || button.contains(hit),
+      overlayHit: hit === overlay || overlay.contains(hit),
+      rect: {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+      },
+      viewport: { width: innerWidth, height: innerHeight },
+    };
+  });
+  assert.equal(pauseHit.buttonHit, true, "Resume button should be the hit target");
+  assert.equal(pauseHit.overlayHit, true);
+  assert.ok(pauseHit.rect.x >= 0 && pauseHit.rect.y >= 0);
+  assert.ok(pauseHit.rect.x + pauseHit.rect.width <= pauseHit.viewport.width + 1);
+  assert.ok(pauseHit.rect.y + pauseHit.rect.height <= pauseHit.viewport.height + 1);
+
+  const resumeBox = await page.locator("#pause-resume-btn").boundingBox();
+  assert.ok(resumeBox && resumeBox.width > 0 && resumeBox.height > 0);
+  await page.touchscreen.tap(
+    resumeBox.x + resumeBox.width / 2,
+    resumeBox.y + resumeBox.height / 2,
+  );
+  await page.waitForFunction(
+    () => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.paused === false && s.gameState === "playing";
+    },
+    null,
+    { timeout: 2500 },
+  );
+  await waitPadCleared(page);
+  const resumed = await arcadeState(page);
+  assert.equal(resumed.nativeGamepad.visible, true);
+  assert.equal(resumed.nativeGamepad.pressedMask, 0);
+  assert.equal(resumed.touchHeld, 0);
+  assert.equal(resumed.inputHeld, 0);
+  assert.equal(await page.locator("#pause-overlay").isVisible(), false);
+
+  // Hard-drop with touch B until the result overlay appears.
+  let dropTaps = 0;
+  while (dropTaps < 80) {
+    const s = await arcadeState(page);
+    if (s.game.ended) break;
+    const bPoint = await padButtonPoint(page, "B", 4);
+    await touchStart(cdp, [bPoint]);
+    await touchEnd(cdp, []);
+    await page.waitForTimeout(18);
+    dropTaps += 1;
+  }
+  await page.waitForFunction(
+    () => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.game.ended === true && s.gameState === "over";
+    },
+    null,
+    { timeout: 5000 },
+  );
+  await waitPadCleared(page);
+  const over = await arcadeState(page);
+  assert.ok(over.score > 0);
+  assert.equal(over.nativeGamepad.visible, false, "pad hidden on result overlay");
+  assert.equal(await page.locator("#mobile-gamepad").isHidden(), true);
+  assert.equal(await page.locator("#result-overlay").isVisible(), true);
+  const resultRetry = await page.evaluate(() => {
+    const button = document.getElementById("result-retry-btn");
+    const home = document.getElementById("result-home-btn");
+    const rect = button.getBoundingClientRect();
+    const homeRect = home.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return {
+      hit: hit === button || button.contains(hit),
+      x: rect.x + rect.width / 2,
+      y: rect.y + rect.height / 2,
+      retrySize: { width: rect.width, height: rect.height },
+      homeSize: { width: homeRect.width, height: homeRect.height },
+    };
+  });
+  assert.equal(resultRetry.hit, true, "result Retry should be touchable");
+  assert.ok(
+    resultRetry.retrySize.width >= 44 && resultRetry.retrySize.height >= 44,
+    `result Retry should be at least 44px (got ${resultRetry.retrySize.width}x${resultRetry.retrySize.height})`,
+  );
+  assert.ok(
+    resultRetry.homeSize.width >= 44 && resultRetry.homeSize.height >= 44,
+    `result Library should be at least 44px (got ${resultRetry.homeSize.width}x${resultRetry.homeSize.height})`,
+  );
+  await page.touchscreen.tap(resultRetry.x, resultRetry.y);
+  await waitArcade(
+    page,
+    (previousSeed) => {
+      const s = window.__ARCADE_TEST__.getState();
+      return (
+        s.game.ended === false &&
+        s.gameState === "playing" &&
+        s.game.seed !== previousSeed &&
+        s.score === 0 &&
+        s.level === 1
+      );
+    },
+    over.game.seed,
+    4000,
+  );
+  await waitPadCleared(page);
+  await waitLaunchTip(page, true, 1500);
+  const retried = await arcadeState(page);
+  assert.equal(await page.locator("#result-overlay").isVisible(), false);
+  assert.equal(retried.nativeGamepad.visible, true);
+  assert.equal(retried.nativeGamepad.pressedMask, 0);
+  assert.equal(retried.touchHeld, 0);
+  assert.equal(retried.inputHeld, 0);
+  assert.equal(retried.gameState, "playing");
+
+  // Pad touches must not pin the auto-hiding overlay bar.
+  const retryAt = Date.now();
+  const aBox = await page.locator(padButtonSelector("A")).boundingBox();
+  assert.ok(aBox && aBox.width > 0 && aBox.height > 0);
+  for (let i = 0; i < 12; i += 1) {
+    if (Date.now() - retryAt > 4300) break;
+    await page.touchscreen.tap(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2);
+    await page.waitForTimeout(340);
+  }
+  const remaining = 4600 - (Date.now() - retryAt);
+  if (remaining > 0) await page.waitForTimeout(remaining);
+  const barState = await page.evaluate(() => {
+    const bar = document.getElementById("game-overlay-bar");
+    return {
+      hiddenClass: bar.classList.contains("is-hidden"),
+      aria: bar.getAttribute("aria-hidden"),
+      dataVisible: bar.dataset.visible,
+    };
+  });
+  assert.equal(barState.hiddenClass, true, "pad touches should not keep the overlay bar visible");
+  assert.equal(barState.aria, "true");
+  assert.equal(barState.dataVisible, "false");
+
+  // Non-pad touch on the canvas reveals the bar; touch Library returns home.
+  const canvasBox = await page.locator("#game-canvas").boundingBox();
+  assert.ok(canvasBox && canvasBox.width > 0 && canvasBox.height > 0);
+  await page.touchscreen.tap(
+    canvasBox.x + canvasBox.width / 2,
+    canvasBox.y + canvasBox.height / 2,
+  );
+  await page.waitForFunction(
+    () => document.getElementById("game-overlay-bar")?.classList.contains("is-hidden") === false,
+    null,
+    { timeout: 2000 },
+  );
+  const homeBox = await page.locator("#game-home-btn").boundingBox();
+  assert.ok(homeBox && homeBox.width > 0 && homeBox.height > 0);
+  await page.touchscreen.tap(homeBox.x + homeBox.width / 2, homeBox.y + homeBox.height / 2);
+  await page.waitForFunction(() => window.__ARCADE_TEST__.getState().view === "library", null, {
+    timeout: 3000,
+  });
+  await waitPadCleared(page);
+  const homeState = await arcadeState(page);
+  assert.equal(homeState.nativeGamepad.visible, false);
+  assert.equal(homeState.nativeGamepad.enabled, true);
+  assert.equal(homeState.nativeGamepad.profileId, "arcade-library");
+  assert.equal(await page.locator("#mobile-gamepad").isHidden(), true);
+  assert.equal(homeState.currentGameId, null);
+
+  // Title behavior again: tip hidden, touch A starts the run, tip appears.
+  await page.locator('.game-tile[data-game-id="ldl-007"]').tap();
+  await waitGameOpen(page, "ldl-007");
+  await waitGameTitle(page, "ldl-007");
+  assert.equal(
+    await page.locator("#game-meta").getAttribute("aria-hidden"),
+    "true",
+    "launch tip hidden on title",
+  );
+  assert.equal((await arcadeState(page)).nativeGamepad.visible, true);
+  await tapPadButton(page, cdp, "A", 1);
+  await waitGamePlaying(page, "ldl-007");
+  await waitPadCleared(page);
+  await waitLaunchTip(page, true, 1500);
+  const startedByA = await arcadeState(page);
+  assert.equal(startedByA.paused, false);
+  assert.equal(startedByA.touchHeld, 0);
+  assert.equal(startedByA.inputHeld, 0);
+  assert.equal(startedByA.nativeGamepad.visible, true);
+  assertNoErrors(errors);
+});
+
+test("arcade native mobile reconnect: requireStart gates touch A, pause overlay stays above gated pad, touch START clears gate and resumes", { timeout: 80_000 }, async (t) => {
+  const arcade = await pairMobileArcade(t, browser, {});
+  const { page, errors, cdp, controller, controllerContext, controllerErrors, code } = arcade;
+  assert.equal((await arcadeState(page)).nativeGamepad.visible, false, "pad hidden in library");
+
+  await page.locator('.game-tile[data-game-id="ldl-019"]').tap();
+  await waitGameOpen(page, "ldl-019");
+  await waitGameTitle(page, "ldl-019");
+  await tapPadButton(page, cdp, "START", 1);
+  await waitGamePlaying(page, "ldl-019");
+  await waitPadCleared(page);
+
+  const tokenInfo = await getControllerToken(controller);
+  await controller.close();
+  await waitDisplayDisconnected(page);
+  await waitArcade(
+    page,
+    () => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.paused === true && s.requireStart === true;
+    },
+    null,
+    5000,
+  );
+  let gated = await arcadeState(page);
+  assert.equal(gated.requireStart, true);
+  assert.equal(gated.paused, true);
+  assert.equal(gated.touchHeld, 0);
+  assert.equal(gated.inputHeld, 0);
+  assert.equal(gated.nativeGamepad.visible, true, "pad available for touch START gating");
+  assert.equal(await page.locator("#mobile-gamepad").isVisible(), true);
+  assert.equal(await page.locator("#pause-overlay").isVisible(), true);
+  assert.match((await page.locator("#pause-note").textContent()) || "", /Controller disconnected/i);
+
+  const reopened = await reopenControllerWithToken(browser, t, controllerContext, {
+    code,
+    gameId: "arcade-library",
+    tokenInfo,
+  });
+  await waitDisplayReconnected(page);
+  await page.waitForFunction(
+    () => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.remote.requireStart === true && s.connection?.controllerConnected === true;
+    },
+    null,
+    { timeout: 5000 },
+  );
+
+  // Narrow landscape-overlay puts the pad over the canvas under the overlay.
+  await page.setViewportSize({ width: 667, height: 375 });
+  await page.waitForFunction(
+    () => window.__ARCADE_TEST__.getState().nativeGamepad.layout === "landscape-overlay",
+    null,
+    { timeout: 3000 },
+  );
+  await page.waitForTimeout(120);
+  gated = await arcadeState(page);
+  assert.equal(gated.paused, true);
+  assert.equal(gated.requireStart, true);
+  assert.equal(gated.nativeGamepad.visible, true);
+  const layerHit = await page.evaluate(() => {
+    const pad = document.getElementById("mobile-gamepad");
+    const overlay = document.getElementById("pause-overlay");
+    const resume = document.getElementById("pause-resume-btn");
+    const right = pad.querySelector('[data-button="RIGHT"]').getBoundingClientRect();
+    const rightHit = document.elementFromPoint(
+      right.x + right.width / 2,
+      right.y + right.height / 2,
+    );
+    const resumeRect = resume.getBoundingClientRect();
+    const resumeHit = document.elementFromPoint(
+      resumeRect.x + resumeRect.width / 2,
+      resumeRect.y + resumeRect.height / 2,
+    );
+    return {
+      padHit: Boolean(rightHit && pad.contains(rightHit)),
+      overlayHit: Boolean(rightHit && (rightHit === overlay || overlay.contains(rightHit))),
+      resumeHit: Boolean(resumeHit && (resumeHit === resume || resume.contains(resumeHit))),
+      padZ: Number(getComputedStyle(pad).zIndex),
+      overlayZ: Number(getComputedStyle(overlay).zIndex),
+    };
+  });
+  assert.equal(layerHit.padHit, false, "pause overlay should intercept touches over the pad");
+  assert.equal(layerHit.overlayHit, true);
+  assert.equal(layerHit.resumeHit, true);
+  assert.ok(layerHit.overlayZ > layerHit.padZ, "overlay z-index must sit above pad");
+
+  // A is visible on the pad but must not bypass requireStart or advance the game.
+  const beforeA = await arcadeState(page);
+  const aPoint = await padButtonPoint(page, "A", 2);
+  await touchStart(cdp, [aPoint]);
+  await waitArcade(
+    page,
+    (bit) => (window.__ARCADE_TEST__.getState().touchHeld & bit) === bit,
+    BITS.A,
+    2000,
+  );
+  await page.waitForTimeout(250);
+  const duringA = await arcadeState(page);
+  assert.equal(duringA.paused, true, "A must not resume gated pause");
+  assert.equal(duringA.requireStart, true, "A must not clear requireStart");
+  assert.equal(duringA.time, beforeA.time, "A must not advance the gated game");
+  assert.equal(duringA.gameState, "playing");
+  await touchEnd(cdp, []);
+  await waitPadCleared(page);
+  const afterA = await arcadeState(page);
+  assert.equal(afterA.paused, true);
+  assert.equal(afterA.requireStart, true);
+  assert.equal(afterA.time, beforeA.time);
+
+  // Touch START clears the reconnect gate and resumes with no stuck bits.
+  const beforeStart = await arcadeState(page);
+  await touchStart(cdp, [await padButtonPoint(page, "START", 3)]);
+  await touchEnd(cdp, []);
+  await waitArcade(
+    page,
+    () => {
+      const s = window.__ARCADE_TEST__.getState();
+      return (
+        s.paused === false &&
+        s.requireStart === false &&
+        s.touchHeld === 0 &&
+        s.inputHeld === 0 &&
+        s.nativeGamepad.pressedMask === 0
+      );
+    },
+    null,
+    3000,
+  );
+  await waitPadCleared(page);
+  const resumed = await arcadeState(page);
+  assert.equal(resumed.paused, false);
+  assert.equal(resumed.requireStart, false);
+  assert.equal(resumed.nativeGamepad.visible, true);
+  assert.equal(await page.locator("#pause-overlay").isVisible(), false);
+  await page.waitForFunction(
+    (previousTime) => window.__ARCADE_TEST__.getState().time < previousTime,
+    beforeStart.time,
+    { timeout: 3500 },
+  );
+  await page.waitForFunction(
+    () => document.getElementById("game-connection-text")?.textContent === "Connected",
+    null,
+    { timeout: 3000 },
+  );
+
+  // Pad still drives the resumed game.
+  const rightPoint = await padButtonPoint(page, "RIGHT", 1);
+  await touchStart(cdp, [rightPoint]);
+  await waitArcade(
+    page,
+    (bit) => (window.__ARCADE_TEST__.getState().inputHeld & bit) === bit,
+    BITS.RIGHT,
+    2000,
+  );
+  await touchEnd(cdp, []);
+  await waitPadCleared(page);
+  assertNoErrors(errors);
+  assertNoErrors(controllerErrors);
+  assertNoErrors(reopened.errors);
+});
+
+test("arcade native mobile layout: 390x844, 320x568, 844x390, 667x375 canvas/pad geometry, overlay corners, no overflow or errors", { timeout: 90_000 }, async (t) => {
+  const viewports = [
+    { width: 390, height: 844, layout: "portrait" },
+    { width: 320, height: 568, layout: "portrait" },
+    { width: 844, height: 390, layout: "landscape-side" },
+    { width: 667, height: 375, layout: "landscape-overlay" },
+  ];
+  for (const vp of viewports) {
+    const label = `${vp.width}x${vp.height}`;
+    const { page, errors } = await openMobileArcade(t, browser, { viewport: vp });
+    const library = await page.evaluate(() => {
+      const pad = document.getElementById("mobile-gamepad");
+      return {
+        view: window.__ARCADE_TEST__.getState().view,
+        padHidden: Boolean(pad?.hidden),
+        padVisibleAttr: pad?.dataset.visible,
+        tiles: document.querySelectorAll(".game-tile").length,
+        stars: document.querySelectorAll(".game-tile .tile-favorite").length,
+        scrollWidth: document.documentElement.scrollWidth,
+        bodyScrollWidth: document.body.scrollWidth,
+        width: innerWidth,
+      };
+    });
+    assert.equal(library.view, "library", `${label} library view`);
+    assert.equal(library.padHidden, true, `${label} library hides pad`);
+    assert.equal(library.padVisibleAttr, "false", `${label} library pad data-visible`);
+    assert.equal(library.tiles, 20, `${label} library tiles`);
+    assert.equal(library.stars, 20, `${label} library stars`);
+    assert.ok(library.scrollWidth <= library.width, `${label} library no horizontal overflow`);
+    assert.ok(library.bodyScrollWidth <= library.width, `${label} library body no overflow`);
+
+    await page.locator('.game-tile[data-game-id="ldl-001"]').tap();
+    await waitGameOpen(page, "ldl-001");
+    await waitGameTitle(page, "ldl-001");
+    const info = await page.evaluate(() => {
+      const rect = (el) => {
+        if (!el) return null;
+        const box = el.getBoundingClientRect();
+        return {
+          x: box.x,
+          y: box.y,
+          width: box.width,
+          height: box.height,
+          left: box.left,
+          top: box.top,
+          right: box.right,
+          bottom: box.bottom,
+        };
+      };
+      const visible = (el) => {
+        if (!el) return false;
+        const box = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return (
+          box.width > 0 &&
+          box.height > 0 &&
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          Number(style.opacity) > 0
+        );
+      };
+      const app = document.getElementById("arcade-app");
+      const pad = document.getElementById("mobile-gamepad");
+      const canvas = document.getElementById("game-canvas");
+      const dpad = document.getElementById("mobile-dpad");
+      const actions = pad?.querySelector(".mobile-actions");
+      const bar = document.getElementById("game-overlay-bar");
+      const pauseOverlay = document.getElementById("pause-overlay");
+      const meta = document.getElementById("game-meta");
+      const state = window.__ARCADE_TEST__.getState();
+      const canvasRect = canvas.getBoundingClientRect();
+      const canvasCenterHit = document.elementFromPoint(
+        canvasRect.x + canvasRect.width / 2,
+        canvasRect.y + canvasRect.height / 2,
+      );
+      const buttons = Array.from(pad.querySelectorAll("[data-button]"))
+        .filter(visible)
+        .map((el) => ({ name: el.dataset.button, ...rect(el) }));
+      return {
+        viewport: {
+          width: innerWidth,
+          height: innerHeight,
+          scrollWidth: document.documentElement.scrollWidth,
+          bodyScrollWidth: document.body.scrollWidth,
+          scrollHeight: document.documentElement.scrollHeight,
+        },
+        state: {
+          touchMode: state.touchMode,
+          touchHeld: state.touchHeld,
+          inputHeld: state.inputHeld,
+          native: state.nativeGamepad,
+        },
+        app: {
+          view: app.dataset.view,
+          touchMode: app.dataset.touchMode,
+          padVisible: app.dataset.padVisible,
+          native: app.classList.contains("native-touch"),
+          touchNative: app.classList.contains("touch-native"),
+        },
+        pad: {
+          hidden: Boolean(pad.hidden),
+          layout: pad.dataset.layout,
+          display: getComputedStyle(pad).display,
+          zIndex: Number(getComputedStyle(pad).zIndex),
+          rect: rect(pad),
+        },
+        overlayBar: {
+          visible: visible(bar),
+          zIndex: Number(getComputedStyle(bar).zIndex),
+          rect: rect(bar),
+        },
+        pauseOverlayZ: Number(getComputedStyle(pauseOverlay).zIndex),
+        metaZ: Number(getComputedStyle(meta).zIndex),
+        canvas: rect(canvas),
+        canvasVisible: visible(canvas),
+        dpad: rect(dpad),
+        actions: rect(actions),
+        buttons,
+        canvasCenterHitInPad: Boolean(pad.contains(canvasCenterHit)),
+        actionRowHidden: Boolean(pad.querySelector(".mobile-action-row")?.hidden),
+      };
+    });
+
+    assert.equal(info.state.touchMode, true, `${label} touchMode`);
+    assert.equal(info.state.touchHeld, 0, `${label} touchHeld idle`);
+    assert.equal(info.state.inputHeld, 0, `${label} inputHeld idle`);
+    assert.equal(info.state.native.enabled, true, `${label} pad enabled`);
+    assert.equal(info.state.native.visible, true, `${label} pad visible state`);
+    assert.equal(info.state.native.profileId, "ldl-001", `${label} profile`);
+    assert.equal(info.state.native.layout, vp.layout, `${label} state layout`);
+    assert.deepEqual(info.state.native.buttons, MOBILE_PAD_SUPPORTED, `${label} buttons`);
+    assert.equal(info.app.view, "game", `${label} game view`);
+    assert.equal(info.app.touchMode, "true", `${label} app touchMode`);
+    assert.equal(info.app.padVisible, "true", `${label} app padVisible`);
+    assert.equal(info.app.native, true, `${label} app native-touch`);
+    assert.equal(info.app.touchNative, true, `${label} app touch-native`);
+    assert.equal(info.pad.hidden, false, `${label} pad shown`);
+    assert.equal(info.pad.layout, vp.layout, `${label} pad dom layout`);
+    assert.equal(info.canvasVisible, true, `${label} canvas visible`);
+    assert.equal(info.canvasCenterHitInPad, false, `${label} pad layer does not block canvas`);
+    assert.ok(info.pad.zIndex < info.pauseOverlayZ, `${label} pause overlay above pad`);
+    assert.ok(info.pad.zIndex < info.overlayBar.zIndex, `${label} overlay bar above pad`);
+    assert.ok(info.overlayBar.visible, `${label} overlay bar visible on launch`);
+    assert.ok(
+      info.overlayBar.rect.left >= -0.5 &&
+        info.overlayBar.rect.top >= -0.5 &&
+        info.overlayBar.rect.right <= vp.width + 0.5 &&
+        info.overlayBar.rect.bottom <= vp.height + 0.5,
+      `${label} overlay bar inside viewport without corner overflow`,
+    );
+    assert.ok(
+      info.viewport.scrollWidth <= info.viewport.width,
+      `${label} document no horizontal overflow`,
+    );
+    assert.ok(
+      info.viewport.bodyScrollWidth <= info.viewport.width,
+      `${label} body no horizontal overflow`,
+    );
+    assert.ok(
+      info.viewport.scrollHeight <= info.viewport.height + 1,
+      `${label} game view fits viewport height`,
+    );
+
+    const fitW = Math.min(vp.width, (vp.height * 4) / 3);
+    const fitH = (fitW * 3) / 4;
+    assert.ok(
+      Math.abs(info.canvas.width - fitW) <= 2 &&
+        Math.abs(info.canvas.height - fitH) <= 2,
+      `${label} canvas 4:3 fit (${info.canvas.width}x${info.canvas.height}, expected ${fitW}x${fitH})`,
+    );
+    assert.ok(
+      Math.abs(info.canvas.x - (vp.width - info.canvas.width) / 2) <= 2,
+      `${label} canvas horizontally centered`,
+    );
+    assert.ok(
+      info.canvas.x >= -1 &&
+        info.canvas.y >= -1 &&
+        info.canvas.x + info.canvas.width <= vp.width + 1 &&
+        info.canvas.y + info.canvas.height <= vp.height + 1,
+      `${label} canvas inside viewport`,
+    );
+
+    if (vp.layout === "portrait") {
+      assert.ok(
+        info.canvas.width >= vp.width - 1,
+        `${label} portrait canvas should fill viewport width`,
+      );
+      assert.ok(
+        Math.abs(info.canvas.height - vp.width * 0.75) <= 2,
+        `${label} portrait canvas should be ~${Math.round(vp.width * 0.75)}px tall`,
+      );
+      assert.ok(
+        info.canvas.y >= 40 && info.canvas.y <= 60,
+        `${label} portrait canvas sits below the overlay-bar clearance (y=${info.canvas.y})`,
+      );
+      assert.ok(
+        info.dpad.top > info.canvas.bottom + 4,
+        `${label} D-pad in bottom deck below canvas (${info.dpad.top} vs ${info.canvas.bottom})`,
+      );
+      assert.ok(
+        info.actions.top > info.canvas.bottom + 4,
+        `${label} actions in bottom deck below canvas (${info.actions.top} vs ${info.canvas.bottom})`,
+      );
+      assert.ok(
+        info.dpad.bottom <= vp.height + 0.5 && info.actions.bottom <= vp.height + 0.5,
+        `${label} deck controls inside viewport height`,
+      );
+    } else {
+      assert.ok(
+        info.canvas.height >= vp.height - 1,
+        `${label} landscape canvas should fill viewport height`,
+      );
+      if (vp.layout === "landscape-side") {
+        assert.ok(
+          Math.abs(info.canvas.width - 520) <= 2,
+          `${label} landscape-side canvas should be 520px wide`,
+        );
+        assert.ok(
+          Math.abs(info.canvas.x - (vp.width - info.canvas.width) / 2) <= 2,
+          `${label} landscape-side canvas centered`,
+        );
+        assert.ok(
+          info.dpad.right <= info.canvas.x + 0.5,
+          `${label} D-pad in left letterbox (dpad right ${info.dpad.right}, canvas left ${info.canvas.x})`,
+        );
+        assert.ok(info.dpad.left >= -0.5, `${label} D-pad inside left edge`);
+        assert.ok(
+          info.actions.left >= info.canvas.x + info.canvas.width - 0.5,
+          `${label} actions in right letterbox (actions left ${info.actions.left}, canvas right ${info.canvas.x + info.canvas.width})`,
+        );
+        assert.ok(info.actions.right <= vp.width + 0.5, `${label} actions inside right edge`);
+      } else {
+        assert.equal(vp.layout, "landscape-overlay", `${label} expected narrow overlay`);
+        assert.ok(
+          info.dpad.left >= 0 &&
+            info.dpad.bottom <= vp.height + 0.5 &&
+            info.dpad.top > vp.height * 0.5,
+          `${label} narrow overlay D-pad in bottom-left corner inside viewport`,
+        );
+        assert.ok(
+          info.actions.right <= vp.width + 0.5 &&
+            info.actions.bottom <= vp.height + 0.5 &&
+            info.actions.top > vp.height * 0.5 &&
+            info.actions.left > vp.width * 0.5,
+          `${label} narrow overlay actions in bottom-right corner inside viewport`,
+        );
+      }
+    }
+    assert.ok(
+      info.dpad.right <= info.actions.left,
+      `${label} D-pad and action deck should not overlap (${info.dpad.right} <= ${info.actions.left})`,
+    );
+    for (const button of info.buttons) {
+      assert.ok(
+        button.left >= -0.5 &&
+          button.top >= -0.5 &&
+          button.right <= vp.width + 0.5 &&
+          button.bottom <= vp.height + 0.5,
+        `${label} ${button.name} inside viewport`,
+      );
+    }
+    assert.ok(info.buttons.length >= 7, `${label} ldl-001 should show all pad buttons`);
+    assertNoErrors(errors);
+  }
+});
+
+test("arcade native mobile touch targets: visible gamepad buttons and overlay actions should be at least 44px on every tested mobile viewport", { timeout: 60_000 }, async (t) => {
+  const viewports = [
+    { width: 390, height: 844 },
+    { width: 320, height: 568 },
+    { width: 844, height: 390 },
+    { width: 667, height: 375 },
+  ];
+  const violations = [];
+  for (const vp of viewports) {
+    const { page, errors } = await openMobileArcade(t, browser, {
+      viewport: vp,
+      game: "ldl-001",
+      seed: 1,
+    });
+    const targets = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("#mobile-gamepad [data-button]")).map((el) => {
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return {
+          name: el.dataset.button,
+          width: Number(rect.width.toFixed(1)),
+          height: Number(rect.height.toFixed(1)),
+          visible:
+            rect.width > 0 &&
+            rect.height > 0 &&
+            style.display !== "none" &&
+            style.visibility !== "hidden",
+        };
+      }),
+    );
+    for (const target of targets) {
+      if (!target.visible) continue;
+      if (target.width < 44 || target.height < 44) {
+        violations.push({
+          viewport: `${vp.width}x${vp.height}`,
+          ...target,
+        });
+      }
+    }
+
+    // Overlay action buttons share the mobile touch target minimum.
+    await page.evaluate(() => window.__ARCADE_TEST__.startRun());
+    await page.waitForFunction(
+      () => window.__ARCADE_TEST__.getState().gameState === "playing",
+      null,
+      { timeout: 3000 },
+    );
+    await page.evaluate(() => window.__ARCADE_TEST__.pause());
+    await page.waitForFunction(() => window.__ARCADE_TEST__.getState().paused === true, null, {
+      timeout: 2500,
+    });
+    const overlayTargets = await page.evaluate(() =>
+      ["pause-resume-btn", "pause-home-btn"].map((id) => {
+        const el = document.getElementById(id);
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return {
+          name: id,
+          width: Number(rect.width.toFixed(1)),
+          height: Number(rect.height.toFixed(1)),
+          visible:
+            rect.width > 0 &&
+            rect.height > 0 &&
+            style.display !== "none" &&
+            style.visibility !== "hidden",
+        };
+      }),
+    );
+    for (const target of overlayTargets) {
+      if (!target.visible || target.width < 44 || target.height < 44) {
+        violations.push({
+          viewport: `${vp.width}x${vp.height}`,
+          ...target,
+        });
+      }
+    }
+    assertNoErrors(errors);
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `mobile gamepad and overlay touch targets should be >= 44px; below-minimum/invisible targets: ${JSON.stringify(violations)}`,
+  );
 });

@@ -243,6 +243,11 @@ hints are the single source of truth in `shared/arcade-games.js` /
   active game; reconnect starts neutral and requires START to resume (A must not
   bypass). Library input is also gated after reconnect until START. Pairing
   overlay blocks all gameplay/library input.
+- On tough/mobile devices, the shell detects coarse-pointer/touch mode and shows
+  a native on-screen gamepad in the game view (profile-aware D-pad/A/B/START,
+  multi-touch/sliding, ≥44px touch targets, portrait bottom deck/landscape
+  letterboxes). Touch bits merge into the same input pipeline as remote/keyboard,
+  clear on blur/pause/switch, and pad touches do not pin the auto-hiding bar.
 - Fullscreen (`F`/HUD), compact connection pill/toast, wake lock where supported
   (request while playing/visible, release on hidden), display FPS reported to
   controller ~1/s. Controller diagnostics include RTT, jitter, input rate, FPS.
