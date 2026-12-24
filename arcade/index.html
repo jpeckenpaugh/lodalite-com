@@ -37,15 +37,12 @@
             <div id="library-tabs" class="library-tabs" role="tablist" aria-label="Library views"></div>
           </div>
 
-          <div class="library-layout">
-            <section class="library-grid-panel" aria-label="Cartridges">
-              <div id="library-grid-wrap" class="library-grid-wrap">
-                <div id="library-grid" class="library-grid" role="listbox" aria-label="Games"></div>
-                <div id="library-empty" class="library-empty" hidden></div>
-              </div>
-            </section>
-            <aside id="library-detail" class="library-detail" aria-live="polite" aria-label="Selected game details"></aside>
-          </div>
+          <section class="library-grid-panel" aria-label="Cartridges">
+            <div id="library-grid-wrap" class="library-grid-wrap">
+              <div id="library-grid" class="library-grid" role="listbox" aria-label="Games"></div>
+              <div id="library-empty" class="library-empty" hidden></div>
+            </div>
+          </section>
         </section>
 
         <section id="game-view" class="game-view" aria-label="Game stage" hidden>
@@ -54,7 +51,6 @@
               <button id="game-home-btn" class="game-bar-btn" type="button" title="Back to library">
                 <span aria-hidden="true">←</span><span>Library</span>
               </button>
-              <span id="game-ldl" class="game-ldl">LDL-001</span>
               <h1 id="game-title" class="game-title">Pulse Court</h1>
             </div>
 
@@ -98,9 +94,9 @@
                       <button id="pause-home-btn" class="btn btn-secondary" type="button">Library <span class="key-tag">B</span></button>
                     </div>
                     <div id="pause-controls" class="pause-controls">
-                      <span class="controls-label">CONTROLS</span>
-                      <div id="pause-prompts" class="detail-prompts"></div>
-                      <p id="pause-hint" class="detail-hint"></p>
+                      <span class="pause-controls-label">CONTROLS</span>
+                      <div id="pause-prompts" class="pause-prompts"></div>
+                      <p id="pause-hint" class="pause-hint"></p>
                     </div>
                     <div id="pause-keys" class="pause-keys">Keyboard: Arrows/WASD move · Z/J = A · X/K = B · Enter = Start · Esc = Pause · H = Home</div>
                     <a id="pause-all-games-link" class="overlay-link" href="/">All games</a>

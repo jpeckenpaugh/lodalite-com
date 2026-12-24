@@ -99,7 +99,6 @@ const gameMetaEl = document.getElementById("game-meta");
 const pausePromptsEl = document.getElementById("pause-prompts");
 const pauseHintEl = document.getElementById("pause-hint");
 const gameTitleEl = document.getElementById("game-title");
-const gameLdlEl = document.getElementById("game-ldl");
 const gamePromptsEl = document.getElementById("game-prompts");
 const gameHintEl = document.getElementById("game-hint");
 const hudScoreEl = document.getElementById("hud-score");
@@ -497,13 +496,12 @@ function applyViewDom() {
 function setupGameChrome(id) {
   const game = ARCADE_GAMES[id];
   if (!game) return;
-  setText(gameLdlEl, game.ldlId);
   setText(gameTitleEl, game.title);
   setText(gameHintEl, game.controller.hint);
   if (gamePromptsEl) renderPromptStrip(gamePromptsEl, game.controller);
   if (pausePromptsEl) renderPromptStrip(pausePromptsEl, game.controller);
   setText(pauseHintEl, game.controller.hint);
-  if (canvas) canvas.setAttribute("aria-label", `${game.ldlId} ${game.title} game screen`);
+  if (canvas) canvas.setAttribute("aria-label", `${game.title} game screen`);
   if (resultTitleEl) resultTitleEl.textContent = game.title;
   const palette = getCoverPalette(id);
   if (gameViewEl && palette) {
@@ -561,7 +559,7 @@ function updateResultOverlay() {
   const score = currentGame.lastScore || 0;
   const best = currentGame.best ?? (library ? library.getBest(currentGame.id) : 0);
   setText(resultKickerEl, won ? "STAGE CLEAR" : "ROUND OVER");
-  setText(resultTitleEl, game ? `${game.ldlId} · ${game.title}` : "Round over");
+  setText(resultTitleEl, game ? game.title : "Round over");
   const fallbackMessage = won ? "Round cleared. Nicely played." : "Round over. Give it another go?";
   setText(resultMessageEl, st.message ? String(st.message) : fallbackMessage);
   setText(resultScoreEl, formatScore(score));
@@ -628,7 +626,7 @@ function setLoading(visible, id = null) {
   loadingOverlayEl.hidden = !visible;
   if (visible) {
     const game = id ? ARCADE_GAMES[id] : null;
-    setText(loadingTitleEl, game ? `Loading ${game.ldlId} ${game.title}…` : "Loading cartridge…");
+    setText(loadingTitleEl, game ? `Loading ${game.title}…` : "Loading cartridge…");
   }
 }
 
@@ -882,14 +880,14 @@ async function launchGame(id, options = {}) {
     if (token !== launchToken) return false;
     console.warn(`[arcade] could not load cartridge ${id}`, error);
     setLoading(false);
-    showToast(`Could not load ${ARCADE_GAMES[id].ldlId} ${ARCADE_GAMES[id].title}`, 2800);
+    showToast(`Could not load ${ARCADE_GAMES[id].title}`, 2800);
     return false;
   }
   if (token !== launchToken) return false;
   if (!mod || typeof mod.createGame !== "function") {
     setLoading(false);
     console.warn(`[arcade] cartridge ${id} is missing createGame()`);
-    showToast(`Cartridge ${ARCADE_GAMES[id].ldlId} is not ready`, 2400);
+    showToast(`Cartridge ${ARCADE_GAMES[id].title} is not ready`, 2400);
     return false;
   }
 
@@ -1102,6 +1100,12 @@ function onKeyDown(event) {
   }
 
   if (pairingOpen) return;
+
+  if (view === "library" && !control.requireStart && (code === "Enter" || code === "NumpadEnter" || event.key === "Enter")) {
+    event.preventDefault();
+    if (!event.repeat) library?.launchSelected();
+    return;
+  }
 
   if (code === "Space") {
     if (view === "library" && !control.requireStart) {

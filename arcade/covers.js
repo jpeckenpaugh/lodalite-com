@@ -1,6 +1,7 @@
 // Original Retro Arcade cartridge covers, drawn as small pixel-art canvases.
 // Every cover shares one consistent cartridge body/label layout and has its
-// own limited palette and 21x17 pixel scene. No external images or fonts.
+// own limited palette and 21x17 pixel scene. No external images or fonts and
+// no printed numbers/wordmarks — just the illustration.
 
 import { ARCADE_GAME_IDS } from "../shared/arcade-games.js";
 
@@ -10,7 +11,7 @@ const CELL = 4;
 const COLS = 21;
 const ROWS = 17;
 const ART_X = 6;
-const ART_Y = 25;
+const ART_Y = 17;
 
 const SHELL_OUTER = "#080c17";
 const SHELL_BODY = "#1a2338";
@@ -18,33 +19,8 @@ const SHELL_LIGHT = "#2b3754";
 const SHELL_DARK = "#0f1526";
 const SHELL_FOOT = "#0e1527";
 
-// 3x5 pixel font for the LDL label and the cartridge footer wordmark.
-const GLYPHS = {
-  L: ["100", "100", "100", "100", "111"],
-  O: ["111", "101", "101", "101", "111"],
-  D: ["110", "101", "101", "101", "110"],
-  A: ["010", "101", "111", "101", "101"],
-  I: ["111", "010", "010", "010", "111"],
-  T: ["111", "010", "010", "010", "010"],
-  E: ["111", "100", "110", "100", "111"],
-  0: ["111", "101", "101", "101", "111"],
-  1: ["010", "110", "010", "010", "111"],
-  2: ["111", "001", "111", "100", "111"],
-  3: ["111", "001", "111", "001", "111"],
-  4: ["101", "101", "111", "001", "001"],
-  5: ["111", "100", "111", "001", "111"],
-  6: ["111", "100", "111", "101", "111"],
-  7: ["111", "001", "010", "010", "010"],
-  8: ["111", "101", "111", "101", "111"],
-  9: ["111", "101", "111", "001", "111"],
-  "-": ["000", "000", "111", "000", "000"],
-  ".": ["000", "000", "000", "000", "010"],
-  " ": ["000", "000", "000", "000", "000"],
-};
-
 const COVERS = {
   "ldl-001": {
-    ldlId: "LDL-001",
     pattern: "court",
     palette: {
       label: "#ffe7b8", ink: "#14212b", bg: "#06232c", bg2: "#0c3a44",
@@ -71,7 +47,6 @@ const COVERS = {
     ],
   },
   "ldl-002": {
-    ldlId: "LDL-002",
     pattern: "stripes",
     palette: {
       label: "#e3f7ff", ink: "#0e2338", bg: "#071a33", bg2: "#0e2b50",
@@ -98,7 +73,6 @@ const COVERS = {
     ],
   },
   "ldl-003": {
-    ldlId: "LDL-003",
     pattern: "stars",
     palette: {
       label: "#d8f3dc", ink: "#10261c", bg: "#06140f", bg2: "#0d2b20",
@@ -125,7 +99,6 @@ const COVERS = {
     ],
   },
   "ldl-004": {
-    ldlId: "LDL-004",
     pattern: "range",
     palette: {
       label: "#e0e7ff", ink: "#11142a", bg: "#090c22", bg2: "#161a3d",
@@ -152,7 +125,6 @@ const COVERS = {
     ],
   },
   "ldl-005": {
-    ldlId: "LDL-005",
     pattern: "grid",
     palette: {
       label: "#dcfce7", ink: "#0d2417", bg: "#06170e", bg2: "#0c2b1a",
@@ -179,7 +151,6 @@ const COVERS = {
     ],
   },
   "ldl-006": {
-    ldlId: "LDL-006",
     pattern: "waves",
     palette: {
       label: "#e6ffd9", ink: "#12260e", bg: "#071f16", bg2: "#0e3426",
@@ -206,7 +177,6 @@ const COVERS = {
     ],
   },
   "ldl-007": {
-    ldlId: "LDL-007",
     pattern: "grid",
     palette: {
       label: "#ffe4c7", ink: "#2b1608", bg: "#1e1006", bg2: "#3a210d",
@@ -233,7 +203,6 @@ const COVERS = {
     ],
   },
   "ldl-008": {
-    ldlId: "LDL-008",
     pattern: "maze",
     palette: {
       label: "#ffe8b0", ink: "#24180a", bg: "#0e1326", bg2: "#182041",
@@ -260,7 +229,6 @@ const COVERS = {
     ],
   },
   "ldl-009": {
-    ldlId: "LDL-009",
     pattern: "stars",
     palette: {
       label: "#e0e7ff", ink: "#101226", bg: "#080b1f", bg2: "#151a3d",
@@ -287,7 +255,6 @@ const COVERS = {
     ],
   },
   "ldl-010": {
-    ldlId: "LDL-010",
     pattern: "sky",
     palette: {
       label: "#dff6ff", ink: "#0c2330", bg: "#082438", bg2: "#0f3a55",
@@ -314,7 +281,6 @@ const COVERS = {
     ],
   },
   "ldl-011": {
-    ldlId: "LDL-011",
     pattern: "leaves",
     palette: {
       label: "#e6ffd6", ink: "#10260d", bg: "#071b0e", bg2: "#0e321a",
@@ -341,7 +307,6 @@ const COVERS = {
     ],
   },
   "ldl-012": {
-    ldlId: "LDL-012",
     pattern: "soil",
     palette: {
       label: "#ffe6c7", ink: "#2a180a", bg: "#1b1208", bg2: "#33210f",
@@ -368,7 +333,6 @@ const COVERS = {
     ],
   },
   "ldl-013": {
-    ldlId: "LDL-013",
     pattern: "sky",
     palette: {
       label: "#f5e8ff", ink: "#211033", bg: "#130a24", bg2: "#22113d",
@@ -395,7 +359,6 @@ const COVERS = {
     ],
   },
   "ldl-014": {
-    ldlId: "LDL-014",
     pattern: "grid",
     palette: {
       label: "#ffe9c9", ink: "#29190c", bg: "#1a1208", bg2: "#30210f",
@@ -422,7 +385,6 @@ const COVERS = {
     ],
   },
   "ldl-015": {
-    ldlId: "LDL-015",
     pattern: "sky",
     palette: {
       label: "#e6f0ff", ink: "#0f1a2e", bg: "#0a1a2e", bg2: "#143353",
@@ -449,7 +411,6 @@ const COVERS = {
     ],
   },
   "ldl-016": {
-    ldlId: "LDL-016",
     pattern: "sky",
     palette: {
       label: "#ffe8c2", ink: "#2a1608", bg: "#1a1008", bg2: "#3a2410",
@@ -476,7 +437,6 @@ const COVERS = {
     ],
   },
   "ldl-017": {
-    ldlId: "LDL-017",
     pattern: "grid",
     palette: {
       label: "#ffd9c9", ink: "#2a0f08", bg: "#1c0d09", bg2: "#361912",
@@ -503,7 +463,6 @@ const COVERS = {
     ],
   },
   "ldl-018": {
-    ldlId: "LDL-018",
     pattern: "stars",
     palette: {
       label: "#ffe4b8", ink: "#24140a", bg: "#0c1026", bg2: "#191f44",
@@ -530,7 +489,6 @@ const COVERS = {
     ],
   },
   "ldl-019": {
-    ldlId: "LDL-019",
     pattern: "range",
     palette: {
       label: "#ffebc2", ink: "#2a1b08", bg: "#1c1408", bg2: "#382a10",
@@ -557,7 +515,6 @@ const COVERS = {
     ],
   },
   "ldl-020": {
-    ldlId: "LDL-020",
     pattern: "range",
     palette: {
       label: "#dbeafe", ink: "#0f1a2b", bg: "#0a1420", bg2: "#15283b",
@@ -584,27 +541,6 @@ const COVERS = {
     ],
   },
 };
-
-function drawPixelText(ctx, str, x, y, scale, color) {
-  ctx.fillStyle = color;
-  let cursor = x;
-  for (const ch of String(str)) {
-    const glyph = GLYPHS[ch] || GLYPHS[" "];
-    for (let row = 0; row < glyph.length; row += 1) {
-      const line = glyph[row];
-      for (let col = 0; col < line.length; col += 1) {
-        if (line[col] === "1") {
-          ctx.fillRect(cursor + col * scale, y + row * scale, scale, scale);
-        }
-      }
-    }
-    cursor += 4 * scale;
-  }
-}
-
-function pixelTextWidth(str, scale) {
-  return Math.max(0, String(str).length * 4 * scale - scale);
-}
 
 function fillPixel(ctx, x, y, w, h, color) {
   ctx.fillStyle = color;
@@ -690,22 +626,9 @@ export function drawCover(ctx, id, x = 0, y = 0) {
   fillPixel(ctx, 0, 116, 4, 4, SHELL_OUTER);
   fillPixel(ctx, 92, 116, 4, 4, SHELL_OUTER);
 
-  // Top LDL label with pixel-font LDL number.
-  fillPixel(ctx, 6, 6, 84, 16, p.label);
-  fillPixel(ctx, 6, 6, 84, 1, p.w);
-  fillPixel(ctx, 6, 21, 84, 1, p.ink);
-  fillPixel(ctx, 6, 6, 1, 16, p.ink);
-  fillPixel(ctx, 89, 6, 1, 16, p.ink);
-  const labelText = cover.ldlId;
-  const labelScale = 2;
-  const labelX = Math.floor((COVER_WIDTH - pixelTextWidth(labelText, labelScale)) / 2);
-  drawPixelText(ctx, labelText, labelX, 9, labelScale, p.ink);
-  fillPixel(ctx, 9, 11, 3, 6, p.a);
-  fillPixel(ctx, 84, 11, 3, 6, p.a);
-
-  // Art window.
-  fillPixel(ctx, 4, 23, 88, 72, p.k);
-  fillPixel(ctx, 5, 24, 86, 70, p.d);
+  // Pure illustration window — no numbers or wordmarks on the cartridge.
+  fillPixel(ctx, 4, 8, 88, 80, p.k);
+  fillPixel(ctx, 5, 9, 86, 78, p.d);
   drawBackdrop(ctx, cover, ART_X, ART_Y, COLS * CELL, ROWS * CELL);
   const art = cover.art;
   const colors = {
@@ -721,19 +644,18 @@ export function drawCover(ctx, id, x = 0, y = 0) {
     }
   }
   // Subtle art-window inner bezel.
-  fillPixel(ctx, 4, 23, 88, 1, p.k);
-  fillPixel(ctx, 4, 94, 88, 1, p.k);
+  fillPixel(ctx, 4, 8, 88, 1, p.k);
+  fillPixel(ctx, 4, 87, 88, 1, p.k);
 
-  // Footer grip + wordmark.
+  // Footer grip with simple colored contacts (no wordmark).
   fillPixel(ctx, 6, 97, 84, 14, SHELL_FOOT);
   fillPixel(ctx, 6, 97, 84, 1, p.k);
   fillPixel(ctx, 6, 110, 84, 1, p.k);
   fillPixel(ctx, 10, 102, 4, 4, p.p);
   fillPixel(ctx, 82, 102, 4, 4, p.a);
-  const brand = "LODALITE";
-  const brandScale = 1;
-  const brandX = Math.floor((COVER_WIDTH - pixelTextWidth(brand, brandScale)) / 2);
-  drawPixelText(ctx, brand, brandX, 102, brandScale, p.label);
+  fillPixel(ctx, 35, 102, 5, 4, p.p);
+  fillPixel(ctx, 43, 102, 10, 4, p.s);
+  fillPixel(ctx, 56, 102, 5, 4, p.a);
   // Side grip ridges.
   fillPixel(ctx, 90, 101, 2, 2, SHELL_LIGHT);
   fillPixel(ctx, 90, 105, 2, 2, SHELL_LIGHT);

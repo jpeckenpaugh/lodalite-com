@@ -567,10 +567,23 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
         hash ^= data[i + 3];
         hash = Math.imul(hash, 16777619);
       }
+      const star = tile.querySelector(".tile-favorite");
+      const starRect = star?.getBoundingClientRect();
       return {
         id: tile.dataset.gameId,
-        ldl: tile.querySelector(".tile-ldl")?.textContent?.trim() || "",
         title: tile.querySelector(".tile-title")?.textContent?.trim() || "",
+        tileText: tile.innerText.replace(/\s+/g, " ").trim(),
+        legacyChildren: Boolean(
+          tile.querySelector(".tile-ldl, .tile-genre, .tile-best, .tile-fav-badge, .tile-meta"),
+        ),
+        star: {
+          exists: Boolean(star),
+          pressed: star?.getAttribute("aria-pressed") || "",
+          label: star?.getAttribute("aria-label") || "",
+          icon: star?.textContent?.trim() || "",
+          width: starRect?.width || 0,
+          height: starRect?.height || 0,
+        },
         width: canvas.width,
         height: canvas.height,
         nonBlank,
@@ -629,7 +642,14 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
         connectText: connect?.textContent?.trim() || "",
         tabsVisible: visible(document.getElementById("library-tabs")),
         gridVisible: visible(document.getElementById("library-grid")),
-        detailVisible: visible(document.getElementById("library-detail")),
+        detailExists: Boolean(document.getElementById("library-detail")),
+        detailNodes: document.querySelectorAll("#library-detail, [class*='detail-']").length,
+        libraryLayoutNodes: document.querySelectorAll(".library-layout").length,
+        gridPanelWidth: document.querySelector(".library-grid-panel")?.getBoundingClientRect().width || 0,
+        legacyTileNodes: document.querySelectorAll(
+          ".tile-ldl, .tile-genre, .tile-best, .tile-fav-badge, .tile-meta",
+        ).length,
+        visibleText: document.body.innerText,
         sharedHudExists: Boolean(sharedHud),
         sharedHudDisplay: sharedHud ? getComputedStyle(sharedHud).display : "",
         sharedHudVisible: visible(sharedHud),
@@ -651,12 +671,32 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
     const meta = ARCADE_GAMES[cover.id];
     assert.ok(meta, `missing arcade metadata for ${cover.id}`);
     assert.equal(cover.title, meta.title, `${cover.id} title should match shared/arcade-games.js`);
-    assert.equal(cover.ldl, meta.ldlId, `${cover.id} LDL number should match shared/arcade-games.js`);
     assert.equal(cover.width, 96);
     assert.equal(cover.height, 120);
     assert.ok(cover.nonBlank > 500, `${cover.id} cover canvas should be non-blank`);
     assert.ok(cover.dataUrl.startsWith("data:image/png"), `${cover.id} cover should serialize`);
+    assert.equal(cover.legacyChildren, false, `${cover.id} should not render legacy LDL/genre/best nodes`);
+    assert.equal(
+      /LDL-\d+|LODALITE|NO SCORE YET|\bBEST\b|\bACTION\b|\bPUZZLE\b|\bRACING\b/.test(cover.tileText),
+      false,
+      `${cover.id} tile should show only artwork, title, and star: ${cover.tileText}`,
+    );
+    assert.equal(cover.star.exists, true, `${cover.id} should have a favorite star`);
+    assert.equal(cover.star.pressed, "false", `${cover.id} star should start unpressed`);
+    assert.equal(cover.star.icon, "☆", `${cover.id} star icon`);
+    assert.match(cover.star.label, new RegExp(`Add ${meta.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} to favorites`));
+    assert.ok(
+      cover.star.width >= 32 && cover.star.width <= 36,
+      `${cover.id} star width ${cover.star.width} should be 32-36px`,
+    );
+    assert.ok(
+      cover.star.height >= 32 && cover.star.height <= 36,
+      `${cover.id} star height ${cover.star.height} should be 32-36px`,
+    );
   }
+  const coverSource = await (await fetch(`${STATIC_BASE}/arcade/covers.js`)).text();
+  assert.equal(/\b(fillText|strokeText)\s*\(/.test(coverSource), false, "covers should not draw text");
+  assert.equal(/LDL-\d{3}|LODALITE/.test(coverSource), false, "covers should not include wordmarks/IDs");
   assert.equal(
     new Set(info.covers.map((cover) => cover.hash)).size,
     20,
@@ -707,7 +747,20 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
   assert.match(info.compact.connectText, /Connect/i);
   assert.equal(info.compact.tabsVisible, true);
   assert.equal(info.compact.gridVisible, true);
-  assert.equal(info.compact.detailVisible, true);
+  assert.equal(info.compact.detailExists, false, "library detail panel should be removed");
+  assert.equal(info.compact.detailNodes, 0, "library detail nodes/classes should be removed");
+  assert.equal(info.compact.libraryLayoutNodes, 0, "grid should no longer sit in a detail split layout");
+  assert.ok(
+    info.compact.gridPanelWidth >= info.compact.innerWidth * 0.88,
+    `library grid should span full width (${info.compact.gridPanelWidth}/${info.compact.innerWidth})`,
+  );
+  assert.equal(info.compact.legacyTileNodes, 0);
+  assert.equal(/LDL-\d+/.test(info.compact.visibleText), false, "library should not show LDL IDs");
+  assert.equal(
+    /NO SCORE YET|\bBEST\b/.test(info.compact.visibleText),
+    false,
+    "library should not show best-score text",
+  );
   assert.equal(info.compact.sharedHudExists, true);
   assert.equal(info.compact.sharedHudDisplay, "none", "shared HUD should be hidden on arcade");
   assert.equal(info.compact.sharedHudVisible, false);
@@ -718,7 +771,7 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
     "compact library should not overflow horizontally",
   );
 
-  // Tabs are real accessible controls for pointer users too.
+  // Tabs are real accessible controls for pointer users too, with empty states.
   await page.locator('[data-library-view="favorites"]').click();
   await waitArcade(
     page,
@@ -726,6 +779,13 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
   );
   assert.equal(await page.locator("#library-empty").isVisible(), true);
   assert.match((await page.locator("#library-empty").textContent()) || "", /No favorites yet/i);
+  await page.locator('[data-library-view="recent"]').click();
+  await waitArcade(
+    page,
+    () => window.__ARCADE_TEST__.getState().libraryView === "recent",
+  );
+  assert.equal(await page.locator("#library-empty").isVisible(), true);
+  assert.match((await page.locator("#library-empty").textContent()) || "", /Nothing played yet/i);
   await page.locator('[data-library-view="all"]').click();
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "all");
 
@@ -794,9 +854,9 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
         ];
         return {
           oldChrome: document.querySelectorAll(
-            ".library-heading, .eyebrow, #library-prompts, .library-prompt-bar, .library-prompt-hint, .arcade-footer, .footer-keys, .footer-brand",
+            ".library-heading, .eyebrow, #library-prompts, #library-detail, .library-layout, [class*='detail-'], .tile-ldl, .tile-genre, .tile-best, .tile-fav-badge, .tile-meta, .library-prompt-bar, .library-prompt-hint, .arcade-footer, .footer-keys, .footer-brand",
           ).length,
-          oldCopy: /Choose your next high score|20 ORIGINAL CARTRIDGES|Keyboard: Arrows\/WASD/.test(
+          oldCopy: /Choose your next high score|20 ORIGINAL CARTRIDGES|Keyboard: Arrows\/WASD|LDL-\d+|NO SCORE YET/.test(
             document.body.innerText,
           ),
           visibleBrands: Array.from(document.querySelectorAll(".brand-cluster")).filter(visible).length,
@@ -806,8 +866,16 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
           connectVisible: visible(document.getElementById("connect-controller")),
           tabsVisible: visible(document.getElementById("library-tabs")),
           gridVisible: visible(document.getElementById("library-grid")),
-          detailVisible: visible(document.getElementById("library-detail")),
+          detailExists: Boolean(document.getElementById("library-detail")),
+          gridPanelWidth: document.querySelector(".library-grid-panel")?.getBoundingClientRect().width || 0,
           tiles: document.querySelectorAll(".game-tile").length,
+          stars: document.querySelectorAll(".game-tile .tile-favorite").length,
+          starSizes: Array.from(document.querySelectorAll(".game-tile .tile-favorite")).map(
+            (el) => {
+              const rect = el.getBoundingClientRect();
+              return { width: rect.width, height: rect.height };
+            },
+          ),
           sharedHudDisplay: getComputedStyle(document.getElementById("lodalite-hud")).display,
           headerInside:
             Boolean(headerRect) &&
@@ -846,8 +914,20 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
       assert.equal(library.connectVisible, true, `${label} connect controller visible`);
       assert.equal(library.tabsVisible, true, `${label} tabs visible`);
       assert.equal(library.gridVisible, true, `${label} grid visible`);
-      assert.equal(library.detailVisible, true, `${label} detail visible`);
+      assert.equal(library.detailExists, false, `${label} detail removed`);
+      assert.ok(
+        library.gridPanelWidth >= library.innerWidth * 0.88,
+        `${label} grid should span full width (${library.gridPanelWidth}/${library.innerWidth})`,
+      );
       assert.equal(library.tiles, 20);
+      assert.equal(library.stars, 20, `${label} every tile should have a favorite star`);
+      assert.equal(
+        library.starSizes.every(
+          (size) => size.width >= 32 && size.width <= 36 && size.height >= 32 && size.height <= 36,
+        ),
+        true,
+        `${label} favorite stars should stay 32-36px`,
+      );
       assert.equal(library.sharedHudDisplay, "none", `${label} shared HUD display none`);
       assert.equal(library.headerInside, true, `${label} header inside viewport`);
       assert.equal(library.brandInside, true, `${label} brand inside viewport`);
@@ -857,7 +937,8 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
         `${label} library should not overflow horizontally`,
       );
 
-      await page.evaluate(() => window.__ARCADE_TEST__.launchGame("ldl-001", { seed: 7 }));
+      // Clicking/tapping a tile launches it directly in one click.
+      await page.locator('.game-tile[data-game-id="ldl-001"]').click();
       await waitGameOpen(page, "ldl-001");
 
       const game = await page.evaluate(() => {
@@ -913,6 +994,8 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
             document.querySelectorAll(".brand-cluster, .brand-title, .brand-kicker, .brand-mark"),
           ).filter(visible).length,
           sharedHudDisplay: getComputedStyle(document.getElementById("lodalite-hud")).display,
+          gameLdlExists: Boolean(document.getElementById("game-ldl")),
+          visibleTextHasLdl: /LDL-\d+/.test(document.body.innerText),
           labelText: label?.textContent?.trim() || "",
           stateLabel: state.label,
           labelVisible: visible(label),
@@ -989,6 +1072,8 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
       assert.equal(game.metaTransientCss, true, `${label} launch tip should be transient CSS`);
       assert.equal(game.brandVisible, 0, `${label} no branding in game view`);
       assert.equal(game.sharedHudDisplay, "none", `${label} shared HUD hidden`);
+      assert.equal(game.gameLdlExists, false, `${label} game LDL node removed`);
+      assert.equal(game.visibleTextHasLdl, false, `${label} game view should not show LDL IDs`);
       assert.equal(game.barVisible, true, `${label} overlay bar should be visible on launch`);
       assert.equal(game.labelText, game.stateLabel, `${label} hidden HUD label text updates`);
       assert.equal(game.labelVisible, false, `${label} HUD label not visible`);
@@ -1078,7 +1163,7 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.deepEqual(pulse.recent, ["ldl-001"]);
   assert.match(pulse.label, /^PLAYER 0\s+CPU 0$/);
   assert.equal((await page.locator("#game-title").textContent()).trim(), "Pulse Court");
-  assert.equal((await page.locator("#game-ldl").textContent()).trim(), "LDL-001");
+  assert.equal(await page.locator("#game-ldl").count(), 0, "game LDL badge should be removed");
   assert.equal((await page.locator("#game-hint").textContent()).trim(), GAMES["ldl-001"].controller.hint);
   const promptKeys = await page.locator("#game-prompts .prompt-key").allTextContents();
   const promptLabels = await page.locator("#game-prompts .prompt-label").allTextContents();
@@ -1133,7 +1218,6 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
       barContains: {
         home: Boolean(bar?.contains(document.getElementById("game-home-btn"))),
         title: Boolean(bar?.contains(document.getElementById("game-title"))),
-        ldl: Boolean(bar?.contains(document.getElementById("game-ldl"))),
         score: Boolean(bar?.contains(document.getElementById("hud-score"))),
         best: Boolean(bar?.contains(document.getElementById("hud-best"))),
         connect: Boolean(bar?.contains(document.getElementById("game-connect-btn"))),
@@ -1141,6 +1225,8 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
         pause: Boolean(bar?.contains(document.getElementById("game-pause-btn"))),
         meta: Boolean(bar?.contains(meta)),
       },
+      legacyLdl: Boolean(document.getElementById("game-ldl")),
+      visibleText: document.body.innerText,
       barText: bar?.innerText.replace(/\s+/g, " ").trim() || "",
       headerVisible: visible(document.querySelector(".arcade-header")),
       footerVisible: Array.from(document.querySelectorAll(".arcade-footer, footer")).some(visible),
@@ -1190,6 +1276,9 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   for (const [name, present] of Object.entries(shell.barContains)) {
     assert.equal(present, name !== "meta", `overlay bar containment mismatch for ${name}`);
   }
+  assert.equal(shell.legacyLdl, false, "game overlay should not include an LDL badge");
+  assert.equal(/LDL-\d+/.test(shell.visibleText), false, "game view should not show LDL IDs");
+  assert.equal(/LDL-\d+/.test(shell.barText), false, "overlay bar should show title only");
   assert.equal(shell.barText.includes("—"), false, "bar should not show em-dash placeholders");
   assert.equal(shell.barText.includes(pulse.label), false, "status label should be hidden in the bar");
   assert.equal(shell.headerVisible, false, "game mode should hide the library header");
@@ -1336,14 +1425,12 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal(afterHome.buttons, 0);
   assert.equal((await arcadeState(page)).connection.code, code);
 
-  // Switch to another game from the library with a click + controller A.
+  // Switch to another game from the library with a single direct tile click.
   await page.locator('.game-tile[data-game-id="ldl-004"]').click();
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-004");
-  await quickTapButton(controller, cdp, "A");
   await waitGameOpen(page, "ldl-004");
   await assertControllerProfile(controller, "ldl-004");
   assert.equal((await page.locator("#game-title").textContent()).trim(), "Drift Sector");
-  assert.equal((await page.locator("#game-ldl").textContent()).trim(), "LDL-004");
+  assert.equal(await page.locator("#game-ldl").count(), 0);
   await quickTapButton(controller, cdp, "UP");
   await quickTapButton(controller, cdp, "A");
   await page.waitForTimeout(100);
@@ -1616,11 +1703,15 @@ test("arcade library controller: D-pad/A/X/Y/START/B, favorites/recent filter an
   const cols = state.library.columns || 5;
   const ids = [...ARCADE_GAME_IDS];
 
-  // D-pad navigation updates the highlighted tile and detail panel.
+  // D-pad navigation updates the highlighted tile (no detail panel).
   await quickTapButton(controller, cdp, "RIGHT");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-002");
   assert.equal((await page.locator(".game-tile.selected").getAttribute("data-game-id")), "ldl-002");
-  assert.match((await page.locator("#library-detail .detail-title").textContent()) || "", /Crystal Cascade/);
+  assert.equal(
+    (await page.locator('.game-tile[data-game-id="ldl-002"] .tile-title').textContent()).trim(),
+    "Crystal Cascade",
+  );
+  assert.equal(await page.locator("#library-detail").count(), 0);
 
   const downId = ids[Math.min(ids.length - 1, 1 + cols)];
   await quickTapButton(controller, cdp, "DOWN");
@@ -1633,27 +1724,29 @@ test("arcade library controller: D-pad/A/X/Y/START/B, favorites/recent filter an
   // X toggles favorite for selected tile.
   await quickTapButton(controller, cdp, "X");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().favorites.includes("ldl-001"));
+  const star001 = page.locator('.game-tile[data-game-id="ldl-001"] .tile-favorite');
   assert.equal(
     await page.locator('.game-tile[data-game-id="ldl-001"]').evaluate((el) => el.classList.contains("is-favorite")),
     true,
   );
-  assert.equal(
-    await page.locator("#library-detail .btn-favorite").getAttribute("aria-pressed"),
-    "true",
-  );
+  assert.equal(await star001.getAttribute("aria-pressed"), "true");
+  assert.equal((await star001.textContent()).trim(), "★");
+  assert.match((await star001.getAttribute("aria-label")) || "", /Remove Crystal|Remove Pulse/i);
   await quickTapButton(controller, cdp, "X");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().favorites.length === 0);
   await quickTapButton(controller, cdp, "X");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().favorites.length === 1);
 
-  // Add a second favorite from another tile (pointer selection + X).
-  await page.locator('.game-tile[data-game-id="ldl-004"]').click();
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-004");
-  await quickTapButton(controller, cdp, "X");
+  // Clicking the star adds a second favorite and selects its tile without launching.
+  await page.locator('.game-tile[data-game-id="ldl-004"] .tile-favorite').click();
   await waitArcade(
     page,
-    () => window.__ARCADE_TEST__.getState().favorites.join(",") === "ldl-001,ldl-004",
+    () => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.favorites.join(",") === "ldl-001,ldl-004" && s.selectedId === "ldl-004";
+    },
   );
+  assert.equal((await arcadeState(page)).view, "library", "star click must not launch a game");
 
   // Y cycles All -> Favorites, filtering the grid to favorite order.
   await quickTapButton(controller, cdp, "Y");
@@ -1672,15 +1765,14 @@ test("arcade library controller: D-pad/A/X/Y/START/B, favorites/recent filter an
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "all");
   assert.equal((await arcadeState(page)).library.visibleIds.length, 20);
 
-  // Launch two games to populate Recently Played (newest first).
+  // Launch two games to populate Recently Played (newest first): pointer click
+  // launches immediately; controller A still launches the selected tile.
   await page.locator('.game-tile[data-game-id="ldl-002"]').click();
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-002");
-  await quickTapButton(controller, cdp, "A");
   await waitGameOpen(page, "ldl-002");
   await quickTapButton(controller, cdp, "#home-btn");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
 
-  await page.locator('.game-tile[data-game-id="ldl-001"]').click();
+  await page.evaluate(() => window.__ARCADE_TEST__.selectGame("ldl-001"));
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-001");
   await quickTapButton(controller, cdp, "A");
   await waitGameOpen(page, "ldl-001");
@@ -1731,6 +1823,17 @@ test("arcade library controller: D-pad/A/X/Y/START/B, favorites/recent filter an
   assert.deepEqual(state.favorites, ["ldl-001", "ldl-004"]);
   assert.deepEqual(state.recent, ["ldl-001", "ldl-002"]);
   assert.equal(state.libraryView, "all");
+  const starStateAfterReload = await page.locator(".game-tile").evaluateAll((tiles) =>
+    Object.fromEntries(
+      tiles.map((tile) => [
+        tile.dataset.gameId,
+        tile.querySelector(".tile-favorite")?.getAttribute("aria-pressed") || "",
+      ]),
+    ),
+  );
+  assert.equal(starStateAfterReload["ldl-001"], "true", "favorite state should survive reload");
+  assert.equal(starStateAfterReload["ldl-004"], "true", "second favorite should survive reload");
+  assert.equal(starStateAfterReload["ldl-002"], "false");
   await page.locator('[data-library-view="favorites"]').click();
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "favorites");
   assert.deepEqual(
@@ -1786,7 +1889,8 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
     const timeChip = document.getElementById("hud-time")?.closest(".stat-chip");
     return {
       title: document.getElementById("game-title")?.textContent?.trim(),
-      ldl: document.getElementById("game-ldl")?.textContent?.trim(),
+      ldlExists: Boolean(document.getElementById("game-ldl")),
+      visibleText: document.body.innerText,
       score: document.getElementById("hud-score")?.textContent?.trim(),
       best: document.getElementById("hud-best")?.textContent?.trim(),
       lives: document.getElementById("hud-lives")?.textContent?.trim(),
@@ -1808,7 +1912,8 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
     };
   });
   assert.equal(hud.title, "Marsh Crossing");
-  assert.equal(hud.ldl, "LDL-006");
+  assert.equal(hud.ldlExists, false, "game overlay should show title only");
+  assert.equal(/LDL-\d+/.test(hud.visibleText), false, "game view should not show LDL IDs");
   assert.equal(hud.score, String(state.score));
   assert.equal(hud.best, String(state.best));
   assert.equal(hud.lives, String(state.lives));
@@ -1820,6 +1925,7 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   assert.equal(hud.labelHiddenWrapper, true);
   assert.equal(hud.labelChipVisible, false, "no duplicate visible status label chip");
   assert.equal(hud.barText.includes("—"), false, "no em-dash placeholders in visible bar");
+  assert.equal(/LDL-\d+/.test(hud.barText), false, "overlay bar should not show LDL IDs");
   assert.equal(hud.hint, profile.hint);
   assert.equal(hud.metaVisible, true, "launch tip should be visible on launch");
   assert.equal(hud.metaAria, "false");
@@ -1963,7 +2069,7 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   await assertControllerProfile(controller, "ldl-007");
 
   assert.equal((await page.locator("#game-title").textContent()).trim(), "Gravity Foundry");
-  assert.equal((await page.locator("#game-ldl").textContent()).trim(), "LDL-007");
+  assert.equal(await page.locator("#game-ldl").count(), 0, "game LDL badge should be removed");
   const initialHudLabel = (await page.locator("#hud-label").textContent()).trim();
   assert.equal(initialHudLabel, "LINES 0/8");
   assert.equal((await page.locator("#hud-time").textContent()).trim(), "0");
@@ -1990,6 +2096,7 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
       barText: document.getElementById("game-overlay-bar")?.innerText.replace(/\s+/g, " ").trim() || "",
       metaVisible: visible(document.getElementById("game-meta")),
       hint: document.getElementById("game-hint")?.textContent?.trim() || "",
+      visibleText: document.body.innerText,
     };
   });
   assert.equal(gravityHud.labelHidden, true, "#hud-label stays in a hidden wrapper");
@@ -1998,6 +2105,8 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   assert.equal(gravityHud.timeHidden, false, "present time chip should show");
   assert.equal(gravityHud.timeChipVisible, true);
   assert.equal(/[—–]/.test(gravityHud.barText), false, "no em-dash placeholders in the bar");
+  assert.equal(/LDL-\d+/.test(gravityHud.barText), false, "bar should show title only");
+  assert.equal(/LDL-\d+/.test(gravityHud.visibleText), false, "game view should not show LDL IDs");
   assert.equal(gravityHud.metaVisible, true, "launch tip should be transiently visible");
   assert.equal(gravityHud.hint, GAMES["ldl-007"].controller.hint);
   const promptLabels = (await page.locator("#game-prompts .prompt-label").allTextContents()).map((v) =>
@@ -2038,7 +2147,12 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   assert.equal(over1.game.message, "Feed chute jammed!");
   assert.equal(await page.locator("#result-overlay").isVisible(), true);
   assert.match((await page.locator("#result-kicker").textContent()) || "", /ROUND OVER/i);
-  assert.match((await page.locator("#result-title").textContent()) || "", /LDL-007.*Gravity Foundry/);
+  assert.equal((await page.locator("#result-title").textContent()).trim(), "Gravity Foundry");
+  assert.equal(
+    /LDL-\d+/.test((await page.locator("#result-overlay").innerText()) || ""),
+    false,
+    "result overlay should not show LDL IDs",
+  );
   assert.equal((await page.locator("#result-score").textContent()).trim(), String(over1.score));
   assert.ok(Number((await page.locator("#result-best").textContent()).trim()) >= over1.score);
   assert.equal(await page.locator("#result-newbest").isVisible(), true);
@@ -2159,7 +2273,8 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   assertNoErrors(arcade.controllerErrors);
   await controller.close();
 
-  // Persistence after a full display reload: library best chip + detail panel.
+  // Persistence after a full display reload: best stays in state/localStorage,
+  // no library best-score DOM, and the game HUD shows the saved best.
   await page.reload({ waitUntil: "load" });
   await page.waitForFunction(
     () => Boolean(window.__ARCADE_TEST__?.getState) && document.querySelectorAll(".game-tile").length === 20,
@@ -2168,14 +2283,22 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   );
   const reloaded = await arcadeState(page);
   assert.equal(reloaded.bestScores["ldl-007"], bestBeforeHome);
-  const tileBest = (await page.locator('.game-tile[data-game-id="ldl-007"] .tile-best').textContent()).trim();
-  assert.equal(tileBest, `BEST ${bestBeforeHome}`);
+  assert.equal(reloaded.libraryView, "all");
+  assert.equal(await page.locator("#library-detail").count(), 0);
+  assert.equal(await page.locator(".tile-best").count(), 0);
+  const libraryText = await page.evaluate(() => document.body.innerText);
+  assert.equal(/NO SCORE YET|BEST\s+\d+/i.test(libraryText), false, "library should not show best scores");
+  assert.equal(/LDL-\d+/.test(libraryText), false, "library should not show LDL IDs");
   await page.locator('.game-tile[data-game-id="ldl-007"]').click();
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-007");
-  assert.equal(
-    (await page.locator("#library-detail .best-value").textContent()).trim(),
-    String(bestBeforeHome),
+  await waitGameOpen(page, "ldl-007");
+  await waitArcade(
+    page,
+    (best) => document.getElementById("hud-best")?.textContent?.trim() === String(best),
+    bestBeforeHome,
+    3000,
   );
+  assert.equal((await page.locator("#game-title").textContent()).trim(), "Gravity Foundry");
+  assert.equal((await arcadeState(page)).best, bestBeforeHome);
   assertNoErrors(arcade.errors);
 });
 
@@ -2183,7 +2306,7 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
 // Deep links + full keyboard fallback (arrows/WASD/Z/J/X/K/Enter/Escape/H)
 // ---------------------------------------------------------------------------
 
-test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD select, Z/J=A, X/K=B, Enter start, Escape exit, H home", { timeout: 60_000 }, async (t) => {
+test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD select, focus+Enter launch, Z/J=A, X/K=B, Escape pause, H home", { timeout: 60_000 }, async (t) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -2199,7 +2322,13 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   assert.equal(state.game.seed, 42, "deep-link seed should be used for the first launch");
   assert.equal(state.gameState, "playing");
   assert.equal((await page.locator("#game-title").textContent()).trim(), "Pulse Court");
-  assert.equal((await page.locator("#game-ldl").textContent()).trim(), "LDL-001");
+  assert.equal(state.game.ldlId, "LDL-001", "internal cartridge metadata stays intact");
+  assert.equal(await page.locator("#game-ldl").count(), 0);
+  assert.equal(
+    /LDL-\d+/.test(await page.evaluate(() => document.body.innerText)),
+    false,
+    "game view should not display LDL IDs",
+  );
   const deepCanvas = await canvasInfo(page);
   assert.equal(deepCanvas.width, 320);
   assert.equal(deepCanvas.height, 240);
@@ -2233,12 +2362,39 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   await page.keyboard.press("w");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-001");
 
-  // Enter = START cycles library views; X and K = B return to All Games.
+  // Enter launches the selected tile.
   await page.keyboard.press("Enter");
+  await waitGameOpen(page, "ldl-001");
+  await page.keyboard.press("h");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
+
+  // Keyboard focus highlights/selects a tile, and Enter launches it.
+  await page.locator('.game-tile[data-game-id="ldl-003"]').focus();
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-003");
+  const focusedTile = await page.evaluate(() => {
+    const tile = document.querySelector('.game-tile[data-game-id="ldl-003"]');
+    return {
+      focused: document.activeElement === tile,
+      selectedClass: tile?.classList.contains("selected"),
+      ariaSelected: tile?.getAttribute("aria-selected"),
+      detailExists: Boolean(document.getElementById("library-detail")),
+    };
+  });
+  assert.equal(focusedTile.focused, true);
+  assert.equal(focusedTile.selectedClass, true, "focused tile should show selected highlight");
+  assert.equal(focusedTile.ariaSelected, "true");
+  assert.equal(focusedTile.detailExists, false);
+  await page.keyboard.press("Enter");
+  await waitGameOpen(page, "ldl-003");
+  await page.keyboard.press("h");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
+
+  // X and K = B return from non-All library views to All Games.
+  await page.evaluate(() => window.__ARCADE_TEST__.setLibraryView("favorites"));
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "favorites");
   await page.keyboard.press("x");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "all");
-  await page.keyboard.press("Enter");
+  await page.evaluate(() => window.__ARCADE_TEST__.setLibraryView("favorites"));
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "favorites");
   await page.keyboard.press("k");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "all");
@@ -2297,7 +2453,7 @@ test("arcade reconnect: Dust Circuit held accelerate clears/pauses on disconnect
   await launchViaController(arcade.display, controller, cdp, "ldl-019");
   await assertControllerProfile(controller, "ldl-019");
   assert.equal((await page.locator("#game-title").textContent()).trim(), "Dust Circuit");
-  assert.equal((await page.locator("#game-ldl").textContent()).trim(), "LDL-019");
+  assert.equal(await page.locator("#game-ldl").count(), 0);
   assert.match((await page.locator("#game-hint").textContent()) || "", /accelerates/i);
   await page.waitForFunction(
     () => {
@@ -2709,13 +2865,10 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
       meta.title,
       `${id} HUD title`,
     );
-    assert.equal(
-      (await page.locator("#game-ldl").textContent()).trim(),
-      meta.ldlId,
-      `${id} HUD LDL`,
-    );
+    assert.equal(await page.locator("#game-ldl").count(), 0, `${id} LDL badge removed`);
 
     const before = await arcadeState(page);
+    assert.equal(before.game.ldlId, meta.ldlId, `${id} internal LDL metadata intact`);
     const hud = await page.evaluate(() => {
       const visible = (el) => {
         if (!el) return false;
@@ -2751,6 +2904,9 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
         metaPromptChips: document.querySelectorAll("#game-meta #game-prompts .prompt-chip").length,
         hint: document.getElementById("game-hint")?.textContent?.trim() || "",
         sharedHudDisplay: getComputedStyle(document.getElementById("lodalite-hud")).display,
+        gameLdlExists: Boolean(document.getElementById("game-ldl")),
+        visibleText: document.body.innerText,
+        barText: bar?.innerText.replace(/\s+/g, " ").trim() || "",
       };
     });
     const hasLives = Number.isFinite(before.lives);
@@ -2783,6 +2939,9 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
     assert.ok(hud.metaPromptChips > 0, `${id} transient launch tip should hold prompt chips`);
     assert.equal(hud.hint, GAMES[id].controller.hint, `${id} transient hint text`);
     assert.equal(hud.sharedHudDisplay, "none", `${id} shared HUD should stay hidden`);
+    assert.equal(hud.gameLdlExists, false, `${id} game LDL node removed`);
+    assert.equal(/LDL-\d+/.test(hud.visibleText), false, `${id} no visible LDL ID in game`);
+    assert.equal(/LDL-\d+/.test(hud.barText), false, `${id} overlay bar title should omit LDL`);
 
     const beforeCanvas = await canvasInfo(page);
     const allowed = new Set(meta.controller.buttons);

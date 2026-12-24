@@ -1,13 +1,11 @@
 // Retro Arcade library UI: cartridge grid, views (All/Favorites/Recently
-// Played), selected detail panel, local persistence, and controller-friendly
-// selection helpers. The shell owns global input and calls the helpers below.
+// Played), local persistence, and controller-friendly selection helpers.
+// The shell owns global input and calls the helpers below.
 import {
   ARCADE_GAME_IDS,
   ARCADE_GAMES,
-  ARCADE_LIBRARY,
 } from "../shared/arcade-games.js";
 import { renderCover } from "./covers.js";
-import { renderPromptStrip, profilePrompts } from "./prompts.js";
 import {
   loadFavorites,
   saveFavorites,
@@ -33,18 +31,11 @@ function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
-function formatScore(score) {
-  return Number.isFinite(Number(score)) ? String(Math.max(0, Math.floor(Number(score)))) : "0";
-}
-
 export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
   const grid = document.getElementById("library-grid");
   const empty = document.getElementById("library-empty");
-  const detail = document.getElementById("library-detail");
   const tabsEl = document.getElementById("library-tabs");
-  const promptsEl = document.getElementById("library-prompts");
   const gridWrap = document.getElementById("library-grid-wrap");
-  const libraryView = document.getElementById("library-view");
 
   let view = "all";
   let selectedId = ARCADE_GAME_IDS[0];
@@ -90,7 +81,7 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
   }
 
   function getColumns() {
-    if (!grid) return 4;
+    if (!grid) return 5;
     try {
       const template = window.getComputedStyle(grid).gridTemplateColumns;
       if (template && template !== "none") {
@@ -100,8 +91,7 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
     } catch {
       // Fall through to viewport fallback.
     }
-    if (window.innerWidth <= 430) return 3;
-    if (window.innerWidth <= 760) return 4;
+    if (window.innerWidth <= 760) return 2;
     if (window.innerWidth <= 1020) return 4;
     return 5;
   }
@@ -151,6 +141,19 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
       tile.setAttribute("aria-selected", isSelected ? "true" : "false");
       tile.dataset.selected = isSelected ? "true" : "false";
       tile.tabIndex = isSelected ? 0 : -1;
+      const favorite = favorites.includes(id);
+      tile.classList.toggle("is-favorite", favorite);
+      const star = tile.querySelector(".tile-favorite");
+      if (star) {
+        star.classList.toggle("active", favorite);
+        star.setAttribute("aria-pressed", favorite ? "true" : "false");
+        const title = ARCADE_GAMES[id]?.title || "game";
+        const label = favorite ? `Remove ${title} from favorites` : `Add ${title} to favorites`;
+        star.setAttribute("aria-label", label);
+        star.title = label;
+        const icon = star.querySelector(".tile-favorite-icon");
+        if (icon) icon.textContent = favorite ? "★" : "☆";
+      }
     }
   }
 
@@ -168,13 +171,13 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
         empty.innerHTML = `
           <div class="empty-icon" aria-hidden="true">☆</div>
           <h2>No favorites yet</h2>
-          <p>Select a cartridge and press <strong>X</strong> (or the Favorite button) to keep it here.</p>
+          <p>Tap the star on any cartridge or press <strong>X</strong> to keep it here.</p>
           <button type="button" class="btn btn-secondary" data-empty-action="all">Browse All Games</button>`;
       } else {
         empty.innerHTML = `
           <div class="empty-icon" aria-hidden="true">▶</div>
           <h2>Nothing played yet</h2>
-          <p>Press <strong>A</strong> or Launch on any cartridge and it will appear here, newest first.</p>
+          <p>Open any cartridge and it will appear here, newest first.</p>
           <button type="button" class="btn btn-secondary" data-empty-action="all">Browse All Games</button>`;
       }
       const browse = empty.querySelector("[data-empty-action='all']");
@@ -185,7 +188,6 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
         sound("view");
       });
       updateSelectionClasses();
-      renderDetail();
       return;
     }
     grid.hidden = false;
@@ -194,112 +196,64 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
 
     for (const id of ids) {
       const game = ARCADE_GAMES[id];
-      const best = bestScores[id] || 0;
       const favorite = favorites.includes(id);
-      const tile = document.createElement("button");
-      tile.type = "button";
+      const title = escapeHtml(game.title);
+      const tile = document.createElement("div");
       tile.className = "game-tile";
       tile.dataset.gameId = id;
       tile.setAttribute("role", "option");
       tile.setAttribute("aria-selected", id === selectedId ? "true" : "false");
-      tile.setAttribute("aria-label", `${game.ldlId} ${game.title}, ${game.genre}${best ? `, best ${best}` : ""}`);
+      tile.setAttribute(
+        "aria-label",
+        `${game.title}${favorite ? ", favorite" : ""} — launch game`,
+      );
       tile.tabIndex = id === selectedId ? 0 : -1;
       tile.innerHTML = `
         <div class="tile-cover-wrap">
           <canvas class="tile-cover" width="96" height="120" aria-hidden="true"></canvas>
-          <span class="tile-fav-badge${favorite ? " active" : ""}" aria-hidden="true">${favorite ? "★" : "☆"}</span>
-          <span class="tile-genre genre-${escapeHtml(game.genre.toLowerCase())}">${escapeHtml(game.genre)}</span>
         </div>
-        <div class="tile-meta">
-          <span class="tile-ldl">${escapeHtml(game.ldlId)}</span>
-          <span class="tile-title">${escapeHtml(game.title)}</span>
-          <span class="tile-best">${best > 0 ? `BEST ${formatScore(best)}` : "NO SCORE YET"}</span>
-        </div>`;
+        <span class="tile-title">${title}</span>
+        <button type="button" class="tile-favorite${favorite ? " active" : ""}" aria-pressed="${favorite ? "true" : "false"}" aria-label="${favorite ? `Remove ${title} from favorites` : `Add ${title} to favorites`}">
+          <span class="tile-favorite-icon" aria-hidden="true">${favorite ? "★" : "☆"}</span>
+        </button>`;
       tile.classList.toggle("selected", id === selectedId);
       tile.classList.toggle("is-favorite", favorite);
       renderCover(tile.querySelector("canvas"), id);
-      tile.addEventListener("click", () => {
-        tile.blur();
+
+      const favoriteButton = tile.querySelector(".tile-favorite");
+      favoriteButton?.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        favoriteButton.blur?.();
         if (rejectIfLocked()) return;
-        selectId(id);
+        selectId(id, { silent: true });
+        toggleFavorite(id);
       });
-      tile.addEventListener("dblclick", () => {
+
+      tile.addEventListener("click", (event) => {
+        if (event.target instanceof Element && event.target.closest(".tile-favorite")) return;
         if (rejectIfLocked()) return;
-        selectId(id);
+        tile.blur?.();
+        selectId(id, { silent: true });
         launchSelected();
       });
+      tile.addEventListener("focus", () => {
+        if (selectedId !== id) selectId(id, { silent: true });
+      });
+      tile.addEventListener("keydown", (event) => {
+        if (event.target !== tile || event.key !== "Enter") return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (rejectIfLocked()) return;
+        selectId(id, { silent: true });
+        launchSelected();
+      });
+
       grid.appendChild(tile);
       tileRefs.set(id, tile);
     }
     if (gridWrap) gridWrap.scrollTop = previousScroll;
     updateSelectionClasses();
-    renderDetail();
-  }
-
-  function renderDetail() {
-    if (!detail) return;
-    const id = selectedId;
-    const game = id && isGameId(id) ? ARCADE_GAMES[id] : null;
-    if (!game) {
-      detail.innerHTML = `
-        <div class="detail-empty">
-          <span class="detail-kicker">CARTRIDGE SLOT</span>
-          <h2>${view === "favorites" ? "Build your favorites" : "Pick a cartridge"}</h2>
-          <p>${view === "favorites"
-            ? "Press X on any game to add it here. Your favorites stay saved in this browser."
-            : "Play a game and it will show up in Recently Played. Every cartridge is one quick round."}</p>
-          <button type="button" class="btn btn-primary" data-detail-action="all">Browse All Games</button>
-        </div>`;
-      return;
-    }
-    const best = bestScores[id] || 0;
-    const favorite = favorites.includes(id);
-    const prompts = profilePrompts(game.controller);
-    const promptHtml = prompts
-      .map(
-        (prompt) =>
-          `<span class="prompt-chip"><kbd class="prompt-key">${escapeHtml(prompt.key)}</kbd><span class="prompt-label">${escapeHtml(prompt.label)}</span></span>`,
-      )
-      .join("");
-    const isRecent = recent.includes(id);
-    detail.innerHTML = `
-      <div class="detail-top">
-        <div class="detail-cover-shell">
-          <canvas id="detail-cover" class="detail-cover" width="96" height="120" aria-label="${escapeHtml(game.title)} cartridge cover"></canvas>
-        </div>
-        <div class="detail-heading">
-          <span class="detail-kicker">${escapeHtml(game.ldlId)} · ${escapeHtml(game.genre)}</span>
-          <h2 class="detail-title">${escapeHtml(game.title)}</h2>
-          <p class="detail-tagline">${escapeHtml(game.tagline)}</p>
-          <div class="detail-tags">
-            <span class="genre-pill genre-${escapeHtml(game.genre.toLowerCase())}">${escapeHtml(game.genre)}</span>
-            ${isRecent ? '<span class="recent-pill">RECENTLY PLAYED</span>' : ""}
-          </div>
-        </div>
-      </div>
-      <p class="detail-description">${escapeHtml(game.description)}</p>
-      <div class="detail-best-row">
-        <div class="detail-best">
-          <span class="best-label">BEST SCORE</span>
-          <strong class="best-value">${best > 0 ? formatScore(best) : "—"}</strong>
-        </div>
-        <div class="detail-best-note">${best > 0 ? "Saved on this device" : "No score yet — set the first one"}</div>
-      </div>
-      <div class="detail-controls">
-        <span class="controls-label">CONTROLS</span>
-        <div class="detail-prompts">${promptHtml}</div>
-        <p class="detail-hint">${escapeHtml(game.controller.hint)}</p>
-      </div>
-      <div class="detail-actions">
-        <button type="button" class="btn btn-primary btn-launch" data-detail-action="launch">
-          <span class="btn-launch-icon" aria-hidden="true">▶</span> Launch ${escapeHtml(game.title)}
-        </button>
-        <button type="button" class="btn btn-favorite${favorite ? " active" : ""}" data-detail-action="favorite" aria-pressed="${favorite ? "true" : "false"}">
-          <span aria-hidden="true">${favorite ? "★" : "☆"}</span> ${favorite ? "Favorited" : "Favorite"}
-        </button>
-      </div>`;
-    const cover = detail.querySelector("#detail-cover");
-    renderCover(cover, id);
   }
 
   function scrollSelectedIntoView() {
@@ -319,9 +273,7 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
     const changed = selectedId !== id;
     selectedId = id;
     updateSelectionClasses();
-    renderDetail();
     if (changed) {
-      if (detail) detail.scrollTop = 0;
       scrollSelectedIntoView();
       if (!silent) sound("move");
     }
@@ -381,7 +333,6 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
     }
     renderTabs();
     renderGrid();
-    if (detail) detail.scrollTop = 0;
     if (gridWrap) gridWrap.scrollTop = 0;
     if (!silent) scrollSelectedIntoView();
     return true;
@@ -408,7 +359,6 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
     const ids = visibleIds();
     selectedId = ids[0] || null;
     renderGrid();
-    if (detail) detail.scrollTop = 0;
     if (gridWrap) gridWrap.scrollTop = 0;
     return selectedId;
   }
@@ -448,8 +398,6 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
     renderTabs();
     if (view === "recent") {
       renderGrid();
-    } else {
-      renderDetail();
     }
     return true;
   }
@@ -462,7 +410,6 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
     if (isNewBest) {
       bestScores = { ...bestScores, [id]: value };
       saveBestScores(bestScores);
-      renderGrid();
     }
     return { best: bestScores[id] || previous, isNewBest };
   }
@@ -504,34 +451,8 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
     return true;
   }
 
-  function handleDetailClick(event) {
-    const target = event.target instanceof Element ? event.target.closest("[data-detail-action]") : null;
-    if (!target) return;
-    event.preventDefault();
-    const action = target.dataset.detailAction;
-    if (typeof target.blur === "function") target.blur();
-    if (rejectIfLocked()) return;
-    if (action === "launch") {
-      launchSelected();
-    } else if (action === "favorite") {
-      toggleFavorite(selectedId);
-    } else if (action === "all") {
-      setView("all");
-      sound("view");
-    }
-  }
-
-  if (detail) detail.addEventListener("click", handleDetailClick);
-  if (promptsEl) renderPromptStrip(promptsEl, ARCADE_LIBRARY.controller);
-
   renderTabs();
   renderGrid();
-  if (typeof window !== "undefined") {
-    window.addEventListener("resize", () => {
-      // Keep detail metadata fresh if the column count changes while browsing.
-      if (view !== "all") renderTabs();
-    });
-  }
 
   return {
     getState,

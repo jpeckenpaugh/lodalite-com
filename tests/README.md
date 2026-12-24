@@ -137,51 +137,63 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
 
 - Root lobby Retro Arcade entry: visible `a.arcade-entry[href="/arcade/"]`,
   loads the 20-game library with zero console/page/HTTP errors and no external
-  requests; 20 distinct pixel-art cover canvases (non-blank, unique data URLs)
-  and LDL-001..LDL-020 titles/LDL numbers matching `shared/arcade-games.js`;
-  accessible All Games / Favorites / Recently Played tabs
-- Compact library: no heading/eyebrow/description, no `#library-prompts` prompt
-  bar, no footer keyboard legend; one visible brand cluster; own header
-  `#library-all-games-link` (`href="/"`, navigates to the root lobby),
+  requests; 20 distinct pixel-art cover canvases (non-blank, unique data URLs,
+  no drawn text/wordmarks/IDs) and titles matching `shared/arcade-games.js`;
+  accessible All Games / Favorites / Recently Played tabs with Favorites and
+  Recently Played empty states
+- Simplified compact library tiles: artwork + prominent title + visible
+  32-36px favorite star (`aria-pressed`, Add/Remove label, star click toggles
+  without launching and persists), no `#library-detail`/detail classes, no
+  LDL IDs, LODALITE cover text, genre tags, or best/no-score DOM; grid spans
+  full width; no heading/eyebrow/description, `#library-prompts` prompt bar, or
+  footer keyboard legend; one visible brand cluster; own header
+  `#library-all-games-link` (`href="/"`, navigates to root lobby),
   `#library-fullscreen-btn` toggle, and `#connect-controller`; shared
   `#lodalite-hud` is `display:none`
+- Direct tile interaction: clicking a tile launches immediately in one click;
+  focusing a tile updates the selected highlight/`aria-selected`; keyboard
+  Enter launches the focused/selected tile; Z/J = A, X/K = B; controller D-pad
+  selection, A launch, X favorite, Y/START view cycling, B back to All Games;
+  Favorites/Recently Played filtering/order, tab counts, and localStorage
+  star-state persistence across reload
 - Game-first layout across 1280x800, 1440x900, 1920x1080, 390x844, 320x568,
   and 844x390: `#arcade-app[data-view="game"]` hides header/footer/bezel
   decorations/legacy HUD and sizes the canvas to the largest 4:3 viewport fit
   (full-bleed desktop, full-width portrait with rotate/fullscreen hint, no
-  horizontal overflow, no branding in game view)
-- Overlay bar + launch tip: `#game-overlay-bar` holds Library/ident/stats/
-  connection/fullscreen/pause, hides absent lives/time chips (no em-dash
-  placeholders), keeps `#hud-label` text updated in a hidden wrapper; auto-hides
-  after ~4s and reappears on pointermove/pointerdown/touchstart/keydown/focus;
-  transient `#game-meta` prompt/hint tip fades after ~4.5s; pause/result keep
-  the bar visible; pause overlay carries `#pause-controls`, `#pause-prompts`,
-  `#pause-hint`, `#pause-keys`, Resume/Library, and an All games link; result
-  overlay is compact without pause/prompt/legend blocks; fullscreen toggles
-  cleanly; paired-controller heartbeat test guards against neutral input frames
-  pinning the auto-hiding bar (plus real button input revealing it)
+  horizontal overflow, no branding in game view); no visible LDL IDs
+- Overlay bar + launch tip: `#game-overlay-bar` holds Library/title/stats/
+  connection/fullscreen/pause (title only, no LDL badge), hides absent
+  lives/time chips (no em-dash placeholders), keeps `#hud-label` text updated in
+  a hidden wrapper; auto-hides after ~4s and reappears on
+  pointermove/pointerdown/touchstart/keydown/focus; transient `#game-meta`
+  prompt/hint tip fades after ~4.5s; pause/result keep the bar visible; pause
+  overlay carries `#pause-controls`, `#pause-prompts`, `#pause-hint`,
+  `#pause-keys`, Resume/Library, and an All games link; result overlay is
+  compact, title-only without LDL, and omits pause/prompt/legend blocks;
+  fullscreen toggles cleanly; paired-controller heartbeat test guards against
+  neutral input frames pinning the auto-hiding bar (plus real button input
+  revealing it)
 - Persistent Wire session: `/arcade/?wire=...&controllerBase=...` pairs to the
   `arcade-library` profile; launching with controller A, pausing/resuming,
-  shell retry, switching to another game, and Home all reuse the same pairing
-  code, single display WebSocket, and single `/api/session` request; controller
-  profile labels/visible buttons/hints update to each game and back to
-  `arcade-library`; Home from a non-All library view resets to All Games
-- Library controller model: D-pad selection, A launch, X favorite toggle,
-  Y/START view cycling, B back to All Games; Favorites and Recently Played
-  filtering/order; exact `localStorage` persistence and reload survival
+  shell retry, switching to another game by direct tile click, and Home all
+  reuse the same pairing code, single display WebSocket, and single
+  `/api/session` request; controller profile labels/visible buttons/hints
+  update to each game and back to `arcade-library`; Home from a non-All library
+  view resets to All Games
 - Stage lifecycle (Marsh Crossing + Gravity Foundry): canvas backing 320x240,
-  4:3 visible non-blank canvas with smoothing disabled; HUD title/LDL/score/
-  best/lives/time and hidden `#hud-label` match the shared profile; present
-  lives/time chips visible and absent ones hidden/empty; launch hint/prompts
-  rendered; START pauses (updates frozen, remote input neutral) and resumes;
-  pause overlay controls/prompts/hint/keyboard legend/All games link; pause
-  B/Home and result B/Home return to the library; Gravity Foundry hard-drop
-  game over shows a compact result overlay, saves best score in state +
-  `localStorage`, updates library tile/detail after reload, and A/START retries
-  with a fresh seed/reset state
+  4:3 visible non-blank canvas with smoothing disabled; HUD title/score/best/
+  lives/time and hidden `#hud-label` match the shared profile (no LDL badge);
+  present lives/time chips visible and absent ones hidden/empty; launch
+  hint/prompts rendered; START pauses (updates frozen, remote input neutral)
+  and resumes; pause overlay controls/prompts/hint/keyboard legend/All games
+  link; pause B/Home and result B/Home return to the library; Gravity Foundry
+  hard-drop game over shows a compact title-only result overlay, saves best
+  score in state + `localStorage`, keeps best in state/localStorage without
+  library best-score DOM after reload, shows the saved best in the HUD on
+  relaunch, and A/START retries with a fresh seed/reset state
 - Deep link `?game=ldl-001&seed=42` launches with the requested seed; full
-  keyboard fallback covers arrows/WASD navigation, Z/J = A, X/K = B, Enter =
-  START, Escape pause/resume, and H home
+  keyboard fallback covers arrows/WASD navigation, tile focus highlight +
+  Enter launch, Z/J = A, X/K = B, Escape pause/resume, and H home
 - Disconnect/reconnect (Dust Circuit): holding accelerate then closing the
   controller clears held/latched input, pauses/freezes the game, sets
   `requireStart`, and shows disconnected status; token reopen (including a
