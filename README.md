@@ -37,6 +37,10 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
 
 - Pair the phone once in the Arcade shell; pairing persists while browsing,
   launching, pausing, retrying, returning Home, and switching cartridges.
+- Every cartridge opens on its own illustrated **title screen** with story,
+  controls, and a start prompt, then runs **3+ themed levels** with new enemies,
+  hazards, bonus pickups/power-ups, escalating objectives, and an ending. The
+  game HUD tracks score, best, level, and optional lives/time.
 - Browse **All Games**, **Favorites**, and **Recently Played** with the D-pad;
   A launches, B goes back, X favorites, Y/Start cycles views. Each cover has
   original pixel art and its LDL number.

@@ -150,21 +150,24 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   `#library-all-games-link` (`href="/"`, navigates to root lobby),
   `#library-fullscreen-btn` toggle, and `#connect-controller`; shared
   `#lodalite-hud` is `display:none`
-- Direct tile interaction: clicking a tile launches immediately in one click;
-  focusing a tile updates the selected highlight/`aria-selected`; keyboard
-  Enter launches the focused/selected tile; Z/J = A, X/K = B; controller D-pad
-  selection, A launch, X favorite, Y/START view cycling, B back to All Games;
-  Favorites/Recently Played filtering/order, tab counts, and localStorage
-  star-state persistence across reload
+- Direct tile interaction: clicking a tile launches immediately to the
+  cartridge **title screen** in one click; focusing a tile updates the selected
+  highlight/`aria-selected`; keyboard Enter launches the focused/selected tile;
+  Z/J = A, X/K = B; controller D-pad selection, A launch, X favorite, Y/START
+  view cycling, B back to All Games; Favorites/Recently Played filtering/order,
+  tab counts, and localStorage star-state persistence across reload
 - Game-first layout across 1280x800, 1440x900, 1920x1080, 390x844, 320x568,
   and 844x390: `#arcade-app[data-view="game"]` hides header/footer/bezel
   decorations/legacy HUD and sizes the canvas to the largest 4:3 viewport fit
   (full-bleed desktop, full-width portrait with rotate/fullscreen hint, no
-  horizontal overflow, no branding in game view); no visible LDL IDs
+  horizontal overflow, no branding in game view); no visible LDL IDs; title
+  surfaces hide the stats group, level chip, and Pause button
 - Overlay bar + launch tip: `#game-overlay-bar` holds Library/title/stats/
   connection/fullscreen/pause (title only, no LDL badge), hides absent
-  lives/time chips (no em-dash placeholders), keeps `#hud-label` text updated in
-  a hidden wrapper; auto-hides after ~4s and reappears on
+  lives/time chips and hides all stat chips + level chip + Pause while on title
+  (no em-dash placeholders), shows `LEVEL n/N` when `level`/`levels` are present
+  once playing, keeps `#hud-label` text updated in a hidden wrapper; auto-hides
+  after ~4s and reappears on
   pointermove/pointerdown/touchstart/keydown/focus; transient `#game-meta`
   prompt/hint tip fades after ~4.5s; pause/result keep the bar visible; pause
   overlay carries `#pause-controls`, `#pause-prompts`, `#pause-hint`,
@@ -174,26 +177,38 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   neutral input frames pinning the auto-hiding bar (plus real button input
   revealing it)
 - Persistent Wire session: `/arcade/?wire=...&controllerBase=...` pairs to the
-  `arcade-library` profile; launching with controller A, pausing/resuming,
-  shell retry, switching to another game by direct tile click, and Home all
+  `arcade-library` profile; launching with controller A opens the title then
+  START confirms the run, pausing/resuming,
+  shell retry (direct `reset(seed,{skipTitle:true})` to level 1), switching to
+  another game by direct tile click, and Home all
   reuse the same pairing code, single display WebSocket, and single
   `/api/session` request; controller profile labels/visible buttons/hints
   update to each game and back to `arcade-library`; Home from a non-All library
   view resets to All Games
-- Stage lifecycle (Marsh Crossing + Gravity Foundry): canvas backing 320x240,
+- Stage lifecycle (Marsh Crossing + Gravity Foundry): starts on title and
+  confirms to level 1; canvas backing 320x240,
   4:3 visible non-blank canvas with smoothing disabled; HUD title/score/best/
-  lives/time and hidden `#hud-label` match the shared profile (no LDL badge);
-  present lives/time chips visible and absent ones hidden/empty; launch
+  level/lives/time and hidden `#hud-label` match the shared profile (no LDL
+  badge); present lives/time/level chips visible and absent ones hidden/empty;
+  launch
   hint/prompts rendered; START pauses (updates frozen, remote input neutral)
   and resumes; pause overlay controls/prompts/hint/keyboard legend/All games
   link; pause B/Home and result B/Home return to the library; Gravity Foundry
   hard-drop game over shows a compact title-only result overlay, saves best
   score in state + `localStorage`, keeps best in state/localStorage without
   library best-score DOM after reload, shows the saved best in the HUD on
-  relaunch, and A/START retries with a fresh seed/reset state
-- Deep link `?game=ldl-001&seed=42` launches with the requested seed; full
+  relaunch, and A/START retries with skipTitle directly into level 1 with a
+  fresh seed/reset state
+- Deep link `?game=ldl-001&seed=42` opens the title screen with the requested
+  seed and Enter/START confirms; full
   keyboard fallback covers arrows/WASD navigation, tile focus highlight +
   Enter launch, Z/J = A, X/K = B, Escape pause/resume, and H home
+- Wave 2 title gating: pause/Escape are rejected on title; title reconnect
+  disconnect does not pause or show the pause overlay, A cannot clear the
+  `requireStart` gate or start the run, START clears the gate and starts level 1
+  directly; opening pairing over a title does not pause, blocks keyboard input
+  while open, and closing leaves the title intact and startable; a real level
+  advance updates the visible `LEVEL n/N` chip (Orbital Defense 1/3 -> 2/3)
 - Disconnect/reconnect (Dust Circuit): holding accelerate then closing the
   controller clears held/latched input, pauses/freezes the game, sets
   `requireStart`, and shows disconnected status; token reopen (including a
@@ -206,14 +221,34 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
 - Controller diagnostics: RTT/jitter/input-rate/display-FPS state and DOM panel
   (jitter finite and `>= 0`, `ms` readout); visible universal Home control sends
   one `home` frame on release without altering the input bitmask
-- All 20 cartridges launch through the shell in Chromium with a distinct seed,
-  controller profile sync, 320x240 painted canvas, mapped D-pad + A/B inputs,
-  observable state/canvas response, HUD score/best/label and conditional
-  lives/time chip parity, transient prompt/hint content, no errors, and no
-  external requests
+- All 20 cartridges launch through the shell in Chromium with a distinct seed:
+  each launch shows a distinct non-blank title canvas and `gameState === "title"`
+  (`level:1`, `levels >= 3`, score 0) with hidden stats/level chip/pause button
+  and no overlays, rejects pause, then confirms via controller START or A
+  (per profile) into playing level 1; controller profile sync, 320x240 canvas,
+  mapped D-pad + A/B inputs, observable state/canvas response, HUD
+  score/best/level/label and conditional lives/time chip parity, transient
+  prompt/hint content, no errors, and no external requests
 - Direct Worker relay probe: `arcade-library` session, display->controller
   canonical `{type:"game",game}` frames, and controller->display `{type:"home"}`
   frame while keeping input relay alive
+
+Wave 2 pure-module simulation (`e2e/arcade-wave2.test.mjs`, Node only):
+
+- Imports all 20 `arcade/games/ldl-*.js` ES modules directly with a Canvas-2D
+  recording stub and asserts every module is pure (no DOM/window/timers/network/
+  storage/Math.random/wall-clock, no START/Home/X/Y/SELECT reads, uses
+  `createRng`), starts in `state === "title"` with `level:1`, `levels >= 3`,
+  renders an original non-blank title with story/controls/PRESS prompt, ignores
+  gameplay input while on title, exposes `startRun()` and
+  `reset(seed,{skipTitle:true})` direct-to-playing, and deterministically
+  reproduces the same state for the same seed/input sequence
+- Deterministic long-run simulation across all 20 modules with varied input
+  scripts (up to 120s each) verifies valid state/level/score/lives/time values,
+  constant `levels`, non-empty ending/over messages, and representative
+  multi-level progression/win (including Skyshield clearing all three levels and
+  winning)
+
 
 Polish pass (`e2e/polish.test.mjs`):
 

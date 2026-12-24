@@ -105,6 +105,84 @@ Rules:
 - Original mechanics/art/layout/title only. The sprint references are internal
   shorthand, not instructions to copy copyrighted art or characters.
 
+## Wave 2 upgrade: title screens, multi-level runs, bonuses, and identity
+
+The next content pass upgrades every cartridge beyond a single-level demo. Keep
+the same 320×240 engine, fixed 60Hz loop, D-pad + at most A/B gameplay controls,
+and original pixel-art rule. No new button bits; START remains pause/resume and
+Home remains library (handled by the shell).
+
+### Updated cartridge interface
+
+Every `arcade/games/ldl-0xx.js` must now behave as follows:
+
+```js
+export function createGame({ seed = 1 } = {}) {
+  return {
+    reset(seed = 1, options = {}) {
+      // Reset all state from seed. If options.skipTitle === true, go directly
+      // to level 1 in "playing" state (shell uses this for instant retry).
+      // Otherwise return to the "title" screen.
+    },
+    startRun() {
+      // Called by shell when A/START confirms the title screen.
+      // Begin a fresh run at level 1 in "playing" state.
+    },
+    update(input, dt) { /* fixed 60Hz; title may animate but ignores gameplay input */ },
+    render(ctx) { /* draws either original title screen or playfield at 320x240 */ },
+    getState() {
+      return {
+        state: "title" | "playing" | "won" | "over",
+        score: 0,
+        level: 1,
+        levels: 3,
+        lives: 3,      // optional
+        time: 60,      // optional
+        label: "",     // optional status text
+        message: ""    // optional level/result/ending message
+      };
+    }
+  };
+}
+```
+
+Shell behavior:
+
+- Launching a game creates `createGame({ seed })` and displays its **title
+  screen** (`state: "title"`). Title update may animate; gameplay ignores input.
+- On the title screen, **A or START** starts the run (`startRun()`); if a
+  reconnect gate is active, only START may confirm/start.
+- While `playing`, START pauses/resumes as before. When state becomes `won` or
+  `over`, the shell shows the compact result overlay (Retry / Library); Retry
+  calls `reset(newSeed, { skipTitle: true })` for immediate fresh play.
+- Shell displays an optional level chip (`LEVEL n/N`) when `level` and `levels`
+  are present in `getState()`. Games should keep `level`/`levels` accurate.
+- Games render their own title screen with original title lettering/logo art,
+  palette/motif, one or two lines of story/flavor establishing the world and
+  goal, a short controls reminder, and a "PRESS A / START" prompt (use START in
+  the prompt for D-pad-only profiles if A is hidden).
+- **At least 3 distinct levels/stages** per game (3–5 is fine), with progression,
+  level-specific themes/backgrounds/hazards/enemy mixes, difficulty ramp, and a
+  clear win after the final level. Show a brief level-intro/clear banner or
+  overlay inside the canvas when moving between levels; final win should have a
+  short ending message/story beat. `level` must increment and `levels` stay
+  constant for the run.
+- **More bonuses/power-ups**: add at least 1–2 collectible or earned bonuses
+  (shield, rapid fire, score multiplier, extra life, speed boost, magnet/slow,
+  chain bonus, etc.) with visible pickups/feedback and gameplay effect; bonus
+  drops/score bonuses should escalate across levels.
+- **More enemies/hazards**: add at least two distinct enemy behaviors (or
+  enemy + environmental hazard per level) beyond the first demo; add new
+  threats/boss/elite variant or environmental mechanic in later levels.
+- **More identity, less generic**: original stage names, short story beats on
+  title/intro/win, distinctive color themes/art per level, named characters or
+  factions where helpful. No copied characters/art/trademarks; original names
+  and visuals.
+- Keep all rules from earlier contract: pure update/render/getState, seeded RNG
+  (no Math.random), no DOM/global/network/storage/timers in game modules,
+  only profile buttons, no START/Home handling inside games, deterministic
+  resets, no crashes, score/lives/time meaningful and HUD-friendly.
+
 ## Game roster and control profiles
 
 Titles, LDL ids, categories, descriptions, controller button lists, labels, and

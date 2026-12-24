@@ -956,6 +956,11 @@ body.arcade-playing .stage-area {
   white-space: nowrap;
 }
 
+.game-stats .stat-chip[data-stat="level"] strong {
+  color: var(--accent-strong);
+  letter-spacing: 0.02em;
+}
+
 /* Launch-only transient prompt + hint toast. Elements stay in the DOM for
    test compatibility but never take layout space or block play. */
 .game-meta {

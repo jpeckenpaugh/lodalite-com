@@ -1,5 +1,6 @@
-// LDL-001 Pulse Court — original paddle-duel cartridge.
-// D-pad Up/Down moves the paddle, A triggers a Pulse, B cycles the gate gap.
+// LDL-001 Pulse Court — zero-gravity energy rally.
+// D-pad Up/Down moves the paddle, A triggers a Pulse, B shifts the nearest gate.
+// Three circuits, drifting energy-cell bonuses, bumpers, drones, and champion ACE.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 
@@ -8,23 +9,291 @@ const H = 240;
 const TOP = 26;
 const BOTTOM = 232;
 const BALL_R = 4;
+const PICKUP_R = 7;
 const PLAYER_X = 292;
 const CPU_X = 18;
 const PADDLE_W = 8;
 const PADDLE_H = 38;
-const PULSE_H = 62;
-const PLAYER_SPEED = 205;
-const CPU_SPEED = 118;
-const GATE_X = 158;
+const WIDE_H = 58;
+const PULSE_H = 64;
+const TWIN_H = 38;
+const GHOST_X = 305;
+const SHIELD_X = 313;
+const PLAYER_SPEED = 212;
 const GATE_W = 4;
-const GAP_HALF = 30;
 const GATE_LANES = [56, 99, 142, 185];
-const MAX_SCORE = 5;
+const LEVELS_COUNT = 3;
+
+const ENDING_MESSAGE =
+  "Orbital Pulse League champion! ACE powers down and yields the Solar Crown to the new rally ace.";
+
+const PICKUP_STYLES = {
+  WIDE: { color: "#3df2c8", dark: "#0c5a4f", label: "WIDE" },
+  TWIN: { color: "#b388ff", dark: "#3b2a72", label: "TWIN" },
+  STASIS: { color: "#6cc8ff", dark: "#1b4a78", label: "SLOW" },
+  SHIELD: { color: "#ffd166", dark: "#7a5b12", label: "SHLD" },
+  SURGE: { color: "#ff5d8f", dark: "#7a1e3f", label: "x2" },
+  CORE: { color: "#ffe66d", dark: "#7a6112", label: "CORE" },
+};
+
+const LEVELS = [
+  {
+    name: "ROOKIE CIRCUIT",
+    short: "ROOKIE",
+    cpuName: "KITE",
+    cpuShort: "KITE",
+    introStory: "One slow gate. Find your bounce.",
+    target: 5,
+    clearBonus: 300,
+    cpuSpeed: 104,
+    cpuAngle: 0.8,
+    cpuPredict: 0,
+    cpuReact: 0.34,
+    cpuError: 20,
+    cpuInc: 1.035,
+    cpuAdd: 4,
+    cpuMaxBall: 310,
+    ballSpeed: 172,
+    maxBallSpeed: 310,
+    playerInc: 1.045,
+    playerAdd: 6,
+    pulseBoost: 24,
+    smash: false,
+    gates: [{ x: 158, gapHalf: 30, speed: 36, lanes: GATE_LANES }],
+    bumpers: [],
+    drones: [],
+    pickupDelay: 4,
+    pickupInterval: 10,
+    pickupMax: 1,
+    pickupPool: ["WIDE", "CORE", "STASIS"],
+    palette: {
+      bg: "#070b18",
+      bgBand: "#0a1122",
+      star: "#243b6b",
+      grid: "#0d1a30",
+      wall: "#1e3a5c",
+      wallEdge: "#2e5a86",
+      mark: "#14294a",
+      markBright: "#1c3a66",
+      gate: "#8d7bff",
+      gateDark: "#3b2b8c",
+      gateCap: "#e0d8ff",
+      player: "#3df2c8",
+      playerDark: "#139c85",
+      playerLight: "#d6fff7",
+      cpu: "#ff6b8a",
+      cpuDark: "#9c2f4c",
+      cpuLight: "#ffd0da",
+      ball: "#ff9f1c",
+      ballDark: "#b86b13",
+      ballCore: "#ffe66d",
+      ballWhite: "#fffbe0",
+      bumper: "#ffd166",
+      bumperDark: "#7a5b12",
+      drone: "#ff8a5c",
+      droneDark: "#6b2a1e",
+      accent: "#7ce9ff",
+      hudBg: "#050810",
+      hudLine: "#13304d",
+    },
+  },
+  {
+    name: "ION LEAGUE",
+    short: "ION",
+    cpuName: "VOLT",
+    cpuShort: "VOLT",
+    introStory: "Two gates, live bumpers. Stay charged.",
+    target: 6,
+    clearBonus: 500,
+    cpuSpeed: 146,
+    cpuAngle: 0.86,
+    cpuPredict: 0.35,
+    cpuReact: 0.2,
+    cpuError: 10,
+    cpuInc: 1.04,
+    cpuAdd: 5,
+    cpuMaxBall: 350,
+    ballSpeed: 198,
+    maxBallSpeed: 350,
+    playerInc: 1.045,
+    playerAdd: 6,
+    pulseBoost: 24,
+    smash: false,
+    gates: [
+      { x: 112, gapHalf: 27, speed: 42, lanes: GATE_LANES },
+      { x: 208, gapHalf: 27, speed: 50, lanes: GATE_LANES },
+    ],
+    bumpers: [
+      { x: 160, y: 78, r: 8 },
+      { x: 160, y: 180, r: 8 },
+    ],
+    drones: [],
+    pickupDelay: 3.2,
+    pickupInterval: 8,
+    pickupMax: 2,
+    pickupPool: ["WIDE", "TWIN", "STASIS", "SHIELD", "SURGE", "CORE"],
+    palette: {
+      bg: "#041417",
+      bgBand: "#071e22",
+      star: "#1d545c",
+      grid: "#0a2c33",
+      wall: "#12586b",
+      wallEdge: "#2a9cb5",
+      mark: "#0d3b44",
+      markBright: "#1a6473",
+      gate: "#4cc9f0",
+      gateDark: "#1c5c7a",
+      gateCap: "#d6f8ff",
+      player: "#63f7a6",
+      playerDark: "#12925a",
+      playerLight: "#e0ffee",
+      cpu: "#ff9f43",
+      cpuDark: "#9c5417",
+      cpuLight: "#ffe3c4",
+      ball: "#ffe066",
+      ballDark: "#a37a12",
+      ballCore: "#fff2a8",
+      ballWhite: "#fffde8",
+      bumper: "#4cc9f0",
+      bumperDark: "#155a77",
+      drone: "#ff7b54",
+      droneDark: "#7a2c1a",
+      accent: "#67e8f9",
+      hudBg: "#031014",
+      hudLine: "#0f3c47",
+    },
+  },
+  {
+    name: "SOLAR FINALS",
+    short: "SOLAR",
+    cpuName: "ACE",
+    cpuShort: "ACE",
+    introStory: "Champion ACE guards the Solar Crown.",
+    target: 7,
+    clearBonus: 800,
+    cpuSpeed: 174,
+    cpuAngle: 0.9,
+    cpuPredict: 1,
+    cpuReact: 0.1,
+    cpuError: 5,
+    cpuInc: 1.055,
+    cpuAdd: 7,
+    cpuMaxBall: 380,
+    ballSpeed: 214,
+    maxBallSpeed: 375,
+    playerInc: 1.05,
+    playerAdd: 7,
+    pulseBoost: 28,
+    smash: true,
+    smashChance: 0.35,
+    smashCooldown: 1.6,
+    smashSpeedBonus: 50,
+    gates: [
+      { x: 100, gapHalf: 24, speed: 44, lanes: GATE_LANES },
+      { x: 160, gapHalf: 24, speed: 52, lanes: GATE_LANES },
+      { x: 220, gapHalf: 24, speed: 48, lanes: GATE_LANES },
+    ],
+    bumpers: [
+      { x: 130, y: 64, r: 8 },
+      { x: 190, y: 194, r: 8 },
+    ],
+    drones: [
+      { x: 250, y: 70, w: 8, h: 24, speed: 48 },
+      { x: 70, y: 170, w: 8, h: 24, speed: 56 },
+    ],
+    pickupDelay: 2.8,
+    pickupInterval: 6.5,
+    pickupMax: 2,
+    pickupPool: ["WIDE", "TWIN", "STASIS", "SHIELD", "SURGE", "CORE"],
+    palette: {
+      bg: "#160810",
+      bgBand: "#24101c",
+      star: "#5c2a3e",
+      grid: "#2a1322",
+      wall: "#7a3b12",
+      wallEdge: "#ffb703",
+      mark: "#3a1720",
+      markBright: "#6e2d1f",
+      gate: "#ffb703",
+      gateDark: "#8a4b00",
+      gateCap: "#fff3c4",
+      player: "#7df9ff",
+      playerDark: "#127e8f",
+      playerLight: "#e8ffff",
+      cpu: "#ff3d6e",
+      cpuDark: "#8f1236",
+      cpuLight: "#ffd0dc",
+      ball: "#ffd166",
+      ballDark: "#a86a0c",
+      ballCore: "#fff3b0",
+      ballWhite: "#ffffff",
+      bumper: "#ff7b00",
+      bumperDark: "#7a3500",
+      drone: "#ff4d6d",
+      droneDark: "#73142b",
+      accent: "#ffcf5c",
+      hudBg: "#10050a",
+      hudLine: "#431b25",
+    },
+  },
+];
+
+// 5x7 pixel font used for the title logo and big banners.
+const GLYPHS = {
+  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+  B: ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+  C: ["01111", "10000", "10000", "10000", "10000", "10000", "01111"],
+  D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+  F: ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+  G: ["01111", "10000", "10000", "10111", "10001", "10001", "01111"],
+  H: ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+  I: ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
+  J: ["00111", "00010", "00010", "00010", "00010", "10010", "01100"],
+  K: ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+  M: ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+  N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+  P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+  Q: ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
+  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+  T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+  U: ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+  V: ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+  W: ["10001", "10001", "10001", "10101", "10101", "10101", "01010"],
+  X: ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
+  Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
+  Z: ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
+  0: ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
+  1: ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+  2: ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
+  3: ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
+  4: ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+  5: ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+  6: ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
+  7: ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+  8: ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+  9: ["01110", "10001", "10001", "01111", "00001", "00010", "01100"],
+  "-": ["00000", "00000", "00000", "11111", "00000", "00000", "00000"],
+  "+": ["00000", "00100", "00100", "11111", "00100", "00100", "00000"],
+  "/": ["00001", "00010", "00010", "00100", "01000", "01000", "10000"],
+  ":": ["00000", "00100", "00100", "00000", "00100", "00100", "00000"],
+  ".": ["00000", "00000", "00000", "00000", "00000", "00110", "00110"],
+  "!": ["00100", "00100", "00100", "00100", "00100", "00000", "00100"],
+  " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+};
 
 function r(ctx, x, y, w, h, color) {
   if (w <= 0 || h <= 0) return;
   ctx.fillStyle = color;
-  ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+  ctx.fillRect(
+    Math.round(x),
+    Math.round(y),
+    Math.max(1, Math.round(w)),
+    Math.max(1, Math.round(h))
+  );
 }
 
 function txt(ctx, str, x, y, color, size = 10, align = "left") {
@@ -32,69 +301,164 @@ function txt(ctx, str, x, y, color, size = 10, align = "left") {
   ctx.font = `bold ${size}px monospace`;
   ctx.textAlign = align;
   ctx.textBaseline = "top";
-  ctx.fillText(str, Math.round(x), Math.round(y));
+  ctx.fillText(String(str), Math.round(x), Math.round(y));
 }
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+function drawGlyphRow(ctx, chars, startX, y, s, colorForRow) {
+  let gx = startX;
+  for (let i = 0; i < chars.length; i += 1) {
+    const ch = chars[i];
+    const glyph = GLYPHS[ch] || GLYPHS[" "];
+    for (let row = 0; row < 7; row += 1) {
+      const line = glyph[row];
+      const color = colorForRow(row);
+      for (let col = 0; col < 5; col += 1) {
+        if (line[col] === "1") {
+          r(ctx, gx + col * s, y + row * s, s, s, color);
+        }
+      }
+    }
+    gx += 6 * s;
+  }
+}
+
+function pixelText(ctx, str, x, y, scale, colors, shadow = null, align = "center") {
+  const s = Math.max(1, Math.round(scale));
+  const chars = String(str).toUpperCase().split("");
+  const total = chars.length * 6 * s - s;
+  const startX =
+    align === "center" ? Math.round(x - total / 2) : align === "right" ? Math.round(x - total) : Math.round(x);
+  if (shadow) {
+    const off = Math.max(1, Math.floor(s / 2));
+    drawGlyphRow(ctx, chars, startX + off, y + off, s, () => shadow);
+  }
+  drawGlyphRow(ctx, chars, startX, y, s, (row) => {
+    if (Array.isArray(colors)) return colors[Math.min(row, colors.length - 1)];
+    return colors;
+  });
+}
+
+function readAxisY(input) {
+  if (!input) return 0;
+  if (typeof input.axisY === "function") return input.axisY();
+  return 0;
+}
+
+function hitBit(input, bit) {
+  if (!input) return false;
+  if (typeof input.hit === "function") return Boolean(input.hit(bit));
+  return false;
+}
+
 export function createGame({ seed = 1 } = {}) {
   let rng = createRng(seed);
+  let runSeed = seed;
 
-  let state = "playing";
+  let state = "title";
+  let phase = "title"; // title | intro | play | clear
   let score = 0;
+  let lives = 3;
+  let level = 1;
+  const levels = LEVELS_COUNT;
+  let runTime = 0;
   let message = "";
   let playerScore = 0;
   let cpuScore = 0;
   let returns = 0;
+  let bonusPoints = 0;
+  let pickupsCollected = 0;
 
+  let animTime = 0;
   let playerY = H / 2;
   let cpuY = H / 2;
+  let cpuAimY = H / 2;
   let pulseTimer = 0;
   let pulseCooldown = 0;
-  let gateY = 120;
-  let gateDir = 1;
   let gateCooldown = 0;
+  let cpuSmashTimer = 0;
+  let cpuSmashCooldown = 0;
+  let smashShotTimer = 0;
+
+  let wideTimer = 0;
+  let twinTimer = 0;
+  let twinY = H / 2;
+  let slowTimer = 0;
+  let surgeTimer = 0;
+  let shieldTimer = 0;
+  let shieldCharges = 0;
+  let shieldFlash = 0;
+
+  let gates = [];
+  let bumpers = [];
+  let drones = [];
+  let pickups = [];
+  let pickupSpawnTimer = 0;
 
   let serveTimer = 0;
-  let serveDir = 1; // +1 toward player (right), -1 toward CPU (left)
-  const ball = { x: W / 2, y: H / 2, vx: 0, vy: 0, speed: 185 };
-  let animTime = 0;
+  let serveDir = 1;
+  const ball = { x: W / 2, y: H / 2, vx: 0, vy: 0, speed: 180 };
+
+  let introTimer = 0;
+  let clearTimer = 0;
+
+  let bannerKicker = "";
+  let bannerTitle = "";
+  let bannerSub = "";
+  let bannerSub2 = "";
+  let bannerColor = "#3df2c8";
+
+  let toastText = "";
+  let toastTimer = 0;
+  let toastColor = "#ffe66d";
+
+  function currentConfig() {
+    return LEVELS[clamp(level, 1, levels) - 1] || LEVELS[0];
+  }
+
+  function showToast(text, color, dur = 1.3) {
+    toastText = text;
+    toastColor = color || "#ffe66d";
+    toastTimer = dur;
+  }
+
+  function playerPaddleHeight() {
+    if (pulseTimer > 0) return wideTimer > 0 ? PULSE_H + 8 : PULSE_H;
+    return wideTimer > 0 ? WIDE_H : PADDLE_H;
+  }
+
+  function predictBallY(targetX) {
+    if (ball.vx >= 0) return ball.y;
+    const minY = TOP + BALL_R;
+    const maxY = BOTTOM - BALL_R;
+    const t = (targetX - ball.x) / ball.vx;
+    if (t <= 0) return ball.y;
+    const raw = ball.y + ball.vy * t;
+    const span = maxY - minY;
+    let m = (raw - minY) % (2 * span);
+    if (m < 0) m += 2 * span;
+    if (m > span) m = 2 * span - m;
+    return minY + m;
+  }
 
   function prepareServe(side) {
+    const cf = currentConfig();
     serveDir = side;
     serveTimer = 0.85;
-    ball.speed = 185;
+    ball.speed = cf.ballSpeed;
     ball.vx = 0;
     ball.vy = 0;
-    // Start just clear of the gate and off the idle paddle's center band.
-    ball.x = side > 0 ? GATE_X + GATE_W + BALL_R + 2 : GATE_X - BALL_R - 2;
+    const edgeGate = side > 0 ? gates[gates.length - 1] : gates[0];
+    if (edgeGate) {
+      ball.x = side > 0 ? edgeGate.x + GATE_W + BALL_R + 3 : edgeGate.x - BALL_R - 3;
+    } else {
+      ball.x = W / 2;
+    }
     const sign = rng.next() < 0.5 ? -1 : 1;
     ball.y = H / 2 + sign * (38 + rng.next() * 36);
-  }
-
-  function reset(seedValue = 1) {
-    rng = createRng(seedValue);
-    state = "playing";
-    score = 0;
-    message = "";
-    playerScore = 0;
-    cpuScore = 0;
-    returns = 0;
-    playerY = H / 2;
-    cpuY = H / 2;
-    pulseTimer = 0;
-    pulseCooldown = 0;
-    gateY = 120;
-    gateDir = 1;
-    gateCooldown = 0;
-    animTime = 0;
-    prepareServe(1);
-  }
-
-  function resetServe(side) {
-    prepareServe(side);
   }
 
   function launchServe() {
@@ -103,104 +467,454 @@ export function createGame({ seed = 1 } = {}) {
     ball.vy = Math.sin(angle) * ball.speed;
   }
 
-  function awardPoint(who) {
-    if (who === "player") {
-      playerScore++;
-      score += 100;
+  function startLevel(nextLevel, opts = {}) {
+    const cf = LEVELS[nextLevel - 1];
+    level = nextLevel;
+    phase = "intro";
+    introTimer = opts.retry ? 1.6 : 1.15;
+    clearTimer = 0;
+    playerScore = 0;
+    cpuScore = 0;
+    returns = 0;
+    playerY = H / 2;
+    cpuY = H / 2;
+    cpuAimY = H / 2;
+    twinY = H / 2;
+    pulseTimer = 0;
+    pulseCooldown = 0;
+    gateCooldown = 0;
+    cpuSmashTimer = 0;
+    cpuSmashCooldown = 0;
+    smashShotTimer = 0;
+    wideTimer = 0;
+    twinTimer = 0;
+    slowTimer = 0;
+    surgeTimer = 0;
+    shieldTimer = 0;
+    shieldCharges = 0;
+    shieldFlash = 0;
+    serveTimer = 0;
+    serveDir = 1;
+    ball.x = W / 2;
+    ball.y = H / 2;
+    ball.vx = 0;
+    ball.vy = 0;
+    ball.speed = cf.ballSpeed;
+
+    gates = cf.gates.map((g) => {
+      const laneIndex = rng.int(0, g.lanes.length - 1);
+      return {
+        x: g.x,
+        y: g.lanes[laneIndex],
+        dir: rng.chance(0.5) ? 1 : -1,
+        speed: g.speed,
+        gapHalf: g.gapHalf,
+        lanes: g.lanes.slice(),
+      };
+    });
+    bumpers = cf.bumpers.map((b) => ({ x: b.x, y: b.y, r: b.r, flash: 0, cool: 0 }));
+    drones = cf.drones.map((d) => ({
+      x: d.x,
+      y: d.y,
+      w: d.w,
+      h: d.h,
+      speed: d.speed,
+      dir: rng.chance(0.5) ? 1 : -1,
+      flash: 0,
+      cool: 0,
+    }));
+    pickups = [];
+    pickupSpawnTimer = cf.pickupDelay + rng.next() * 0.8;
+    toastText = "";
+    toastTimer = 0;
+
+    bannerColor = cf.palette.accent;
+    if (opts.retry) {
+      bannerKicker = "CORE LOST";
+      bannerTitle = cf.name;
+      bannerSub = `RETRYING - ${lives} ${lives === 1 ? "CORE" : "CORES"} LEFT`;
+      bannerSub2 = cf.introStory;
     } else {
-      cpuScore++;
+      bannerKicker = `CIRCUIT ${nextLevel} / ${levels}`;
+      bannerTitle = cf.name;
+      bannerSub = cf.introStory;
+      bannerSub2 = `FIRST TO ${cf.target} - 3 RETRY CORES`;
     }
-    if (playerScore >= MAX_SCORE) {
-      state = "won";
-      message = "PLAYER WINS";
-      return;
-    }
-    if (cpuScore >= MAX_SCORE) {
-      state = "over";
-      message = "CPU WINS";
-      return;
-    }
-    resetServe(who === "player" ? -1 : 1);
   }
 
-  function returnFromPlayer(boosted) {
-    const half = boosted ? PULSE_H / 2 : PADDLE_H / 2;
-    const offset = clamp((ball.y - playerY) / half, -1, 1);
-    const angleLimit = boosted ? 1.02 : 0.92;
+  function startRun() {
+    rng = createRng(runSeed);
+    state = "playing";
+    score = 0;
+    lives = 3;
+    level = 1;
+    runTime = 0;
+    message = "";
+    playerScore = 0;
+    cpuScore = 0;
+    returns = 0;
+    bonusPoints = 0;
+    pickupsCollected = 0;
+    animTime = 0;
+    startLevel(1);
+  }
+
+  function reset(seedValue = 1, options = {}) {
+    runSeed = seedValue;
+    rng = createRng(seedValue);
+    score = 0;
+    lives = 3;
+    level = 1;
+    runTime = 0;
+    message = "";
+    playerScore = 0;
+    cpuScore = 0;
+    returns = 0;
+    bonusPoints = 0;
+    pickupsCollected = 0;
+    animTime = 0;
+    toastText = "";
+    toastTimer = 0;
+    wideTimer = 0;
+    twinTimer = 0;
+    slowTimer = 0;
+    surgeTimer = 0;
+    shieldTimer = 0;
+    shieldCharges = 0;
+    shieldFlash = 0;
+    if (options && options.skipTitle === true) {
+      startRun();
+    } else {
+      state = "title";
+      phase = "title";
+      playerY = H / 2;
+      cpuY = H / 2;
+      cpuAimY = H / 2;
+      twinY = H / 2;
+      ball.x = W / 2;
+      ball.y = H / 2;
+      ball.vx = 0;
+      ball.vy = 0;
+      ball.speed = LEVELS[0].ballSpeed;
+      gates = [];
+      bumpers = [];
+      drones = [];
+      pickups = [];
+      introTimer = 0;
+      clearTimer = 0;
+    }
+  }
+
+  function handleLevelWin() {
+    const cf = currentConfig();
+    const bonus = cf.clearBonus;
+    score += bonus;
+    bonusPoints += bonus;
+    if (level >= levels) {
+      state = "won";
+      message = ENDING_MESSAGE;
+      return;
+    }
+    phase = "clear";
+    clearTimer = 1.7;
+    bannerKicker = "CIRCUIT CLEAR";
+    bannerTitle = cf.name;
+    bannerSub = `+${bonus} CLEAR BONUS`;
+    bannerSub2 = `NEXT - ${LEVELS[level].name}`;
+    bannerColor = cf.palette.accent;
+  }
+
+  function handleLevelLoss() {
+    const cf = currentConfig();
+    if (lives <= 1) {
+      lives = 0;
+      state = "over";
+      message = `Retry cores depleted. ${cf.cpuName} claims the ${cf.name}.`;
+      return;
+    }
+    lives -= 1;
+    startLevel(level, { retry: true });
+  }
+
+  function awardPoint(who) {
+    const cf = currentConfig();
+    if (who === "player") {
+      playerScore += 1;
+      score += 100 * level * (surgeTimer > 0 ? 2 : 1);
+    } else {
+      cpuScore += 1;
+    }
+    if (playerScore >= cf.target) {
+      handleLevelWin();
+      return;
+    }
+    if (cpuScore >= cf.target) {
+      handleLevelLoss();
+      return;
+    }
+    prepareServe(who === "player" ? -1 : 1);
+  }
+
+  function returnFromPlayer(boosted, viaTwin = false) {
+    const cf = currentConfig();
+    const centerY = viaTwin ? twinY : playerY;
+    const half = (viaTwin ? TWIN_H : playerPaddleHeight()) / 2;
+    const offset = clamp((ball.y - centerY) / half, -1, 1);
+    const angleLimit = boosted ? 1.04 : 0.92;
     const angle = offset * angleLimit;
-    ball.speed = Math.min(345, ball.speed * 1.045 + 6 + (boosted ? 26 : 0));
-    ball.x = PLAYER_X - BALL_R;
+    ball.speed = Math.min(
+      cf.maxBallSpeed,
+      ball.speed * cf.playerInc + cf.playerAdd + (boosted ? cf.pulseBoost : 0) + (viaTwin ? 4 : 0)
+    );
+    ball.x = (viaTwin ? GHOST_X : PLAYER_X) - BALL_R;
     ball.vx = -Math.cos(angle) * ball.speed;
     ball.vy = Math.sin(angle) * ball.speed;
-    returns++;
-    score += 5;
+    returns += 1;
+    score += Math.round(5 * level * (surgeTimer > 0 ? 2 : 1));
   }
 
-  function updateGame(input, dt) {
-    if (state !== "playing") return;
-    const step = Math.min(Math.max(dt, 0), 0.05);
-    if (step <= 0) return;
+  function spawnPickup(cf) {
+    const type = rng.pick(cf.pickupPool);
+    const x = 96 + rng.next() * 180;
+    const y = TOP + 30 + rng.next() * (BOTTOM - TOP - 60);
+    const angle = rng.next() * Math.PI * 2;
+    const spd = 14 + rng.next() * 16;
+    pickups.push({
+      type,
+      x,
+      y,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd,
+      life: 13 + rng.next() * 5,
+    });
+  }
+
+  function applyPickup(pk, cf) {
+    const mult = surgeTimer > 0 ? 2 : 1;
+    let award = 35 * level * mult;
+    let msg = "";
+    let col = "#7ce9ff";
+    switch (pk.type) {
+      case "WIDE":
+        wideTimer = Math.max(wideTimer, 7 + level);
+        msg = "WIDE PULSE";
+        col = "#3df2c8";
+        break;
+      case "TWIN":
+        twinTimer = Math.max(twinTimer, 7 + level);
+        twinY = playerY;
+        msg = "TWIN PULSE";
+        col = "#b388ff";
+        break;
+      case "STASIS":
+        slowTimer = Math.max(slowTimer, 5 + level * 0.5);
+        msg = "STASIS SLOW";
+        col = "#6cc8ff";
+        break;
+      case "SHIELD":
+        shieldCharges = Math.min(2, shieldCharges + 1);
+        shieldTimer = 14;
+        msg = "SHIELD UP";
+        col = "#ffd166";
+        break;
+      case "SURGE":
+        surgeTimer = Math.max(surgeTimer, 7 + level);
+        msg = "SURGE x2";
+        col = "#ff5d8f";
+        break;
+      case "CORE":
+        award = 140 * level * mult;
+        msg = "CORE CELL";
+        col = "#ffe66d";
+        break;
+      default:
+        break;
+    }
+    score += award;
+    bonusPoints += award;
+    pickupsCollected += 1;
+    showToast(`${msg} +${award}`, col, 1.35);
+    const half = playerPaddleHeight() / 2;
+    playerY = clamp(playerY, TOP + half, BOTTOM - half);
+  }
+
+  function updatePickups(step, cf) {
+    pickupSpawnTimer -= step;
+    if (pickupSpawnTimer <= 0 && pickups.length < cf.pickupMax && serveTimer <= 0) {
+      spawnPickup(cf);
+      pickupSpawnTimer = cf.pickupInterval * (0.85 + rng.next() * 0.3);
+    }
+    for (let i = pickups.length - 1; i >= 0; i -= 1) {
+      const pk = pickups[i];
+      pk.x += pk.vx * step;
+      pk.y += pk.vy * step;
+      if (pk.x < 56 || pk.x > 288) {
+        pk.x = clamp(pk.x, 56, 288);
+        pk.vx = -pk.vx;
+      }
+      if (pk.y < TOP + 18 || pk.y > BOTTOM - 18) {
+        pk.y = clamp(pk.y, TOP + 18, BOTTOM - 18);
+        pk.vy = -pk.vy;
+      }
+      pk.life -= step;
+      if (pk.life <= 0) pickups.splice(i, 1);
+    }
+    const half = playerPaddleHeight() / 2;
+    for (let i = pickups.length - 1; i >= 0; i -= 1) {
+      const pk = pickups[i];
+      const hitPaddle =
+        pk.x + PICKUP_R >= PLAYER_X &&
+        pk.x - PICKUP_R <= PLAYER_X + PADDLE_W &&
+        pk.y + PICKUP_R >= playerY - half &&
+        pk.y - PICKUP_R <= playerY + half;
+      if (hitPaddle) {
+        applyPickup(pk, cf);
+        pickups.splice(i, 1);
+      }
+    }
+  }
+
+  function collectPickupsByBall(cf) {
+    const reach = PICKUP_R + BALL_R;
+    for (let i = pickups.length - 1; i >= 0; i -= 1) {
+      const pk = pickups[i];
+      const dx = pk.x - ball.x;
+      const dy = pk.y - ball.y;
+      if (dx * dx + dy * dy <= reach * reach) {
+        applyPickup(pk, cf);
+        pickups.splice(i, 1);
+      }
+    }
+  }
+
+  function updatePlay(input, step) {
+    const cf = currentConfig();
+    runTime += step;
     animTime += step;
 
     pulseTimer = Math.max(0, pulseTimer - step);
     pulseCooldown = Math.max(0, pulseCooldown - step);
     gateCooldown = Math.max(0, gateCooldown - step);
+    cpuSmashTimer = Math.max(0, cpuSmashTimer - step);
+    cpuSmashCooldown = Math.max(0, cpuSmashCooldown - step);
+    smashShotTimer = Math.max(0, smashShotTimer - step);
+    wideTimer = Math.max(0, wideTimer - step);
+    twinTimer = Math.max(0, twinTimer - step);
+    slowTimer = Math.max(0, slowTimer - step);
+    surgeTimer = Math.max(0, surgeTimer - step);
+    shieldTimer = Math.max(0, shieldTimer - step);
+    if (shieldTimer <= 0) shieldCharges = 0;
+    shieldFlash = Math.max(0, shieldFlash - step);
+    toastTimer = Math.max(0, toastTimer - step);
+    for (const b of bumpers) {
+      b.flash = Math.max(0, b.flash - step);
+      b.cool = Math.max(0, b.cool - step);
+    }
+    for (const d of drones) {
+      d.flash = Math.max(0, d.flash - step);
+      d.cool = Math.max(0, d.cool - step);
+    }
 
     // Player paddle movement.
-    const ay = input.axisY();
-    playerY = clamp(playerY + ay * PLAYER_SPEED * step, TOP + PULSE_H / 2, BOTTOM - PULSE_H / 2);
+    const ay = readAxisY(input);
+    let half = playerPaddleHeight() / 2;
+    playerY = clamp(playerY + ay * PLAYER_SPEED * step, TOP + half, BOTTOM - half);
 
-    // B cycles the moving gate to the next lane.
-    if (input.hit(BUTTON_BITS.B) && gateCooldown <= 0) {
+    // B cycles the nearest gate's gap to the next lane.
+    if (hitBit(input, BUTTON_BITS.B) && gateCooldown <= 0 && gates.length > 0) {
+      let target = gates[0];
+      let bestX = Infinity;
+      for (const g of gates) {
+        const d = Math.abs(g.x - ball.x);
+        if (d < bestX) {
+          bestX = d;
+          target = g;
+        }
+      }
       let nearest = 0;
-      let best = Infinity;
-      for (let i = 0; i < GATE_LANES.length; i++) {
-        const d = Math.abs(GATE_LANES[i] - gateY);
-        if (d < best) {
-          best = d;
+      let bestY = Infinity;
+      for (let i = 0; i < target.lanes.length; i += 1) {
+        const d = Math.abs(target.lanes[i] - target.y);
+        if (d < bestY) {
+          bestY = d;
           nearest = i;
         }
       }
-      gateY = GATE_LANES[(nearest + 1) % GATE_LANES.length];
-      gateDir = -gateDir;
+      target.y = target.lanes[(nearest + 1) % target.lanes.length];
+      target.dir = -target.dir;
       gateCooldown = 0.16;
     }
 
-    // A activates a short expanded Pulse / stronger return.
-    if (input.hit(BUTTON_BITS.A) && pulseCooldown <= 0) {
+    // A activates the expanded Pulse parry.
+    if (hitBit(input, BUTTON_BITS.A) && pulseCooldown <= 0) {
       pulseTimer = 0.3;
-      pulseCooldown = 0.95;
-      // Active parry: catch a ball arriving in the pulse envelope.
+      pulseCooldown = twinTimer > 0 ? 0.45 : 0.95;
+      half = playerPaddleHeight() / 2;
+      playerY = clamp(playerY, TOP + half, BOTTOM - half);
       if (serveTimer <= 0 && ball.vx > 0) {
-        const nearX = ball.x + BALL_R >= PLAYER_X - 26 && ball.x - BALL_R <= PLAYER_X + PADDLE_W;
-        if (nearX && Math.abs(ball.y - playerY) <= PULSE_H / 2 + 8) {
+        const nearX = ball.x + BALL_R >= PLAYER_X - 30 && ball.x - BALL_R <= PLAYER_X + PADDLE_W;
+        if (nearX && Math.abs(ball.y - playerY) <= half + 10) {
           returnFromPlayer(true);
         }
       }
     }
 
-    // Moving gate gap (ping-pong between the lanes).
-    gateY += gateDir * 46 * step;
-    if (gateY <= GATE_LANES[0]) {
-      gateY = GATE_LANES[0];
-      gateDir = 1;
-    } else if (gateY >= GATE_LANES[GATE_LANES.length - 1]) {
-      gateY = GATE_LANES[GATE_LANES.length - 1];
-      gateDir = -1;
+    // Moving gates ping-pong between their lane bounds.
+    for (const g of gates) {
+      g.y += g.dir * g.speed * step;
+      const minY = g.lanes[0];
+      const maxY = g.lanes[g.lanes.length - 1];
+      if (g.y <= minY) {
+        g.y = minY;
+        g.dir = 1;
+      } else if (g.y >= maxY) {
+        g.y = maxY;
+        g.dir = -1;
+      }
     }
 
-    // CPU paddle tracks the ball with lag and drifts home when the ball leaves.
-    let cpuTarget = H / 2;
-    if (serveTimer <= 0 && ball.vx < 0) {
-      cpuTarget = ball.y;
-    } else if (serveTimer <= 0) {
-      cpuTarget = H / 2 + (ball.y - H / 2) * 0.25;
+    // Blocking drones patrol vertically in later circuits.
+    for (const d of drones) {
+      d.y += d.dir * d.speed * step;
+      const minY = TOP + d.h / 2 + 4;
+      const maxY = BOTTOM - d.h / 2 - 4;
+      if (d.y <= minY) {
+        d.y = minY;
+        d.dir = 1;
+      } else if (d.y >= maxY) {
+        d.y = maxY;
+        d.dir = -1;
+      }
     }
-    const diff = cpuTarget - cpuY;
-    if (Math.abs(diff) > 4) {
-      cpuY += clamp(diff, -CPU_SPEED * step, CPU_SPEED * step);
+
+    // Twin Pulse spectral paddle tracks the ball while active.
+    if (twinTimer > 0 && serveTimer <= 0) {
+      const ty = ball.vx > 0 ? ball.y : H / 2;
+      const twinHalf = TWIN_H / 2;
+      twinY += clamp(ty - twinY, -190 * step, 190 * step);
+      twinY = clamp(twinY, TOP + twinHalf, BOTTOM - twinHalf);
+    }
+
+    // CPU tracks the ball with per-circuit skill, lag, and wobble.
+    let cpuTarget = H / 2;
+    if (serveTimer <= 0) {
+      if (ball.vx < 0) {
+        const predicted = cf.cpuPredict > 0 ? predictBallY(CPU_X + PADDLE_W) : ball.y;
+        cpuTarget = ball.y + (predicted - ball.y) * cf.cpuPredict;
+        cpuTarget += Math.sin(animTime * (1.7 + level * 0.4) + level * 1.9) * cf.cpuError;
+      } else {
+        cpuTarget = H / 2 + (ball.y - H / 2) * 0.22;
+      }
+    }
+    cpuAimY += (cpuTarget - cpuAimY) * Math.min(1, step / Math.max(0.02, cf.cpuReact));
+    const cpuDiff = cpuAimY - cpuY;
+    if (Math.abs(cpuDiff) > 2.5) {
+      cpuY += clamp(cpuDiff, -cf.cpuSpeed * step, cf.cpuSpeed * step);
     }
     cpuY = clamp(cpuY, TOP + PADDLE_H / 2, BOTTOM - PADDLE_H / 2);
+
+    // Drifting energy-cell pickups (spawn, move, paddle collect).
+    updatePickups(step, cf);
 
     // Serve wait or ball motion.
     if (serveTimer > 0) {
@@ -212,8 +926,11 @@ export function createGame({ seed = 1 } = {}) {
       return;
     }
 
-    ball.x += ball.vx * step;
-    ball.y += ball.vy * step;
+    const prevX = ball.x;
+    const prevY = ball.y;
+    const moveScale = slowTimer > 0 ? 0.62 : 1;
+    ball.x += ball.vx * step * moveScale;
+    ball.y += ball.vy * step * moveScale;
 
     // Top/bottom wall bounces.
     if (ball.y - BALL_R < TOP) {
@@ -224,40 +941,154 @@ export function createGame({ seed = 1 } = {}) {
       ball.vy = -Math.abs(ball.vy);
     }
 
-    // Gate collision: middle blocks unless the ball fits through the moving gap.
-    if (ball.x + BALL_R >= GATE_X && ball.x - BALL_R <= GATE_X + GATE_W) {
-      const inGap = Math.abs(ball.y - gateY) < GAP_HALF - BALL_R;
-      if (!inGap) {
-        const side = ball.y < gateY ? -1 : 1;
-        const incoming = ball.vx >= 0 ? 1 : -1;
-        const outDir = -incoming;
-        if (incoming > 0) ball.x = GATE_X - BALL_R - 0.5;
-        else ball.x = GATE_X + GATE_W + BALL_R + 0.5;
-        let ang = Math.atan2(ball.vy, Math.abs(ball.vx));
-        ang = clamp(ang + side * 0.22, -0.88, 0.88);
-        ball.vx = outDir * Math.cos(ang) * ball.speed;
-        ball.vy = Math.sin(ang) * ball.speed;
+    // Gate collisions: middle blocks unless the ball fits the gap.
+    for (const g of gates) {
+      if (ball.x + BALL_R >= g.x && ball.x - BALL_R <= g.x + GATE_W) {
+        const inGap = Math.abs(ball.y - g.y) < g.gapHalf - BALL_R;
+        if (!inGap) {
+          const side = ball.y < g.y ? -1 : 1;
+          const incoming = ball.vx >= 0 ? 1 : -1;
+          const outDir = -incoming;
+          if (incoming > 0) ball.x = g.x - BALL_R - 0.5;
+          else ball.x = g.x + GATE_W + BALL_R + 0.5;
+          let ang = Math.atan2(ball.vy, Math.abs(ball.vx));
+          ang = clamp(ang + side * 0.22, -0.88, 0.88);
+          ball.vx = outDir * Math.cos(ang) * ball.speed;
+          ball.vy = Math.sin(ang) * ball.speed;
+        }
+      }
+    }
+
+    // Energy bumpers deflect and accelerate the ball.
+    for (const b of bumpers) {
+      if (b.cool > 0) continue;
+      const dx = ball.x - b.x;
+      const dy = ball.y - b.y;
+      const minDist = b.r + BALL_R;
+      const dist = Math.hypot(dx, dy);
+      if (dist < minDist) {
+        const nx = dist > 0.001 ? dx / dist : ball.vx >= 0 ? -1 : 1;
+        const ny = dist > 0.001 ? dy / dist : 0;
+        const overlap = minDist - dist;
+        ball.x += nx * overlap;
+        ball.y += ny * overlap;
+        const dot = ball.vx * nx + ball.vy * ny;
+        if (dot < 0) {
+          ball.vx -= 2 * dot * nx;
+          ball.vy -= 2 * dot * ny;
+        }
+        const curSpeed = Math.hypot(ball.vx, ball.vy) || 1;
+        const nextSpeed = Math.min(cf.maxBallSpeed, curSpeed * 1.03 + 4);
+        ball.vx = (ball.vx / curSpeed) * nextSpeed;
+        ball.vy = (ball.vy / curSpeed) * nextSpeed;
+        ball.speed = nextSpeed;
+        b.flash = 0.22;
+        b.cool = 0.1;
+        score += 2 * level;
+      }
+    }
+
+    // Blocking drones bounce the ball away.
+    for (const d of drones) {
+      if (d.cool > 0) continue;
+      const left = d.x;
+      const right = d.x + d.w;
+      const top = d.y - d.h / 2;
+      const bottom = d.y + d.h / 2;
+      const cx = clamp(ball.x, left, right);
+      const cy = clamp(ball.y, top, bottom);
+      const dx = ball.x - cx;
+      const dy = ball.y - cy;
+      if (dx * dx + dy * dy < BALL_R * BALL_R) {
+        const fromSide = prevX + BALL_R <= left || prevX - BALL_R >= right;
+        if (fromSide) {
+          if (ball.vx >= 0) {
+            ball.x = left - BALL_R;
+            ball.vx = -Math.abs(ball.vx);
+          } else {
+            ball.x = right + BALL_R;
+            ball.vx = Math.abs(ball.vx);
+          }
+        } else {
+          if (prevY < d.y) {
+            ball.y = top - BALL_R;
+            ball.vy = -Math.abs(ball.vy);
+          } else {
+            ball.y = bottom + BALL_R;
+            ball.vy = Math.abs(ball.vy);
+          }
+        }
+        const curSpeed = Math.hypot(ball.vx, ball.vy) || 1;
+        const nextSpeed = Math.min(cf.maxBallSpeed, curSpeed * 1.02 + 2);
+        ball.vx = (ball.vx / curSpeed) * nextSpeed;
+        ball.vy = (ball.vy / curSpeed) * nextSpeed;
+        ball.speed = nextSpeed;
+        d.flash = 0.2;
+        d.cool = 0.12;
+        score += 2 * level;
       }
     }
 
     // Player paddle (right side).
     if (ball.vx > 0 && ball.x + BALL_R >= PLAYER_X && ball.x - BALL_R <= PLAYER_X + PADDLE_W) {
-      const half = pulseTimer > 0 ? PULSE_H / 2 : PADDLE_H / 2;
+      half = playerPaddleHeight() / 2;
       if (ball.y + BALL_R >= playerY - half && ball.y - BALL_R <= playerY + half) {
         returnFromPlayer(pulseTimer > 0);
       }
     }
 
-    // CPU paddle (left side).
+    // Twin Pulse ghost paddle behind the player.
+    if (
+      twinTimer > 0 &&
+      ball.vx > 0 &&
+      ball.x + BALL_R >= GHOST_X &&
+      ball.x - BALL_R <= GHOST_X + 4
+    ) {
+      const twinHalf = TWIN_H / 2;
+      if (ball.y + BALL_R >= twinY - twinHalf && ball.y - BALL_R <= twinY + twinHalf) {
+        returnFromPlayer(false, true);
+      }
+    }
+
+    // CPU paddle (left side) with champion ACE smash in the finals.
     if (ball.vx < 0 && ball.x - BALL_R <= CPU_X + PADDLE_W && ball.x + BALL_R >= CPU_X) {
       if (ball.y + BALL_R >= cpuY - PADDLE_H / 2 && ball.y - BALL_R <= cpuY + PADDLE_H / 2) {
         const offset = clamp((ball.y - cpuY) / (PADDLE_H / 2), -1, 1);
-        const angle = offset * 0.82;
-        ball.speed = Math.min(345, ball.speed * 1.04 + 5);
+        let smash = false;
+        if (cf.smash && cpuSmashCooldown <= 0 && rng.chance(cf.smashChance)) {
+          smash = true;
+          cpuSmashTimer = 0.35;
+          cpuSmashCooldown = cf.smashCooldown;
+          smashShotTimer = 0.85;
+          showToast("ACE SMASH!", cf.palette.cpu, 1.0);
+        }
+        const angle = offset * (smash ? cf.cpuAngle + 0.12 : cf.cpuAngle);
+        if (smash) {
+          ball.speed = Math.min(cf.maxBallSpeed + 25, ball.speed * 1.12 + cf.smashSpeedBonus);
+        } else {
+          ball.speed = Math.min(cf.maxBallSpeed, ball.speed * cf.cpuInc + cf.cpuAdd);
+        }
         ball.x = CPU_X + PADDLE_W + BALL_R;
         ball.vx = Math.cos(angle) * ball.speed;
         ball.vy = Math.sin(angle) * ball.speed;
       }
+    }
+
+    collectPickupsByBall(cf);
+
+    // Shield barrier behind the player's goal.
+    if (shieldCharges > 0 && ball.vx > 0 && ball.x + BALL_R >= SHIELD_X) {
+      shieldCharges -= 1;
+      if (shieldCharges <= 0) shieldTimer = 0;
+      shieldFlash = 0.5;
+      const ang = (rng.next() * 2 - 1) * 0.5;
+      const sp = Math.max(cf.ballSpeed, Math.min(cf.maxBallSpeed, ball.speed * 1.03));
+      ball.speed = sp;
+      ball.x = SHIELD_X - BALL_R - 1;
+      ball.vx = -Math.cos(ang) * sp;
+      ball.vy = Math.sin(ang) * sp;
+      score += 25 * level * (surgeTimer > 0 ? 2 : 1);
+      showToast("SHIELD SAVE", "#ffd166", 1.1);
     }
 
     // Goals.
@@ -268,123 +1099,628 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
-  function render(ctx) {
-    r(ctx, 0, 0, W, H, "#070b18");
-
-    // Court walls and goal zones.
-    r(ctx, 8, TOP - 3, W - 16, 3, "#1e3a5c");
-    r(ctx, 8, BOTTOM, W - 16, 3, "#1e3a5c");
-    r(ctx, 8, TOP, 2, BOTTOM - TOP, "#12233d");
-    r(ctx, W - 10, TOP, 2, BOTTOM - TOP, "#12233d");
-
-    // Subtle court markings.
-    for (let y = TOP + 8; y < BOTTOM - 4; y += 16) {
-      r(ctx, 46, y, 2, 6, "#142544");
-      r(ctx, W - 48, y, 2, 6, "#142544");
+  function update(input, dt) {
+    const step = Math.min(Math.max(Number(dt) || 0, 0), 0.05);
+    if (step <= 0) return;
+    if (state === "title") {
+      // Title animates only; gameplay input is ignored.
+      animTime += step;
+      return;
     }
-    r(ctx, W / 2 - 1, TOP + 6, 2, 3, "#16294a");
-    r(ctx, W / 2 - 1, BOTTOM - 9, 2, 3, "#16294a");
+    if (state !== "playing") return;
+    if (phase === "intro") {
+      animTime += step;
+      runTime += step;
+      introTimer -= step;
+      if (introTimer <= 0) {
+        introTimer = 0;
+        phase = "play";
+        prepareServe(1);
+      }
+      return;
+    }
+    if (phase === "clear") {
+      animTime += step;
+      runTime += step;
+      clearTimer -= step;
+      if (clearTimer <= 0) {
+        clearTimer = 0;
+        startLevel(level + 1);
+      }
+      return;
+    }
+    updatePlay(input, step);
+  }
 
-    // Central gate and gap.
-    const gapTop = gateY - GAP_HALF;
-    const gapBottom = gateY + GAP_HALF;
-    r(ctx, GATE_X - 1, TOP, GATE_W + 2, gapTop - TOP, "#3b2b8c");
-    r(ctx, GATE_X - 1, gapBottom, GATE_W + 2, BOTTOM - gapBottom, "#3b2b8c");
-    r(ctx, GATE_X, TOP, GATE_W, gapTop - TOP, "#8d7bff");
-    r(ctx, GATE_X, gapBottom, GATE_W, BOTTOM - gapBottom, "#8d7bff");
-    // Bright emitter caps at the gap edges.
-    r(ctx, GATE_X - 3, gapTop - 3, GATE_W + 6, 3, "#d6ccff");
-    r(ctx, GATE_X - 3, gapBottom, GATE_W + 6, 3, "#d6ccff");
-    // Gate node pips.
-    for (let y = TOP + 10; y < BOTTOM - 4; y += 22) {
-      if (y > gapTop - 6 && y < gapBottom + 6) continue;
-      r(ctx, GATE_X + 1, y, 2, 4, "#e8e1ff");
+  // -------------------------------------------------------------------------
+  // Rendering
+  // -------------------------------------------------------------------------
+
+  function renderTitle(ctx) {
+    // Deep orbital backdrop.
+    r(ctx, 0, 0, W, H, "#050a16");
+    r(ctx, 0, 0, W, 78, "#060b1c");
+    r(ctx, 0, 78, W, 82, "#071026");
+    r(ctx, 0, 160, W, 80, "#050a16");
+    r(ctx, 0, 0, W, 2, "#12304f");
+    r(ctx, 0, H - 2, W, 2, "#12304f");
+    r(ctx, 0, 0, 2, H, "#12304f");
+    r(ctx, W - 2, 0, 2, H, "#12304f");
+    r(ctx, 2, 2, 5, 5, "#3df2c8");
+    r(ctx, W - 7, 2, 5, 5, "#ffd166");
+    r(ctx, 2, H - 7, 5, 5, "#ffd166");
+    r(ctx, W - 7, H - 7, 5, 5, "#3df2c8");
+
+    // Twinkling deterministic starfield.
+    for (let i = 0; i < 46; i += 1) {
+      const x = (i * 73 + 19) % W;
+      const y = (i * 47 + 11) % H;
+      const tw = (Math.sin(animTime * 2 + i * 1.7) + 1) / 2;
+      if (tw > 0.35) {
+        const col = i % 5 === 0 ? "#ffd166" : i % 3 === 0 ? "#3df2c8" : "#2f4d80";
+        const sz = tw > 0.82 ? 2 : 1;
+        r(ctx, x, y, sz, sz, col);
+      }
     }
 
-    // Player paddle (right), expanded during Pulse.
+    // Orbital ring around the logo with a moving energy mote.
+    for (let i = 0; i < 28; i += 1) {
+      const a = (i / 28) * Math.PI * 2;
+      const ox = Math.round(160 + Math.cos(a) * 132);
+      const oy = Math.round(54 + Math.sin(a) * 31);
+      r(ctx, ox - 1, oy - 1, 2, 2, "#143256");
+    }
+    for (let i = 0; i < 4; i += 1) {
+      const a = animTime * 1.3 - i * 0.09;
+      const ox = Math.round(160 + Math.cos(a) * 132);
+      const oy = Math.round(54 + Math.sin(a) * 31);
+      const sz = 5 - i;
+      r(ctx, ox - sz / 2, oy - sz / 2, sz, sz, i === 0 ? "#ffe66d" : i === 1 ? "#ffb347" : "#7a4a10");
+    }
+
+    // Side paddles framing the title.
+    r(ctx, 8, 34, 5, 36, "#7a2540");
+    r(ctx, 10, 36, 3, 32, "#ff6b8a");
+    r(ctx, 11, 40, 1, 24, "#ffd0da");
+    r(ctx, 307, 34, 5, 36, "#0e6e60");
+    r(ctx, 308, 36, 3, 32, "#3df2c8");
+    r(ctx, 309, 40, 1, 24, "#d6fff7");
+
+    // Kicker + logo.
+    r(ctx, 40, 10, 66, 1, "#6b5216");
+    r(ctx, 214, 10, 66, 1, "#6b5216");
+    txt(ctx, "ORBITAL PULSE LEAGUE", W / 2, 6, "#ffd166", 8, "center");
+    pixelText(
+      ctx,
+      "PULSE",
+      W / 2,
+      19,
+      5,
+      ["#d9fff8", "#8ff7e3", "#3df2c8", "#3df2c8", "#2bd3b1", "#1ea48c", "#167a6b"],
+      "#03191c"
+    );
+    pixelText(
+      ctx,
+      "COURT",
+      W / 2,
+      58,
+      5,
+      ["#fff5cf", "#ffe66d", "#ffd166", "#ffb347", "#ff9f1c", "#e07b12", "#b35c0c"],
+      "#3b1e05"
+    );
+    txt(ctx, "ZERO-GRAVITY ENERGY RALLY", W / 2, 98, "#7ce9ff", 8, "center");
+    r(ctx, 54, 108, 62, 1, "#1b3c61");
+    r(ctx, 204, 108, 62, 1, "#1b3c61");
+    r(ctx, 158, 106, 4, 4, "#3df2c8");
+
+    // Story beat.
+    txt(ctx, "The Orbital Pulse League finals ignite across three", W / 2, 113, "#c4d4f0", 8, "center");
+    txt(ctx, "zero-gravity circuits. Bend the gates, claim the crown.", W / 2, 123, "#c4d4f0", 8, "center");
+
+    // Controls panel.
+    r(ctx, 24, 134, 272, 50, "#070e20");
+    r(ctx, 24, 134, 272, 1, "#22426e");
+    r(ctx, 24, 183, 272, 1, "#22426e");
+    r(ctx, 24, 134, 1, 50, "#22426e");
+    r(ctx, 295, 134, 1, 50, "#22426e");
+    txt(ctx, "UP/DOWN move paddle     A Pulse", W / 2, 139, "#d7e3ff", 8, "center");
+    txt(ctx, "B shifts the nearest gate", W / 2, 149, "#d7e3ff", 8, "center");
+    txt(ctx, "Cells: WIDE  TWIN  STASIS  SHLD  x2", W / 2, 159, "#ffd166", 8, "center");
+    txt(ctx, "3 circuits - first to 5/6/7 - 3 retry cores", W / 2, 169, "#7ce9ff", 8, "center");
+
+    // Blinking start prompt.
+    const blink = Math.floor(animTime * 2.2) % 2 === 0;
+    r(ctx, 78, 190, 164, 24, "#07141f");
+    const bcol = blink ? "#3df2c8" : "#1d4a5a";
+    r(ctx, 78, 190, 164, 2, bcol);
+    r(ctx, 78, 212, 164, 2, bcol);
+    r(ctx, 78, 190, 2, 24, bcol);
+    r(ctx, 240, 190, 2, 24, bcol);
+    txt(ctx, "PRESS A / START", W / 2, 196, blink ? "#ffe66d" : "#9ff3e4", 12, "center");
+
+    // Circuit chips + footer.
+    txt(ctx, "ROOKIE", 74, 219, "#3df2c8", 8, "center");
+    txt(ctx, "ION", 160, 219, "#63f7a6", 8, "center");
+    txt(ctx, "SOLAR", 246, 219, "#ffb703", 8, "center");
+    r(ctx, 104, 222, 12, 1, "#1e3a5c");
+    r(ctx, 204, 222, 12, 1, "#1e3a5c");
+    txt(ctx, "LDL-001  ORBITAL PULSE LEAGUE FINALS", W / 2, 228, "#4e6a94", 7, "center");
+  }
+
+  function renderBackground(ctx, cf) {
+    const p = cf.palette;
+    r(ctx, 0, 0, W, H, p.bg);
+    if (level === 1) {
+      // Rookie: simple clean starfield + dotted grid.
+      for (let i = 0; i < 34; i += 1) {
+        const x = (i * 61 + 17) % W;
+        const y = TOP + 4 + ((i * 43 + 9) % (BOTTOM - TOP - 8));
+        const tw = (Math.sin(animTime * 1.5 + i) + 1) / 2;
+        if (tw > 0.55) r(ctx, x, y, 1, 1, p.star);
+      }
+      for (let gx = 28; gx < W - 16; gx += 24) {
+        for (let gy = TOP + 12; gy < BOTTOM - 6; gy += 24) {
+          r(ctx, gx, gy, 1, 1, p.grid);
+        }
+      }
+    } else if (level === 2) {
+      // Ion League: scanlines + luminous circuit grid.
+      for (let y = TOP + 2; y < BOTTOM; y += 8) {
+        r(ctx, 10, y, W - 20, 1, p.bgBand);
+      }
+      for (let gx = 28; gx < W; gx += 28) {
+        r(ctx, gx, TOP, 1, BOTTOM - TOP, p.grid);
+      }
+      for (let gy = TOP + 14; gy < BOTTOM; gy += 28) {
+        r(ctx, 10, gy, W - 20, 1, p.grid);
+      }
+      for (let gy = TOP + 44; gy < BOTTOM - 10; gy += 74) {
+        r(ctx, 34, gy, 10, 2, p.markBright);
+        r(ctx, 42, gy - 4, 2, 10, p.markBright);
+        r(ctx, 276, gy, 10, 2, p.markBright);
+        r(ctx, 276, gy - 4, 2, 10, p.markBright);
+      }
+    } else {
+      // Solar Finals: solar bands, sun rings, flare corners.
+      for (let y = TOP; y < BOTTOM; y += 14) {
+        r(ctx, 10, y, W - 20, 2, p.bgBand);
+      }
+      for (let i = 0; i < 30; i += 1) {
+        const x = (i * 83 + 11) % W;
+        const y = TOP + 4 + ((i * 59 + 7) % (BOTTOM - TOP - 8));
+        const tw = (Math.sin(animTime * 1.8 + i * 2.1) + 1) / 2;
+        if (tw > 0.6) r(ctx, x, y, 1, 1, p.star);
+      }
+      // Concentric square sunburst centered on the court.
+      for (const rad of [52, 76, 100]) {
+        r(ctx, 160 - rad, 129 - rad, rad * 2, 1, p.grid);
+        r(ctx, 160 - rad, 129 + rad, rad * 2, 1, p.grid);
+        r(ctx, 160 - rad, 129 - rad, 1, rad * 2, p.grid);
+        r(ctx, 160 + rad, 129 - rad, 1, rad * 2, p.grid);
+      }
+      // Solar flare wedges in the corners.
+      for (let i = 0; i < 5; i += 1) {
+        r(ctx, 12 + i * 4, TOP + 6 + i * 4, 18 - i * 3, 2, p.markBright);
+        r(ctx, W - 30 - i * 4, TOP + 6 + i * 4, 18 - i * 3, 2, p.markBright);
+        r(ctx, 12 + i * 4, BOTTOM - 8 - i * 4, 18 - i * 3, 2, p.markBright);
+        r(ctx, W - 30 - i * 4, BOTTOM - 8 - i * 4, 18 - i * 3, 2, p.markBright);
+      }
+    }
+
+    // Court walls.
+    const p2 = p;
+    r(ctx, 8, TOP - 3, W - 16, 3, p2.wall);
+    r(ctx, 8, BOTTOM, W - 16, 3, p2.wall);
+    r(ctx, 8, TOP, 2, BOTTOM - TOP, p2.wallEdge);
+    r(ctx, W - 10, TOP, 2, BOTTOM - TOP, p2.wallEdge);
+
+    // Level-specific court markings.
+    if (level === 1) {
+      for (let y = TOP + 8; y < BOTTOM - 4; y += 16) {
+        r(ctx, 46, y, 2, 6, p.mark);
+        r(ctx, W - 48, y, 2, 6, p.mark);
+      }
+      r(ctx, W / 2 - 1, TOP + 6, 2, 3, p.mark);
+      r(ctx, W / 2 - 1, BOTTOM - 9, 2, 3, p.mark);
+      r(ctx, 30, TOP + 10, 8, 1, p.markBright);
+      r(ctx, PADDLE_W + 4, TOP + 10, 8, 1, p.markBright);
+    } else if (level === 2) {
+      for (let y = TOP + 12; y < BOTTOM - 8; y += 34) {
+        r(ctx, 52, y, 12, 2, p.markBright);
+        r(ctx, W - 64, y, 12, 2, p.markBright);
+      }
+      r(ctx, W / 2 - 1, TOP + 8, 2, 5, p.mark);
+      r(ctx, W / 2 - 1, BOTTOM - 13, 2, 5, p.mark);
+      r(ctx, 20, 54, 4, 4, p.markBright);
+      r(ctx, W - 24, BOTTOM - 16, 4, 4, p.markBright);
+    } else {
+      for (let y = TOP + 14; y < BOTTOM - 10; y += 28) {
+        r(ctx, 26, y, 6, 2, p.markBright);
+        r(ctx, W - 32, y, 6, 2, p.markBright);
+      }
+      for (const cx of [24, 266]) {
+        r(ctx, cx, TOP + 8, 30, 2, p.markBright);
+        r(ctx, cx, TOP + 8, 2, 22, p.markBright);
+        r(ctx, cx, BOTTOM - 10, 30, 2, p.markBright);
+        r(ctx, cx, BOTTOM - 30, 2, 22, p.markBright);
+      }
+      r(ctx, 158, 110, 4, 4, p.gateCap);
+      r(ctx, 154, 114, 12, 2, p.markBright);
+    }
+  }
+
+  function renderCourt(ctx) {
+    const cf = currentConfig();
+    const p = cf.palette;
+    renderBackground(ctx, cf);
+
+    // Gates with emitter caps.
+    for (const g of gates) {
+      const gapTop = g.y - g.gapHalf;
+      const gapBottom = g.y + g.gapHalf;
+      r(ctx, g.x - 1, TOP, GATE_W + 2, Math.max(0, gapTop - TOP), p.gateDark);
+      r(ctx, g.x - 1, gapBottom, GATE_W + 2, Math.max(0, BOTTOM - gapBottom), p.gateDark);
+      r(ctx, g.x, TOP, GATE_W, Math.max(0, gapTop - TOP), p.gate);
+      r(ctx, g.x, gapBottom, GATE_W, Math.max(0, BOTTOM - gapBottom), p.gate);
+      r(ctx, g.x - 3, gapTop - 3, GATE_W + 6, 3, p.gateCap);
+      r(ctx, g.x - 3, gapBottom, GATE_W + 6, 3, p.gateCap);
+      for (let y = TOP + 10; y < BOTTOM - 4; y += 22) {
+        if (y > gapTop - 6 && y < gapBottom + 6) continue;
+        r(ctx, g.x + 1, y, 2, 4, p.gateCap);
+      }
+    }
+
+    // Energy bumpers.
+    for (const b of bumpers) {
+      const flash = b.flash > 0;
+      r(ctx, b.x - 8, b.y - 5, 16, 10, p.bumperDark);
+      r(ctx, b.x - 5, b.y - 8, 10, 16, p.bumperDark);
+      r(ctx, b.x - 6, b.y - 4, 12, 8, flash ? "#ffffff" : p.bumper);
+      r(ctx, b.x - 4, b.y - 6, 8, 12, flash ? "#ffffff" : p.bumper);
+      r(ctx, b.x - 3, b.y - 3, 6, 6, flash ? p.bumper : p.ballCore);
+      r(ctx, b.x - 1, b.y - 1, 2, 2, "#ffffff");
+      if (!flash && Math.sin(animTime * 7 + b.x + b.y) > 0.55) {
+        r(ctx, b.x - 1, b.y - 9, 2, 1, p.bumper);
+        r(ctx, b.x - 1, b.y + 8, 2, 1, p.bumper);
+      }
+    }
+
+    // Drifting energy-cell pickups.
+    for (const pk of pickups) {
+      const st = PICKUP_STYLES[pk.type] || PICKUP_STYLES.CORE;
+      if (pk.life < 3 && Math.floor(animTime * 10) % 2 === 0) continue;
+      const bob = Math.round(Math.sin(animTime * 4 + pk.x * 0.1) * 1.5);
+      const cx = Math.round(pk.x);
+      const cy = Math.round(pk.y + bob);
+      r(ctx, cx - 7, cy - 4, 14, 8, st.dark);
+      r(ctx, cx - 4, cy - 7, 8, 14, st.dark);
+      r(ctx, cx - 5, cy - 5, 10, 10, st.color);
+      r(ctx, cx - 3, cy - 3, 6, 6, st.dark);
+      if (pk.type === "WIDE") {
+        r(ctx, cx - 4, cy - 1, 8, 2, st.color);
+        r(ctx, cx - 4, cy - 3, 2, 2, st.color);
+        r(ctx, cx + 2, cy + 1, 2, 2, st.color);
+      } else if (pk.type === "TWIN") {
+        r(ctx, cx - 3, cy - 3, 2, 6, st.color);
+        r(ctx, cx + 1, cy - 3, 2, 6, st.color);
+      } else if (pk.type === "STASIS") {
+        r(ctx, cx - 2, cy - 3, 4, 2, st.color);
+        r(ctx, cx - 1, cy - 1, 2, 2, st.color);
+        r(ctx, cx - 2, cy + 1, 4, 2, st.color);
+      } else if (pk.type === "SHIELD") {
+        r(ctx, cx - 3, cy - 3, 6, 1, st.color);
+        r(ctx, cx - 3, cy + 2, 6, 1, st.color);
+        r(ctx, cx - 3, cy - 3, 1, 6, st.color);
+        r(ctx, cx + 2, cy - 3, 1, 6, st.color);
+        r(ctx, cx - 1, cy - 1, 2, 2, st.color);
+      } else if (pk.type === "SURGE") {
+        r(ctx, cx - 3, cy - 3, 2, 2, st.color);
+        r(ctx, cx + 1, cy - 3, 2, 2, st.color);
+        r(ctx, cx - 1, cy - 1, 2, 2, st.color);
+        r(ctx, cx - 3, cy + 1, 2, 2, st.color);
+        r(ctx, cx + 1, cy + 1, 2, 2, st.color);
+      } else {
+        r(ctx, cx - 1, cy - 3, 2, 6, st.color);
+        r(ctx, cx - 3, cy - 1, 6, 2, st.color);
+        r(ctx, cx - 1, cy - 1, 2, 2, "#ffffff");
+      }
+      txt(ctx, st.label, cx, cy + 9, st.color, 7, "center");
+    }
+
+    // Blocking drones.
+    for (const d of drones) {
+      const dTop = d.y - d.h / 2;
+      const body = d.flash > 0 ? "#ffffff" : p.drone;
+      r(ctx, d.x, dTop + 3, d.w, d.h - 6, p.droneDark);
+      r(ctx, d.x + 1, dTop, d.w - 2, d.h, body);
+      r(ctx, d.x + 2, dTop + 3, d.w - 4, 4, "#fff0e8");
+      r(ctx, d.x + 3, dTop + 4, 2, 2, "#2a0a0a");
+      const thr = Math.floor(animTime * 12 + d.y) % 2;
+      if (thr === 0) {
+        r(ctx, d.x + 2, dTop - 2, d.w - 4, 2, p.accent);
+        r(ctx, d.x + 2, dTop + d.h, d.w - 4, 2, p.accent);
+      } else {
+        r(ctx, d.x + 2, dTop - 1, d.w - 4, 1, p.accent);
+        r(ctx, d.x + 2, dTop + d.h, d.w - 4, 1, p.accent);
+      }
+    }
+
+    // Twin Pulse spectral paddle.
+    if (twinTimer > 0) {
+      const gTop = twinY - TWIN_H / 2;
+      for (let sy = gTop; sy < gTop + TWIN_H; sy += 6) {
+        const seg = Math.min(4, gTop + TWIN_H - sy);
+        if (seg > 0) r(ctx, GHOST_X, sy, 3, seg, "#b388ff");
+      }
+      r(ctx, GHOST_X - 1, gTop - 2, 5, 2, "#e6d6ff");
+      r(ctx, GHOST_X - 1, gTop + TWIN_H, 5, 2, "#e6d6ff");
+    }
+
+    // Shield barrier behind the player's goal.
+    if (shieldCharges > 0) {
+      const flash = shieldFlash > 0;
+      const col = flash ? "#ffffff" : "#ffd166";
+      const col2 = flash ? "#ffd166" : "#8a6410";
+      for (let sy = TOP + 4; sy < BOTTOM - 6; sy += 12) {
+        const seg = Math.min(8, BOTTOM - 4 - sy);
+        r(ctx, SHIELD_X, sy, 4, seg, col2);
+        r(ctx, SHIELD_X + 1, sy + 1, 2, Math.max(1, seg - 2), col);
+      }
+      for (let i = 0; i < shieldCharges; i += 1) {
+        r(ctx, SHIELD_X + 1, TOP + 6 + i * 10, 2, 2, "#ffffff");
+      }
+    }
+
+    // Player paddle (right), expanded by Pulse and Wide Pulse.
     const pPulse = pulseTimer > 0;
-    const pHeight = pPulse ? PULSE_H : PADDLE_H;
+    const pHeight = playerPaddleHeight();
     const pTop = playerY - pHeight / 2;
+    if (wideTimer > 0) {
+      r(ctx, PLAYER_X - 2, pTop - 2, PADDLE_W + 4, pHeight + 4, p.playerDark);
+      r(ctx, PLAYER_X - 1, pTop - 2, PADDLE_W + 2, 2, "#ffd166");
+      r(ctx, PLAYER_X - 1, pTop + pHeight, PADDLE_W + 2, 2, "#ffd166");
+    }
     if (pPulse) {
-      r(ctx, PLAYER_X - 3, pTop - 3, PADDLE_W + 6, pHeight + 6, "#145a52");
-      r(ctx, PLAYER_X - 1, pTop - 1, PADDLE_W + 2, pHeight + 2, "#3df2c8");
-      r(ctx, PLAYER_X + 2, pTop + 1, 4, pHeight - 2, "#d6fff7");
-      // Pulse brackets.
-      r(ctx, PLAYER_X - 8, pTop + 4, 3, 8, "#b8fff0");
-      r(ctx, PLAYER_X - 8, pTop + pHeight - 12, 3, 8, "#b8fff0");
+      r(ctx, PLAYER_X - 3, pTop - 3, PADDLE_W + 6, pHeight + 6, p.playerDark);
+      r(ctx, PLAYER_X - 1, pTop - 1, PADDLE_W + 2, pHeight + 2, p.player);
+      r(ctx, PLAYER_X + 2, pTop + 1, 4, pHeight - 2, p.playerLight);
+      r(ctx, PLAYER_X - 8, pTop + 4, 3, 8, p.playerLight);
+      r(ctx, PLAYER_X - 8, pTop + pHeight - 12, 3, 8, p.playerLight);
     } else {
-      r(ctx, PLAYER_X, pTop, PADDLE_W, pHeight, "#139c85");
-      r(ctx, PLAYER_X + 1, pTop + 2, 5, pHeight - 4, "#3df2c8");
-      r(ctx, PLAYER_X + 3, pTop + 5, 2, pHeight - 10, "#c8fff4");
+      r(ctx, PLAYER_X, pTop, PADDLE_W, pHeight, p.playerDark);
+      r(ctx, PLAYER_X + 1, pTop + 2, 5, pHeight - 4, p.player);
+      r(ctx, PLAYER_X + 3, pTop + 5, 2, pHeight - 10, p.playerLight);
     }
 
-    // CPU paddle (left).
+    // CPU paddle (left), glowing on ACE smash.
     const cTop = cpuY - PADDLE_H / 2;
-    r(ctx, CPU_X, cTop, PADDLE_W, PADDLE_H, "#9c2f4c");
-    r(ctx, CPU_X + 2, cTop + 2, 5, PADDLE_H - 4, "#ff6b8a");
-    r(ctx, CPU_X + 3, cTop + 5, 2, PADDLE_H - 10, "#ffd0da");
+    const smashing = cpuSmashTimer > 0;
+    if (smashing) {
+      r(ctx, CPU_X - 3, cTop - 3, PADDLE_W + 6, PADDLE_H + 6, "#6b0f1e");
+      r(ctx, CPU_X - 5, cTop + 8, 2, 8, p.cpuLight);
+      r(ctx, CPU_X - 5, cTop + PADDLE_H - 16, 2, 8, p.cpuLight);
+    }
+    r(ctx, CPU_X, cTop, PADDLE_W, PADDLE_H, p.cpuDark);
+    r(ctx, CPU_X + 2, cTop + 2, 5, PADDLE_H - 4, smashing ? "#fff3f5" : p.cpu);
+    r(ctx, CPU_X + 3, cTop + 5, 2, PADDLE_H - 10, smashing ? p.cpu : p.cpuLight);
 
-    // Energy ball, or serve charge at center.
-    if (serveTimer > 0) {
-      const pulse = 1 + Math.round((Math.sin(animTime * 12) + 1) * 1.5);
-      r(ctx, ball.x - 4 - pulse, ball.y - 2, 8 + pulse * 2, 4, "#5b3e00");
-      r(ctx, ball.x - 2, ball.y - 4 - pulse, 4, 8 + pulse * 2, "#5b3e00");
-      r(ctx, ball.x - 4, ball.y - 4, 8, 8, "#ffb347");
-      r(ctx, ball.x - 2, ball.y - 2, 4, 4, "#ffe66d");
+    // Energy ball (or serve charge).
+    if (serveTimer > 0 || phase === "intro" || phase === "clear") {
+      const charge = 1 + Math.round((Math.sin(animTime * 12) + 1) * 1.5);
+      r(ctx, ball.x - 4 - charge, ball.y - 2, 8 + charge * 2, 4, p.ballDark);
+      r(ctx, ball.x - 2, ball.y - 4 - charge, 4, 8 + charge * 2, p.ballDark);
+      r(ctx, ball.x - 4, ball.y - 4, 8, 8, p.ball);
+      r(ctx, ball.x - 2, ball.y - 2, 4, 4, p.ballCore);
     } else {
-      // Motion trail pips.
       const len = Math.hypot(ball.vx, ball.vy) || 1;
       const nx = ball.vx / len;
       const ny = ball.vy / len;
-      for (let i = 1; i <= 3; i++) {
+      const hot = smashShotTimer > 0;
+      for (let i = 1; i <= 3; i += 1) {
         const tx = ball.x - nx * i * 7;
         const ty = ball.y - ny * i * 7;
         const s = 4 - i;
-        r(ctx, tx - s / 2, ty - s / 2, s, s, i === 1 ? "#b86b13" : "#6b420c");
+        const col = hot ? (i === 1 ? p.cpu : "#4a1020") : i === 1 ? p.ballDark : p.gateDark;
+        r(ctx, tx - s / 2, ty - s / 2, s, s, col);
       }
-      r(ctx, ball.x - 4, ball.y - 2, 8, 4, "#ff9f1c");
-      r(ctx, ball.x - 2, ball.y - 4, 4, 8, "#ff9f1c");
-      r(ctx, ball.x - 3, ball.y - 3, 6, 6, "#ffe66d");
-      r(ctx, ball.x - 1, ball.y - 1, 2, 2, "#fffbe0");
+      if (slowTimer > 0) {
+        r(ctx, ball.x - 7, ball.y - 1, 2, 2, "#6cc8ff");
+        r(ctx, ball.x + 5, ball.y - 1, 2, 2, "#6cc8ff");
+        r(ctx, ball.x - 1, ball.y - 7, 2, 2, "#6cc8ff");
+        r(ctx, ball.x - 1, ball.y + 5, 2, 2, "#6cc8ff");
+      }
+      r(ctx, ball.x - 4, ball.y - 2, 8, 4, hot ? p.cpu : p.ball);
+      r(ctx, ball.x - 2, ball.y - 4, 4, 8, hot ? p.cpu : p.ball);
+      r(ctx, ball.x - 3, ball.y - 3, 6, 6, p.ballCore);
+      r(ctx, ball.x - 1, ball.y - 1, 2, 2, p.ballWhite);
+    }
+  }
+
+  function activeEffectBadges() {
+    const list = [];
+    if (wideTimer > 0) list.push({ text: `WIDE ${Math.ceil(wideTimer)}`, color: "#3df2c8" });
+    if (twinTimer > 0) list.push({ text: `TWIN ${Math.ceil(twinTimer)}`, color: "#b388ff" });
+    if (slowTimer > 0) list.push({ text: `SLOW ${Math.ceil(slowTimer)}`, color: "#6cc8ff" });
+    if (surgeTimer > 0) list.push({ text: `x2 ${Math.ceil(surgeTimer)}`, color: "#ff5d8f" });
+    if (shieldCharges > 0) list.push({ text: `SHLD ${shieldCharges}`, color: "#ffd166" });
+    return list;
+  }
+
+  function renderHud(ctx) {
+    const cf = currentConfig();
+    const p = cf.palette;
+    r(ctx, 0, 0, W, 26, p.hudBg);
+    r(ctx, 0, 25, W, 1, p.hudLine);
+    txt(ctx, `YOU ${playerScore}`, 10, 4, p.player, 10, "left");
+    txt(ctx, `LV${level} ${cf.short}`, W / 2, 5, p.accent, 8, "center");
+    txt(ctx, `${cf.cpuShort} ${cpuScore}`, W - 10, 4, p.cpu, 10, "right");
+
+    // Retry core pips.
+    for (let i = 0; i < 3; i += 1) {
+      const filled = i < lives;
+      const col = filled ? (lives === 1 ? "#ff5d5d" : "#ffd166") : p.hudLine;
+      r(ctx, 10 + i * 8, 16, 5, 5, col);
     }
 
-    // HUD.
-    txt(ctx, `PLAYER ${playerScore}`, 14, 7, "#3df2c8", 11, "left");
-    txt(ctx, `CPU ${cpuScore}`, W - 14, 7, "#ff6b8a", 11, "right");
+    // Active bonus badges.
+    let bx = 40;
+    for (const badge of activeEffectBadges()) {
+      const bw = Math.max(24, badge.text.length * 5 + 6);
+      if (bx + bw > 250) break;
+      r(ctx, bx, 15, bw, 8, "#0b1a24");
+      r(ctx, bx, 15, 1, 8, badge.color);
+      txt(ctx, badge.text, bx + 4, 16, badge.color, 7, "left");
+      bx += bw + 3;
+    }
+
     // Pulse meter.
     const ready = pulseCooldown <= 0 && pulseTimer <= 0;
-    const meterW = 46;
-    const meterX = W / 2 - meterW / 2;
-    r(ctx, meterX - 1, 8, meterW + 2, 8, "#13233d");
+    txt(ctx, "PULSE", 258, 16, ready ? p.accent : p.wallEdge, 7, "right");
+    const meterW = 44;
+    const meterX = 262;
+    r(ctx, meterX - 1, 14, meterW + 2, 8, p.hudLine);
     if (pulseTimer > 0) {
-      r(ctx, meterX, 9, meterW, 6, "#ffd166");
+      r(ctx, meterX, 15, meterW, 6, "#ffd166");
     } else if (pulseCooldown > 0) {
-      r(ctx, meterX, 9, meterW * (1 - pulseCooldown / 0.95), 6, "#2b6f8f");
+      const maxCd = twinTimer > 0 ? 0.45 : 0.95;
+      r(ctx, meterX, 15, meterW * (1 - pulseCooldown / maxCd), 6, p.gate);
     } else {
-      r(ctx, meterX, 9, meterW, 6, "#3df2c8");
+      r(ctx, meterX, 15, meterW, 6, p.player);
     }
-    if (pulseCooldown > 0) {
-      txt(ctx, "PULSE", W / 2, 19, "#3f6784", 8, "center");
-    } else if (ready) {
-      txt(ctx, "PULSE", W / 2, 19, "#9ff3e4", 8, "center");
+  }
+
+  function renderBanner(ctx) {
+    const p = currentConfig().palette;
+    const x = 28;
+    const y = 72;
+    const w = 264;
+    const h = 92;
+    r(ctx, x - 2, y - 2, w + 4, h + 4, "#02050a");
+    r(ctx, x, y, w, h, "#060a14");
+    r(ctx, x, y, w, 1, bannerColor);
+    r(ctx, x, y + h - 1, w, 1, bannerColor);
+    r(ctx, x, y, 1, h, bannerColor);
+    r(ctx, x + w - 1, y, 1, h, bannerColor);
+    r(ctx, x + 10, y + 18, w - 20, 1, p.hudLine);
+
+    txt(ctx, bannerKicker, W / 2, y + 8, "#ffd166", 8, "center");
+    pixelText(ctx, bannerTitle, W / 2, y + 24, 2, [bannerColor], "#02050a");
+    txt(ctx, bannerSub, W / 2, y + 45, "#d7e3ff", 8, "center");
+    txt(ctx, bannerSub2, W / 2, y + 58, bannerColor, 8, "center");
+    const prompt = phase === "intro" ? "GET READY" : "NEXT CIRCUIT LOADING";
+    txt(ctx, prompt, W / 2, y + 73, p.accent, 8, "center");
+  }
+
+  function renderEndPanel(ctx) {
+    const cf = currentConfig();
+    const p = cf.palette;
+    r(ctx, 0, 0, W, H, "#04070f");
+    r(ctx, 0, 0, W, 2, "#12304f");
+    r(ctx, 0, H - 2, W, 2, "#12304f");
+    r(ctx, 0, 0, 2, H, "#12304f");
+    r(ctx, W - 2, 0, 2, H, "#12304f");
+
+    const won = state === "won";
+    const frame = won ? "#ffb703" : "#ff5d6e";
+    r(ctx, 22, 38, 276, 164, "#060a14");
+    r(ctx, 22, 38, 276, 2, frame);
+    r(ctx, 22, 200, 276, 2, frame);
+    r(ctx, 22, 38, 2, 164, frame);
+    r(ctx, 296, 38, 2, 164, frame);
+
+    txt(
+      ctx,
+      won ? "ORBITAL PULSE LEAGUE CHAMPION" : "RUN OVER",
+      W / 2,
+      48,
+      won ? "#ffd166" : "#ff8a9a",
+      8,
+      "center"
+    );
+    pixelText(
+      ctx,
+      won ? "SOLAR CROWN" : "CORES OUT",
+      W / 2,
+      64,
+      2,
+      [frame],
+      "#02050a"
+    );
+    if (won) {
+      txt(ctx, "ACE powers down and yields the Solar Crown.", W / 2, 96, "#d7e3ff", 8, "center");
+      txt(ctx, "The Orbital Pulse League has a new champion!", W / 2, 108, "#7ce9ff", 8, "center");
+      txt(ctx, `FINAL SCORE ${Math.floor(score)}`, W / 2, 126, "#ffe66d", 12, "center");
+      txt(ctx, `3 CIRCUITS CLEARED - ${bonusPoints} BONUS PTS`, W / 2, 146, "#9fb7d9", 8, "center");
+      txt(ctx, "PULSE COURT WILL REMEMBER THIS RALLY.", W / 2, 166, "#3df2c8", 8, "center");
+    } else {
+      txt(ctx, `${cf.cpuName} claims the ${cf.name}.`, W / 2, 96, "#d7e3ff", 8, "center");
+      txt(ctx, "The league crown slips into the dark...", W / 2, 108, "#9fb7d9", 8, "center");
+      txt(ctx, `FINAL SCORE ${Math.floor(score)}`, W / 2, 126, "#ffe66d", 12, "center");
+      txt(ctx, "Recharge your retry cores and rally again.", W / 2, 146, "#9fb7d9", 8, "center");
+      txt(ctx, `REACHED ${cf.name} - LEVEL ${level}/${levels}`, W / 2, 166, p.accent, 8, "center");
     }
+    txt(ctx, "LDL-001  PULSE COURT", W / 2, 190, "#4e6a94", 8, "center");
+  }
+
+  function renderToast(ctx) {
+    if (toastTimer <= 0 || !toastText) return;
+    const tw = Math.max(60, Math.round(toastText.length * 5.2 + 16));
+    const tx = Math.round(W / 2 - tw / 2);
+    r(ctx, tx, 204, tw, 13, "#04101a");
+    r(ctx, tx, 204, tw, 1, toastColor);
+    txt(ctx, toastText, W / 2, 207, toastColor, 8, "center");
+  }
+
+  function render(ctx) {
+    if (!ctx) return;
+    if (state === "title") {
+      renderTitle(ctx);
+      return;
+    }
+    renderCourt(ctx);
+    renderHud(ctx);
+    if (state === "won" || state === "over") {
+      renderEndPanel(ctx);
+      return;
+    }
+    if (phase === "intro" || phase === "clear") {
+      renderBanner(ctx);
+    }
+    renderToast(ctx);
+  }
+
+  function buildLabel() {
+    if (state === "title") return "ORBITAL PULSE LEAGUE";
+    if (state === "won") return "SOLAR CROWN";
+    if (state === "over") return "CORES DEPLETED";
+    const cf = currentConfig();
+    if (phase === "intro") return `${cf.short} READY`;
+    if (phase === "clear") return `${cf.short} CLEAR`;
+    return `${cf.short} ${playerScore}-${cpuScore}`;
   }
 
   reset(seed);
 
   return {
-    reset(seedValue = 1) {
-      reset(seedValue);
+    reset(seedValue = 1, options = {}) {
+      reset(seedValue, options);
+    },
+    startRun() {
+      startRun();
     },
     update(input, dt) {
-      updateGame(input, dt);
+      update(input, dt);
     },
     render,
     getState() {
       return {
         state,
-        score,
-        label: `PLAYER ${playerScore}  CPU ${cpuScore}`,
+        score: Math.floor(score),
+        level,
+        levels,
+        lives,
+        time: Number(runTime.toFixed(1)),
+        label: buildLabel(),
         message,
       };
     },

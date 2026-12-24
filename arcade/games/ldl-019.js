@@ -1,62 +1,35 @@
 // LDL-019 Dust Circuit
-// Side-view dirt motocross: throttle, brake, air lean, boost heat, ramps and clean landings.
+// Outlaw racer Rivet rides the three-course Cinder Dirt Circuit against
+// Baron Slag's rigged championship: soil, heat, jumps, weather and rivals.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
-const FINISH_X = 3800;
-const TERRAIN_MAX = 4100;
 const SAMPLE_STEP = 2;
 const START_X = 60;
-const RACE_TIME = 45;
+const LEVELS = 3;
 const GRAVITY = 560;
 const BASE_MAX_SPEED = 152;
 const BOOST_MAX_SPEED = 234;
 const OVERHEAT_MAX_SPEED = 82;
+const BASE_LIVES = 3;
 
-const SEGMENTS = [
-  { type: "smooth", x0: 0, x1: 260, y0: 192, y1: 192 },
-  { type: "smooth", x0: 260, x1: 420, y0: 192, y1: 200 },
-  { type: "smooth", x0: 420, x1: 560, y0: 200, y1: 166 },
-  { type: "smooth", x0: 560, x1: 700, y0: 166, y1: 200 },
-  { type: "smooth", x0: 700, x1: 820, y0: 200, y1: 200 },
-  { type: "linear", x0: 820, x1: 930, y0: 200, y1: 152 },
-  { type: "linear", x0: 930, x1: 932, y0: 152, y1: 202 },
-  { type: "smooth", x0: 932, x1: 1100, y0: 202, y1: 198 },
-  { type: "smooth", x0: 1100, x1: 1240, y0: 198, y1: 210 },
-  { type: "smooth", x0: 1240, x1: 1400, y0: 210, y1: 186 },
-  { type: "smooth", x0: 1400, x1: 1520, y0: 186, y1: 202 },
-  { type: "linear", x0: 1520, x1: 1650, y0: 202, y1: 150 },
-  { type: "linear", x0: 1650, x1: 1652, y0: 150, y1: 204 },
-  { type: "smooth", x0: 1652, x1: 1850, y0: 204, y1: 192 },
-  { type: "smooth", x0: 1850, x1: 2000, y0: 192, y1: 178 },
-  { type: "smooth", x0: 2000, x1: 2160, y0: 178, y1: 206 },
-  { type: "smooth", x0: 2160, x1: 2320, y0: 206, y1: 194 },
-  { type: "linear", x0: 2320, x1: 2440, y0: 194, y1: 158 },
-  { type: "linear", x0: 2440, x1: 2442, y0: 158, y1: 200 },
-  { type: "smooth", x0: 2442, x1: 2640, y0: 200, y1: 196 },
-  { type: "smooth", x0: 2640, x1: 2820, y0: 196, y1: 170 },
-  { type: "smooth", x0: 2820, x1: 3000, y0: 170, y1: 204 },
-  { type: "smooth", x0: 3000, x1: 3140, y0: 204, y1: 196 },
-  { type: "linear", x0: 3140, x1: 3280, y0: 196, y1: 148 },
-  { type: "linear", x0: 3280, x1: 3282, y0: 148, y1: 202 },
-  { type: "smooth", x0: 3282, x1: 3480, y0: 202, y1: 194 },
-  { type: "smooth", x0: 3480, x1: 3620, y0: 194, y1: 198 },
-  { type: "smooth", x0: 3620, x1: 3820, y0: 198, y1: 190 },
-  { type: "smooth", x0: 3820, x1: 4100, y0: 190, y1: 190 },
-];
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const wrap = (v, span) => ((v % span) + span) % span;
 
-const RAMP_LIPS = [930, 1650, 2440, 3280];
+// ---------------------------------------------------------------------------
+// Courses
+// ---------------------------------------------------------------------------
 
-const TERRAIN = (() => {
-  const count = Math.floor(TERRAIN_MAX / SAMPLE_STEP) + 1;
+function makeTerrain(segments, terrainMax) {
+  const count = Math.floor(terrainMax / SAMPLE_STEP) + 1;
   const arr = new Float32Array(count);
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < count; i += 1) {
     const x = i * SAMPLE_STEP;
-    let y = 192;
-    for (const seg of SEGMENTS) {
+    let y = segments[0].y0;
+    for (const seg of segments) {
       if (x >= seg.x0 && x <= seg.x1) {
         const t = seg.x1 === seg.x0 ? 0 : (x - seg.x0) / (seg.x1 - seg.x0);
         const e = seg.type === "smooth" ? (1 - Math.cos(Math.PI * t)) / 2 : t;
@@ -67,90 +40,451 @@ const TERRAIN = (() => {
     arr[i] = y;
   }
   return arr;
-})();
-
-function terrainY(x) {
-  const cx = Math.max(0, Math.min(TERRAIN_MAX, x));
-  const fi = cx / SAMPLE_STEP;
-  const i0 = Math.floor(fi);
-  const i1 = Math.min(TERRAIN.length - 1, i0 + 1);
-  const t = fi - i0;
-  return TERRAIN[i0] + (TERRAIN[i1] - TERRAIN[i0]) * t;
 }
 
-function slopeAt(x) {
-  const a = terrainY(x - 2);
-  const b = terrainY(x + 2);
+function defineCourse(def) {
+  return { ...def, terrain: makeTerrain(def.segments, def.terrainMax) };
+}
+
+const COURSES = [
+  defineCourse({
+    id: "foundry",
+    name: "FOUNDRY LOOP",
+    tagline: "SUNSET WARM-UP ON THE OLD SLAG ROAD",
+    story: "Warm up Rivet's bike on the foundry slag road. Beat the clock and pass two rivals.",
+    hazardLine: "Gentle hills - 2 rivals - Boost gates - Pickups",
+    targetTime: 48,
+    finishX: 3500,
+    terrainMax: 3850,
+    theme: "foundry",
+    weather: { rain: false, storm: false, lightning: false, slick: 1, wind: 0 },
+    segments: [
+      { type: "smooth", x0: 0, x1: 260, y0: 192, y1: 192 },
+      { type: "smooth", x0: 260, x1: 440, y0: 192, y1: 202 },
+      { type: "smooth", x0: 440, x1: 620, y0: 202, y1: 178 },
+      { type: "smooth", x0: 620, x1: 800, y0: 178, y1: 200 },
+      { type: "smooth", x0: 800, x1: 940, y0: 200, y1: 200 },
+      { type: "linear", x0: 940, x1: 1060, y0: 200, y1: 166 },
+      { type: "linear", x0: 1060, x1: 1062, y0: 166, y1: 204 },
+      { type: "smooth", x0: 1062, x1: 1250, y0: 204, y1: 196 },
+      { type: "smooth", x0: 1250, x1: 1440, y0: 196, y1: 180 },
+      { type: "smooth", x0: 1440, x1: 1640, y0: 180, y1: 204 },
+      { type: "smooth", x0: 1640, x1: 1770, y0: 204, y1: 198 },
+      { type: "linear", x0: 1770, x1: 1890, y0: 198, y1: 164 },
+      { type: "linear", x0: 1890, x1: 1892, y0: 164, y1: 202 },
+      { type: "smooth", x0: 1892, x1: 2100, y0: 202, y1: 194 },
+      { type: "smooth", x0: 2100, x1: 2300, y0: 194, y1: 172 },
+      { type: "smooth", x0: 2300, x1: 2520, y0: 172, y1: 202 },
+      { type: "smooth", x0: 2520, x1: 2680, y0: 202, y1: 196 },
+      { type: "linear", x0: 2680, x1: 2810, y0: 196, y1: 160 },
+      { type: "linear", x0: 2810, x1: 2812, y0: 160, y1: 202 },
+      { type: "smooth", x0: 2812, x1: 3040, y0: 202, y1: 194 },
+      { type: "smooth", x0: 3040, x1: 3240, y0: 194, y1: 184 },
+      { type: "smooth", x0: 3240, x1: 3500, y0: 184, y1: 192 },
+      { type: "smooth", x0: 3500, x1: 3850, y0: 192, y1: 192 },
+    ],
+    zones: [
+      { type: "sand", x0: 700, x1: 790 },
+      { type: "sand", x0: 2960, x1: 3050 },
+    ],
+    rocks: [
+      { x: 1210, size: 5 },
+      { x: 2620, size: 5 },
+    ],
+    pickups: [
+      { x: 860, type: "cool" },
+      { x: 1530, type: "nitro" },
+      { x: 2050, type: "wrench" },
+      { x: 2420, type: "x2" },
+      { x: 3180, type: "time" },
+    ],
+    gates: [{ x: 1340 }, { x: 2940 }],
+    rivals: [
+      { name: "SPARKS", color: "#ffd23f", accent: "#8a5a12", speed: 98, start: 120 },
+      { name: "DINGO", color: "#8bd450", accent: "#2f6a24", speed: 108, start: 162 },
+    ],
+  }),
+  defineCourse({
+    id: "gulch",
+    name: "GULCH RUN",
+    tagline: "STEEP CLIFFS, RAIN-SLICK MUD AND FOUR RIVALS",
+    story: "Rain has turned the gulch to slick clay. Pick your jumps and watch the oil.",
+    hazardLine: "Cliffs - Mud - Oil - Rain - 4 rivals",
+    targetTime: 58,
+    finishX: 4200,
+    terrainMax: 4600,
+    theme: "gulch",
+    weather: { rain: true, storm: false, lightning: false, slick: 0.78, wind: 8 },
+    segments: [
+      { type: "smooth", x0: 0, x1: 220, y0: 190, y1: 190 },
+      { type: "smooth", x0: 220, x1: 400, y0: 190, y1: 206 },
+      { type: "smooth", x0: 400, x1: 540, y0: 206, y1: 162 },
+      { type: "smooth", x0: 540, x1: 720, y0: 162, y1: 204 },
+      { type: "smooth", x0: 720, x1: 850, y0: 204, y1: 200 },
+      { type: "linear", x0: 850, x1: 1000, y0: 200, y1: 142 },
+      { type: "linear", x0: 1000, x1: 1002, y0: 142, y1: 214 },
+      { type: "smooth", x0: 1002, x1: 1180, y0: 214, y1: 206 },
+      { type: "smooth", x0: 1180, x1: 1340, y0: 206, y1: 176 },
+      { type: "linear", x0: 1340, x1: 1490, y0: 176, y1: 134 },
+      { type: "linear", x0: 1490, x1: 1492, y0: 134, y1: 206 },
+      { type: "smooth", x0: 1492, x1: 1700, y0: 206, y1: 212 },
+      { type: "smooth", x0: 1700, x1: 1880, y0: 212, y1: 182 },
+      { type: "smooth", x0: 1880, x1: 2040, y0: 182, y1: 206 },
+      { type: "linear", x0: 2040, x1: 2180, y0: 206, y1: 150 },
+      { type: "linear", x0: 2180, x1: 2182, y0: 150, y1: 210 },
+      { type: "smooth", x0: 2182, x1: 2420, y0: 210, y1: 200 },
+      { type: "smooth", x0: 2420, x1: 2600, y0: 200, y1: 170 },
+      { type: "smooth", x0: 2600, x1: 2760, y0: 170, y1: 206 },
+      { type: "linear", x0: 2760, x1: 2900, y0: 206, y1: 146 },
+      { type: "linear", x0: 2900, x1: 2902, y0: 146, y1: 212 },
+      { type: "smooth", x0: 2902, x1: 3160, y0: 212, y1: 202 },
+      { type: "smooth", x0: 3160, x1: 3340, y0: 202, y1: 172 },
+      { type: "smooth", x0: 3340, x1: 3500, y0: 172, y1: 208 },
+      { type: "linear", x0: 3500, x1: 3640, y0: 208, y1: 148 },
+      { type: "linear", x0: 3640, x1: 3642, y0: 148, y1: 210 },
+      { type: "smooth", x0: 3642, x1: 3900, y0: 210, y1: 198 },
+      { type: "smooth", x0: 3900, x1: 4080, y0: 198, y1: 178 },
+      { type: "smooth", x0: 4080, x1: 4300, y0: 178, y1: 194 },
+      { type: "smooth", x0: 4300, x1: 4600, y0: 194, y1: 194 },
+    ],
+    zones: [
+      { type: "mud", x0: 1030, x1: 1120 },
+      { type: "puddle", x0: 1560, x1: 1640 },
+      { type: "oil", x0: 2250, x1: 2335 },
+      { type: "puddle", x0: 2580, x1: 2650 },
+      { type: "mud", x0: 3040, x1: 3130 },
+      { type: "oil", x0: 3950, x1: 4035 },
+    ],
+    rocks: [
+      { x: 660, size: 6 },
+      { x: 1280, size: 6 },
+      { x: 1850, size: 7 },
+      { x: 2460, size: 6 },
+      { x: 3210, size: 7 },
+      { x: 3740, size: 6 },
+    ],
+    pickups: [
+      { x: 780, type: "cool" },
+      { x: 1320, type: "nitro" },
+      { x: 1650, type: "time" },
+      { x: 1980, type: "wrench" },
+      { x: 2360, type: "x2" },
+      { x: 3230, type: "cool" },
+      { x: 3880, type: "nitro" },
+    ],
+    gates: [{ x: 1700 }, { x: 2680 }, { x: 3500 }],
+    rivals: [
+      { name: "MOSS", color: "#7bd36b", accent: "#285a2c", speed: 108, start: 118 },
+      { name: "HEX", color: "#8f7bff", accent: "#3a2e86", speed: 116, start: 152 },
+      { name: "TALON", color: "#ff9f43", accent: "#8a4a12", speed: 124, start: 186 },
+      { name: "RASP", color: "#e85d75", accent: "#7a2438", speed: 132, start: 220 },
+    ],
+  }),
+  defineCourse({
+    id: "storm",
+    name: "STORM RIDGE",
+    tagline: "NIGHT LIGHTNING AND THE CHAMPION'S FINAL TRAP",
+    story: "Baron Slag waits on storm ridge. Dodge lightning and take his crown.",
+    hazardLine: "Lightning - Rocks - Mud - Oil - Wind - BOSS",
+    targetTime: 68,
+    finishX: 4950,
+    terrainMax: 5350,
+    theme: "storm",
+    weather: { rain: true, storm: true, lightning: true, slick: 0.72, wind: 26 },
+    segments: [
+      { type: "smooth", x0: 0, x1: 200, y0: 188, y1: 188 },
+      { type: "smooth", x0: 200, x1: 380, y0: 188, y1: 204 },
+      { type: "smooth", x0: 380, x1: 520, y0: 204, y1: 156 },
+      { type: "smooth", x0: 520, x1: 680, y0: 156, y1: 200 },
+      { type: "smooth", x0: 680, x1: 800, y0: 200, y1: 204 },
+      { type: "linear", x0: 800, x1: 960, y0: 204, y1: 138 },
+      { type: "linear", x0: 960, x1: 962, y0: 138, y1: 210 },
+      { type: "smooth", x0: 962, x1: 1140, y0: 210, y1: 202 },
+      { type: "smooth", x0: 1140, x1: 1300, y0: 202, y1: 170 },
+      { type: "smooth", x0: 1300, x1: 1460, y0: 170, y1: 206 },
+      { type: "linear", x0: 1460, x1: 1600, y0: 206, y1: 142 },
+      { type: "linear", x0: 1600, x1: 1602, y0: 142, y1: 212 },
+      { type: "smooth", x0: 1602, x1: 1780, y0: 212, y1: 204 },
+      { type: "smooth", x0: 1780, x1: 1940, y0: 204, y1: 176 },
+      { type: "smooth", x0: 1940, x1: 2100, y0: 176, y1: 208 },
+      { type: "linear", x0: 2100, x1: 2240, y0: 208, y1: 140 },
+      { type: "linear", x0: 2240, x1: 2242, y0: 140, y1: 214 },
+      { type: "smooth", x0: 2242, x1: 2440, y0: 214, y1: 198 },
+      { type: "smooth", x0: 2440, x1: 2600, y0: 198, y1: 168 },
+      { type: "smooth", x0: 2600, x1: 2740, y0: 168, y1: 206 },
+      { type: "linear", x0: 2740, x1: 2880, y0: 206, y1: 144 },
+      { type: "linear", x0: 2880, x1: 2882, y0: 144, y1: 210 },
+      { type: "smooth", x0: 2882, x1: 3120, y0: 210, y1: 198 },
+      { type: "smooth", x0: 3120, x1: 3280, y0: 198, y1: 172 },
+      { type: "smooth", x0: 3280, x1: 3420, y0: 172, y1: 208 },
+      { type: "linear", x0: 3420, x1: 3580, y0: 208, y1: 132 },
+      { type: "linear", x0: 3580, x1: 3582, y0: 132, y1: 214 },
+      { type: "smooth", x0: 3582, x1: 3800, y0: 214, y1: 204 },
+      { type: "smooth", x0: 3800, x1: 3960, y0: 204, y1: 174 },
+      { type: "smooth", x0: 3960, x1: 4120, y0: 174, y1: 208 },
+      { type: "linear", x0: 4120, x1: 4260, y0: 208, y1: 146 },
+      { type: "linear", x0: 4260, x1: 4262, y0: 146, y1: 212 },
+      { type: "smooth", x0: 4262, x1: 4520, y0: 212, y1: 198 },
+      { type: "smooth", x0: 4520, x1: 4700, y0: 198, y1: 176 },
+      { type: "smooth", x0: 4700, x1: 4880, y0: 176, y1: 204 },
+      { type: "smooth", x0: 4880, x1: 5120, y0: 204, y1: 194 },
+      { type: "smooth", x0: 5120, x1: 5350, y0: 194, y1: 194 },
+    ],
+    zones: [
+      { type: "puddle", x0: 1180, x1: 1260 },
+      { type: "mud", x0: 2280, x1: 2370 },
+      { type: "oil", x0: 3050, x1: 3135 },
+      { type: "puddle", x0: 3670, x1: 3750 },
+      { type: "mud", x0: 4440, x1: 4520 },
+      { type: "oil", x0: 4600, x1: 4680 },
+    ],
+    rocks: [
+      { x: 620, size: 6 },
+      { x: 1295, size: 6 },
+      { x: 1820, size: 7 },
+      { x: 2480, size: 7 },
+      { x: 3240, size: 7 },
+      { x: 3830, size: 8 },
+      { x: 4760, size: 6 },
+    ],
+    pickups: [
+      { x: 420, type: "cool" },
+      { x: 880, type: "nitro" },
+      { x: 1300, type: "time" },
+      { x: 1860, type: "wrench" },
+      { x: 2520, type: "x2" },
+      { x: 3160, type: "cool" },
+      { x: 3900, type: "nitro" },
+      { x: 4560, type: "time" },
+    ],
+    gates: [{ x: 1100 }, { x: 2020 }, { x: 2860 }, { x: 4180 }],
+    rivals: [
+      { name: "HEX", color: "#8f7bff", accent: "#3a2e86", speed: 124, start: 118 },
+      { name: "RASP", color: "#e85d75", accent: "#7a2438", speed: 132, start: 160 },
+      { name: "BARON SLAG", color: "#ff5a4d", accent: "#2b1a22", speed: 146, start: 226, boss: true },
+    ],
+  }),
+];
+
+function terrainY(course, x) {
+  const cx = Math.max(0, Math.min(course.terrainMax, x));
+  const fi = cx / SAMPLE_STEP;
+  const i0 = Math.floor(fi);
+  const i1 = Math.min(course.terrain.length - 1, i0 + 1);
+  const t = fi - i0;
+  return course.terrain[i0] + (course.terrain[i1] - course.terrain[i0]) * t;
+}
+
+function slopeAt(course, x) {
+  const a = terrainY(course, x - 2);
+  const b = terrainY(course, x + 2);
   return (b - a) / 4;
 }
 
-function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
+// ---------------------------------------------------------------------------
+// Pixel fonts / palettes
+// ---------------------------------------------------------------------------
+
+const GLYPHS = {
+  D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+  U: ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+  T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+  C: ["01111", "10000", "10000", "10000", "10000", "10000", "01111"],
+  I: ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
+  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+  H: ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+  M: ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+  P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+  N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+};
+
+function blockWidth(str, scale) {
+  return str.length === 0 ? 0 : (str.length * 5 + (str.length - 1)) * scale;
 }
+
+function paintBlockText(ctx, str, x, y, scale, color) {
+  ctx.fillStyle = color;
+  let cx = x;
+  for (let i = 0; i < str.length; i += 1) {
+    const glyph = GLYPHS[str[i]];
+    if (glyph) {
+      for (let row = 0; row < glyph.length; row += 1) {
+        const line = glyph[row];
+        for (let col = 0; col < line.length; col += 1) {
+          if (line[col] === "1") {
+            ctx.fillRect(cx + col * scale, y + row * scale, scale, scale);
+          }
+        }
+      }
+    }
+    cx += 6 * scale;
+  }
+}
+
+function drawBlockText(ctx, str, x, y, scale, color, shadow) {
+  if (shadow) paintBlockText(ctx, str, x + scale, y + scale, scale, shadow);
+  paintBlockText(ctx, str, x, y, scale, color);
+}
+
+const RIVET_PAL = {
+  frame: "#e04a3a",
+  frameHi: "#ff8a3d",
+  trim: "#ffcf5a",
+  frameDark: "#b83227",
+  rider: "#2fa4a8",
+  riderShade: "#1f7a80",
+  helmet: "#ffcf5a",
+  helmetHi: "#ffe27a",
+  helmetDark: "#d9a13a",
+  metal: "#8fa3b8",
+  metalDark: "#6e7f96",
+  tire: "#16181f",
+  tireDark: "#0e1016",
+  engine: "#3a4a5e",
+  exhaust: "#cfe0ef",
+  leg: "#27364a",
+  skin: "#ffd9ad",
+};
+
+const THEME_PALETTES = {
+  foundry: {
+    base: "#6b412a",
+    strata: "#7d4d31",
+    strata2: "#5c3622",
+    surface: "#c98a4b",
+    top: "#e0a45e",
+    ramp: "#f0b04a",
+    rampTop: "#ffcf5a",
+    rampMark: "#8a5a2a",
+    accent: "#ffcf5a",
+    accent2: "#ff7a3d",
+    panel: "#1a1420",
+  },
+  gulch: {
+    base: "#442b33",
+    strata: "#563a40",
+    strata2: "#33202a",
+    surface: "#9c6248",
+    top: "#c98a63",
+    ramp: "#d99a5b",
+    rampTop: "#ffcf8a",
+    rampMark: "#7a4a30",
+    accent: "#9fd8ef",
+    accent2: "#ffb56b",
+    panel: "#141a2a",
+  },
+  storm: {
+    base: "#242b3d",
+    strata: "#2f384f",
+    strata2: "#181e2c",
+    surface: "#65758d",
+    top: "#9fb2c9",
+    ramp: "#9aa8bc",
+    rampTop: "#d6e4f5",
+    rampMark: "#4a566d",
+    accent: "#7be0ff",
+    accent2: "#ffdd55",
+    panel: "#090d1a",
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Game
+// ---------------------------------------------------------------------------
 
 export function createGame({ seed = 1 } = {}) {
   const s = {
     rng: createRng(seed),
     seed,
-    mode: "playing",
-    message: "",
+    mode: "title",
+    phase: "intro",
+    level: 1,
+    levels: LEVELS,
     score: 0,
+    lives: BASE_LIVES,
     time: 0,
-    timer: RACE_TIME,
+    timer: 0,
+    targetTime: 0,
+    heat: 0,
     x: START_X,
-    y: terrainY(START_X),
+    y: terrainY(COURSES[0], START_X),
     vx: 0,
     vy: 0,
     onGround: true,
     angle: 0,
-    heat: 0,
     overheat: 0,
-    boost: false,
+    nitro: 0,
+    shield: false,
+    multiplier: 1,
+    multiplierTimer: 0,
     wobble: 0,
     airTime: 0,
     maxX: START_X,
+    boost: false,
     particles: [],
+    popups: [],
+    rivals: [],
+    pickups: [],
+    gates: [],
+    rocks: [],
+    zones: [],
+    strikes: [],
     flash: 0,
     flashText: "",
     camX: 0,
     accelerating: false,
     braking: false,
+    phaseT: 0,
+    titleT: 0,
+    clearSummary: null,
+    message: "",
+    invuln: 0,
+    contactCooldown: 0,
+    lightningFlash: 0,
+    strikeTimer: 0,
+    endingPlace: 1,
+    course: null,
   };
-
-  function reset(newSeed = 1) {
-    s.rng = createRng(newSeed);
-    s.mode = "playing";
-    s.message = "";
-    s.score = 0;
-    s.time = 0;
-    s.timer = RACE_TIME;
-    s.x = START_X;
-    s.y = terrainY(START_X);
-    s.vx = 0;
-    s.vy = 0;
-    s.onGround = true;
-    s.angle = Math.atan(slopeAt(START_X));
-    s.heat = 0;
-    s.overheat = 0;
-    s.boost = false;
-    s.wobble = 0;
-    s.airTime = 0;
-    s.maxX = START_X;
-    s.particles = [];
-    s.flash = 0;
-    s.flashText = "";
-    s.camX = 0;
-    s.accelerating = false;
-    s.braking = false;
-  }
 
   function setFlash(text, t = 0.9) {
     s.flashText = text;
     s.flash = t;
   }
 
+  function addScore(base) {
+    const gain = Math.max(0, Math.round(base * s.multiplier));
+    s.score += gain;
+    return gain;
+  }
+
+  function addPopup(text, color = "#ffe27a", wx = s.x, wy = s.y - 34) {
+    s.popups.push({ x: wx, y: wy, text, color, life: 0.95, maxLife: 0.95 });
+    if (s.popups.length > 18) s.popups.shift();
+  }
+
+  function spawnBurst(wx, wy, color, count = 8, speed = 70, grav = 45) {
+    for (let i = 0; i < count; i += 1) {
+      const ang = s.rng.next() * Math.PI * 2;
+      const spd = speed * (0.35 + s.rng.next() * 0.85);
+      s.particles.push({
+        x: wx + (s.rng.next() - 0.5) * 6,
+        y: wy + (s.rng.next() - 0.5) * 6,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 12,
+        life: 0.35 + s.rng.next() * 0.35,
+        maxLife: 0.7,
+        color,
+        size: s.rng.next() < 0.35 ? 3 : 2,
+        grav,
+      });
+    }
+  }
+
   function spawnDust(color, count = 1, speed = 35) {
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < count; i += 1) {
       s.particles.push({
         x: s.x - 8 + (s.rng.next() - 0.5) * 6,
         y: s.y - 2,
@@ -165,14 +499,6 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
-  function finishRace() {
-    if (s.mode !== "playing") return;
-    s.mode = "won";
-    s.message = "COURSE CLEARED";
-    s.score += 800 + Math.floor(Math.max(0, s.timer)) * 25;
-    spawnDust("#ffdd55", 12, 90);
-  }
-
   function updateParticles(dt) {
     for (const p of s.particles) {
       p.life -= dt;
@@ -183,33 +509,468 @@ export function createGame({ seed = 1 } = {}) {
     s.particles = s.particles.filter((p) => p.life > 0);
   }
 
-  function updatePlaying(input, dt) {
-    s.time += dt;
-    s.timer -= dt;
-    if (s.timer <= 0) {
-      s.timer = 0;
-      s.mode = "over";
-      s.message = "TIME UP";
-      return;
+  function updatePopups(dt) {
+    for (const p of s.popups) {
+      p.life -= dt;
+      p.y -= 22 * dt;
     }
-    if (s.flash > 0) s.flash = Math.max(0, s.flash - dt);
+    s.popups = s.popups.filter((p) => p.life > 0);
+  }
 
+  function loadLevel(level, options = {}) {
+    const c = COURSES[level - 1];
+    s.level = level;
+    s.course = c;
+    s.phase = "intro";
+    s.phaseT = options.retry ? 1.15 : 1.45;
+    s.timer = c.targetTime;
+    s.targetTime = c.targetTime;
+    s.x = START_X;
+    s.y = terrainY(c, START_X);
+    s.vx = 0;
+    s.vy = 0;
+    s.onGround = true;
+    s.angle = Math.atan(slopeAt(c, START_X));
+    s.airTime = 0;
+    s.maxX = START_X;
+    s.wobble = 0;
+    s.heat = 0;
+    s.overheat = 0;
+    s.nitro = 0;
+    s.shield = false;
+    s.multiplier = 1;
+    s.multiplierTimer = 0;
+    s.boost = false;
+    s.accelerating = false;
+    s.braking = false;
+    s.camX = 0;
+    s.invuln = 0;
+    s.contactCooldown = 0;
+    s.flash = 0;
+    s.flashText = "";
+    s.lightningFlash = 0;
+    s.particles = [];
+    s.popups = [];
+    s.strikes = [];
+    s.clearSummary = null;
+    s.pickups = c.pickups.map((p, i) => ({
+      ...p,
+      y: terrainY(c, p.x) - 18,
+      collected: false,
+      bob: i * 1.7,
+    }));
+    s.gates = c.gates.map((g, i) => ({ ...g, used: false, bob: i * 0.9 }));
+    s.rocks = c.rocks.map((r) => ({ ...r, broken: false }));
+    s.zones = c.zones.map((z) => ({ ...z, seen: false }));
+    s.rivals = c.rivals.map((r, i) => {
+      const rx = r.start ?? 120 + i * 34;
+      return {
+        name: r.name,
+        color: r.color,
+        accent: r.accent,
+        isBoss: !!r.boss,
+        x: rx,
+        y: terrainY(c, rx),
+        speed: r.speed * 0.4,
+        baseSpeed: r.speed,
+        stun: 0,
+        contactCooldown: 0,
+        finished: false,
+        boost: 0,
+        surgeTimer: r.boss ? 2.6 : 0,
+        weave: i * 1.9,
+      };
+    });
+    s.strikeTimer = c.weather.lightning ? 2.6 : Infinity;
+    if (options.retry) {
+      s.message = "TIME UP - RETRYING COURSE";
+      setFlash("TIME UP - RETRY", 1.1);
+    } else {
+      s.message = `COURSE ${level}/${LEVELS}: ${c.name}`;
+    }
+  }
+
+  function beginRun() {
+    s.rng = createRng(s.seed);
+    s.score = 0;
+    s.lives = BASE_LIVES;
+    s.level = 1;
+    s.time = 0;
+    s.particles = [];
+    s.popups = [];
+    s.clearSummary = null;
+    s.flash = 0;
+    s.flashText = "";
+    loadLevel(1, { intro: true });
+    s.mode = "playing";
+  }
+
+  function reset(newSeed = 1, options = {}) {
+    s.seed = newSeed;
+    s.rng = createRng(newSeed);
+    s.mode = "title";
+    s.phase = "intro";
+    s.level = 1;
+    s.score = 0;
+    s.lives = BASE_LIVES;
+    s.time = 0;
+    s.titleT = 0;
+    s.timer = COURSES[0].targetTime;
+    s.targetTime = COURSES[0].targetTime;
+    s.heat = 0;
+    s.overheat = 0;
+    s.nitro = 0;
+    s.shield = false;
+    s.multiplier = 1;
+    s.multiplierTimer = 0;
+    s.x = START_X;
+    s.y = terrainY(COURSES[0], START_X);
+    s.vx = 0;
+    s.vy = 0;
+    s.onGround = true;
+    s.angle = 0;
+    s.wobble = 0;
+    s.airTime = 0;
+    s.maxX = START_X;
+    s.boost = false;
+    s.accelerating = false;
+    s.braking = false;
+    s.particles = [];
+    s.popups = [];
+    s.rivals = [];
+    s.pickups = [];
+    s.gates = [];
+    s.rocks = [];
+    s.zones = [];
+    s.strikes = [];
+    s.flash = 0;
+    s.flashText = "";
+    s.camX = 0;
+    s.phaseT = 0;
+    s.clearSummary = null;
+    s.message = "";
+    s.invuln = 0;
+    s.contactCooldown = 0;
+    s.lightningFlash = 0;
+    s.strikeTimer = 0;
+    s.endingPlace = 1;
+    s.course = COURSES[0];
+    if (options && options.skipTitle === true) {
+      beginRun();
+    }
+  }
+
+  function startRun() {
+    beginRun();
+  }
+
+  // ---------- Hazards / pickups ----------
+
+  function zoneAt(x) {
+    for (const z of s.zones) {
+      if (x >= z.x0 && x <= z.x1) return z;
+    }
+    return null;
+  }
+
+  function collectPickup(p) {
+    p.collected = true;
+    const gained = addScore(50 + s.level * 15);
+    const c = s.course;
+    const sy = terrainY(c, p.x) - 18;
+    switch (p.type) {
+      case "nitro":
+        s.nitro = Math.max(s.nitro, 2.5);
+        setFlash("NITRO CANISTER +" + gained, 0.95);
+        addPopup("NITRO!", "#7be0ff", p.x, sy - 14);
+        spawnBurst(p.x, sy, "#7be0ff", 12, 85, 10);
+        break;
+      case "cool":
+        s.heat = 0;
+        s.overheat = 0;
+        setFlash("COOLING PACK - HEAT RESET +" + gained, 0.95);
+        addPopup("HEAT 0%", "#bfe9ff", p.x, sy - 14);
+        spawnBurst(p.x, sy, "#9fd8ef", 12, 80, 10);
+        break;
+      case "wrench":
+        if (s.shield) {
+          const extra = addScore(100);
+          addPopup("+" + extra, "#7df0a0", p.x, sy - 14);
+          setFlash("WRENCH BONUS +" + extra, 0.9);
+        } else {
+          s.shield = true;
+          setFlash("REPAIR WRENCH - SHIELD ON +" + gained, 0.95);
+          addPopup("SHIELD ON", "#7df0a0", p.x, sy - 14);
+        }
+        spawnBurst(p.x, sy, "#7df0a0", 12, 80, 10);
+        break;
+      case "x2":
+        s.multiplier = 2;
+        s.multiplierTimer = 9;
+        setFlash("SCORE x2! +" + gained, 0.95);
+        addPopup("x2 SCORE!", "#ffdd55", p.x, sy - 14);
+        spawnBurst(p.x, sy, "#ffdd55", 12, 85, 10);
+        break;
+      case "time":
+        s.timer = Math.min(99, s.timer + 5);
+        setFlash("EXTRA TIME +5s +" + gained, 0.95);
+        addPopup("+5 SEC", "#ff9ecf", p.x, sy - 14);
+        spawnBurst(p.x, sy, "#ff9ecf", 12, 85, 10);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function hitRock(r) {
+    const c = s.course;
+    const gy = terrainY(c, r.x);
+    s.invuln = 0.9;
+    if (s.shield) {
+      s.shield = false;
+      r.broken = true;
+      const gained = addScore(80);
+      s.vx = Math.max(s.vx, 60);
+      setFlash("SHIELD SMASHED ROCK +" + gained, 0.95);
+      addPopup("SHIELD SMASH!", "#7df0a0", r.x, gy - 24);
+      spawnBurst(r.x, gy - r.size * 2, "#c9d6e8", 12, 95, 150);
+    } else {
+      s.vx *= 0.45;
+      s.wobble = Math.max(s.wobble, 0.85);
+      s.timer = Math.max(0, s.timer - 0.8);
+      s.x = Math.max(12, s.x - 5);
+      setFlash("ROCK HIT! -0.8s", 0.95);
+      addPopup("-0.8s", "#ff5a4d", r.x, gy - 24);
+      spawnDust("#a8764a", 6, 70);
+      spawnBurst(r.x, gy - r.size, "#b08a6a", 5, 65, 140);
+    }
+  }
+
+  function hitLightning(st) {
+    const c = s.course;
+    const gy = terrainY(c, st.x);
+    if (s.shield) {
+      s.shield = false;
+      s.vx *= 0.85;
+      s.wobble = 0.2;
+      setFlash("SHIELD GROUNDED THE BOLT!", 1.0);
+      addPopup("SHIELD SAVE", "#7be0ff", st.x, gy - 40);
+      spawnBurst(st.x, gy - 20, "#c9f6ff", 14, 110, 80);
+    } else {
+      s.vx *= 0.35;
+      s.wobble = 1.0;
+      s.timer = Math.max(0, s.timer - 2);
+      s.invuln = Math.max(s.invuln, 0.6);
+      setFlash("LIGHTNING STRIKE! -2s", 1.1);
+      addPopup("-2s", "#ff5a4d", st.x, gy - 40);
+      spawnBurst(st.x, gy - 18, "#eaffff", 18, 130, 120);
+      spawnDust("#7be0ff", 6, 80);
+    }
+  }
+
+  function handleRivalContact(r) {
+    s.contactCooldown = 0.9;
+    r.contactCooldown = 0.9;
+    if (s.shield) {
+      s.shield = false;
+      r.stun = 0.9;
+      r.speed *= 0.7;
+      r.x = Math.max(16, r.x - 8);
+      setFlash("SHIELD BLOCKED " + r.name + "!", 0.95);
+      addPopup("SHIELD SAVE", "#7be0ff");
+      spawnBurst(s.x, s.y - 18, "#7be0ff", 8, 80, 30);
+    } else if (r.isBoss) {
+      s.vx *= 0.45;
+      s.wobble = Math.max(s.wobble, 0.85);
+      s.timer = Math.max(0, s.timer - 1.0);
+      s.x = Math.max(16, s.x - 6);
+      r.stun = 0.35;
+      r.speed *= 0.88;
+      setFlash("BARON SLAG RAM! -1s", 0.95);
+      addPopup("-1.0s", "#ff5a4d");
+      spawnDust("#c99a5b", 5, 70);
+    } else {
+      s.vx *= 0.62;
+      s.wobble = Math.max(s.wobble, 0.55);
+      s.timer = Math.max(0, s.timer - 0.5);
+      s.x = Math.max(16, s.x - 6);
+      r.stun = 0.35;
+      r.speed *= 0.88;
+      setFlash("RIVAL CONTACT! -0.5s", 0.9);
+      addPopup("-0.5s", "#ff5a4d");
+      spawnDust("#c99a5b", 5, 70);
+    }
+  }
+
+  // ---------- Rivals ----------
+
+  function updateRivals(dt) {
+    const c = s.course;
+    for (const r of s.rivals) {
+      if (r.contactCooldown > 0) r.contactCooldown -= dt;
+      if (r.finished) continue;
+      if (r.stun > 0) r.stun -= dt;
+      if (r.boost > 0) r.boost -= dt;
+
+      if (r.isBoss) {
+        r.surgeTimer -= dt;
+        if (r.surgeTimer <= 0) {
+          r.boost = 1.4;
+          r.surgeTimer = 3.4 + s.rng.next() * 1.4;
+        }
+      }
+
+      const slope = clamp(slopeAt(c, r.x), -0.6, 0.6);
+      let target = r.baseSpeed + slope * 16;
+      const dx = s.x - r.x;
+
+      // Rubber-banded racing so rivals stay in the fight.
+      if (dx > 250) target *= 1.2;
+      else if (dx < -320) target *= 0.86;
+
+      // Drafting the player (rival tucked behind), or blocking when just ahead.
+      if (dx > 18 && dx < 130) {
+        target *= 1.1;
+      } else if (dx < -8 && dx > -95) {
+        const playerPace = Math.max(s.vx, r.baseSpeed * 0.88);
+        const blockCap = r.baseSpeed * (r.isBoss ? 1.16 : 1.07) + (r.isBoss ? 12 : 5);
+        target = Math.max(target, Math.min(blockCap, playerPace * 1.03));
+        target *= 0.97 + Math.sin(s.time * 5 + r.weave) * 0.03;
+      }
+      if (r.boost > 0) target *= 1.22;
+      if (r.stun > 0) target *= 0.55;
+
+      const delta = clamp(target - r.speed, -170 * dt, 130 * dt);
+      r.speed = Math.max(0, r.speed + delta);
+      r.x += r.speed * dt;
+      if (r.x >= c.finishX + 60) {
+        r.x = c.finishX + 60;
+        r.finished = true;
+        r.speed = 0;
+      }
+      r.y = terrainY(c, r.x);
+
+      if (
+        s.phase === "race" &&
+        r.contactCooldown <= 0 &&
+        s.contactCooldown <= 0 &&
+        Math.abs(r.x - s.x) < 17 &&
+        Math.abs(r.y - s.y) < 28
+      ) {
+        handleRivalContact(r);
+      }
+    }
+  }
+
+  // ---------- Weather ----------
+
+  function updateWeather(dt) {
+    const c = s.course;
+    if (!c.weather.lightning) return;
+    s.strikeTimer -= dt;
+    if (s.strikeTimer <= 0) {
+      const tx = clamp(s.x + 100 + s.rng.next() * 160, 90, c.finishX - 40);
+      s.strikes.push({ x: tx, warn: 1.0, strike: 0, hit: false, seed: s.rng.next() });
+      s.strikeTimer = 2.4 + s.rng.next() * 1.4;
+    }
+    for (const st of s.strikes) {
+      if (st.warn > 0) {
+        st.warn -= dt;
+        if (st.warn <= 0) {
+          st.warn = 0;
+          st.strike = 0.24;
+          s.lightningFlash = 0.35;
+          const gy = terrainY(c, st.x);
+          if (!st.hit && Math.abs(s.x - st.x) < 30 && s.y > gy - 64) {
+            st.hit = true;
+            hitLightning(st);
+          }
+          for (const r of s.rivals) {
+            if (Math.abs(r.x - st.x) < 28) {
+              r.stun = Math.max(r.stun, 0.9);
+              r.speed *= 0.6;
+            }
+          }
+          spawnBurst(st.x, gy - 20, "#eaffff", 8, 110, 110);
+        }
+      } else {
+        st.strike -= dt;
+      }
+    }
+    s.strikes = s.strikes.filter((st) => st.warn > 0 || st.strike > 0);
+  }
+
+  // ---------- Player physics ----------
+
+  function checkInteractions(prevX) {
+    const c = s.course;
+    for (const p of s.pickups) {
+      if (p.collected) continue;
+      if (Math.abs(s.x - p.x) < 15 && Math.abs(s.y - 12 - p.y) < 30) {
+        collectPickup(p);
+      }
+    }
+    for (const g of s.gates) {
+      if (g.used) continue;
+      if (prevX < g.x && s.x >= g.x) {
+        g.used = true;
+        s.nitro = Math.max(s.nitro, 1.5);
+        const gained = addScore(150);
+        setFlash("BOOST GATE +" + gained, 0.85);
+        addPopup("BOOST GATE +" + gained, "#7be0ff", g.x, terrainY(c, g.x) - 34);
+        spawnBurst(g.x, terrainY(c, g.x) - 22, "#7be0ff", 12, 95, 20);
+      }
+    }
+    if (s.invuln <= 0) {
+      for (const r of s.rocks) {
+        if (r.broken) continue;
+        const rgy = terrainY(c, r.x);
+        if (Math.abs(s.x - r.x) < 10 + r.size && s.y >= rgy - r.size * 2 - 4) {
+          hitRock(r);
+          break;
+        }
+      }
+    }
+  }
+
+  function updatePlayer(input, dt) {
+    const c = s.course;
     const ax = input.axisX();
     const ay = input.axisY();
-    const accelInput = ax > 0 || ay < 0; // Right or Up accelerates
-    const brakeInput = ax < 0 || ay > 0; // Left or Down brakes
+    const accelInput = ax > 0 || ay < 0;
+    const brakeInput = ax < 0 || ay > 0;
     const boostHeld = input.down(BUTTON_BITS.A) || input.hit(BUTTON_BITS.A);
     s.accelerating = accelInput;
     s.braking = brakeInput;
 
-    // Engine heat / boost.
-    if (s.overheat > 0) {
-      s.overheat -= dt;
-      s.boost = false;
-      if (s.overheat <= 0) {
-        s.overheat = 0;
-        s.heat = Math.min(s.heat, 30);
+    if (s.contactCooldown > 0) s.contactCooldown -= dt;
+    if (s.invuln > 0) s.invuln -= dt;
+
+    if (s.multiplierTimer > 0) {
+      s.multiplierTimer -= dt;
+      if (s.multiplierTimer <= 0) {
+        s.multiplierTimer = 0;
+        s.multiplier = 1;
       }
+    }
+
+    const windBase = c.weather.wind || 0;
+    const wind =
+      windBase === 0
+        ? 0
+        : Math.round((Math.sin(s.time * 0.85) * 0.6 + Math.sin(s.time * 2.1 + 1.3) * 0.4) * windBase);
+
+    // Heat / boost / nitro state.
+    if (s.overheat > 0) {
+      s.overheat = Math.max(0, s.overheat - dt);
+      if (s.overheat <= 0) s.heat = Math.min(s.heat, 25);
+    }
+    if (s.nitro > 0) {
+      s.nitro = Math.max(0, s.nitro - dt);
+      s.boost = true;
+      s.heat = Math.max(0, s.heat - 10 * dt);
+    } else if (s.overheat > 0) {
+      s.boost = false;
     } else if (s.onGround && boostHeld && s.heat < 100) {
       s.boost = true;
       s.heat = Math.min(100, s.heat + 38 * dt);
@@ -218,6 +979,7 @@ export function createGame({ seed = 1 } = {}) {
         s.overheat = 2.6;
         s.boost = false;
         setFlash("OVERHEAT!", 1.2);
+        addPopup("OVERHEAT!", "#ff5a4d");
         spawnDust("#ff7a3d", 8, 65);
         spawnDust("#ffe27a", 4, 50);
       }
@@ -230,95 +992,124 @@ export function createGame({ seed = 1 } = {}) {
       spawnDust(s.rng.chance(0.5) ? "#ff7a3d" : "#ffdd55", 1, 45);
     }
 
+    const prevX = s.x;
+
     if (s.onGround) {
-      const slope = clamp(slopeAt(s.x), -0.72, 0.72);
-      let maxSpd = s.overheat > 0 ? OVERHEAT_MAX_SPEED : s.boost ? BOOST_MAX_SPEED : BASE_MAX_SPEED;
-      if (s.wobble > 0) maxSpd *= 0.8;
+      const slope = clamp(slopeAt(c, s.x), -0.72, 0.72);
+      const zone = zoneAt(s.x);
+      let grip = c.weather.slick || 1;
+      if (zone) {
+        if (!zone.seen) {
+          zone.seen = true;
+          if (zone.type === "oil") {
+            setFlash("OIL SLICK!", 0.85);
+            addPopup("OIL!", "#c9a2ff");
+          } else if (zone.type === "mud") {
+            setFlash("MUD!", 0.8);
+            addPopup("MUD!", "#c98a5b");
+          } else if (zone.type === "puddle") {
+            setFlash("PUDDLE!", 0.7);
+          }
+        }
+        if (zone.type === "oil") grip *= 0.35;
+        else if (zone.type === "puddle") grip *= 0.7;
+      }
+      let maxSpd =
+        s.overheat > 0 && s.nitro <= 0 ? OVERHEAT_MAX_SPEED : s.boost ? BOOST_MAX_SPEED : BASE_MAX_SPEED;
+      if (zone && zone.type === "mud") maxSpd = Math.min(maxSpd, 68);
+      else if (zone && zone.type === "sand") maxSpd = Math.min(maxSpd, 112);
+      if (s.wobble > 0) maxSpd *= 0.85;
 
       if (brakeInput) {
-        s.vx -= 300 * dt;
+        s.vx -= 300 * grip * dt;
       } else if (s.boost) {
         s.vx += 290 * dt;
       } else if (accelInput) {
-        s.vx += 170 * dt;
+        s.vx += 170 * grip * dt;
       } else {
-        s.vx -= 42 * dt;
+        s.vx -= (zone && zone.type === "oil" ? 10 : 42) * dt;
       }
-      // Slope gravity assist / resistance.
+      if (zone && zone.type === "mud") s.vx = Math.max(0, s.vx - 70 * dt);
       s.vx += slope * 145 * dt;
       if (s.vx < 0) s.vx = 0;
       if (s.vx > maxSpd) s.vx = Math.max(maxSpd, s.vx - 240 * dt);
       if (s.vx > maxSpd) s.vx = maxSpd;
 
-      // Wobble reduces control briefly.
-      if (s.wobble > 0) {
-        s.wobble = Math.max(0, s.wobble - dt);
-      }
+      if (s.wobble > 0) s.wobble = Math.max(0, s.wobble - dt);
 
       if (s.vx > 12 && (accelInput || s.boost) && s.rng.chance(s.boost ? 0.75 : 0.35)) {
-        spawnDust(s.boost ? (s.rng.chance(0.5) ? "#ffb347" : "#d9a066") : "#c99a5b", 1, 30);
+        const dustColor = s.boost
+          ? s.rng.chance(0.5)
+            ? "#ffb347"
+            : "#d9a066"
+          : "#c99a5b";
+        spawnDust(dustColor, 1, 30);
+      }
+      if (zone && s.vx > 20) {
+        if (zone.type === "mud" && s.rng.chance(0.45)) spawnDust("#4a3423", 1, 30);
+        else if (zone.type === "puddle" && s.rng.chance(0.45)) spawnDust("#9fd8ef", 1, 35);
       }
 
       s.angle = Math.atan(slope);
       const dx = s.vx * dt;
       const newX = s.x + dx;
 
-      // Cross the finish line.
-      if (newX >= FINISH_X) {
-        s.x = FINISH_X;
-        s.y = terrainY(FINISH_X);
-        updateParticles(dt);
-        finishRace();
+      if (newX >= c.finishX) {
+        s.x = c.finishX;
+        s.y = terrainY(c, c.finishX);
+        finishCourse();
         return;
       }
 
-      const predictedY = s.y + slope * dx;
-      const groundNew = terrainY(newX);
+      const lipSlope = clamp(slopeAt(c, s.x - 2), -0.72, 0.72);
+      const predictedY = s.y + lipSlope * dx;
+      const groundNew = terrainY(c, newX);
 
-      if (groundNew > predictedY + 1.2 && slope < -0.12) {
+      if (groundNew > predictedY + 1.2 && lipSlope < -0.12) {
         // Launch off a ramp lip.
         s.onGround = false;
         s.x = newX;
         s.y = predictedY;
-        s.vy = slope * s.vx * 1.08;
+        s.vy = lipSlope * s.vx * 1.08;
         s.airTime = 0;
-        spawnDust("#d9a066", 3, 40);
-      } else if (groundNew > predictedY + 6) {
-        // Roll off a drop.
+        s.angle = Math.atan(lipSlope);
+        spawnDust(s.boost ? "#ffb347" : "#d9a066", 3, 40);
+      } else if (groundNew > predictedY + 7) {
+        // Roll off a cliff or drop.
         s.onGround = false;
         s.x = newX;
         s.y = predictedY;
-        s.vy = slope * s.vx;
+        s.vy = lipSlope * s.vx;
         s.airTime = 0;
+        spawnDust("#c99a5b", 2, 30);
       } else {
         s.x = Math.max(16, newX);
         s.y = groundNew;
         s.vy = 0;
-        s.angle = Math.atan(clamp(slopeAt(s.x), -0.95, 0.95));
+        s.angle = Math.atan(clamp(slopeAt(c, s.x), -0.95, 0.95));
       }
     } else {
-      // Airborne.
-      // Left/Right lean: Right nose down, Left nose up.
-      if (ax !== 0) s.angle += ax * 2.7 * dt;
-      s.angle = clamp(s.angle, -1.25, 1.25);
+      // Airborne: Right noses down, Left noses up, with forgiving auto-leveling.
+      if (ax !== 0) s.angle += ax * 2.4 * dt;
+      s.angle += (0 - s.angle) * 4.2 * dt;
+      s.angle = clamp(s.angle, -1.2, 1.2);
       s.vy += GRAVITY * dt;
       s.vx = Math.max(0, s.vx - s.vx * 0.06 * dt);
+      if (wind !== 0) s.vx = clamp(s.vx + wind * 0.45 * dt, 0, BOOST_MAX_SPEED * 1.08);
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       s.airTime += dt;
 
-      if (s.x >= FINISH_X) {
-        s.x = FINISH_X;
-        s.y = Math.min(s.y, terrainY(FINISH_X));
-        updateParticles(dt);
-        finishRace();
+      if (s.x >= c.finishX) {
+        s.x = c.finishX;
+        s.y = Math.min(s.y, terrainY(c, c.finishX));
+        finishCourse();
         return;
       }
-
       if (s.x < 0) s.x = 0;
-      const gy = terrainY(s.x);
+      const gy = terrainY(c, s.x);
       if (s.y >= gy) {
-        const gSlope = slopeAt(s.x);
+        const gSlope = slopeAt(c, s.x);
         const groundAng = Math.atan(clamp(gSlope, -0.9, 0.9));
         let diff = s.angle - groundAng;
         diff = Math.atan2(Math.sin(diff), Math.cos(diff));
@@ -329,107 +1120,521 @@ export function createGame({ seed = 1 } = {}) {
         s.onGround = true;
         s.angle = groundAng;
 
-        if (absDiff <= 0.38) {
-          // Clean landing.
+        if (absDiff <= 0.62) {
           if (wasAir > 0.12) {
-            s.score += 10 + Math.min(40, Math.round(wasAir * 80));
+            const bonus = 10 + Math.min(60, Math.round(wasAir * 90));
+            const gained = addScore(bonus);
+            setFlash("CLEAN LANDING +" + gained, 0.72);
+            addPopup("+" + gained, "#ffe27a");
+            spawnDust("#c99a5b", 3, 38);
           }
           s.wobble = 0;
-          s.vx = Math.min(s.vx, BOOST_MAX_SPEED);
-          if (wasAir > 0.15) {
-            spawnDust("#c99a5b", 3, 38);
-            setFlash("CLEAN LANDING +" + (10 + Math.min(40, Math.round(wasAir * 80))), 0.7);
-          }
+          if (s.vx > BOOST_MAX_SPEED) s.vx = BOOST_MAX_SPEED;
+        } else if (s.shield && absDiff > 1.25) {
+          s.shield = false;
+          s.vx *= 0.9;
+          s.wobble = 0.15;
+          setFlash("SHIELD LANDING ASSIST!", 0.9);
+          addPopup("SHIELD SAVE", "#7be0ff");
+          spawnBurst(s.x, s.y - 16, "#7be0ff", 8, 70, 40);
         } else {
-          // Rough landing: lose speed and wobble.
-          const factor = Math.max(0.42, 1 - absDiff * 0.62);
+          const factor = Math.max(0.68, 1 - absDiff * 0.34);
           s.vx *= factor;
-          s.wobble = Math.min(0.9, 0.35 + absDiff * 0.45);
-          s.score = Math.max(0, s.score - 5);
-          spawnDust("#a8764a", 5, 60);
-          if (absDiff > 1.12 && s.vx > 70) {
-            s.vx *= 0.55;
+          s.wobble = Math.min(0.95, 0.3 + absDiff * 0.4);
+          if (absDiff > 1.35 && s.vx > 60) {
+            s.vx *= 0.8;
             s.wobble = 1.0;
-            setFlash("WIPEOUT!", 0.9);
-            spawnDust("#c99a5b", 8, 80);
+            s.timer = Math.max(0, s.timer - 1.0);
+            setFlash("WIPEOUT! -1s", 1.0);
+            addPopup("-1s", "#ff5a4d");
+            spawnDust("#c99a5b", 10, 85);
           } else {
             setFlash("ROUGH LANDING", 0.7);
+            spawnDust("#a8764a", 5, 60);
           }
         }
         s.airTime = 0;
       }
     }
 
+    checkInteractions(prevX);
+
     // Progress score.
     if (s.x > s.maxX) {
       const gain = Math.floor((s.x - s.maxX) / 2);
       if (gain > 0) {
-        s.score += gain;
+        addScore(gain);
         s.maxX += gain * 2;
       }
     }
+  }
 
-    updateParticles(dt);
+  function timeoutLevel() {
+    s.lives = Math.max(0, s.lives - 1);
+    if (s.lives <= 0) {
+      s.mode = "over";
+      s.phase = "ended";
+      s.message = "OUT OF LIVES - TIME UP";
+      addPopup("OUT OF LIVES", "#ff5a4d");
+      spawnDust("#ff5a4d", 12, 90);
+      return;
+    }
+    loadLevel(s.level, { retry: true });
+  }
+
+  function finishCourse() {
+    const c = s.course;
+    let ahead = 0;
+    for (const r of s.rivals) {
+      if (r.x > c.finishX) ahead += 1;
+    }
+    const place = 1 + ahead;
+    const timeLeft = Math.max(0, Math.ceil(s.timer));
+    const timeBonus = addScore(timeLeft * 25);
+    const clearBonus = addScore(600 + s.level * 200);
+    const placeBonus = addScore(place === 1 ? 250 * s.level : 80);
+    const total = timeBonus + clearBonus + placeBonus;
+    s.endingPlace = place;
+
+    if (s.level >= LEVELS) {
+      const champ = addScore(1000);
+      s.mode = "won";
+      s.phase = "ending";
+      s.message = place === 1 ? "RIVET BEATS BARON SLAG!" : "RIVET TAKES THE CINDER CROWN!";
+      s.clearSummary = {
+        place,
+        timeBonus,
+        clearBonus,
+        placeBonus,
+        championship: champ,
+        total: total + champ,
+      };
+      setFlash(s.message, 1.6);
+      addPopup("CHAMPION!", "#ffdd55");
+      spawnBurst(s.x, s.y - 20, "#ffdd55", 20, 120, 60);
+      spawnBurst(s.x, s.y - 24, "#7be0ff", 10, 95, 30);
+      return;
+    }
+
+    s.phase = "clear";
+    s.phaseT = 1.9;
+    s.clearSummary = { place, timeBonus, clearBonus, placeBonus, total };
+    s.message = `${c.name} CLEARED!`;
+    setFlash("COURSE CLEAR! +" + total, 1.5);
+    addPopup("COURSE CLEAR!", "#ffdd55");
+    spawnBurst(s.x, s.y - 20, "#ffdd55", 16, 100, 60);
+  }
+
+  function updateRace(input, dt) {
+    s.timer -= dt;
+    if (s.timer <= 0) {
+      s.timer = 0;
+      timeoutLevel();
+      return;
+    }
+    updateWeather(dt);
+    updateRivals(dt);
+    updatePlayer(input, dt);
   }
 
   function update(input, dt) {
+    const step = Number.isFinite(dt) ? clamp(dt, 0, 0.1) : 1 / 60;
+    if (s.mode === "title") {
+      s.titleT += step;
+      return;
+    }
+    s.time += step;
+    if (s.flash > 0) s.flash = Math.max(0, s.flash - step);
+    if (s.lightningFlash > 0) s.lightningFlash = Math.max(0, s.lightningFlash - step);
+    updateParticles(step);
+    updatePopups(step);
+
     if (s.mode !== "playing") return;
-    updatePlaying(input, dt);
-    s.camX = clamp(s.x - 100, 0, TERRAIN_MAX - W);
-  }
 
-  // ---------- Rendering ----------
-
-  function drawBackground(ctx, camX) {
-    // Desert sky bands.
-    ctx.fillStyle = "#18213a";
-    ctx.fillRect(0, 0, W, 70);
-    ctx.fillStyle = "#2b2c4a";
-    ctx.fillRect(0, 70, W, 40);
-    ctx.fillStyle = "#55364b";
-    ctx.fillRect(0, 110, W, 40);
-    ctx.fillStyle = "#8f4c47";
-    ctx.fillRect(0, 150, W, 40);
-    ctx.fillStyle = "#c06d4a";
-    ctx.fillRect(0, 190, W, 30);
-
-    // Low sun.
-    const sunX = Math.round(250 - camX * 0.04);
-    ctx.fillStyle = "#ffcf5a";
-    ctx.fillRect(sunX, 112, 26, 26);
-    ctx.fillStyle = "#ffe27a";
-    ctx.fillRect(sunX + 4, 116, 14, 14);
-    ctx.fillStyle = "#f0a94a";
-    ctx.fillRect(sunX, 128, 26, 4);
-
-    // Distant mesas (slow parallax).
-    for (let i = 0; i < 6; i++) {
-      const span = 720;
-      let mx = Math.floor((((i * 152 - camX * 0.22) % span) + span) % span) - 90;
-      const mh = 34 + ((i * 23) % 30);
-      ctx.fillStyle = "#4a3347";
-      ctx.fillRect(mx, 205 - mh, 100, mh);
-      ctx.fillRect(mx + 16, 205 - mh - 12, 54, 14);
-      ctx.fillStyle = "#5f4050";
-      ctx.fillRect(mx + 16, 205 - mh - 12, 54, 3);
+    if (s.phase === "intro") {
+      s.phaseT -= step;
+      s.camX = 0;
+      if (s.phaseT <= 0) {
+        s.phase = "race";
+        s.message = "";
+      }
+      return;
     }
-    for (let i = 0; i < 8; i++) {
-      const span = 640;
-      let mx = Math.floor((((i * 118 - camX * 0.4) % span) + span) % span) - 60;
-      const mh = 18 + ((i * 17) % 28);
-      ctx.fillStyle = "#3b2a3e";
-      ctx.fillRect(mx, 216 - mh, 80, mh);
-      ctx.fillRect(mx + 14, 216 - mh - 7, 40, 8);
+
+    if (s.phase === "clear") {
+      s.phaseT -= step;
+      if (s.phaseT <= 0 && s.level < LEVELS) {
+        s.level += 1;
+        loadLevel(s.level, { intro: true });
+      }
+      return;
+    }
+
+    if (s.phase === "race") {
+      updateRace(input, step);
+      if (s.course) s.camX = clamp(s.x - 100, 0, s.course.terrainMax - W);
     }
   }
 
-  function drawFinish(ctx, camX) {
-    const sx = Math.round(FINISH_X - camX);
+  // ---------- Rendering: helpers ----------
+
+  function drawBackground(ctx, c, camX, time, flash) {
+    const theme = c.theme;
+    if (theme === "foundry") {
+      ctx.fillStyle = "#141a33";
+      ctx.fillRect(0, 0, W, 44);
+      ctx.fillStyle = "#2a2344";
+      ctx.fillRect(0, 44, W, 44);
+      ctx.fillStyle = "#5a2d4e";
+      ctx.fillRect(0, 88, W, 30);
+      ctx.fillStyle = "#9a4a4a";
+      ctx.fillRect(0, 118, W, 28);
+      ctx.fillStyle = "#d17a4d";
+      ctx.fillRect(0, 146, W, 30);
+      ctx.fillStyle = "#e88f55";
+      ctx.fillRect(0, 176, W, 64);
+
+      // Low striped sun.
+      const sunX = Math.round(246 - camX * 0.03);
+      ctx.fillStyle = "#ffcf5a";
+      ctx.fillRect(sunX, 102, 30, 26);
+      ctx.fillStyle = "#ffe27a";
+      ctx.fillRect(sunX + 4, 106, 18, 16);
+      ctx.fillStyle = "#f0a94a";
+      ctx.fillRect(sunX, 114, 30, 3);
+      ctx.fillRect(sunX, 120, 30, 3);
+
+      // Distant foundry silhouettes and mesas.
+      for (let i = 0; i < 6; i += 1) {
+        const span = 760;
+        const mx = Math.floor(wrap(i * 158 - camX * 0.18, span)) - 100;
+        if (i % 2 === 0) {
+          const mh = 34 + ((i * 23) % 26);
+          ctx.fillStyle = "#4a3347";
+          ctx.fillRect(mx, 205 - mh, 100, mh);
+          ctx.fillRect(mx + 16, 205 - mh - 12, 54, 14);
+          ctx.fillStyle = "#5f4050";
+          ctx.fillRect(mx + 16, 205 - mh - 12, 54, 3);
+        } else {
+          ctx.fillStyle = "#463044";
+          ctx.fillRect(mx, 176, 58, 40);
+          ctx.fillStyle = "#543a4e";
+          ctx.fillRect(mx + 8, 132, 9, 46);
+          ctx.fillRect(mx + 36, 146, 8, 32);
+          ctx.fillStyle = "#ffcf5a";
+          for (let l = 0; l < 3; l += 1) {
+            if ((i + l) % 2 === 0) ctx.fillRect(mx + 12 + l * 14, 184, 4, 4);
+          }
+          // Smoke puffs drifting up from the stacks.
+          const smoke = wrap(time * 10 + i * 9, 34);
+          ctx.fillStyle = "rgba(190,170,190,0.4)";
+          ctx.fillRect(mx + 9 - Math.floor(smoke * 0.2), 128 - Math.floor(smoke), 8, 5);
+          ctx.fillRect(mx + 37 - Math.floor(smoke * 0.15), 142 - Math.floor(smoke), 6, 4);
+        }
+      }
+
+      // Closer slag heaps.
+      for (let i = 0; i < 8; i += 1) {
+        const span = 640;
+        const mx = Math.floor(wrap(i * 112 - camX * 0.38, span)) - 60;
+        const mh = 18 + ((i * 17) % 26);
+        ctx.fillStyle = "#38262f";
+        ctx.fillRect(mx, 214 - mh, 84, mh);
+        ctx.fillRect(mx + 16, 214 - mh - 8, 42, 9);
+        ctx.fillStyle = "#4a3038";
+        ctx.fillRect(mx + 16, 214 - mh - 8, 42, 2);
+      }
+
+      // Warm drifting embers.
+      for (let i = 0; i < 18; i += 1) {
+        const ex = Math.round(wrap(i * 71 + time * (9 + (i % 3) * 5) - camX * 0.45, W + 20)) - 10;
+        const ey = Math.round(120 - wrap(time * (10 + (i % 4) * 3) + i * 29, 110));
+        ctx.fillStyle = i % 3 === 0 ? "#ffdd55" : "#ff9a5a";
+        ctx.fillRect(ex, ey, i % 4 === 0 ? 2 : 1, i % 4 === 0 ? 2 : 1);
+      }
+    } else if (theme === "gulch") {
+      ctx.fillStyle = "#10162b";
+      ctx.fillRect(0, 0, W, 40);
+      ctx.fillStyle = "#1e2440";
+      ctx.fillRect(0, 40, W, 36);
+      ctx.fillStyle = "#343253";
+      ctx.fillRect(0, 76, W, 32);
+      ctx.fillStyle = "#584466";
+      ctx.fillRect(0, 108, W, 26);
+      ctx.fillStyle = "#7c5670";
+      ctx.fillRect(0, 134, W, 24);
+      ctx.fillStyle = "#a36a6e";
+      ctx.fillRect(0, 158, W, 26);
+      ctx.fillStyle = "#5a4a68";
+      ctx.fillRect(0, 184, W, 56);
+
+      // Heavy rain clouds.
+      for (let i = 0; i < 7; i += 1) {
+        const span = 460;
+        const cx = Math.floor(wrap(i * 91 - camX * 0.07, span)) - 60;
+        const cy = 22 + ((i * 13) % 34);
+        ctx.fillStyle = i % 2 === 0 ? "#2b3150" : "#3a4164";
+        ctx.fillRect(cx, cy, 78, 12);
+        ctx.fillRect(cx + 12, cy - 6, 46, 8);
+        ctx.fillRect(cx + 26, cy + 12, 34, 5);
+      }
+
+      // Distant canyon mesas.
+      for (let i = 0; i < 5; i += 1) {
+        const span = 720;
+        const mx = Math.floor(wrap(i * 164 - camX * 0.16, span)) - 90;
+        const mh = 38 + ((i * 29) % 30);
+        ctx.fillStyle = "#2f2b45";
+        ctx.fillRect(mx, 205 - mh, 110, mh);
+        ctx.fillRect(mx + 18, 205 - mh - 10, 56, 12);
+        ctx.fillStyle = "#40395a";
+        ctx.fillRect(mx + 18, 205 - mh - 10, 56, 3);
+      }
+      // Closer canyon walls and arches.
+      for (let i = 0; i < 7; i += 1) {
+        const span = 640;
+        const mx = Math.floor(wrap(i * 106 - camX * 0.34, span)) - 50;
+        const mh = 20 + ((i * 19) % 30);
+        ctx.fillStyle = "#3a2c44";
+        ctx.fillRect(mx, 214 - mh, 74, mh);
+        if (i % 3 === 0) {
+          ctx.fillStyle = "#2b2035";
+          ctx.fillRect(mx + 16, 214 - mh, 12, mh);
+        } else {
+          ctx.fillStyle = "#4c3a56";
+          ctx.fillRect(mx + 10, 214 - mh - 5, 34, 6);
+        }
+      }
+      // Distant rain curtains.
+      for (let i = 0; i < 26; i += 1) {
+        const rx = Math.round(wrap(i * 53 - camX * 0.5, W + 20)) - 10;
+        const ry = Math.round(wrap(time * 150 + i * 37, 190));
+        ctx.globalAlpha = 0.18;
+        ctx.fillStyle = "#a9c7e8";
+        ctx.fillRect(rx, ry, 1, 12);
+      }
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = flash > 0 ? "#16213a" : "#070b18";
+      ctx.fillRect(0, 0, W, 42);
+      ctx.fillStyle = flash > 0 ? "#223354" : "#0d1428";
+      ctx.fillRect(0, 42, W, 40);
+      ctx.fillStyle = flash > 0 ? "#2b3e62" : "#16203a";
+      ctx.fillRect(0, 82, W, 36);
+      ctx.fillStyle = flash > 0 ? "#34496f" : "#1f2c4a";
+      ctx.fillRect(0, 118, W, 30);
+      ctx.fillStyle = flash > 0 ? "#3d5480" : "#2b3a58";
+      ctx.fillRect(0, 148, W, 34);
+      ctx.fillStyle = "#34445f";
+      ctx.fillRect(0, 182, W, 58);
+
+      // Storm cloud banks.
+      for (let i = 0; i < 8; i += 1) {
+        const span = 420;
+        const cx = Math.floor(wrap(i * 83 - camX * 0.08, span)) - 60;
+        const cy = 14 + ((i * 11) % 30);
+        ctx.fillStyle = i % 2 === 0 ? "#111a30" : "#1c2845";
+        ctx.fillRect(cx, cy, 86, 12);
+        ctx.fillRect(cx + 14, cy - 6, 48, 8);
+      }
+
+      // Jagged mountain ridges.
+      for (let i = 0; i < 6; i += 1) {
+        const span = 700;
+        const mx = Math.floor(wrap(i * 150 - camX * 0.14, span)) - 90;
+        const peak = 44 + ((i * 31) % 34);
+        ctx.fillStyle = "#111a2e";
+        for (let step = 0; step < 7; step += 1) {
+          const w = 26 - Math.abs(step - 3) * 5;
+          const h = peak - Math.abs(step - 3) * 7;
+          ctx.fillRect(mx + step * 18, 206 - h, w, h);
+        }
+        ctx.fillStyle = flash > 0 ? "#9fb6da" : "#263756";
+        ctx.fillRect(mx + 54, 206 - peak, 12, 3);
+        if (i % 2 === 0) {
+          ctx.fillStyle = "#0d1526";
+          ctx.fillRect(mx + 58, 206 - peak - 18, 2, 18);
+          ctx.fillStyle = Math.floor(time * 2 + i) % 2 === 0 ? "#ff5a4d" : "#5a2828";
+          ctx.fillRect(mx + 57, 206 - peak - 20, 4, 3);
+        }
+      }
+      // Near ridge with pylons.
+      for (let i = 0; i < 8; i += 1) {
+        const span = 660;
+        const mx = Math.floor(wrap(i * 104 - camX * 0.34, span)) - 50;
+        const mh = 16 + ((i * 23) % 28);
+        ctx.fillStyle = "#0c1322";
+        ctx.fillRect(mx, 216 - mh, 76, mh);
+        if (i % 3 === 1) {
+          ctx.fillStyle = "#16243c";
+          ctx.fillRect(mx + 18, 216 - mh - 18, 2, 18);
+          ctx.fillRect(mx + 12, 216 - mh - 16, 14, 2);
+          ctx.fillRect(mx + 26, 216 - mh - 8, 4, 2);
+        }
+      }
+
+      // Slanted wind-driven rain.
+      for (let i = 0; i < 34; i += 1) {
+        const rx = Math.round(wrap(i * 47 + time * 65 - camX * 0.5, W + 24)) - 12;
+        const ry = Math.round(wrap(time * 190 + i * 41, 200));
+        ctx.globalAlpha = 0.22;
+        ctx.fillStyle = "#9fc7ef";
+        ctx.fillRect(rx, ry, 1, 13);
+        ctx.fillRect(rx - 2, ry + 13, 1, 4);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function drawTerrain(ctx, c, camX, time) {
+    const pal = THEME_PALETTES[c.theme] || THEME_PALETTES.foundry;
+    const step = 4;
+    for (let sx = 0; sx < W; sx += step) {
+      const wx = camX + sx;
+      const gy = Math.round(terrainY(c, wx));
+      const slope = slopeAt(c, wx);
+      ctx.fillStyle = pal.base;
+      ctx.fillRect(sx, gy, step + 1, H - gy);
+      ctx.fillStyle = pal.strata;
+      ctx.fillRect(sx, gy + 26, step + 1, 8);
+      ctx.fillStyle = pal.strata2;
+      ctx.fillRect(sx, gy + 58, step + 1, 6);
+
+      const isRamp = slope < -0.24;
+      ctx.fillStyle = isRamp ? pal.ramp : pal.surface;
+      ctx.fillRect(sx, gy, step + 1, 4);
+      ctx.fillStyle = isRamp ? pal.rampTop : pal.top;
+      ctx.fillRect(sx, gy, step + 1, 1);
+      ctx.fillStyle = pal.rampMark;
+      ctx.fillRect(sx, gy + 4, step + 1, 2);
+      if (isRamp && Math.floor(wx / 18) % 2 === 0) {
+        ctx.fillStyle = pal.rampMark;
+        ctx.fillRect(sx, gy + 1, 2, 2);
+      }
+      if (c.theme === "storm" && Math.floor(wx / 46) % 3 === 0) {
+        ctx.fillStyle = pal.accent;
+        ctx.globalAlpha = 0.5;
+        ctx.fillRect(sx, gy, 2, 1);
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // Hazard surface zones.
+    for (const z of s.zones) {
+      const x0 = Math.max(z.x0, camX - 4);
+      const x1 = Math.min(z.x1, camX + W + 4);
+      if (x1 <= x0) continue;
+      for (let wx = Math.floor(x0 / 4) * 4; wx < x1; wx += 4) {
+        const sx = Math.round(wx - camX);
+        if (sx < -4 || sx > W) continue;
+        const gy = Math.round(terrainY(c, wx));
+        if (z.type === "mud") {
+          ctx.fillStyle = "#3b2a1e";
+          ctx.fillRect(sx, gy, 4, 5);
+          if (Math.floor(wx / 12) % 2 === 0) {
+            ctx.fillStyle = "#59412c";
+            ctx.fillRect(sx, gy - 1, 2, 1);
+          }
+        } else if (z.type === "oil") {
+          ctx.fillStyle = "#15121f";
+          ctx.fillRect(sx, gy, 4, 4);
+          if (Math.floor(wx / 16) % 3 === 0) {
+            ctx.fillStyle = Math.floor(time * 4 + wx) % 2 === 0 ? "#6a4a9a" : "#4a3a72";
+            ctx.fillRect(sx, gy, 2, 1);
+          }
+        } else if (z.type === "sand") {
+          ctx.fillStyle = "#b08a55";
+          ctx.fillRect(sx, gy, 4, 3);
+          if (Math.floor(wx / 10) % 2 === 0) {
+            ctx.fillStyle = "#d9b878";
+            ctx.fillRect(sx + 1, gy - 1, 1, 1);
+          }
+        } else if (z.type === "puddle") {
+          ctx.fillStyle = "#4f97b8";
+          ctx.fillRect(sx, gy, 4, 3);
+          if (Math.floor(wx / 14) % 2 === 0) {
+            ctx.fillStyle = "#a8e0f0";
+            ctx.fillRect(sx + 1, gy, 2, 1);
+          }
+        }
+      }
+      // Zone warning sign.
+      const sx0 = Math.round(z.x0 - camX);
+      if (sx0 > -12 && sx0 < W + 12) {
+        const gy = Math.round(terrainY(c, z.x0));
+        ctx.fillStyle = "#d9e6f2";
+        ctx.fillRect(sx0, gy - 17, 2, 17);
+        ctx.fillStyle =
+          z.type === "mud"
+            ? "#8a5a36"
+            : z.type === "oil"
+              ? "#7a4fa8"
+              : z.type === "sand"
+                ? "#d9b878"
+                : "#4f97b8";
+        ctx.fillRect(sx0 - 4, gy - 22, 9, 7);
+        ctx.fillStyle = "#14161e";
+        ctx.fillRect(sx0 - 1, gy - 20, 3, 3);
+      }
+    }
+
+    // Roadside decor.
+    const baseIndex = Math.floor(camX / 90) - 1;
+    for (let k = baseIndex; k < baseIndex + 7; k += 1) {
+      const wx = k * 90 + 35;
+      if (wx < 0 || wx > c.terrainMax) continue;
+      const sx = Math.round(wx - camX);
+      if (sx < -20 || sx > W + 20) continue;
+      const gy = Math.round(terrainY(c, wx));
+      const kind = wrap(k * 3 + s.level, 4);
+      if (kind === 0) {
+        ctx.fillStyle = c.theme === "storm" ? "#4c556b" : "#8a6a52";
+        ctx.fillRect(sx, gy - 6, 9, 6);
+        ctx.fillStyle = c.theme === "storm" ? "#7e8ca6" : "#b08a6a";
+        ctx.fillRect(sx + 1, gy - 6, 4, 2);
+      } else if (kind === 1) {
+        ctx.fillStyle = c.theme === "gulch" ? "#4e6b4f" : "#6b7a3a";
+        ctx.fillRect(sx, gy - 5, 7, 5);
+        ctx.fillStyle = c.theme === "gulch" ? "#7fa87a" : "#8f9f4a";
+        ctx.fillRect(sx + 1, gy - 6, 3, 3);
+      } else if (kind === 2) {
+        ctx.fillStyle = "#d9e6f2";
+        ctx.fillRect(sx, gy - 12, 2, 12);
+        ctx.fillStyle = pal.accent;
+        ctx.fillRect(sx - 2, gy - 14, 6, 4);
+      } else {
+        ctx.fillStyle = pal.strata2;
+        ctx.fillRect(sx, gy - 2, 4, 2);
+        ctx.fillRect(sx + 7, gy - 3, 3, 3);
+      }
+    }
+
+    // Ramp lip warning flags.
+    for (const seg of c.segments) {
+      if (seg.type !== "linear" || seg.x1 - seg.x0 > 10) continue;
+      const lip = seg.x0;
+      const sx = Math.round(lip - camX);
+      if (sx < -24 || sx > W + 24) continue;
+      const gy = Math.round(terrainY(c, lip - 4));
+      ctx.fillStyle = "#f4f4f4";
+      ctx.fillRect(sx, gy - 20, 2, 20);
+      ctx.fillStyle = c.theme === "storm" ? "#7be0ff" : "#ff5a4d";
+      ctx.fillRect(sx + 2, gy - 20, 10, 6);
+      ctx.fillStyle = "#ffdd55";
+      ctx.fillRect(sx + 4, gy - 18, 5, 2);
+      ctx.fillStyle = "#fff3b0";
+      ctx.fillRect(sx - 12, gy - 1, 10, 2);
+      ctx.fillRect(sx - 7, gy - 4, 2, 2);
+      ctx.fillRect(sx - 5, gy - 6, 2, 2);
+    }
+  }
+
+  function drawFinish(ctx, c, camX) {
+    const sx = Math.round(c.finishX - camX);
     if (sx < -40 || sx > W + 40) return;
-    const gy = terrainY(FINISH_X);
-    // checkerboard banner
-    for (let row = 0; row < 9; row++) {
-      for (let col = 0; col < 2; col++) {
+    const gy = terrainY(c, c.finishX);
+    for (let row = 0; row < 9; row += 1) {
+      for (let col = 0; col < 2; col += 1) {
         ctx.fillStyle = (row + col) % 2 === 0 ? "#f4f4f4" : "#14161e";
         ctx.fillRect(sx - 12 + col * 6, gy - 58 + row * 6, 6, 6);
       }
@@ -437,270 +1642,593 @@ export function createGame({ seed = 1 } = {}) {
     ctx.fillStyle = "#d9e6f2";
     ctx.fillRect(sx - 16, gy - 70, 3, 70);
     ctx.fillRect(sx + 8, gy - 70, 3, 70);
-    ctx.fillStyle = "#ff5a4d";
+    ctx.fillStyle = c.theme === "storm" ? "#7be0ff" : "#ff5a4d";
     ctx.fillRect(sx - 18, gy - 76, 31, 10);
     ctx.fillStyle = "#ffe27a";
     ctx.font = "bold 7px monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.fillText("FINISH", sx - 2, gy - 74);
-    // ground checker
-    for (let k = 0; k < 6; k++) {
+    for (let k = 0; k < 6; k += 1) {
       ctx.fillStyle = k % 2 === 0 ? "#f4f4f4" : "#14161e";
       ctx.fillRect(sx - 12 + k * 4, gy + 1, 4, 4);
     }
   }
 
-  function drawTerrain(ctx, camX) {
-    const step = 4;
-    for (let sx = 0; sx < W; sx += step) {
-      const wx = camX + sx;
-      const gy = Math.round(terrainY(wx));
-      const slope = slopeAt(wx);
-      // Deep dirt base.
-      ctx.fillStyle = "#6b412a";
-      ctx.fillRect(sx, gy, step + 1, H - gy);
-      // Strata bands.
-      ctx.fillStyle = "#7d4d31";
-      ctx.fillRect(sx, gy + 26, step + 1, 8);
-      ctx.fillStyle = "#5c3622";
-      ctx.fillRect(sx, gy + 58, step + 1, 6);
-      // Surface layer.
-      const isRamp = slope < -0.24;
-      ctx.fillStyle = isRamp ? "#f0b04a" : "#c98a4b";
-      ctx.fillRect(sx, gy, step + 1, 4);
-      ctx.fillStyle = isRamp ? "#ffcf5a" : "#e0a45e";
-      ctx.fillRect(sx, gy, step + 1, 1);
-      ctx.fillStyle = "#9c6538";
-      ctx.fillRect(sx, gy + 4, step + 1, 2);
-      // Ramp guide chevrons appear as darker dashes on ramps.
-      if (isRamp && Math.floor(wx / 18) % 2 === 0) {
-        ctx.fillStyle = "#8a5a2a";
-        ctx.fillRect(sx, gy + 1, 2, 2);
-      }
-    }
-
-    // Roadside details / rocks.
-    for (let i = 0; i < 40; i++) {
-      const wx = i * 105 + 40;
-      const sx = Math.round(wx - camX);
-      if (sx < -20 || sx > W + 20) continue;
-      const gy = Math.round(terrainY(wx));
-      const kind = i % 4;
-      if (kind === 0) {
-        // boulder
-        ctx.fillStyle = "#8a6a52";
-        ctx.fillRect(sx, gy - 6, 9, 6);
-        ctx.fillStyle = "#b08a6a";
-        ctx.fillRect(sx + 1, gy - 6, 4, 2);
-      } else if (kind === 1) {
-        // scrub bush
-        ctx.fillStyle = "#6b7a3a";
-        ctx.fillRect(sx, gy - 5, 7, 5);
-        ctx.fillStyle = "#8f9f4a";
-        ctx.fillRect(sx + 1, gy - 6, 3, 3);
-      } else if (kind === 2) {
-        // marker post
-        ctx.fillStyle = "#d9e6f2";
-        ctx.fillRect(sx, gy - 12, 2, 12);
-        ctx.fillStyle = "#ffcf5a";
-        ctx.fillRect(sx - 2, gy - 14, 6, 4);
+  function drawGates(ctx, c, camX, time) {
+    for (const g of s.gates) {
+      const sx = Math.round(g.x - camX);
+      if (sx < -34 || sx > W + 34) continue;
+      const gy = Math.round(terrainY(c, g.x));
+      if (g.used) {
+        ctx.fillStyle = "#334054";
+        ctx.fillRect(sx - 10, gy - 46, 3, 46);
+        ctx.fillRect(sx + 8, gy - 46, 3, 46);
+        ctx.fillRect(sx - 10, gy - 49, 21, 4);
       } else {
-        // small stones
-        ctx.fillStyle = "#5c3622";
-        ctx.fillRect(sx, gy - 2, 4, 2);
-        ctx.fillRect(sx + 7, gy - 3, 3, 3);
+        const pulse = Math.floor(time * 8 + g.bob) % 2 === 0;
+        ctx.fillStyle = "#ffcf5a";
+        ctx.fillRect(sx - 10, gy - 48, 3, 48);
+        ctx.fillRect(sx + 8, gy - 48, 3, 48);
+        ctx.fillStyle = pulse ? "#7be0ff" : "#c9f6ff";
+        ctx.fillRect(sx - 11, gy - 52, 23, 5);
+        ctx.fillStyle = "rgba(123,224,255,0.25)";
+        ctx.fillRect(sx - 9, gy - 47, 1, 44);
+        ctx.fillRect(sx + 9, gy - 47, 1, 44);
+        ctx.fillStyle = pulse ? "#7be0ff" : "#4aa8c8";
+        for (let k = 0; k < 3; k += 1) {
+          const cy = gy - 40 + k * 12;
+          ctx.fillRect(sx - 6, cy, 6, 2);
+          ctx.fillRect(sx - 3, cy - 3, 4, 2);
+          ctx.fillRect(sx - 3, cy + 3, 4, 2);
+          ctx.fillRect(sx + 1, cy - 1, 3, 2);
+        }
       }
     }
-
-    // Ramp lip warning flags.
-    for (const lip of RAMP_LIPS) {
-      const sx = Math.round(lip - camX);
-      if (sx < -24 || sx > W + 24) continue;
-      const gy = Math.round(terrainY(lip - 4));
-      ctx.fillStyle = "#f4f4f4";
-      ctx.fillRect(sx, gy - 20, 2, 20);
-      ctx.fillStyle = "#ff5a4d";
-      ctx.fillRect(sx + 2, gy - 20, 10, 6);
-      ctx.fillStyle = "#ffdd55";
-      ctx.fillRect(sx + 4, gy - 18, 5, 2);
-      // arrow pointing up-ramp
-      ctx.fillStyle = "#fff3b0";
-      ctx.fillRect(sx - 12, gy - 1, 10, 2);
-      ctx.fillRect(sx - 7, gy - 4, 2, 2);
-      ctx.fillRect(sx - 5, gy - 6, 2, 2);
-    }
-
-    drawFinish(ctx, camX);
   }
 
-  function drawBike(ctx, sx, sy, angle, wobble) {
-    const groundY = terrainY(s.x);
-    // Ground shadow.
-    const shadowX = Math.round(s.x - s.camX);
-    const shadowY = Math.round(groundY);
-    ctx.globalAlpha = 0.28;
-    ctx.fillStyle = "#000000";
-    ctx.fillRect(shadowX - 12, shadowY - 1, 24, 4);
-    ctx.globalAlpha = 1;
+  function drawPickupIcon(ctx, type, sx, sy, time, idx) {
+    const pulse = Math.floor(time * 5 + idx) % 2 === 0;
+    ctx.fillStyle = pulse ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.12)";
+    ctx.fillRect(sx - 8, sy - 8, 16, 1);
+    ctx.fillRect(sx - 8, sy + 7, 16, 1);
+    ctx.fillRect(sx - 8, sy - 8, 1, 16);
+    ctx.fillRect(sx + 7, sy - 8, 1, 16);
 
-    const wob = wobble > 0 ? Math.sin(s.time * 40) * 0.15 * wobble : 0;
+    if (type === "nitro") {
+      ctx.fillStyle = "#e8fbff";
+      ctx.fillRect(sx - 5, sy - 6, 10, 12);
+      ctx.fillStyle = "#35b6d9";
+      ctx.fillRect(sx - 4, sy - 5, 8, 10);
+      ctx.fillStyle = "#1d7f9c";
+      ctx.fillRect(sx - 5, sy - 2, 10, 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(sx - 2, sy - 8, 4, 2);
+      ctx.fillStyle = "#ffe27a";
+      ctx.fillRect(sx, sy - 4, 2, 3);
+      ctx.fillRect(sx - 2, sy - 1, 2, 2);
+      ctx.fillRect(sx, sy + 1, 2, 2);
+    } else if (type === "cool") {
+      ctx.fillStyle = "#e8fbff";
+      ctx.fillRect(sx - 6, sy - 6, 12, 12);
+      ctx.fillStyle = "#4fa8e0";
+      ctx.fillRect(sx - 5, sy - 5, 10, 10);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(sx - 1, sy - 4, 2, 8);
+      ctx.fillRect(sx - 4, sy - 1, 8, 2);
+      ctx.fillStyle = "#bfe9ff";
+      ctx.fillRect(sx - 4, sy - 4, 2, 2);
+      ctx.fillRect(sx + 2, sy + 2, 2, 2);
+    } else if (type === "wrench") {
+      ctx.fillStyle = "#0b1a14";
+      ctx.fillRect(sx - 6, sy - 7, 12, 13);
+      ctx.fillStyle = "#57e389";
+      ctx.fillRect(sx - 5, sy - 6, 10, 9);
+      ctx.fillRect(sx - 3, sy + 3, 6, 2);
+      ctx.fillRect(sx - 1, sy + 5, 2, 1);
+      ctx.fillStyle = "#e8fff6";
+      ctx.fillRect(sx - 1, sy - 5, 3, 2);
+      ctx.fillRect(sx, sy - 3, 1, 6);
+      ctx.fillRect(sx - 2, sy, 5, 1);
+    } else if (type === "x2") {
+      ctx.fillStyle = "#8a5a12";
+      ctx.fillRect(sx - 7, sy - 6, 14, 12);
+      ctx.fillStyle = "#ffcf5a";
+      ctx.fillRect(sx - 6, sy - 5, 12, 10);
+      ctx.fillStyle = "#fff3b0";
+      ctx.fillRect(sx - 6, sy - 5, 12, 2);
+      ctx.fillStyle = "#2a1c08";
+      ctx.font = "bold 7px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText("x2", sx, sy - 3);
+    } else if (type === "time") {
+      ctx.fillStyle = "#5a2440";
+      ctx.fillRect(sx - 6, sy - 7, 12, 13);
+      ctx.fillStyle = "#ff7fb0";
+      ctx.fillRect(sx - 5, sy - 6, 10, 11);
+      ctx.fillStyle = "#ffe6f0";
+      ctx.fillRect(sx - 3, sy - 5, 6, 8);
+      ctx.fillStyle = "#5a2440";
+      ctx.fillRect(sx - 1, sy - 4, 1, 4);
+      ctx.fillRect(sx, sy - 1, 3, 1);
+      ctx.fillStyle = "#ffdd55";
+      ctx.fillRect(sx - 3, sy - 9, 2, 2);
+      ctx.fillRect(sx + 1, sy - 9, 2, 2);
+    }
+  }
+
+  function drawPickups(ctx, c, camX, time) {
+    for (let i = 0; i < s.pickups.length; i += 1) {
+      const p = s.pickups[i];
+      if (p.collected) continue;
+      const sx = Math.round(p.x - camX);
+      if (sx < -20 || sx > W + 20) continue;
+      const sy = Math.round(p.y + Math.sin(time * 3 + p.bob) * 3);
+      drawPickupIcon(ctx, p.type, sx, sy, time, i);
+    }
+  }
+
+  function drawRocks(ctx, c, camX) {
+    for (const r of s.rocks) {
+      if (r.broken) continue;
+      const sx = Math.round(r.x - camX);
+      if (sx < -24 || sx > W + 24) continue;
+      const gy = Math.round(terrainY(c, r.x));
+      const size = r.size;
+      const w = size * 2 + 4;
+      const h = size * 2 + 1;
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.fillRect(sx - w / 2 - 1, gy - 1, w + 2, 3);
+      ctx.fillStyle = c.theme === "storm" ? "#3b4358" : c.theme === "gulch" ? "#555264" : "#6d4c3d";
+      ctx.fillRect(sx - Math.round(w / 2), gy - h, w, h);
+      ctx.fillRect(sx - Math.round(w / 2) + 2, gy - h - 2, w - 4, 2);
+      ctx.fillStyle = c.theme === "storm" ? "#8fa0bb" : c.theme === "gulch" ? "#9a97a8" : "#b08a6a";
+      ctx.fillRect(sx - Math.round(w / 2) + 1, gy - h, Math.round(w / 2), 3);
+      ctx.fillRect(sx - Math.round(w / 2) + 3, gy - h - 2, 4, 2);
+      ctx.fillStyle = c.theme === "storm" ? "#5c6d8a" : "#5c3e32";
+      ctx.fillRect(sx - 1, gy - h + 4, 2, h - 5);
+      ctx.fillRect(sx + 2, gy - 4, 4, 2);
+    }
+  }
+
+  function drawParticles(ctx, camX) {
+    for (const p of s.particles) {
+      const sx = Math.round(p.x - camX);
+      if (sx < -8 || sx > W + 8) continue;
+      ctx.globalAlpha = Math.max(0.15, p.life / p.maxLife);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(sx, Math.round(p.y), p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawShieldAura(ctx, sx, sy, time) {
+    const pulse = Math.floor(time * 10) % 2;
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = pulse ? "#7be0ff" : "#57e389";
+    ctx.fillRect(sx - 17, sy - 33, 34, 2);
+    ctx.fillRect(sx - 17, sy - 1, 34, 2);
+    ctx.fillRect(sx - 17, sy - 33, 2, 34);
+    ctx.fillRect(sx + 15, sy - 33, 2, 34);
+    ctx.globalAlpha = 0.13;
+    ctx.fillRect(sx - 15, sy - 31, 30, 30);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "#7df0a0";
+    ctx.fillRect(sx + 10, sy - 32, 9, 9);
+    ctx.fillStyle = "#0b1a14";
+    ctx.fillRect(sx + 12, sy - 30, 5, 5);
+    ctx.fillStyle = "#eafff2";
+    ctx.fillRect(sx + 14, sy - 29, 1, 3);
+  }
+
+  function drawBikeSprite(ctx, sx, sy, angle, wobble, pal, time, opts = {}) {
+    const wob = wobble > 0 ? Math.sin(time * 40) * 0.15 * wobble : 0;
     ctx.save();
     ctx.translate(Math.round(sx), Math.round(sy) - 12);
     ctx.rotate(angle + wob);
 
     // Rear wheel.
-    ctx.fillStyle = "#16181f";
+    ctx.fillStyle = pal.tire;
     ctx.fillRect(-14, 3, 7, 9);
-    ctx.fillStyle = "#0e1016";
+    ctx.fillStyle = pal.tireDark;
     ctx.fillRect(-12, 0, 4, 12);
-    ctx.fillStyle = "#8fa3b8";
+    ctx.fillStyle = pal.metal;
     ctx.fillRect(-11, 4, 3, 3);
 
     // Front wheel.
-    ctx.fillStyle = "#16181f";
+    ctx.fillStyle = pal.tire;
     ctx.fillRect(6, 3, 7, 9);
-    ctx.fillStyle = "#0e1016";
+    ctx.fillStyle = pal.tireDark;
     ctx.fillRect(8, 0, 4, 12);
-    ctx.fillStyle = "#8fa3b8";
+    ctx.fillStyle = pal.metal;
     ctx.fillRect(8, 4, 3, 3);
 
     // Forks and handlebars.
-    ctx.fillStyle = "#8fa3b8";
+    ctx.fillStyle = pal.metal;
     ctx.fillRect(6, -4, 2, 8);
     ctx.fillRect(4, -8, 2, 5);
     ctx.fillStyle = "#2b303a";
     ctx.fillRect(2, -10, 7, 2);
 
     // Engine block and exhaust.
-    ctx.fillStyle = "#3a4a5e";
+    ctx.fillStyle = pal.engine;
     ctx.fillRect(-5, 0, 8, 5);
-    ctx.fillStyle = "#cfe0ef";
+    ctx.fillStyle = pal.exhaust;
     ctx.fillRect(-8, -2, 8, 2);
-    ctx.fillStyle = "#6e7f96";
+    ctx.fillStyle = pal.metalDark;
     ctx.fillRect(-12, -2, 4, 2);
 
     // Frame / tank / fender.
-    ctx.fillStyle = "#e04a3a";
+    ctx.fillStyle = pal.frame;
     ctx.fillRect(-6, -7, 11, 5);
-    ctx.fillStyle = "#ff8a3d";
+    ctx.fillStyle = pal.frameHi;
     ctx.fillRect(-4, -8, 6, 2);
-    ctx.fillStyle = "#ffcf5a";
+    ctx.fillStyle = pal.trim;
     ctx.fillRect(1, -6, 3, 3);
-    ctx.fillStyle = "#e04a3a";
+    ctx.fillStyle = pal.frame;
     ctx.fillRect(3, -2, 7, 2);
-    ctx.fillStyle = "#b83227";
+    ctx.fillStyle = pal.frameDark;
     ctx.fillRect(-9, -5, 4, 2);
 
     // Rider leg and boot.
-    ctx.fillStyle = "#27364a";
+    ctx.fillStyle = pal.leg;
     ctx.fillRect(-4, -3, 5, 5);
-    ctx.fillStyle = "#16181f";
+    ctx.fillStyle = pal.tire;
     ctx.fillRect(-1, 1, 4, 2);
 
     // Rider torso.
-    ctx.fillStyle = "#2fa4a8";
+    ctx.fillStyle = pal.rider;
     ctx.fillRect(-2, -14, 7, 8);
-    ctx.fillStyle = "#1f7a80";
+    ctx.fillStyle = pal.riderShade;
     ctx.fillRect(-2, -8, 7, 2);
-    ctx.fillStyle = "#cfe0ef";
+    ctx.fillStyle = pal.exhaust;
     ctx.fillRect(2, -13, 2, 5);
 
     // Arm to handlebars.
-    ctx.fillStyle = "#2fa4a8";
+    ctx.fillStyle = pal.rider;
     ctx.fillRect(3, -13, 4, 3);
-    ctx.fillStyle = "#ffd9ad";
+    ctx.fillStyle = pal.skin;
     ctx.fillRect(5, -10, 3, 3);
 
     // Helmet.
-    ctx.fillStyle = "#ffcf5a";
+    ctx.fillStyle = pal.helmet;
     ctx.fillRect(0, -20, 8, 6);
     ctx.fillRect(-1, -18, 2, 4);
-    ctx.fillStyle = "#ffe27a";
+    ctx.fillStyle = pal.helmetHi;
     ctx.fillRect(2, -20, 4, 2);
-    ctx.fillStyle = "#16181f";
+    ctx.fillStyle = pal.tire;
     ctx.fillRect(5, -17, 4, 2);
-    ctx.fillStyle = "#d9a13a";
+    ctx.fillStyle = pal.helmetDark;
     ctx.fillRect(0, -21, 6, 2);
 
     ctx.restore();
 
-    // Boost / overheat exhaust flame.
-    if (s.boost) {
+    const bx = Math.round(sx);
+    const by = Math.round(sy);
+    if (opts.nitro) {
+      ctx.fillStyle = "#c9f6ff";
+      ctx.fillRect(bx - 20, by - 8, 6, 4);
+      ctx.fillStyle = "#7be0ff";
+      ctx.fillRect(bx - 26, by - 7, 8, 4);
+      ctx.fillStyle = "#35b6d9";
+      ctx.fillRect(bx - 32, by - 6, 7, 3);
+    } else if (opts.boost) {
       ctx.fillStyle = "#ffdd55";
-      ctx.fillRect(Math.round(sx) - 22, Math.round(sy) - 7, 6, 4);
+      ctx.fillRect(bx - 22, by - 7, 6, 4);
       ctx.fillStyle = "#ff7a3d";
-      ctx.fillRect(Math.round(sx) - 27, Math.round(sy) - 6, 6, 2);
-    } else if (s.overheat > 0) {
-      const f = Math.floor(s.time * 20) % 2 === 0;
+      ctx.fillRect(bx - 27, by - 6, 6, 2);
+    } else if (opts.overheat) {
+      const f = Math.floor(time * 20) % 2 === 0;
       ctx.fillStyle = f ? "#ff5a4d" : "#ffb347";
-      ctx.fillRect(Math.round(sx) - 19, Math.round(sy) - 8, 4, 3);
+      ctx.fillRect(bx - 19, by - 8, 4, 3);
     }
   }
 
-  function drawHud(ctx, camX) {
-    ctx.fillStyle = "#0d1320";
-    ctx.fillRect(0, 0, W, 22);
-    ctx.fillStyle = "#33415a";
-    ctx.fillRect(0, 21, W, 1);
+  function drawPlayer(ctx, c) {
+    const sx = Math.round(s.x - s.camX);
+    const groundY = Math.round(terrainY(c, s.x));
+    const sy = Math.round(s.y);
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(sx - 12, groundY - 1, 24, 4);
+    ctx.globalAlpha = 1;
+    if (s.shield) drawShieldAura(ctx, sx, sy, s.time);
+    if (s.invuln > 0 && Math.floor(s.time * 20) % 2 === 0) ctx.globalAlpha = 0.6;
+    drawBikeSprite(ctx, sx, sy, s.angle, s.wobble, RIVET_PAL, s.time, {
+      boost: s.boost,
+      nitro: s.nitro > 0,
+      overheat: s.overheat > 0 && !s.boost,
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  function drawRival(ctx, c, r) {
+    const sx = Math.round(r.x - s.camX);
+    if (sx < -40 || sx > W + 40) return;
+    const gy = Math.round(terrainY(c, r.x));
+    const sy = Math.round(r.y);
+    const ang = Math.atan(clamp(slopeAt(c, r.x), -0.85, 0.85));
+    const scale = r.isBoss ? 1 : 0;
+
+    ctx.globalAlpha = 0.24;
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(sx - 13 - scale * 3, gy - 1, 26 + scale * 6, 4);
+    ctx.globalAlpha = 1;
+
+    ctx.save();
+    ctx.translate(sx, sy - 9);
+    ctx.rotate(ang);
+
+    // Wheels.
+    ctx.fillStyle = "#14161d";
+    ctx.fillRect(-13 - scale * 2, 1, 8 + scale, 10 + scale);
+    ctx.fillRect(5, 1, 8 + scale, 10 + scale);
+    ctx.fillStyle = "#0c0e14";
+    ctx.fillRect(-10 - scale * 2, 3, 3, 4);
+    ctx.fillRect(8, 3, 3, 4);
+
+    // Chassis / body.
+    ctx.fillStyle = r.accent;
+    ctx.fillRect(-12 - scale * 2, -5, 22 + scale * 4, 7);
+    ctx.fillStyle = r.color;
+    ctx.fillRect(-10 - scale, -6, 18 + scale * 2, 5);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(-8, -6, 3, 2);
+    ctx.fillStyle = r.accent;
+    ctx.fillRect(7 + scale, -2, 5 + scale, 2);
+
+    // Driver.
+    ctx.fillStyle = r.accent;
+    ctx.fillRect(-3, -13, 7, 8);
+    ctx.fillStyle = r.color;
+    ctx.fillRect(-2, -17, 7, 6);
+    ctx.fillStyle = "#14161d";
+    ctx.fillRect(2, -15, 4, 2);
+    ctx.fillStyle = r.color;
+    ctx.fillRect(4, -12, 4, 2);
+
+    // Champion boss: crown, spikes and heavy bumper.
+    if (r.isBoss) {
+      ctx.fillStyle = "#ffdd55";
+      ctx.fillRect(-3, -21, 2, 4);
+      ctx.fillRect(0, -23, 2, 6);
+      ctx.fillRect(3, -21, 2, 4);
+      ctx.fillStyle = "#ff5a4d";
+      ctx.fillRect(-1, -21, 2, 2);
+      ctx.fillStyle = "#5c3a44";
+      ctx.fillRect(12, -4, 4, 4);
+      ctx.fillRect(-17, -4, 4, 4);
+    }
+    ctx.restore();
+
+    // Exhaust / boost flame.
+    if (r.boost > 0 || r.isBoss) {
+      const pulse = Math.floor(s.time * 16) % 2 === 0;
+      ctx.fillStyle = r.isBoss ? "#ff5a4d" : r.color;
+      ctx.fillRect(sx - 19 - scale * 3, sy - 8, pulse ? 7 : 5, 3);
+      ctx.fillStyle = "#ffdd55";
+      ctx.fillRect(sx - 23 - scale * 3, sy - 7, pulse ? 5 : 3, 2);
+    }
+
+    // Rival name tag when nearby or for the boss.
+    if (r.isBoss || Math.abs(r.x - s.x) < 130) {
+      ctx.font = "bold 6px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = r.isBoss ? "#ffdd55" : r.color;
+      ctx.fillText(r.name, sx, sy - 37 - scale * 5);
+    }
+  }
+
+  function drawStrikes(ctx, c, camX, time) {
+    for (const st of s.strikes) {
+      const sx = Math.round(st.x - camX);
+      if (sx < -40 || sx > W + 40) continue;
+      const gy = Math.round(terrainY(c, st.x));
+      if (st.warn > 0) {
+        const blink = Math.floor(time * 14) % 2 === 0;
+        ctx.globalAlpha = blink ? 0.9 : 0.45;
+        ctx.fillStyle = "#ffdd55";
+        ctx.fillRect(sx - 16, gy - 2, 32, 3);
+        ctx.fillRect(sx - 12, gy - 5, 24, 2);
+        ctx.fillStyle = "#ffe27a";
+        for (let k = 0; k < 5; k += 1) {
+          ctx.fillRect(sx - 1, gy - 14 - k * 11, 2, 6);
+        }
+        ctx.fillStyle = "#fff3b0";
+        ctx.font = "bold 11px monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("!", sx, gy - 78);
+        ctx.globalAlpha = 1;
+      }
+      if (st.strike > 0) {
+        const seed = st.seed || 0;
+        ctx.fillStyle = "#eaffff";
+        let bx = sx - 4 + Math.round(Math.sin(seed * 20) * 8);
+        let by = gy - 92;
+        for (let k = 0; k < 8; k += 1) {
+          const nx = sx + Math.round((seed - 0.5) * 24 + Math.sin(k * 1.7 + seed * 9) * 10) - (7 - k) * 1;
+          const ny = gy - 80 + k * 10;
+          ctx.fillRect(Math.min(bx, nx), by, Math.max(3, Math.abs(nx - bx) + 3), 5);
+          ctx.fillRect(nx, ny, 4, 8);
+          bx = nx;
+          by = ny + 6;
+        }
+        ctx.fillStyle = "#7be0ff";
+        ctx.fillRect(sx - 2, gy - 60, 4, 60);
+        ctx.fillStyle = "#eaffff";
+        ctx.fillRect(sx - 10, gy - 7, 20, 3);
+        ctx.fillRect(sx - 16, gy - 3, 32, 2);
+        ctx.fillRect(sx - 5, gy - 13, 10, 3);
+      }
+    }
+  }
+
+  function drawRain(ctx, c, camX, time) {
+    if (!c.weather.rain) return;
+    const count = c.weather.storm ? 64 : 42;
+    const slant = c.weather.storm ? 5 : 2;
+    for (let i = 0; i < count; i += 1) {
+      const rx = Math.round(wrap(i * 43 + time * (c.weather.storm ? 85 : 55) - camX * 0.75, W + 30)) - 15;
+      const ry = Math.round(wrap(time * (c.weather.storm ? 240 : 190) + i * 31, H + 20)) - 10;
+      ctx.globalAlpha = c.weather.storm ? 0.38 : 0.3;
+      ctx.fillStyle = "#b7d8f5";
+      ctx.fillRect(rx, ry, 1, 8);
+      ctx.fillRect(rx + slant, ry + 8, 1, 5);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawPopups(ctx, camX) {
+    ctx.font = "bold 7px monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    for (const p of s.popups) {
+      const sx = Math.round(p.x - camX);
+      if (sx < -40 || sx > W + 40) continue;
+      ctx.globalAlpha = Math.max(0, Math.min(1, (p.life / p.maxLife) * 1.5));
+      ctx.fillStyle = "#0b1220";
+      ctx.fillText(p.text, sx + 1, Math.round(p.y) + 1);
+      ctx.fillStyle = p.color;
+      ctx.fillText(p.text, sx, Math.round(p.y));
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ---------- Rendering: HUD / banners ----------
+
+  function drawHud(ctx, c) {
+    const pal = THEME_PALETTES[c.theme] || THEME_PALETTES.foundry;
+    ctx.fillStyle = "#0b1220";
+    ctx.fillRect(0, 0, W, 26);
+    ctx.fillStyle = pal.accent;
+    ctx.globalAlpha = 0.65;
+    ctx.fillRect(0, 25, W, 1);
+    ctx.globalAlpha = 1;
 
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
 
-    // Timer.
+    // Row 1: timer, lives, level, score.
     const sec = Math.max(0, Math.ceil(s.timer));
     ctx.fillStyle = sec <= 10 ? (Math.floor(s.time * 6) % 2 === 0 ? "#ff5a4d" : "#ffcf5a") : "#e8f0f8";
     ctx.font = "bold 10px monospace";
-    ctx.fillText(`TIME ${String(sec).padStart(2, "0")}`, 5, 6);
+    ctx.fillText(`TIME ${String(sec).padStart(2, "0")}`, 4, 3);
 
-    // Heat bar.
     ctx.font = "bold 7px monospace";
-    ctx.fillStyle = s.overheat > 0 ? "#ff5a4d" : "#9fb4c8";
-    ctx.fillText(s.overheat > 0 ? "OVERHEAT" : `HEAT ${Math.round(s.heat)}%`, 60, 2);
-    ctx.fillStyle = "#8fa3b8";
-    ctx.fillRect(60, 11, 64, 7);
-    ctx.fillStyle = "#0b1018";
-    ctx.fillRect(61, 12, 62, 5);
-    const heatW = Math.round((62 * s.heat) / 100);
-    const flick = s.overheat > 0 && Math.floor(s.time * 12) % 2 === 0;
-    ctx.fillStyle = flick ? "#ffffff" : s.heat < 55 ? "#69f0ae" : s.heat < 85 ? "#ffdd55" : "#ff5a4d";
-    ctx.fillRect(61, 12, heatW, 5);
-    // heat limit tick
-    ctx.fillStyle = "#e8f0f8";
-    ctx.fillRect(108, 10, 1, 9);
-
-    // Distance bar.
-    const distPct = Math.max(0, Math.min(100, Math.floor((s.x / FINISH_X) * 100)));
     ctx.fillStyle = "#9fb4c8";
-    ctx.fillText(`DIST ${distPct}%`, 130, 2);
-    ctx.fillStyle = "#8fa3b8";
-    ctx.fillRect(130, 11, 54, 7);
-    ctx.fillStyle = "#0b1018";
-    ctx.fillRect(131, 12, 52, 5);
-    ctx.fillStyle = "#49c6e5";
-    ctx.fillRect(131, 12, Math.round((52 * Math.min(s.x, FINISH_X)) / FINISH_X), 5);
-    // finish tick
-    ctx.fillStyle = "#f4f4f4";
-    ctx.fillRect(180, 10, 2, 9);
+    ctx.fillText("LIVES", 54, 2);
+    for (let i = 0; i < BASE_LIVES; i += 1) {
+      const hx = 54 + i * 7;
+      const alive = i < s.lives;
+      ctx.fillStyle = alive ? "#ff6b6b" : "#344055";
+      ctx.fillRect(hx, 11, 5, 5);
+      ctx.fillRect(hx + 1, 10, 3, 7);
+      if (alive) {
+        ctx.fillStyle = "#ffb3b3";
+        ctx.fillRect(hx + 1, 11, 1, 1);
+      }
+    }
+    ctx.fillStyle = "#ffdd55";
+    ctx.fillText(`LV ${s.level}/${LEVELS}`, 82, 3);
+    ctx.fillStyle = "#7be0ff";
+    ctx.fillText(`${s.rivals.length}R`, 82, 12);
 
-    // Score.
     ctx.fillStyle = "#ffdd55";
     ctx.font = "bold 9px monospace";
     ctx.textAlign = "right";
-    ctx.fillText(String(Math.floor(s.score)).padStart(6, "0"), W - 5, 7);
+    ctx.fillText(String(Math.floor(s.score)).padStart(6, "0"), W - 5, 4);
+
+    // Row 2: heat and distance bars.
+    ctx.textAlign = "left";
+    ctx.font = "bold 7px monospace";
+    ctx.fillStyle = s.overheat > 0 ? "#ff5a4d" : "#9fb4c8";
+    ctx.fillText(s.overheat > 0 ? "OVER" : "HEAT", 4, 14);
+    ctx.fillStyle = "#8fa3b8";
+    ctx.fillRect(28, 13, 58, 7);
+    ctx.fillStyle = "#0b1018";
+    ctx.fillRect(29, 14, 56, 5);
+    const heatW = Math.round((56 * clamp(s.heat, 0, 100)) / 100);
+    const flick = s.overheat > 0 && Math.floor(s.time * 12) % 2 === 0;
+    ctx.fillStyle = flick ? "#ffffff" : s.heat < 55 ? "#69f0ae" : s.heat < 85 ? "#ffdd55" : "#ff5a4d";
+    ctx.fillRect(29, 14, heatW, 5);
+    ctx.fillStyle = "#e8f0f8";
+    ctx.fillRect(76, 12, 1, 9);
+
+    ctx.fillStyle = "#9fb4c8";
+    ctx.fillText("DIST", 92, 14);
+    ctx.fillStyle = "#8fa3b8";
+    ctx.fillRect(116, 13, 46, 7);
+    ctx.fillStyle = "#0b1018";
+    ctx.fillRect(117, 14, 44, 5);
+    const distPct = clamp(s.x / c.finishX, 0, 1);
+    ctx.fillStyle = "#49c6e5";
+    ctx.fillRect(117, 14, Math.round(44 * distPct), 5);
+    for (const r of s.rivals) {
+      const px = 117 + Math.round(44 * clamp(r.x / c.finishX, 0, 1));
+      ctx.fillStyle = r.color;
+      ctx.fillRect(px, 13, 2, 7);
+    }
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(117 + Math.round(44 * distPct), 13, 2, 7);
+
+    // Active effect badges.
+    let bx = 168;
+    if (s.shield) {
+      ctx.fillStyle = "#57e389";
+      ctx.fillRect(bx, 13, 9, 9);
+      ctx.fillStyle = "#0b1a14";
+      ctx.fillRect(bx + 2, 15, 5, 4);
+      ctx.fillStyle = "#eafff2";
+      ctx.fillRect(bx + 4, 15, 1, 4);
+      ctx.fillStyle = "#7df0a0";
+      ctx.font = "bold 6px monospace";
+      ctx.fillText("SHD", bx + 11, 15);
+      bx += 36;
+    }
+    if (s.nitro > 0) {
+      ctx.fillStyle = "#7be0ff";
+      ctx.font = "bold 7px monospace";
+      ctx.fillText(`N2 ${Math.ceil(s.nitro)}`, bx, 14);
+      bx += 32;
+    }
+    if (s.multiplier > 1) {
+      ctx.fillStyle = "#ffdd55";
+      ctx.font = "bold 7px monospace";
+      ctx.fillText(`x2 ${Math.ceil(s.multiplierTimer)}`, bx, 14);
+      bx += 30;
+    }
+    if (c.weather.wind > 0) {
+      const windNow = Math.round(
+        (Math.sin(s.time * 0.85) * 0.6 + Math.sin(s.time * 2.1 + 1.3) * 0.4) * c.weather.wind,
+      );
+      const strong = Math.abs(windNow) > 14;
+      ctx.fillStyle = strong ? (Math.floor(s.time * 8) % 2 === 0 ? "#ffdd55" : "#9fb4c8") : "#68788c";
+      ctx.font = "bold 6px monospace";
+      ctx.textAlign = "right";
+      ctx.fillText("WIND", W - 5, 15);
+      const dir = windNow >= 0 ? 1 : -1;
+      const ax = W - 24;
+      ctx.fillRect(ax, 17, 8, 1);
+      ctx.fillRect(ax + (dir > 0 ? 6 : 0), 15, 2, 1);
+      ctx.fillRect(ax + (dir > 0 ? 6 : 0), 19, 2, 1);
+      ctx.textAlign = "left";
+    }
 
     // Speed indicator bottom-right.
     const kmh = Math.round(s.vx * 0.55);
     ctx.fillStyle = "rgba(8,14,24,0.7)";
     ctx.fillRect(W - 58, H - 20, 54, 16);
-    ctx.fillStyle = "#cfe0ef";
+    ctx.fillStyle = s.boost ? "#7be0ff" : "#cfe0ef";
     ctx.font = "bold 8px monospace";
     ctx.textAlign = "right";
     ctx.fillText(`${kmh} KPH`, W - 7, H - 16);
 
-    // Off-screen finish direction arrow near the end.
-    if (s.mode === "playing") {
-      const fsx = FINISH_X - camX;
+    // Off-screen finish direction arrow.
+    if (s.mode === "playing" && s.phase === "race") {
+      const fsx = c.finishX - s.camX;
       if (fsx > W - 16) {
         const blink = Math.floor(s.time * 5) % 2 === 0;
         ctx.fillStyle = blink ? "#ffdd55" : "#b58a2a";
@@ -712,64 +2240,442 @@ export function createGame({ seed = 1 } = {}) {
       }
     }
 
-    if (s.flash > 0) {
+    if (s.flash > 0 && s.phase === "race") {
       ctx.globalAlpha = Math.min(1, s.flash * 2.2);
       ctx.fillStyle = "#0d1320";
-      ctx.fillRect(90, 27, 140, 15);
+      ctx.fillRect(78, 29, 164, 15);
       ctx.fillStyle = "#ffe27a";
       ctx.font = "bold 9px monospace";
       ctx.textAlign = "center";
-      ctx.fillText(s.flashText, 160, 30);
+      ctx.fillText(s.flashText, 160, 32);
       ctx.globalAlpha = 1;
     }
-  }
 
-  function render(ctx) {
-    ctx.imageSmoothingEnabled = false;
-    drawBackground(ctx, s.camX);
-    drawTerrain(ctx, s.camX);
-
-    // Particles behind bike.
-    for (const p of s.particles) {
-      const sx = Math.round(p.x - s.camX);
-      if (sx < -6 || sx > W + 6) continue;
-      ctx.globalAlpha = Math.max(0.15, p.life / p.maxLife);
-      ctx.fillStyle = p.color;
-      ctx.fillRect(sx, Math.round(p.y), p.size, p.size);
-    }
-    ctx.globalAlpha = 1;
-
-    const sx = s.x - s.camX;
-    drawBike(ctx, sx, s.y, s.angle, s.wobble);
-
-    drawHud(ctx, s.camX);
-
-    if (s.mode === "playing") {
-      // Small control reminder along bottom-left.
+    if (s.phase === "race" && s.mode === "playing") {
       ctx.fillStyle = "rgba(8,14,24,0.65)";
-      ctx.fillRect(4, H - 20, 158, 16);
+      ctx.fillRect(4, H - 20, 164, 16);
       ctx.fillStyle = "#9fb4c8";
       ctx.font = "bold 7px monospace";
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      ctx.fillText("RIGHT/UP GAS  LEFT/DOWN BRAKE", 8, H - 17);
+      ctx.fillText("R/U GAS L/D BRAKE L/R LEAN A BOOST", 8, H - 17);
+    }
+  }
+
+  function drawIntroBanner(ctx, c) {
+    const pal = THEME_PALETTES[c.theme] || THEME_PALETTES.foundry;
+    const appear = clamp((1.45 - s.phaseT) * 6, 0.25, 1);
+    ctx.globalAlpha = appear;
+    ctx.fillStyle = "rgba(6,10,20,0.8)";
+    ctx.fillRect(24, 68, 272, 110);
+    ctx.fillStyle = pal.accent;
+    ctx.fillRect(24, 68, 272, 2);
+    ctx.fillRect(24, 176, 272, 2);
+    ctx.fillRect(24, 68, 2, 110);
+    ctx.fillRect(294, 68, 2, 110);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = pal.accent;
+    ctx.font = "bold 8px monospace";
+    ctx.fillText(`COURSE ${s.level} / ${LEVELS}  -  CINDER DIRT CIRCUIT`, 160, 76);
+    ctx.fillStyle = "#fff3b0";
+    ctx.font = "bold 17px monospace";
+    ctx.fillText(c.name, 160, 90);
+    ctx.fillStyle = pal.accent2;
+    ctx.font = "bold 7px monospace";
+    ctx.fillText(c.tagline, 160, 113);
+    ctx.fillStyle = "#cfe0ef";
+    ctx.font = "7px monospace";
+    ctx.fillText(c.story, 160, 128);
+    ctx.fillStyle = pal.accent;
+    ctx.fillText(c.hazardLine, 160, 142);
+    ctx.fillStyle = "#9fb4c8";
+    ctx.fillText(
+      `TARGET ${c.targetTime}s   RIVALS ${s.rivals.length}${c.weather.lightning ? "   LIGHTNING" : ""}`,
+      160,
+      157,
+    );
+    if (s.lives < BASE_LIVES) {
+      ctx.fillStyle = "#ff9a8a";
+      ctx.fillText(`LIVES LEFT: ${s.lives}`, 160, 168);
+    } else {
+      ctx.fillStyle = "#9fb4c8";
+      ctx.fillText("PRESS RIGHT/UP TO THROTTLE", 160, 168);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawClearBanner(ctx, c) {
+    const sum = s.clearSummary || { place: 1, timeBonus: 0, clearBonus: 0, placeBonus: 0, total: 0 };
+    const next = COURSES[s.level] || null;
+    const pal = THEME_PALETTES[c.theme] || THEME_PALETTES.foundry;
+    ctx.fillStyle = "rgba(6,10,20,0.82)";
+    ctx.fillRect(24, 72, 272, 104);
+    ctx.fillStyle = pal.accent;
+    ctx.fillRect(24, 72, 272, 2);
+    ctx.fillRect(24, 174, 272, 2);
+    ctx.fillRect(24, 72, 2, 104);
+    ctx.fillRect(294, 72, 2, 104);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#ffdd55";
+    ctx.font = "bold 16px monospace";
+    ctx.fillText("COURSE CLEAR!", 160, 80);
+    ctx.fillStyle = "#fff3b0";
+    ctx.font = "bold 9px monospace";
+    ctx.fillText(c.name, 160, 101);
+    const placeText = sum.place === 1 ? "1ST PLACE" : sum.place === 2 ? "2ND PLACE" : sum.place === 3 ? "3RD PLACE" : `${sum.place}TH PLACE`;
+    ctx.fillStyle = "#7be0ff";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText(`${placeText}  -  TIME BONUS +${sum.timeBonus}`, 160, 116);
+    ctx.fillStyle = "#cfe0ef";
+    ctx.font = "7px monospace";
+    ctx.fillText(`CLEAR +${sum.clearBonus}   PLACE +${sum.placeBonus}   TOTAL +${sum.total}`, 160, 130);
+    ctx.fillStyle = "#ffdd55";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText(next ? `NEXT: ${next.name}` : "FINAL COURSE!", 160, 148);
+    ctx.fillStyle = "#9fb4c8";
+    ctx.font = "7px monospace";
+    ctx.fillText("GET READY...", 160, 162);
+    ctx.globalAlpha = 1;
+  }
+
+  function renderPlayfield(ctx) {
+    const c = s.course || COURSES[0];
+    drawBackground(ctx, c, s.camX, s.time, s.lightningFlash);
+    drawTerrain(ctx, c, s.camX, s.time);
+    drawGates(ctx, c, s.camX, s.time);
+    drawPickups(ctx, c, s.camX, s.time);
+    drawRocks(ctx, c, s.camX, s.time);
+    drawFinish(ctx, c, s.camX);
+    drawStrikes(ctx, c, s.camX, s.time);
+    drawParticles(ctx, s.camX);
+    for (const r of s.rivals) drawRival(ctx, c, r);
+    drawPlayer(ctx, c);
+    if (s.lightningFlash > 0) {
+      ctx.globalAlpha = Math.min(0.45, s.lightningFlash * 1.4);
+      ctx.fillStyle = "#eaffff";
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+    drawRain(ctx, c, s.camX, s.time);
+    drawPopups(ctx, s.camX);
+    drawHud(ctx, c);
+
+    if (s.phase === "intro") drawIntroBanner(ctx, c);
+    else if (s.phase === "clear") drawClearBanner(ctx, c);
+
+    if (s.mode === "over") {
+      ctx.fillStyle = "rgba(8,10,20,0.62)";
+      ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = "#ff5a4d";
+      ctx.font = "bold 17px monospace";
+      ctx.fillText("OUT OF LIVES", 160, 90);
+      ctx.fillStyle = "#fff3b0";
+      ctx.font = "bold 9px monospace";
+      ctx.fillText("TIME UP ON THE CINDER DIRT CIRCUIT", 160, 116);
+      ctx.fillStyle = "#ffdd55";
+      ctx.font = "bold 10px monospace";
+      ctx.fillText(`SCORE ${String(Math.floor(s.score)).padStart(6, "0")}`, 160, 132);
+      ctx.fillStyle = "#9fb4c8";
+      ctx.font = "7px monospace";
+      ctx.fillText("PRESS A / START TO RETRY", 160, 152);
+    }
+  }
+
+  // ---------- Rendering: title / ending ----------
+
+  function renderTitle(ctx) {
+    const t = s.titleT;
+    ctx.fillStyle = "#0c1024";
+    ctx.fillRect(0, 0, W, 44);
+    ctx.fillStyle = "#1a1738";
+    ctx.fillRect(0, 44, W, 40);
+    ctx.fillStyle = "#3c2148";
+    ctx.fillRect(0, 84, W, 34);
+    ctx.fillStyle = "#7a3448";
+    ctx.fillRect(0, 118, W, 30);
+    ctx.fillStyle = "#bf5a45";
+    ctx.fillRect(0, 148, W, 30);
+    ctx.fillStyle = "#e8924d";
+    ctx.fillRect(0, 178, W, 40);
+    ctx.fillStyle = "#3a2632";
+    ctx.fillRect(0, 218, W, 22);
+
+    // Striped foundry sun behind the story panel.
+    const sunX = 232;
+    ctx.fillStyle = "#ffcf5a";
+    ctx.fillRect(sunX, 122, 34, 30);
+    ctx.fillStyle = "#ffe27a";
+    ctx.fillRect(sunX + 5, 127, 20, 18);
+    ctx.fillStyle = "#d97945";
+    ctx.fillRect(sunX, 136, 34, 3);
+    ctx.fillRect(sunX, 143, 34, 3);
+
+    // Storm cloud + lightning accent in the corner.
+    ctx.fillStyle = "#1b2745";
+    ctx.fillRect(8, 92, 64, 12);
+    ctx.fillRect(18, 86, 40, 8);
+    if (Math.floor(t * 2.4) % 3 === 0) {
+      ctx.fillStyle = "#9fe8ff";
+      ctx.fillRect(30, 102, 6, 8);
+      ctx.fillRect(26, 110, 6, 8);
+      ctx.fillRect(32, 118, 4, 8);
     }
 
+    // Skyline mesas and foundry chimneys.
+    for (let i = 0; i < 5; i += 1) {
+      const mx = wrap(i * 80 - t * 6, 380) - 30;
+      ctx.fillStyle = i % 2 === 0 ? "#402b44" : "#34243c";
+      if (i % 2 === 0) {
+        ctx.fillRect(mx, 186, 68, 34);
+        ctx.fillRect(mx + 10, 176, 34, 11);
+      } else {
+        ctx.fillRect(mx + 10, 158, 8, 60);
+        ctx.fillRect(mx + 30, 168, 7, 50);
+        ctx.fillRect(mx, 190, 58, 30);
+        const smoke = wrap(t * 9 + i * 11, 28);
+        ctx.fillStyle = "rgba(190,170,190,0.38)";
+        ctx.fillRect(mx + 11 - Math.floor(smoke * 0.2), 152 - Math.floor(smoke), 7, 5);
+      }
+    }
+
+    // Foreground ridge track.
+    ctx.fillStyle = "#241b28";
+    ctx.fillRect(0, 222, W, 18);
+    ctx.fillStyle = "#c98a4b";
+    ctx.fillRect(0, 220, W, 3);
+    ctx.fillStyle = "#e0a45e";
+    ctx.fillRect(0, 220, W, 1);
+
+    // Logo.
+    const dustW = blockWidth("DUST", 4);
+    drawBlockText(ctx, "DUST", Math.round((W - dustW) / 2), 14, 4, "#ffdd55", "#b83227");
+    const circuitW = blockWidth("CIRCUIT", 3);
+    drawBlockText(ctx, "CIRCUIT", Math.round((W - circuitW) / 2), 50, 3, "#fff3b0", "#b83227");
+    ctx.fillStyle = "#ff7a3d";
+    ctx.fillRect(96, 78, 128, 2);
+    ctx.fillStyle = "#ffdd55";
+    ctx.fillRect(120, 80, 80, 1);
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#ffcf5a";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText("CINDER DIRT CIRCUIT CHAMPIONSHIP", 160, 88);
+
+    ctx.fillStyle = "#e8f0f8";
+    ctx.font = "7px monospace";
+    ctx.fillText("Outlaw racer RIVET storms the Cinder Dirt Circuit,", 160, 102);
+    ctx.fillText("but champion BARON SLAG rigged all three courses.", 160, 112);
+    ctx.fillStyle = "#ffe27a";
+    ctx.fillText("Beat Foundry Loop, Gulch Run & Storm Ridge to take the crown!", 160, 122);
+
+    // Controls / pickups panel.
+    ctx.fillStyle = "rgba(6,10,20,0.78)";
+    ctx.fillRect(22, 134, 276, 36);
+    ctx.fillStyle = "#7be0ff";
+    ctx.fillRect(22, 134, 276, 1);
+    ctx.fillRect(22, 169, 276, 1);
+    ctx.fillStyle = "#cfe0ef";
+    ctx.font = "6px monospace";
+    ctx.fillText("RIGHT/UP GAS  LEFT/DOWN BRAKE  LEFT/RIGHT LEAN", 160, 139);
+    ctx.fillText("A BOOST - watch engine heat! Pickups: Nitro / Cooling / Shield / x2 / +Time", 160, 149);
+    ctx.fillStyle = "#9fb4c8";
+    ctx.fillText("Boost gates refill Nitro. Clean landings score bonus points.", 160, 159);
+
+    // Prompt.
+    if (Math.floor(t * 2.2) % 2 === 0) {
+      ctx.fillStyle = "rgba(6,10,20,0.75)";
+      ctx.fillRect(88, 176, 144, 16);
+      ctx.fillStyle = "#ffdd55";
+      ctx.font = "bold 11px monospace";
+      ctx.fillText("PRESS A / START", 160, 179);
+    }
+
+    // Rivet's bike jumping over the ridge at the right edge.
+    const bob = Math.sin(t * 3) * 2;
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(250, 222, 26, 4);
+    ctx.globalAlpha = 1;
+    drawBikeSprite(ctx, 262, 216 + bob, -0.16, 0, RIVET_PAL, t, { nitro: true });
+    // Dust trail from the jump.
+    for (let i = 0; i < 6; i += 1) {
+      const p = wrap(t * 2 + i * 0.16, 1);
+      const dx = Math.round(240 - p * 46);
+      const dy = Math.round(220 - Math.sin(p * Math.PI) * 10);
+      ctx.globalAlpha = 0.5 * (1 - p);
+      ctx.fillStyle = i % 2 === 0 ? "#d9a066" : "#c98a4b";
+      ctx.fillRect(dx, dy, 3, 2);
+    }
+    ctx.globalAlpha = 1;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
   }
 
+  function renderEnding(ctx) {
+    const beatBoss = s.endingPlace === 1;
+    // Dawn breaking over Storm Ridge.
+    ctx.fillStyle = "#0b1026";
+    ctx.fillRect(0, 0, W, 34);
+    ctx.fillStyle = "#24204a";
+    ctx.fillRect(0, 34, W, 28);
+    ctx.fillStyle = "#5a2b56";
+    ctx.fillRect(0, 62, W, 24);
+    ctx.fillStyle = "#a34a50";
+    ctx.fillRect(0, 86, W, 22);
+    ctx.fillStyle = "#e8894f";
+    ctx.fillRect(0, 108, W, 22);
+    ctx.fillStyle = "#ffcf5a";
+    ctx.fillRect(0, 130, W, 22);
+    ctx.fillStyle = "#f2a65a";
+    ctx.fillRect(0, 152, W, 34);
+    ctx.fillStyle = "#c98a5b";
+    ctx.fillRect(0, 186, W, 54);
+
+    // Rising sun with rays.
+    ctx.fillStyle = "#ffe27a";
+    ctx.fillRect(126, 142, 68, 30);
+    ctx.fillRect(134, 136, 52, 6);
+    ctx.fillStyle = "#fff3b0";
+    ctx.fillRect(140, 144, 40, 16);
+    ctx.fillStyle = "rgba(255,221,85,0.35)";
+    for (let r = 0; r < 6; r += 1) {
+      const ang = (r / 6) * Math.PI + Math.PI;
+      ctx.fillRect(Math.round(160 + Math.cos(ang) * 68), Math.round(160 + Math.sin(ang) * 36), 14, 2);
+    }
+
+    // Ridge silhouettes.
+    ctx.fillStyle = "#3a2a44";
+    for (let i = 0; i < 5; i += 1) {
+      const mx = i * 76 - 20;
+      const h = 26 + ((i * 17) % 22);
+      ctx.fillRect(mx, 190 - h, 72, h);
+      ctx.fillRect(mx + 14, 190 - h - 8, 34, 9);
+    }
+    ctx.fillStyle = "#2a2030";
+    ctx.fillRect(0, 186, W, 22);
+    ctx.fillStyle = "#e0a45e";
+    ctx.fillRect(0, 184, W, 2);
+
+    // Podium and trophy.
+    ctx.fillStyle = "#5a3a2a";
+    ctx.fillRect(122, 172, 28, 14);
+    ctx.fillRect(150, 162, 30, 24);
+    ctx.fillRect(180, 176, 24, 10);
+    ctx.fillStyle = "#ffdd55";
+    ctx.fillRect(150, 162, 30, 2);
+    ctx.fillRect(122, 172, 28, 2);
+    ctx.fillRect(180, 176, 24, 2);
+    // Trophy cup.
+    ctx.fillStyle = "#ffcf5a";
+    ctx.fillRect(156, 136, 18, 14);
+    ctx.fillRect(158, 150, 14, 3);
+    ctx.fillRect(163, 153, 4, 7);
+    ctx.fillRect(157, 160, 16, 3);
+    ctx.fillStyle = "#b8860b";
+    ctx.fillRect(154, 138, 3, 8);
+    ctx.fillRect(173, 138, 3, 8);
+    ctx.fillStyle = "#fff3b0";
+    ctx.fillRect(158, 138, 4, 6);
+    ctx.fillStyle = "#b83227";
+    ctx.fillRect(165, 158, 2, 4);
+
+    // Rivet's bike beside the podium, shield sparkle.
+    ctx.globalAlpha = 0.25;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(206, 210, 28, 4);
+    ctx.globalAlpha = 1;
+    drawBikeSprite(ctx, 220, 204, -0.06, 0, RIVET_PAL, s.time, { nitro: true });
+
+    // Confetti.
+    const colors = ["#ffdd55", "#7be0ff", "#ff7fb0", "#7df0a0", "#ff9a5a", "#fff3b0"];
+    for (let i = 0; i < 42; i += 1) {
+      const cx = Math.round(wrap(i * 57 + s.time * 22 * (1 + (i % 3) * 0.2), W + 10)) - 5;
+      const cy = Math.round(wrap(i * 41 + 18 + Math.sin(s.time * 3 + i) * 8, 190));
+      ctx.fillStyle = colors[i % colors.length];
+      ctx.fillRect(cx, cy, i % 4 === 0 ? 3 : 2, i % 4 === 0 ? 2 : 3);
+    }
+
+    // Headline.
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const champW = blockWidth("CHAMPION", 3);
+    drawBlockText(ctx, "CHAMPION", Math.round((W - champW) / 2), 8, 3, "#ffdd55", "#b83227");
+    ctx.fillStyle = "#fff3b0";
+    ctx.font = "bold 9px monospace";
+    ctx.fillText("RIVET TAKES THE CINDER DIRT CIRCUIT!", 160, 34);
+    ctx.fillStyle = "#e8f0f8";
+    ctx.font = "7px monospace";
+    ctx.fillText(
+      beatBoss
+        ? "Baron Slag's cheating ring is dust. Rivet beat the champion!"
+        : "Baron Slag slips away, but the Cinder Crown belongs to Rivet!",
+      160,
+      48,
+    );
+    ctx.fillText("The storm clears over Storm Ridge. The outlaws ride free.", 160, 59);
+    ctx.fillStyle = "#ffe27a";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText("FOUNDRY LOOP  -  GULCH RUN  -  STORM RIDGE", 160, 71);
+
+    // Final score panel.
+    ctx.fillStyle = "rgba(6,10,20,0.78)";
+    ctx.fillRect(54, 214, 212, 22);
+    ctx.fillStyle = "#ffdd55";
+    ctx.fillRect(54, 214, 212, 1);
+    ctx.fillRect(54, 235, 212, 1);
+    ctx.fillStyle = "#ffdd55";
+    ctx.font = "bold 10px monospace";
+    ctx.fillText(`FINAL SCORE ${String(Math.floor(s.score)).padStart(6, "0")}`, 160, 219);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+  }
+
+  function render(ctx) {
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = false;
+    if (s.mode === "title") {
+      renderTitle(ctx);
+      return;
+    }
+    if (s.mode === "won") {
+      renderEnding(ctx);
+      return;
+    }
+    renderPlayfield(ctx);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.globalAlpha = 1;
+  }
+
   function getState() {
-    const distPct = Math.max(0, Math.min(100, Math.floor((s.x / FINISH_X) * 100)));
+    const c = COURSES[Math.max(0, Math.min(LEVELS - 1, s.level - 1))];
+    const distPct = c ? Math.max(0, Math.min(100, Math.floor((s.x / c.finishX) * 100))) : 0;
+    let label = "CINDER DIRT CIRCUIT";
+    if (s.mode !== "title") {
+      const bits = [`LV ${s.level}/${LEVELS}`, `HEAT ${Math.round(s.heat)}%`, `DIST ${distPct}%`];
+      if (s.shield) bits.push("SHIELD");
+      if (s.nitro > 0) bits.push(`NITRO ${Math.ceil(s.nitro)}s`);
+      if (s.multiplier > 1) bits.push(`x${s.multiplier}`);
+      label = bits.join(" ");
+    }
     return {
       state: s.mode,
       score: Math.floor(s.score),
+      level: s.level,
+      levels: LEVELS,
+      lives: s.lives,
       time: Math.max(0, Math.ceil(s.timer)),
-      label: `TIME ${Math.max(0, Math.ceil(s.timer))}  HEAT ${Math.round(s.heat)}%  DIST ${distPct}%`,
+      heat: Math.round(s.heat),
+      label,
       message: s.message,
     };
   }
 
   reset(seed);
-  return { reset, update, render, getState };
+  return { reset, update, render, getState, startRun };
 }

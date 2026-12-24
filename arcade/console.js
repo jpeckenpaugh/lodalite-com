@@ -105,7 +105,9 @@ const hudScoreEl = document.getElementById("hud-score");
 const hudBestEl = document.getElementById("hud-best");
 const hudLivesEl = document.getElementById("hud-lives");
 const hudTimeEl = document.getElementById("hud-time");
+const hudLevelEl = document.getElementById("hud-level");
 const hudLabelEl = document.getElementById("hud-label");
+const gameStatsEl = document.querySelector("#game-overlay-bar .game-stats");
 
 const arcadeInput = createArcadeInput();
 const control = {
@@ -293,6 +295,16 @@ function unlockAudioOnce() {
 function formatScore(value) {
   const n = Number(value);
   return Number.isFinite(n) ? String(Math.max(0, Math.floor(n))) : "0";
+}
+
+function finiteNumberOrNull(value) {
+  if (value === undefined || value === null) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function gameStateName(state) {
+  return state && typeof state.state === "string" ? state.state : null;
 }
 
 function setText(el, value) {
@@ -518,6 +530,11 @@ function updateGameHud(state) {
   if (!currentGame || view !== "game") return;
   const st = state && typeof state === "object" ? state : {};
   currentGame.lastState = st;
+  const phase = gameStateName(st);
+  const isTitle = phase === "title";
+  const previousPhase = currentGame.chromeState ?? null;
+  const phaseChanged = previousPhase !== phase;
+  currentGame.chromeState = phase;
   const score = Number.isFinite(Number(st.score)) ? Math.max(0, Math.floor(Number(st.score))) : 0;
   currentGame.lastScore = score;
   const savedBest = library ? library.getBest(currentGame.id) : 0;
@@ -525,13 +542,20 @@ function updateGameHud(state) {
   const lives = st.lives;
   const time = st.time;
   const label = st.label;
+  const level = finiteNumberOrNull(st.level);
+  const levels = finiteNumberOrNull(st.levels);
   const hasLives = lives !== undefined && lives !== null && Number.isFinite(Number(lives));
   const hasTime = time !== undefined && time !== null && Number.isFinite(Number(time));
+  const hasLevel = level !== null;
+  const hasLevels = hasLevel && levels !== null && levels > 0;
+  const levelValue = hasLevel ? String(Math.trunc(level)) : "";
+  const levelTotal = hasLevels ? String(Math.trunc(levels)) : "";
   const values = {
     score: formatScore(score),
     best: formatScore(liveBest),
     lives: hasLives ? formatScore(lives) : "",
     time: hasTime ? String(Math.max(0, Math.ceil(Number(time)))) : "",
+    level: hasLevel ? (hasLevels ? `${levelValue}/${levelTotal}` : levelValue) : "",
     label: label !== undefined && label !== null && String(label).trim() !== "" ? String(label) : "",
   };
   if (hudCache.score !== values.score) setText(hudScoreEl, values.score);
@@ -542,12 +566,29 @@ function updateGameHud(state) {
   if (hudCache.time !== values.time || hudCache.hasTime !== hasTime) {
     setText(hudTimeEl, values.time);
   }
+  if (hudCache.level !== values.level || hudCache.hasLevel !== hasLevel) {
+    setText(hudLevelEl, values.level);
+  }
   if (hudCache.label !== values.label) setText(hudLabelEl, values.label);
+  const showStats = !isTitle;
+  if (gameStatsEl) gameStatsEl.hidden = !showStats;
+  const scoreChip = hudScoreEl?.closest(".stat-chip");
+  const bestChip = hudBestEl?.closest(".stat-chip");
   const livesChip = hudLivesEl?.closest(".stat-chip");
-  if (livesChip) livesChip.hidden = !hasLives;
   const timeChip = hudTimeEl?.closest(".stat-chip");
-  if (timeChip) timeChip.hidden = !hasTime;
-  hudCache = { ...values, hasLives, hasTime };
+  const levelChip = hudLevelEl?.closest(".stat-chip") || document.getElementById("hud-level-slot");
+  if (scoreChip) scoreChip.hidden = !showStats;
+  if (bestChip) bestChip.hidden = !showStats;
+  if (livesChip) livesChip.hidden = !showStats || !hasLives;
+  if (timeChip) timeChip.hidden = !showStats || !hasTime;
+  if (levelChip) levelChip.hidden = !showStats || !hasLevel;
+  hudCache = { ...values, hasLives, hasTime, hasLevel };
+  if (phaseChanged) {
+    if (phase === "playing" && previousPhase === "title") {
+      noteGameActivity();
+    }
+    updateOverlays();
+  }
 }
 
 function updateResultOverlay() {
@@ -589,9 +630,17 @@ function updatePauseNote() {
   }
 }
 
+function currentGamePhase() {
+  if (!currentGame) return null;
+  const st = currentGame.finalState || currentGame.lastState;
+  return gameStateName(st) || currentGame.chromeState || null;
+}
+
 function updateOverlays() {
   const inGame = view === "game" && Boolean(currentGame);
-  const showPause = inGame && paused && !currentGame.ended && !currentGame.failed;
+  const phase = inGame ? currentGamePhase() : null;
+  const isTitle = phase === "title";
+  const showPause = inGame && paused && !currentGame.ended && !currentGame.failed && !isTitle;
   const showResult = inGame && currentGame.ended;
   if (pauseOverlayEl) pauseOverlayEl.hidden = !showPause;
   if (resultOverlayEl) resultOverlayEl.hidden = !showResult;
@@ -600,7 +649,10 @@ function updateOverlays() {
   if (gamePauseBtn) {
     const label = paused ? "Resume" : "Pause";
     if (gamePauseBtn.textContent !== label) gamePauseBtn.textContent = label;
-    gamePauseBtn.disabled = !inGame || currentGame.ended || control.requireStart || pairingOpen;
+    const hidePause = inGame && (isTitle || currentGame.ended || currentGame.failed);
+    gamePauseBtn.hidden = hidePause;
+    gamePauseBtn.disabled =
+      !inGame || isTitle || currentGame.ended || currentGame.failed || control.requireStart || pairingOpen;
   }
   if (gameHomeBtn) {
     gameHomeBtn.disabled = !inGame || pairingOpen;
@@ -775,7 +827,8 @@ function finishGame(state) {
 }
 
 function pauseGame() {
-  if (view !== "game" || !currentGame || paused || currentGame.ended) return false;
+  if (view !== "game" || !currentGame || paused || currentGame.ended || currentGame.failed) return false;
+  if (currentGamePhase() === "title") return false;
   paused = true;
   accumulator = 0;
   suppressInputsUntilRelease();
@@ -799,6 +852,39 @@ function resumeGame() {
   return true;
 }
 
+function startRunFromTitle() {
+  if (
+    view !== "game" ||
+    !currentGame ||
+    paused ||
+    currentGame.ended ||
+    currentGame.failed ||
+    pairingOpen
+  ) {
+    return false;
+  }
+  const before = readGameStateSafe();
+  if (!before || gameStateName(before) !== "title") return false;
+  const instance = currentGame.instance;
+  if (!instance || typeof instance.startRun !== "function") return false;
+  try {
+    instance.startRun();
+  } catch (error) {
+    handleRuntimeError(error, "startRun");
+    return false;
+  }
+  suppressInputsUntilRelease();
+  syncArcadeInput();
+  const next = readGameStateSafe();
+  if (next) {
+    updateGameHud(next);
+    if (isEndedState(next)) finishGame(next);
+  }
+  updateOverlays();
+  noteGameActivity();
+  return true;
+}
+
 function retryGame() {
   if (view !== "game" || !currentGame) return false;
   const id = currentGame.id;
@@ -806,7 +892,7 @@ function retryGame() {
   const seed = freshSeed(previousSeed);
   try {
     if (typeof currentGame.instance.reset !== "function") throw new Error("Cartridge has no reset()");
-    currentGame.instance.reset(seed);
+    currentGame.instance.reset(seed, { skipTitle: true });
   } catch (error) {
     console.warn(`[arcade] retry failed for ${id}`, error);
     showToast("Could not restart the cartridge", 2200);
@@ -823,6 +909,7 @@ function retryGame() {
   currentGame.best = undefined;
   currentGame.isNewBest = false;
   currentGame.error = null;
+  currentGame.chromeState = null;
   paused = false;
   accumulator = 0;
   lastFrameTime = performance.now();
@@ -931,6 +1018,7 @@ async function launchGame(id, options = {}) {
     best: undefined,
     isNewBest: false,
     error: null,
+    chromeState: null,
   };
   view = "game";
   paused = false;
@@ -972,7 +1060,9 @@ function handleEdges(edge, source = "remote") {
     if (edge & START) {
       control.requireStart = false;
       if (view === "game" && currentGame) {
-        if (paused && !currentGame.ended) {
+        if (currentGamePhase() === "title") {
+          startRunFromTitle();
+        } else if (paused && !currentGame.ended) {
           resumeGame();
         } else if (currentGame.ended) {
           retryGame();
@@ -1005,6 +1095,11 @@ function handleEdges(edge, source = "remote") {
       if (edge & START) resumeGame();
       else if (edge & B) goHome();
       // A, X, Y and directions are ignored while paused.
+      return;
+    }
+    if (currentGamePhase() === "title") {
+      // Title screen: A or START confirms the run; START never pauses here.
+      if (edge & (A | START)) startRunFromTitle();
       return;
     }
     if (edge & START) pauseGame();
@@ -1156,12 +1251,18 @@ function markerLost({ silent = false, now = performance.now() } = {}) {
   localSuppressedUntilRelease = localDown.size > 0;
   latchedMask = 0;
   arcadeInput.clear();
-  if (view === "game" && currentGame && !currentGame.ended) {
+  if (
+    view === "game" &&
+    currentGame &&
+    !currentGame.ended &&
+    !currentGame.failed &&
+    currentGamePhase() !== "title"
+  ) {
     if (!paused) {
       paused = true;
       accumulator = 0;
+      playUiSound("pause");
     }
-    playUiSound("pause");
   }
   updateOverlays();
 }
@@ -1216,7 +1317,13 @@ const adapter = {
     localSuppressedUntilRelease = localDown.size > 0;
     latchedMask = 0;
     arcadeInput.clear();
-    if (view === "game" && currentGame && !currentGame.ended) {
+    if (
+      view === "game" &&
+      currentGame &&
+      !currentGame.ended &&
+      !currentGame.failed &&
+      currentGamePhase() !== "title"
+    ) {
       if (!paused) {
         paused = true;
         accumulator = 0;
@@ -1306,7 +1413,14 @@ const adapter = {
       localSuppressedUntilRelease = localDown.size > 0;
       latchedMask = 0;
       arcadeInput.clear();
-      if (view === "game" && currentGame && !currentGame.ended && !paused) {
+      if (
+        view === "game" &&
+        currentGame &&
+        !currentGame.ended &&
+        !currentGame.failed &&
+        currentGamePhase() !== "title" &&
+        !paused
+      ) {
         paused = true;
         accumulator = 0;
       }
@@ -1333,6 +1447,9 @@ const adapter = {
         best: 0,
         lives: null,
         time: null,
+        level: null,
+        levels: null,
+        phase: null,
         label: "",
         message: "",
         paused: false,
@@ -1362,10 +1479,13 @@ const adapter = {
       ldlId: game?.ldlId ?? null,
       title: game?.title ?? null,
       state: st.state ?? null,
+      phase: st.state ?? null,
       score,
       best,
       lives: st.lives ?? null,
       time: st.time ?? null,
+      level: finiteNumberOrNull(st.level),
+      levels: finiteNumberOrNull(st.levels),
       label: st.label ?? "",
       message: st.message ?? "",
       paused,
@@ -1404,10 +1524,13 @@ function buildPublicState() {
     game: gameSnap,
     gameState: gameSnap.state,
     state: gameSnap.state,
+    phase: gameSnap.phase,
     score: gameSnap.score,
     best: gameSnap.best,
     lives: gameSnap.lives,
     time: gameSnap.time,
+    level: gameSnap.level,
+    levels: gameSnap.levels,
     label: gameSnap.label,
     paused,
     requireStart: control.requireStart,
@@ -1450,6 +1573,7 @@ function exposeArcadeTestHook() {
     // Extra helpers useful for QA/debugging.
     pause: () => pauseGame(),
     resume: () => resumeGame(),
+    startRun: () => startRunFromTitle(),
     retry: () => retryGame(),
     openPairing: () => openPairingOverlay(),
     getRemoteState: () => adapter.getRemoteState(),

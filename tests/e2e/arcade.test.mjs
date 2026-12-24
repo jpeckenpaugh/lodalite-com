@@ -109,6 +109,46 @@ async function waitGameOpen(page, gameId, timeout = 6000) {
   );
 }
 
+async function waitGameTitle(page, gameId, timeout = 6000) {
+  await waitArcade(
+    page,
+    (id) => {
+      const s = window.__ARCADE_TEST__?.getState?.();
+      return Boolean(
+        s &&
+          s.view === "game" &&
+          s.currentGameId === id &&
+          s.gameState === "title" &&
+          s.level === 1 &&
+          s.levels >= 3,
+      );
+    },
+    gameId,
+    timeout,
+  );
+}
+
+async function waitGamePlaying(page, gameId, timeout = 6000) {
+  await waitArcade(
+    page,
+    (id) => {
+      const s = window.__ARCADE_TEST__?.getState?.();
+      return Boolean(
+        s &&
+          s.view === "game" &&
+          s.currentGameId === id &&
+          s.gameState === "playing" &&
+          s.level === 1 &&
+          s.levels >= 3 &&
+          Number.isFinite(s.score) &&
+          s.score >= 0,
+      );
+    },
+    gameId,
+    timeout,
+  );
+}
+
 async function waitOverlayBar(page, hidden, timeout = 8000) {
   try {
     await page.waitForFunction(
@@ -200,12 +240,17 @@ async function waitControllerProfile(controller, gameId, timeout = 5000) {
   );
 }
 
-async function launchViaController(display, controller, cdp, gameId) {
+async function launchViaController(display, controller, cdp, gameId, { startRun = true } = {}) {
   const page = display.page;
   await page.evaluate((id) => window.__ARCADE_TEST__.selectGame(id), gameId);
   await quickTapButton(controller, cdp, "A");
   await waitGameOpen(page, gameId);
+  await waitGameTitle(page, gameId);
   await waitControllerProfile(controller, gameId);
+  if (startRun) {
+    await quickTapButton(controller, cdp, "START");
+    await waitGamePlaying(page, gameId);
+  }
 }
 
 async function waitCanvasPainted(page, minNonBlank = 500, timeout = 3000) {
@@ -937,9 +982,10 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
         `${label} library should not overflow horizontally`,
       );
 
-      // Clicking/tapping a tile launches it directly in one click.
+      // Clicking/tapping a tile launches it directly in one click to its title.
       await page.locator('.game-tile[data-game-id="ldl-001"]').click();
       await waitGameOpen(page, "ldl-001");
+      await waitGameTitle(page, "ldl-001");
 
       const game = await page.evaluate(() => {
         const visible = (el) => {
@@ -973,6 +1019,15 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
         return {
           appView: document.getElementById("arcade-app")?.dataset.view,
           bodyPlaying: document.body.classList.contains("arcade-playing"),
+          gameState: state.gameState,
+          level: state.level,
+          levels: state.levels,
+          levelChipHidden: Boolean(document.getElementById("hud-level-slot")?.hidden),
+          pauseBtnVisible: Boolean(
+            document.getElementById("game-pause-btn") &&
+              document.getElementById("game-pause-btn").getBoundingClientRect().width > 0,
+          ),
+          statsVisible: visible(document.querySelector("#game-overlay-bar .game-stats")),
           canvasDisplay: canvasStyle.display,
           canvasVisibility: canvasStyle.visibility,
           canvasRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
@@ -1004,7 +1059,9 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
           livesText: document.getElementById("hud-lives")?.textContent || "",
           timeHidden: Boolean(timeChip?.hidden),
           timeText: document.getElementById("hud-time")?.textContent || "",
-          visibleStatsText: stats?.innerText.replace(/\s+/g, " ").trim() || "",
+          visibleStatsText: visible(stats)
+            ? stats.innerText.replace(/\s+/g, " ").trim()
+            : "",
           rotateDisplay: rotateStyle?.display || "",
           rotateVisible: visible(rotate),
           rotateText: rotate?.textContent?.trim() || "",
@@ -1024,6 +1081,12 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
 
       assert.equal(game.appView, "game", `${label} app data-view=game`);
       assert.equal(game.bodyPlaying, true, `${label} body playing class`);
+      assert.equal(game.gameState, "title", `${label} tile launch should show the title screen`);
+      assert.equal(game.level, 1, `${label} title starts at level 1`);
+      assert.ok(game.levels >= 3, `${label} title reports at least 3 levels`);
+      assert.equal(game.levelChipHidden, true, `${label} level chip hidden on title`);
+      assert.equal(game.pauseBtnVisible, false, `${label} pause button hidden on title`);
+      assert.equal(game.statsVisible, false, `${label} stat chips hidden on title`);
       assert.equal(game.canvasDisplay, "block");
       assert.equal(game.canvasVisibility, "visible");
       assert.ok(game.canvasRect.width > 0 && game.canvasRect.height > 0, `${label} canvas visible`);
@@ -1078,12 +1141,15 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
       assert.equal(game.labelText, game.stateLabel, `${label} hidden HUD label text updates`);
       assert.equal(game.labelVisible, false, `${label} HUD label not visible`);
       assert.equal(game.labelHiddenWrapper, true, `${label} HUD label hidden wrapper`);
-      assert.equal(game.livesHidden, true, `${label} empty lives chip hidden`);
-      assert.equal(game.livesText, "");
-      assert.equal(game.timeHidden, true, `${label} empty time chip hidden`);
-      assert.equal(game.timeText, "");
+      assert.equal(game.livesHidden, true, `${label} lives chip hidden on title`);
+      assert.equal(game.timeHidden, true, `${label} time chip hidden on title`);
+      assert.equal(
+        /[—–]/.test(game.livesText + game.timeText),
+        false,
+        `${label} no placeholder dashes in hidden stat chips`,
+      );
       assert.equal(/[—–]/.test(game.visibleStatsText), false, `${label} no placeholder dashes`);
-      assert.equal(/LIVES|TIME/.test(game.visibleStatsText), false, `${label} absent stat chips hidden`);
+      assert.equal(/LIVES|TIME/.test(game.visibleStatsText), false, `${label} stat chips hidden on title`);
       assert.ok(
         game.scrollWidth <= game.innerWidth && game.bodyScrollWidth <= game.innerWidth,
         `${label} game should not overflow horizontally`,
@@ -1152,16 +1218,64 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   await assertControllerProfile(controller, "arcade-library");
   assert.equal((await arcadeState(page)).libraryView, "all");
 
-  // Launch LDL-001 Pulse Court with controller A.
+  // Launch LDL-001 Pulse Court with controller A: launch always opens the
+  // cartridge title screen first.
   await quickTapButton(controller, cdp, "A");
   await waitGameOpen(page, "ldl-001");
+  await waitGameTitle(page, "ldl-001");
   await assertControllerProfile(controller, "ldl-001");
+  await waitCanvasPainted(page, 500, 3000);
+  const pulseTitle = await arcadeState(page);
+  assert.equal(pulseTitle.gameState, "title");
+  assert.equal(pulseTitle.game.title, "Pulse Court");
+  assert.equal(pulseTitle.game.ldlId, "LDL-001");
+  assert.deepEqual(pulseTitle.recent, ["ldl-001"]);
+  assert.equal(pulseTitle.level, 1);
+  assert.ok(pulseTitle.levels >= 3, "title reports at least 3 levels");
+  assert.equal(pulseTitle.score, 0);
+  const titleChrome = await page.evaluate(() => {
+    const visible = (el) => {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0
+      );
+    };
+    return {
+      statsVisible: visible(document.querySelector("#game-overlay-bar .game-stats")),
+      levelVisible: visible(document.getElementById("hud-level-slot")),
+      pauseVisible: visible(document.getElementById("game-pause-btn")),
+      pauseOverlayVisible: visible(document.getElementById("pause-overlay")),
+      resultOverlayVisible: visible(document.getElementById("result-overlay")),
+      barVisible: visible(document.getElementById("game-overlay-bar")),
+    };
+  });
+  assert.equal(titleChrome.statsVisible, false, "stat chips hidden on title");
+  assert.equal(titleChrome.levelVisible, false, "level chip hidden on title");
+  assert.equal(titleChrome.pauseVisible, false, "pause button hidden on title");
+  assert.equal(titleChrome.pauseOverlayVisible, false, "no pause overlay on title");
+  assert.equal(titleChrome.resultOverlayVisible, false, "no result overlay on title");
+  assert.equal(titleChrome.barVisible, true, "title still shows the transient bar");
+
+  // Pausing on the title is rejected; START confirms the title and starts play.
+  assert.equal(await page.evaluate(() => window.__ARCADE_TEST__.pause()), false);
+  assert.equal((await arcadeState(page)).paused, false, "title must ignore pause");
+  await quickTapButton(controller, cdp, "START");
+  await waitGamePlaying(page, "ldl-001");
   const pulse = await arcadeState(page);
   assert.equal(pulse.gameState, "playing");
   assert.equal(pulse.game.title, "Pulse Court");
   assert.equal(pulse.game.ldlId, "LDL-001");
   assert.deepEqual(pulse.recent, ["ldl-001"]);
-  assert.match(pulse.label, /^PLAYER 0\s+CPU 0$/);
+  assert.equal(pulse.level, 1);
+  assert.ok(pulse.levels >= 3);
+  assert.equal(typeof pulse.label, "string");
+  assert.ok(pulse.label.length > 0, "playing state should expose a meaningful label");
   assert.equal((await page.locator("#game-title").textContent()).trim(), "Pulse Court");
   assert.equal(await page.locator("#game-ldl").count(), 0, "game LDL badge should be removed");
   assert.equal((await page.locator("#game-hint").textContent()).trim(), GAMES["ldl-001"].controller.hint);
@@ -1207,6 +1321,7 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
     const label = document.getElementById("hud-label");
     const livesChip = document.getElementById("hud-lives")?.closest(".stat-chip");
     const timeChip = document.getElementById("hud-time")?.closest(".stat-chip");
+    const levelChip = document.getElementById("hud-level")?.closest(".stat-chip");
     const stageBezel = document.querySelector(".stage-bezel");
     const bezelStyle = stageBezel ? getComputedStyle(stageBezel) : null;
     return {
@@ -1250,15 +1365,23 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
       hudLabelVisible: visible(label),
       hudLabelHiddenWrapper: Boolean(label?.closest("[hidden]")),
       legacyLabelChips: Array.from(document.querySelectorAll(".stat-chip-label")).filter(visible).length,
+      levelHidden: Boolean(levelChip?.hidden),
+      levelText: document.getElementById("hud-level")?.textContent || "",
+      levelVisible: visible(levelChip),
       livesHidden: Boolean(livesChip?.hidden),
       livesText: document.getElementById("hud-lives")?.textContent || "",
+      livesVisible: visible(livesChip),
       timeHidden: Boolean(timeChip?.hidden),
       timeText: document.getElementById("hud-time")?.textContent || "",
+      timeVisible: visible(timeChip),
+      pauseBtnVisible: visible(document.getElementById("game-pause-btn")),
+      statsVisible: visible(document.querySelector("#game-overlay-bar .game-stats")),
       visibleStatText: Array.from(document.querySelectorAll("#game-overlay-bar .stat-chip"))
         .filter(visible)
         .map((el) => el.innerText.replace(/\s+/g, " ").trim()),
       score: document.getElementById("hud-score")?.textContent?.trim() || "",
       best: document.getElementById("hud-best")?.textContent?.trim() || "",
+      live: window.__ARCADE_TEST__.getState(),
       canvasRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       viewport: { width: window.innerWidth, height: window.innerHeight },
       brandVisible: Array.from(
@@ -1280,7 +1403,7 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal(/LDL-\d+/.test(shell.visibleText), false, "game view should not show LDL IDs");
   assert.equal(/LDL-\d+/.test(shell.barText), false, "overlay bar should show title only");
   assert.equal(shell.barText.includes("—"), false, "bar should not show em-dash placeholders");
-  assert.equal(shell.barText.includes(pulse.label), false, "status label should be hidden in the bar");
+  assert.equal(shell.barText.includes(shell.live.label), false, "status label should be hidden in the bar");
   assert.equal(shell.headerVisible, false, "game mode should hide the library header");
   assert.equal(shell.footerVisible, false, "game mode should hide the footer");
   assert.equal(shell.bezelDecorVisible, false, "game mode should hide bezel decorations");
@@ -1297,18 +1420,38 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal(shell.metaHint, GAMES["ldl-001"].controller.hint);
   assert.equal(shell.metaPosition, "absolute");
   assert.equal(shell.metaPointerEvents, "none");
-  assert.equal(shell.hudLabelText, pulse.label);
+  assert.equal(shell.hudLabelText, shell.live.label);
   assert.equal(shell.hudLabelVisible, false, "#hud-label should stay hidden");
   assert.equal(shell.hudLabelHiddenWrapper, true);
   assert.equal(shell.legacyLabelChips, 0, "no duplicate visible status chip");
-  assert.equal(shell.livesHidden, true, "lives chip should hide when absent");
-  assert.equal(shell.livesText, "", "lives chip should not use a placeholder");
-  assert.equal(shell.timeHidden, true, "time chip should hide when absent");
-  assert.equal(shell.timeText, "", "time chip should not use a placeholder");
+  const liveHasLives = Number.isFinite(shell.live.lives);
+  const liveHasTime = Number.isFinite(shell.live.time);
+  assert.equal(shell.statsVisible, true, "stat chips show once playing");
+  assert.equal(shell.pauseBtnVisible, true, "pause button shows once playing");
+  assert.equal(shell.levelHidden, false, "level chip shows once playing");
+  assert.equal(shell.levelVisible, true, "level chip visible once playing");
+  assert.equal(shell.levelText, `${shell.live.level}/${shell.live.levels}`, "level chip text");
+  assert.equal(shell.livesHidden, !liveHasLives, "lives chip hidden only when absent");
+  assert.equal(shell.livesVisible, liveHasLives, "lives chip visible when present");
+  assert.equal(
+    shell.livesText,
+    liveHasLives ? String(Math.max(0, Math.floor(shell.live.lives))) : "",
+    "lives chip text with no placeholder",
+  );
+  assert.equal(shell.timeHidden, !liveHasTime, "time chip hidden only when absent");
+  assert.equal(shell.timeVisible, liveHasTime, "time chip visible when present");
+  assert.equal(
+    shell.timeText,
+    liveHasTime ? String(Math.max(0, Math.ceil(shell.live.time))) : "",
+    "time chip text with no placeholder",
+  );
+  assert.ok(
+    shell.visibleStatText.some((text) => text.includes(`LEVEL ${shell.live.level}/${shell.live.levels}`)),
+    `visible stats should include LEVEL n/N: ${shell.visibleStatText.join(" | ")}`,
+  );
   assert.equal(shell.visibleStatText.some((text) => /—|–/.test(text)), false);
-  assert.equal(shell.visibleStatText.some((text) => /LIVES|TIME/.test(text)), false);
-  assert.equal(shell.score, String(pulse.score));
-  assert.equal(shell.best, String(pulse.best));
+  assert.equal(shell.score, String(shell.live.score));
+  assert.equal(shell.best, String(shell.live.best));
   assert.ok(shell.canvasRect.width >= 1000, "canvas width should fill available 4:3 width");
   assert.ok(shell.canvasRect.height >= 750, "canvas height should fill available 4:3 height");
   assert.ok(
@@ -1406,10 +1549,17 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
     page,
     (previousSeed) => {
       const s = window.__ARCADE_TEST__.getState();
-      return s.gameState === "playing" && s.game.seed !== previousSeed && s.score === 0;
+      return (
+        s.gameState === "playing" &&
+        s.game.seed !== previousSeed &&
+        s.score === 0 &&
+        s.level === 1 &&
+        s.levels >= 3
+      );
     },
     beforeRetry.game.seed,
   );
+  assert.equal((await page.locator("#result-overlay").isVisible()), false);
 
   // Universal Home button returns to the library and restores arcade-library.
   const beforeHome = await controllerState(controller);
@@ -1428,18 +1578,24 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   // Switch to another game from the library with a single direct tile click.
   await page.locator('.game-tile[data-game-id="ldl-004"]').click();
   await waitGameOpen(page, "ldl-004");
+  await waitGameTitle(page, "ldl-004");
   await assertControllerProfile(controller, "ldl-004");
   assert.equal((await page.locator("#game-title").textContent()).trim(), "Drift Sector");
   assert.equal(await page.locator("#game-ldl").count(), 0);
+  assert.equal((await arcadeState(page)).gameState, "title");
+  await quickTapButton(controller, cdp, "START");
+  await waitGamePlaying(page, "ldl-004");
   await quickTapButton(controller, cdp, "UP");
   await quickTapButton(controller, cdp, "A");
   await page.waitForTimeout(100);
   assert.equal((await arcadeState(page)).view, "game");
+  assert.equal((await arcadeState(page)).gameState, "playing");
   assert.equal((await arcadeState(page)).paused, false);
 
   // Home from a game, then Home from a non-All library view resets to All Games.
   await quickTapButton(controller, cdp, "#home-btn");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
+  await assertControllerProfile(controller, "arcade-library");
   await quickTapButton(controller, cdp, "Y");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "favorites");
   await quickTapButton(controller, cdp, "#home-btn");
@@ -1474,6 +1630,9 @@ test("arcade game chrome: launch tip fades ~5s, overlay bar auto-hides ~4s, reap
   const { page, errors } = display;
   await page.evaluate(() => window.__ARCADE_TEST__.launchGame("ldl-013", { seed: 11 }));
   await waitGameOpen(page, "ldl-013");
+  await waitGameTitle(page, "ldl-013");
+  assert.equal((await arcadeState(page)).gameState, "title", "launch starts on title");
+  assert.equal(await page.locator("#game-pause-btn").isVisible(), false, "pause button hidden on title");
   await waitLaunchTip(page, true, 1500);
   const launchedAt = Date.now();
   const initialTip = await page.evaluate(() => {
@@ -1586,6 +1745,14 @@ test("arcade game chrome: launch tip fades ~5s, overlay bar auto-hides ~4s, reap
   await page.mouse.move(300, 300);
   await waitOverlayBar(page, false, 2500);
   await assertFullscreenToggle(page, "#game-fullscreen-btn");
+
+  // Confirm the title screen so pause/resume can be exercised.
+  await page.evaluate(() => {
+    document.activeElement?.blur?.();
+    window.__ARCADE_TEST__.startRun();
+  });
+  await waitGamePlaying(page, "ldl-013");
+  await page.locator("#game-pause-btn").waitFor({ state: "visible", timeout: 2000 });
 
   // Pausing keeps the bar persistently visible past the auto-hide delay.
   await page.mouse.move(320, 320);
@@ -1866,9 +2033,11 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
 
   const state = await arcadeState(page);
   assert.equal(state.gameState, "playing");
+  assert.equal(state.level, 1);
+  assert.ok(state.levels >= 3);
   assert.equal(state.lives, 3);
   assert.ok(state.time > 50 && state.time <= 60, `unexpected marsh time ${state.time}`);
-  assert.equal(state.label, "CROSSINGS 0/3");
+  assert.equal(state.label, "CROSSINGS 0/2");
 
   const hud = await page.evaluate(() => {
     const visible = (el) => {
@@ -1887,12 +2056,15 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
     const meta = document.getElementById("game-meta");
     const livesChip = document.getElementById("hud-lives")?.closest(".stat-chip");
     const timeChip = document.getElementById("hud-time")?.closest(".stat-chip");
+    const levelChip = document.getElementById("hud-level")?.closest(".stat-chip");
     return {
       title: document.getElementById("game-title")?.textContent?.trim(),
       ldlExists: Boolean(document.getElementById("game-ldl")),
       visibleText: document.body.innerText,
       score: document.getElementById("hud-score")?.textContent?.trim(),
       best: document.getElementById("hud-best")?.textContent?.trim(),
+      level: document.getElementById("hud-level")?.textContent?.trim(),
+      levelChipVisible: visible(levelChip),
       lives: document.getElementById("hud-lives")?.textContent?.trim(),
       time: document.getElementById("hud-time")?.textContent?.trim(),
       livesChipVisible: visible(livesChip),
@@ -1916,6 +2088,8 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   assert.equal(/LDL-\d+/.test(hud.visibleText), false, "game view should not show LDL IDs");
   assert.equal(hud.score, String(state.score));
   assert.equal(hud.best, String(state.best));
+  assert.equal(hud.level, `${state.level}/${state.levels}`);
+  assert.equal(hud.levelChipVisible, true, "level chip should show when level/levels present");
   assert.equal(hud.lives, String(state.lives));
   assert.equal(hud.time, String(Math.max(0, Math.ceil(state.time))));
   assert.equal(hud.livesChipVisible, true, "lives chip should show when present");
@@ -2037,6 +2211,9 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   // Pause overlay B (keyboard fallback X/K) also returns to library.
   await quickTapButton(controller, cdp, "A");
   await waitGameOpen(page, "ldl-006");
+  await waitGameTitle(page, "ldl-006");
+  await quickTapButton(controller, cdp, "START");
+  await waitGamePlaying(page, "ldl-006");
   await quickTapButton(controller, cdp, "START");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === true);
   await page.keyboard.press("x");
@@ -2046,6 +2223,9 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   // Keyboard fallback: Escape toggles pause/resume, H returns to library.
   await quickTapButton(controller, cdp, "A");
   await waitGameOpen(page, "ldl-006");
+  await waitGameTitle(page, "ldl-006");
+  await quickTapButton(controller, cdp, "START");
+  await waitGamePlaying(page, "ldl-006");
   await page.keyboard.press("Escape");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === true);
   await page.keyboard.press("Escape");
@@ -2070,8 +2250,12 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
 
   assert.equal((await page.locator("#game-title").textContent()).trim(), "Gravity Foundry");
   assert.equal(await page.locator("#game-ldl").count(), 0, "game LDL badge should be removed");
+  const gravityState = await arcadeState(page);
+  assert.equal(gravityState.gameState, "playing");
+  assert.equal(gravityState.level, 1);
+  assert.ok(gravityState.levels >= 3);
   const initialHudLabel = (await page.locator("#hud-label").textContent()).trim();
-  assert.equal(initialHudLabel, "LINES 0/8");
+  assert.equal(initialHudLabel, "CLEARS 0/4");
   assert.equal((await page.locator("#hud-time").textContent()).trim(), "0");
   const gravityHud = await page.evaluate(() => {
     const visible = (el) => {
@@ -2089,6 +2273,9 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
     const label = document.getElementById("hud-label");
     return {
       labelHidden: !visible(label) && Boolean(label?.closest("[hidden]")),
+      levelHidden: Boolean(document.getElementById("hud-level")?.closest(".stat-chip")?.hidden),
+      levelVisible: visible(document.getElementById("hud-level")?.closest(".stat-chip")),
+      levelText: document.getElementById("hud-level")?.textContent?.trim() || "",
       livesHidden: Boolean(document.getElementById("hud-lives")?.closest(".stat-chip")?.hidden),
       livesText: document.getElementById("hud-lives")?.textContent || "",
       timeHidden: Boolean(document.getElementById("hud-time")?.closest(".stat-chip")?.hidden),
@@ -2100,8 +2287,11 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
     };
   });
   assert.equal(gravityHud.labelHidden, true, "#hud-label stays in a hidden wrapper");
-  assert.equal(gravityHud.livesHidden, true, "absent lives chip should be hidden");
-  assert.equal(gravityHud.livesText, "", "absent lives chip should not render a placeholder");
+  assert.equal(gravityHud.levelHidden, false, "level chip should show once playing");
+  assert.equal(gravityHud.levelVisible, true);
+  assert.equal(gravityHud.levelText, `${gravityState.level}/${gravityState.levels}`);
+  assert.equal(gravityHud.livesHidden, false, "lives chip should show when the game exposes lives");
+  assert.equal(gravityHud.livesText, String(Math.max(0, Math.floor(gravityState.lives))));
   assert.equal(gravityHud.timeHidden, false, "present time chip should show");
   assert.equal(gravityHud.timeChipVisible, true);
   assert.equal(/[—–]/.test(gravityHud.barText), false, "no em-dash placeholders in the bar");
@@ -2122,17 +2312,10 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
     for (let i = 0; i < 60; i += 1) {
       const s = await arcadeState(page);
       if (s.game.ended) break;
-      const scoreBeforeDrop = s.score;
+      const beforeDrop = s;
+      const beforeDropCanvas = await canvasInfo(page);
       await quickTapButton(controller, cdp, "B");
-      await waitArcade(
-        page,
-        (previousScore) => {
-          const next = window.__ARCADE_TEST__.getState();
-          return next.game.ended || next.score > previousScore;
-        },
-        scoreBeforeDrop,
-        3000,
-      );
+      await waitGameReaction(page, beforeDrop, beforeDropCanvas.hash, 3500);
     }
     await waitArcade(page, () => {
       const s = window.__ARCADE_TEST__.getState();
@@ -2144,7 +2327,7 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   const seed1 = (await arcadeState(page)).game.seed;
   const over1 = await hardDropToOver();
   assert.ok(over1.score > 0, "hard drops should earn score before topping out");
-  assert.equal(over1.game.message, "Feed chute jammed!");
+  assert.match(over1.game.message, /Feed chute jammed/i);
   assert.equal(await page.locator("#result-overlay").isVisible(), true);
   assert.match((await page.locator("#result-kicker").textContent()) || "", /ROUND OVER/i);
   assert.equal((await page.locator("#result-title").textContent()).trim(), "Gravity Foundry");
@@ -2239,7 +2422,14 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   await quickTapButton(controller, cdp, "A");
   await waitArcade(page, (previousSeed) => {
     const s = window.__ARCADE_TEST__.getState();
-    return s.game.ended === false && s.gameState === "playing" && s.game.seed !== previousSeed && s.score === 0;
+    return (
+      s.game.ended === false &&
+      s.gameState === "playing" &&
+      s.game.seed !== previousSeed &&
+      s.score === 0 &&
+      s.level === 1 &&
+      s.levels >= 3
+    );
   }, seed1);
   assert.equal(await page.locator("#result-overlay").isVisible(), false);
   assert.equal(await page.locator("#hud-score").textContent(), "0");
@@ -2247,12 +2437,18 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   const seed2 = (await arcadeState(page)).game.seed;
   assert.notEqual(seed2, seed1);
 
-  // Play to over again, then START (not A) retries.
+  // Play to over again, then START (not A) retries immediately (skipTitle).
   const over2 = await hardDropToOver();
   await quickTapButton(controller, cdp, "START");
   await waitArcade(page, (previousSeed) => {
     const s = window.__ARCADE_TEST__.getState();
-    return s.game.ended === false && s.gameState === "playing" && s.game.seed !== previousSeed && s.score === 0;
+    return (
+      s.game.ended === false &&
+      s.gameState === "playing" &&
+      s.game.seed !== previousSeed &&
+      s.score === 0 &&
+      s.level === 1
+    );
   }, seed2);
   assert.equal(await page.locator("#result-overlay").isVisible(), false);
   const seed3 = (await arcadeState(page)).game.seed;
@@ -2291,6 +2487,9 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   assert.equal(/LDL-\d+/.test(libraryText), false, "library should not show LDL IDs");
   await page.locator('.game-tile[data-game-id="ldl-007"]').click();
   await waitGameOpen(page, "ldl-007");
+  await waitGameTitle(page, "ldl-007");
+  await page.evaluate(() => window.__ARCADE_TEST__.startRun());
+  await waitGamePlaying(page, "ldl-007");
   await waitArcade(
     page,
     (best) => document.getElementById("hud-best")?.textContent?.trim() === String(best),
@@ -2318,9 +2517,12 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
     { timeout: 10000 },
   );
   await waitGameOpen(page, "ldl-001");
+  await waitGameTitle(page, "ldl-001");
   let state = await arcadeState(page);
   assert.equal(state.game.seed, 42, "deep-link seed should be used for the first launch");
-  assert.equal(state.gameState, "playing");
+  assert.equal(state.gameState, "title", "deep links also launch on the cartridge title");
+  assert.equal(state.level, 1);
+  assert.ok(state.levels >= 3);
   assert.equal((await page.locator("#game-title").textContent()).trim(), "Pulse Court");
   assert.equal(state.game.ldlId, "LDL-001", "internal cartridge metadata stays intact");
   assert.equal(await page.locator("#game-ldl").count(), 0);
@@ -2329,12 +2531,18 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
     false,
     "game view should not display LDL IDs",
   );
+  assert.equal(await page.locator("#game-pause-btn").isVisible(), false, "pause hidden on title");
   const deepCanvas = await canvasInfo(page);
   assert.equal(deepCanvas.width, 320);
   assert.equal(deepCanvas.height, 240);
   assert.equal(deepCanvas.visible, true);
+  assert.ok(deepCanvas.nonBlank > 500);
   assert.equal((await page.locator("#game-connection-text").textContent()).trim(), "Solo");
   assert.equal(await page.locator("#game-overlay-bar").getAttribute("aria-hidden"), "false");
+
+  // Enter = START confirms the title screen, then later pauses/resumes.
+  await page.keyboard.press("Enter");
+  await waitGamePlaying(page, "ldl-001");
 
   // H returns from the game to the library.
   await page.keyboard.press("h");
@@ -2362,9 +2570,10 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   await page.keyboard.press("w");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-001");
 
-  // Enter launches the selected tile.
+  // Enter launches the selected tile (title screen), then H returns.
   await page.keyboard.press("Enter");
   await waitGameOpen(page, "ldl-001");
+  await waitGameTitle(page, "ldl-001");
   await page.keyboard.press("h");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
 
@@ -2386,6 +2595,7 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   assert.equal(focusedTile.detailExists, false);
   await page.keyboard.press("Enter");
   await waitGameOpen(page, "ldl-003");
+  await waitGameTitle(page, "ldl-003");
   await page.keyboard.press("h");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
 
@@ -2399,23 +2609,37 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   await page.keyboard.press("k");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "all");
 
-  // Z = A launches selected Crystal Cascade, then Z launches the waiting ball.
+  // Z = A launches selected Crystal Cascade (title), confirms it, then
+  // launches the waiting ball as gameplay input.
+  async function pressKeyUntilScore(key, timeout = 9000) {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(160);
+      if ((await arcadeState(page)).score > 0) return;
+    }
+    assert.fail(`${key} did not produce gameplay score within ${timeout}ms`);
+  }
   await page.evaluate(() => window.__ARCADE_TEST__.selectGame("ldl-002"));
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-002");
   await page.keyboard.press("z");
   await waitGameOpen(page, "ldl-002");
+  await waitGameTitle(page, "ldl-002");
   assert.equal((await arcadeState(page)).score, 0);
   await page.keyboard.press("z");
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().score > 0, null, 5000);
+  await waitGamePlaying(page, "ldl-002");
+  await pressKeyUntilScore("z");
 
-  // J = A launches and plays Crystal Cascade as well.
+  // J = A launches, confirms, and plays Crystal Cascade as well.
   await page.keyboard.press("h");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
   await page.evaluate(() => window.__ARCADE_TEST__.selectGame("ldl-002"));
   await page.keyboard.press("j");
   await waitGameOpen(page, "ldl-002");
+  await waitGameTitle(page, "ldl-002");
   await page.keyboard.press("j");
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().score > 0, null, 5000);
+  await waitGamePlaying(page, "ldl-002");
+  await pressKeyUntilScore("j");
 
   // K = B hard-drops a Gravity Foundry piece and earns score via keyboard.
   await page.keyboard.press("h");
@@ -2423,8 +2647,10 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   await page.evaluate(() => window.__ARCADE_TEST__.selectGame("ldl-007"));
   await page.keyboard.press("z");
   await waitGameOpen(page, "ldl-007");
-  await page.keyboard.press("k");
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().score > 0);
+  await waitGameTitle(page, "ldl-007");
+  await page.keyboard.press("Enter");
+  await waitGamePlaying(page, "ldl-007");
+  await pressKeyUntilScore("k");
 
   // Enter = START pauses/resumes Gravity Foundry; Escape also toggles pause; H homes.
   await page.keyboard.press("Enter");
@@ -2627,6 +2853,176 @@ test("arcade reconnect: Dust Circuit held accelerate clears/pauses on disconnect
 });
 
 // ---------------------------------------------------------------------------
+// Wave 2 title screens: reconnect/pairing gates on title, level chip updates
+// ---------------------------------------------------------------------------
+
+test("arcade wave 2 title reconnect gate: disconnect on title does not pause, A is ignored, START clears the gate and starts level 1", { timeout: 70_000 }, async (t) => {
+  const arcade = await pairArcade(t, browser);
+  const { page, controller, controllerContext, cdp, code } = arcade;
+
+  await quickTapButton(controller, cdp, "A");
+  await waitGameOpen(page, "ldl-001");
+  await waitGameTitle(page, "ldl-001");
+  await assertControllerProfile(controller, "ldl-001");
+  await waitCanvasPainted(page, 500, 3000);
+  assert.equal(await page.locator("#game-pause-btn").isVisible(), false, "pause hidden on title");
+
+  const tokenInfo = await getControllerToken(controller);
+  await controller.close();
+  await waitDisplayDisconnected(page);
+  await waitArcade(page, () => {
+    const s = window.__ARCADE_TEST__.getState();
+    return s.gameState === "title" && s.requireStart === true;
+  });
+  const disconnected = await arcadeState(page);
+  assert.equal(disconnected.view, "game");
+  assert.equal(disconnected.gameState, "title");
+  assert.equal(disconnected.paused, false, "disconnect on title must not set paused");
+  assert.equal(await page.locator("#pause-overlay").isVisible(), false, "no pause overlay on title");
+  assert.equal(await page.locator("#result-overlay").isVisible(), false);
+  assert.equal(await page.locator("#game-pause-btn").isVisible(), false);
+
+  const reopened = await reopenControllerWithToken(browser, t, controllerContext, {
+    code,
+    gameId: "arcade-library",
+    tokenInfo,
+  });
+  await waitDisplayReconnected(page);
+  await assertControllerProfile(reopened.page, "ldl-001");
+  let state = await arcadeState(page);
+  assert.equal(state.gameState, "title", "reconnect stays on title");
+  assert.equal(state.paused, false, "title reconnect must not pause");
+  assert.equal(state.requireStart, true, "reconnect gate active on title");
+  assert.equal(await page.locator("#pause-overlay").isVisible(), false);
+
+  // A cannot bypass the reconnect gate or confirm the title.
+  await quickTapButton(reopened.page, reopened.cdp, "A");
+  const gatedSeq = (await controllerState(reopened.page)).seq;
+  await waitRemoteSeq(page, gatedSeq, 4000);
+  await page.waitForTimeout(140);
+  state = await arcadeState(page);
+  assert.equal(state.gameState, "title", "A must not start the title while gated");
+  assert.equal(state.level, 1);
+  assert.equal(state.score, 0);
+  assert.equal(state.paused, false);
+  assert.equal(state.requireStart, true, "A must not clear the reconnect gate");
+
+  // START clears the gate and directly starts the run (no extra START needed).
+  await quickTapButton(reopened.page, reopened.cdp, "START");
+  await waitArcade(page, () => {
+    const s = window.__ARCADE_TEST__.getState();
+    return (
+      s.requireStart === false &&
+      s.gameState === "playing" &&
+      s.level === 1 &&
+      s.levels >= 3 &&
+      s.paused === false
+    );
+  });
+  const started = await arcadeState(page);
+  assert.equal(started.gameState, "playing");
+  assert.equal(await page.locator("#pause-overlay").isVisible(), false);
+  assert.equal(await page.locator("#result-overlay").isVisible(), false);
+  await page.waitForFunction(
+    (expected) => document.getElementById("hud-level")?.textContent?.trim() === expected,
+    `${started.level}/${started.levels}`,
+    { timeout: 3000 },
+  );
+  assert.equal(await page.locator("#game-pause-btn").isVisible(), true, "pause visible while playing");
+
+  assertNoErrors(arcade.errors);
+  assertNoErrors(arcade.controllerErrors);
+  assertNoErrors(reopened.errors);
+});
+
+test("arcade wave 2 title pairing gate: pairing overlay on title does not pause, blocks input, and closing leaves the title startable", { timeout: 45_000 }, async (t) => {
+  const display = await openArcadeDisplay(t, browser, { game: "ldl-003", seed: 1 });
+  const { page, errors } = display;
+  await waitGameTitle(page, "ldl-003");
+  assert.equal(await page.locator("#game-pause-btn").isVisible(), false, "pause hidden on title");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(80);
+  const escapedTitle = await arcadeState(page);
+  assert.equal(escapedTitle.gameState, "title", "Escape must not leave title");
+  assert.equal(escapedTitle.paused, false, "Escape pause is ignored on title");
+  assert.equal(await page.locator("#pause-overlay").isVisible(), false);
+
+  await page.evaluate(() => window.__LODALITE_DISPLAY_TEST__.openPairing());
+  await page.waitForFunction(
+    () => {
+      const s = window.__LODALITE_DISPLAY_TEST__.getState();
+      const overlay = document.getElementById("pairingOverlay");
+      return Boolean(s.pairingOpen && overlay && !overlay.hidden);
+    },
+    null,
+    { timeout: 8000 },
+  );
+  for (const key of ["Enter", "z", "ArrowUp", "Escape", "h"]) {
+    await page.keyboard.press(key);
+  }
+  await page.waitForTimeout(150);
+  let state = await arcadeState(page);
+  assert.equal(state.view, "game");
+  assert.equal(state.gameState, "title", "pairing overlay blocks title confirmation");
+  assert.equal(state.level, 1);
+  assert.equal(state.paused, false, "opening pairing on title must not pause");
+  assert.equal(await page.locator("#pause-overlay").isVisible(), false);
+  assert.equal(await page.locator("#result-overlay").isVisible(), false);
+
+  await page.evaluate(() => window.__LODALITE_DISPLAY_TEST__.closePairing());
+  await waitArcade(page, () => !window.__ARCADE_TEST__.getState().pairingOpen);
+  state = await arcadeState(page);
+  assert.equal(state.gameState, "title", "closing pairing leaves title intact");
+  assert.equal(state.paused, false, "closing pairing must not pause title");
+
+  await page.keyboard.press("Enter");
+  await waitGamePlaying(page, "ldl-003");
+  assert.equal((await arcadeState(page)).gameState, "playing");
+  assertNoErrors(errors);
+});
+
+test("arcade wave 2 level chip: hidden on title, shows LEVEL 1/3 while playing, and updates to 2/3 on a real level advance", { timeout: 50_000 }, async (t) => {
+  const display = await openArcadeDisplay(t, browser, { game: "ldl-003", seed: 1 });
+  const { page, errors } = display;
+  await waitGameTitle(page, "ldl-003");
+  assert.equal(await page.locator("#hud-level-slot").isVisible(), false, "level chip hidden on title");
+
+  await page.keyboard.press("Enter");
+  await waitGamePlaying(page, "ldl-003");
+  await page.waitForFunction(
+    () => document.getElementById("hud-level")?.textContent?.trim() === "1/3",
+    null,
+    { timeout: 3000 },
+  );
+  assert.equal(await page.locator("#hud-level-slot").isVisible(), true, "level chip visible while playing");
+
+  // Orbital Defense: hold UP to strafe and periodically tap A (Fire). With
+  // seed 1 this clears the first sector in ~11-15s of fixed-step play.
+  await page.keyboard.down("ArrowUp");
+  try {
+    // Drive periodic A taps while polling the game state.
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      const state = await arcadeState(page);
+      if (state.gameState !== "playing" || state.level >= 2) break;
+      await page.keyboard.press("z");
+      await page.waitForTimeout(70);
+    }
+  } finally {
+    await page.keyboard.up("ArrowUp");
+  }
+  const advanced = await arcadeState(page);
+  assert.ok(advanced.level >= 2, `expected level advance (got level ${advanced.level})`);
+  await page.waitForFunction(
+    (expected) => document.getElementById("hud-level")?.textContent?.trim() === expected,
+    `${advanced.level}/${advanced.levels}`,
+    { timeout: 4000 },
+  );
+  assert.equal(await page.locator("#hud-level-slot").isVisible(), true);
+  assertNoErrors(errors);
+});
+
+// ---------------------------------------------------------------------------
 // Pairing overlay blocks library and game input (local + remote hook)
 // ---------------------------------------------------------------------------
 
@@ -2682,6 +3078,12 @@ test("arcade pairing overlay blocks library and active-game input until closed",
   await sendRemote(9, BITS.A);
   await sendRemote(10, 0);
   await waitGameOpen(page, "ldl-001");
+  await waitGameTitle(page, "ldl-001");
+  assert.equal((await arcadeState(page)).paused, false, "opening title does not pause");
+  // START confirms the title and starts level 1.
+  await sendRemote(11, BITS.START);
+  await sendRemote(12, 0);
+  await waitGamePlaying(page, "ldl-001");
 
   // Reopening the overlay pauses the active game and blocks all input.
   await page.evaluate(() => window.__LODALITE_DISPLAY_TEST__.openPairing());
@@ -2692,18 +3094,18 @@ test("arcade pairing overlay blocks library and active-game input until closed",
   );
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === true);
   const pausedBefore = await arcadeState(page);
-  await sendRemote(11, BITS.UP);
-  await sendRemote(12, 0);
-  await sendRemote(13, BITS.A);
+  await sendRemote(13, BITS.UP);
   await sendRemote(14, 0);
-  await sendRemote(15, BITS.B);
+  await sendRemote(15, BITS.A);
   await sendRemote(16, 0);
-  await sendRemote(17, BITS.START);
+  await sendRemote(17, BITS.B);
   await sendRemote(18, 0);
+  await sendRemote(19, BITS.START);
+  await sendRemote(20, 0);
   for (const key of ["ArrowUp", "z", "Enter", "Escape", "h"]) {
     await page.keyboard.press(key);
   }
-  await waitRemoteSeq(page, 18, 3000);
+  await waitRemoteSeq(page, 20, 3000);
   await page.waitForTimeout(120);
   const pausedAfter = await arcadeState(page);
   assert.equal(pausedAfter.view, "game");
@@ -2728,7 +3130,8 @@ test("arcade pairing overlay blocks library and active-game input until closed",
 
   await page.evaluate(() => window.__LODALITE_DISPLAY_TEST__.closePairing());
   await waitArcade(page, () => !window.__ARCADE_TEST__.getState().pairingOpen);
-  await sendRemote(19, 0);
+  await sendRemote(21, 0);
+  await waitRemoteSeq(page, 21, 2000);
   assert.equal((await arcadeState(page)).paused, true, "closing overlay must not auto-resume");
   assertNoErrors(errors);
 });
@@ -2826,40 +3229,38 @@ test("arcade controller diagnostics: RTT/jitter/FPS DOM and state, Home control 
 test("arcade all 20 games: each cartridge launches with profile sync, canvas 320x240, mapped controller input, and no errors/external requests", { timeout: 120_000 }, async (t) => {
   const arcade = await pairArcade(t, browser, { recordRequests: true });
   const { page, controller, cdp, net } = arcade;
+  const titleHashes = new Set();
 
   for (let index = 0; index < ARCADE_GAME_IDS.length; index += 1) {
     const id = ARCADE_GAME_IDS[index];
     const meta = ARCADE_GAMES[id];
+    const allowed = new Set(meta.controller.buttons);
     // Launch through the shell's real dynamic-import path, with a distinct seed.
     await page.evaluate(
       ({ gameId, seed }) => window.__ARCADE_TEST__.launchGame(gameId, { seed }),
       { gameId: id, seed: 100 + index },
     );
-    await waitArcade(
-      page,
-      (gameId) => {
-        const s = window.__ARCADE_TEST__?.getState?.();
-        return Boolean(
-          s &&
-            s.view === "game" &&
-            s.currentGameId === gameId &&
-            s.gameState &&
-            ["playing", "won", "over"].includes(s.gameState) &&
-            s.game.seed !== null,
-        );
-      },
-      id,
-      8000,
-    );
+    await waitGameOpen(page, id, 8000);
+    await waitGameTitle(page, id, 8000);
     await assertControllerProfile(controller, id);
     await waitCanvasPainted(page, 500, 3000);
 
-    const canvas = await canvasInfo(page);
-    assert.equal(canvas.width, 320, `${id} canvas backing width`);
-    assert.equal(canvas.height, 240, `${id} canvas backing height`);
-    assert.equal(canvas.visible, true, `${id} canvas should be visible`);
-    assert.ok(canvas.rect.width > 0 && canvas.rect.height > 0, `${id} canvas CSS size`);
-    assert.ok(canvas.nonBlank > 500, `${id} canvas should draw a non-blank playfield`);
+    const titleState = await arcadeState(page);
+    assert.equal(titleState.gameState, "title", `${id} launch should show title`);
+    assert.equal(titleState.level, 1, `${id} title starts at level 1`);
+    assert.ok(titleState.levels >= 3, `${id} title exposes levels >= 3`);
+    assert.equal(titleState.score, 0, `${id} title score starts at 0`);
+    assert.equal(titleState.game.seed, 100 + index, `${id} launch seed`);
+    const titleCanvas = await canvasInfo(page);
+    assert.equal(titleCanvas.width, 320, `${id} title canvas backing width`);
+    assert.equal(titleCanvas.height, 240, `${id} title canvas backing height`);
+    assert.equal(titleCanvas.visible, true, `${id} title canvas should be visible`);
+    assert.ok(
+      titleCanvas.rect.width > 0 && titleCanvas.rect.height > 0,
+      `${id} title canvas CSS size`,
+    );
+    assert.ok(titleCanvas.nonBlank > 500, `${id} title screen should draw non-blank artwork`);
+    titleHashes.add(titleCanvas.hash);
     assert.equal(
       (await page.locator("#game-title").textContent()).trim(),
       meta.title,
@@ -2867,7 +3268,57 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
     );
     assert.equal(await page.locator("#game-ldl").count(), 0, `${id} LDL badge removed`);
 
+    const titleUi = await page.evaluate(() => {
+      const visible = (el) => {
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          Number(style.opacity) > 0
+        );
+      };
+      return {
+        statsVisible: visible(document.querySelector("#game-overlay-bar .game-stats")),
+        levelVisible: visible(document.getElementById("hud-level-slot")),
+        pauseVisible: visible(document.getElementById("game-pause-btn")),
+        pauseOverlay: visible(document.getElementById("pause-overlay")),
+        resultOverlay: visible(document.getElementById("result-overlay")),
+        overlaysHidden:
+          document.getElementById("pause-overlay")?.hidden === true &&
+          document.getElementById("result-overlay")?.hidden === true,
+      };
+    });
+    assert.equal(titleUi.statsVisible, false, `${id} stat chips hidden on title`);
+    assert.equal(titleUi.levelVisible, false, `${id} level chip hidden on title`);
+    assert.equal(titleUi.pauseVisible, false, `${id} pause button hidden on title`);
+    assert.equal(titleUi.pauseOverlay, false, `${id} no pause overlay on title`);
+    assert.equal(titleUi.resultOverlay, false, `${id} no result overlay on title`);
+    assert.equal(titleUi.overlaysHidden, true, `${id} overlays hidden on title`);
+
+    // Pause is rejected on title; START confirms and begins level 1.
+    assert.equal(
+      await page.evaluate(() => window.__ARCADE_TEST__.pause()),
+      false,
+      `${id} pause helper should reject title`,
+    );
+    assert.equal((await arcadeState(page)).paused, false, `${id} title cannot be paused`);
+    const confirmButton = index % 2 === 1 && allowed.has("A") ? "A" : "START";
+    await quickTapButton(controller, cdp, confirmButton);
+    await waitGamePlaying(page, id, 8000);
+    await waitCanvasHashChange(page, titleCanvas.hash, 3000);
+
     const before = await arcadeState(page);
+    assert.equal(before.gameState, "playing", `${id} START should start the run`);
+    assert.equal(before.level, 1, `${id} run starts at level 1`);
+    assert.ok(before.levels >= 3, `${id} run keeps levels constant`);
+    assert.ok(
+      Number.isFinite(before.score) && before.score >= 0,
+      `${id} playing score should be finite`,
+    );
     assert.equal(before.game.ldlId, meta.ldlId, `${id} internal LDL metadata intact`);
     const hud = await page.evaluate(() => {
       const visible = (el) => {
@@ -2887,12 +3338,16 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
       const label = document.getElementById("hud-label");
       const livesChip = document.getElementById("hud-lives")?.closest(".stat-chip");
       const timeChip = document.getElementById("hud-time")?.closest(".stat-chip");
+      const levelChip = document.getElementById("hud-level")?.closest(".stat-chip");
       return {
         score: document.getElementById("hud-score")?.textContent?.trim() || "",
         best: document.getElementById("hud-best")?.textContent?.trim() || "",
         label: label?.textContent?.trim() || "",
         labelVisible: visible(label),
         labelHiddenWrapper: Boolean(label?.closest("[hidden]")),
+        levelHidden: Boolean(levelChip?.hidden),
+        levelVisible: visible(levelChip),
+        levelText: document.getElementById("hud-level")?.textContent?.trim() || "",
         livesHidden: Boolean(livesChip?.hidden),
         livesVisible: visible(livesChip),
         livesText: document.getElementById("hud-lives")?.textContent || "",
@@ -2916,6 +3371,13 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
     assert.equal(hud.label, before.label, `${id} hidden HUD label text`);
     assert.equal(hud.labelVisible, false, `${id} HUD label must stay visually hidden`);
     assert.equal(hud.labelHiddenWrapper, true, `${id} HUD label hidden wrapper`);
+    assert.equal(hud.levelHidden, false, `${id} level chip should show once playing`);
+    assert.equal(hud.levelVisible, true, `${id} level chip visibility`);
+    assert.equal(
+      hud.levelText,
+      `${before.level}/${before.levels}`,
+      `${id} level chip text`,
+    );
     assert.equal(hud.livesHidden, !hasLives, `${id} lives chip hidden match`);
     assert.equal(hud.livesVisible, hasLives, `${id} lives chip visibility`);
     assert.equal(
@@ -2944,7 +3406,6 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
     assert.equal(/LDL-\d+/.test(hud.barText), false, `${id} overlay bar title should omit LDL`);
 
     const beforeCanvas = await canvasInfo(page);
-    const allowed = new Set(meta.controller.buttons);
 
     // D-pad: send all four directions (covers rotate/thrust/hop/steer layouts).
     for (const dir of ["LEFT", "RIGHT", "DOWN", "UP"]) {
@@ -2977,6 +3438,9 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
       `${id} should visibly react to its mapped controller input`,
     );
   }
+
+  // Each cartridge has an original title screen (distinct canvas art).
+  assert.equal(titleHashes.size, 20, "all 20 title screens should draw distinct artwork");
 
   // Final Home press returns to the library; no external runtime requests were made.
   await quickTapButton(controller, cdp, "#home-btn");

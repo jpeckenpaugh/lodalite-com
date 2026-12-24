@@ -1,12 +1,14 @@
 // LDL-008 Lantern Labyrinth
-// Light all five beacons while shadows hunt the halls. Each beacon opens a
-// shortcut gate. A Flare scatters and stuns nearby shadows.
-// Controls: D-pad move, A Flare.
+// Identity: lamplighter Wisp in the Hollow Library.
+// Three wings, five/six/seven beacons, patrolling shades, stalkers, blinking
+// shades, shifting doors, a Shadow Warden boss, and collectible bonuses.
+// Controls: D-pad move, A Flare. START/Home are owned by the console shell.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 import { createRng } from "../engine/rng.js";
 import { clear, rect, text } from "../engine/draw.js";
+import { beep } from "../engine/audio.js";
 
 const UP = BUTTON_BITS.UP;
 const DOWN = BUTTON_BITS.DOWN;
@@ -17,80 +19,300 @@ const A = BUTTON_BITS.A;
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
 
-const MAP = [
-  "###################",
-  "#.....#...........#",
-  "#####.#.###.#####.#",
-  "#.............#...#",
-  "#.#############.#.#",
-  "#.#.......#.......#",
-  "#.#.#####.#.#####.#",
-  "#.......#...#...#.#",
-  "#.#####.###.#.###.#",
-  "#.#...#.......#...#",
-  "#.#.#.###.#.#.#.###",
-  "#...#.....#.#.....#",
-  "###################",
-];
 const COLS = 19;
 const ROWS = 13;
 const TILE = 16;
 const OX = Math.floor((W - COLS * TILE) / 2); // 8
 const OY = 16;
 
-const PLAYER_SPEED = 80;
-const PLAYER_RADIUS = 4.5;
-const START_TILE = [1, 11];
 const START_LIVES = 3;
-const FLARE_COOLDOWN = 4.0;
+const MAX_LIVES = 5;
+const PLAYER_SPEED = 82;
+const PLAYER_RADIUS = 4.5;
+const INVULN_TIME = 2.2;
+const SHIELD_INVULN = 1.15;
+
+const FLARE_COOLDOWN = 3.6;
+const FLARE_COOLDOWN_AURA = 2.4;
 const FLARE_RADIUS = 106;
-const FLARE_STUN = 2.7;
+const AURA_FLARE_MULT = 1.32;
+const FLARE_STUN = 3.0;
 const FLARE_FX_TIME = 0.42;
-const INVULN_TIME = 1.6;
 
-const BEACON_TILES = [
-  [1, 1],
-  [16, 1],
-  [6, 5],
-  [4, 9],
-  [14, 11],
+const AURA_TIME = 7.0;
+const AURA_RADIUS = 46;
+const SLOW_TIME = 6.0;
+const MULT_TIME = 8.0;
+
+const BANNER_TIME = 2.0;
+const CLEAR_TIME = 1.8;
+const OVER_MESSAGE = "Wisp's lantern gutters out, and the Hollow Library falls dark... for now.";
+const WIN_MESSAGE =
+  "The Heart Lantern blazes atop the Midnight Spire. Wisp's light wakes the Hollow Library, and the shadows melt back between the shelves.";
+
+const tileCenterX = (c) => OX + c * TILE + TILE / 2;
+const tileCenterY = (r) => OY + r * TILE + TILE / 2;
+
+// --- Original pixel lettering (5x7 glyphs) for the title logo ---------------
+const GLYPHS = {
+  L: ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+  A: [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+  N: ["#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"],
+  T: ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+  E: ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+  R: ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+  B: ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
+  Y: ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
+  I: ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"],
+  H: ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+};
+
+const LEVELS = [
+  {
+    id: "lantern-halls",
+    name: "Lantern Halls",
+    short: "HALLS",
+    intro: "Relight the five study beacons before the shelved shadows wake.",
+    clearLine: "Warm light returns to the Halls. Far below, the Whisper Vault stirs...",
+    palette: {
+      bg: "#070a14",
+      floorA: "#11172b",
+      floorB: "#141b33",
+      floorLine: "#1b2542",
+      floorAccent: "#2a3a66",
+      floorAccent2: "#8a6a3a",
+      wallTop: "#2b3354",
+      wallFace: "#222944",
+      wallSide: "#1a2036",
+      wallEdge: "#4a578c",
+      wallShadow: "#131829",
+      wallAccent: "#b98a4a",
+      hudBg: "#0a0f1f",
+      hudLine: "#394570",
+      hudText: "#f4e8cc",
+      hudDim: "#9eb0d8",
+      accent: "#ffd67a",
+      accent2: "#ff9d57",
+      accentSoft: "#ffeab0",
+      logoTop: "#fff2b8",
+      logoBottom: "#ffb24f",
+      logoShadow: "#5c3414",
+    },
+    map: [
+      "###################",
+      "#.....#...........#",
+      "#####.#.###.#####.#",
+      "#.............#...#",
+      "#.#############.#.#",
+      "#.#.......#.......#",
+      "#.#.#####.#.#####.#",
+      "#.......#...#...#.#",
+      "#.#####.###.#.###.#",
+      "#.#...#.......#...#",
+      "#.#.#.###.#.#.#.###",
+      "#...#.....#.#.....#",
+      "###################",
+    ],
+    start: [1, 11],
+    beacons: [
+      [1, 1],
+      [16, 1],
+      [6, 5],
+      [4, 9],
+      [14, 11],
+    ],
+    gates: [
+      { c: 6, r: 1, requires: [0] },
+      { c: 14, r: 3, requires: [1] },
+      { c: 10, r: 5, requires: [2] },
+      { c: 8, r: 7, requires: [3] },
+      { c: 14, r: 10, requires: [4] },
+    ],
+    pickups: [
+      { type: "mote", c: 3, r: 1 },
+      { type: "mote", c: 11, r: 5 },
+      { type: "oil", c: 9, r: 9 },
+      { type: "ward", c: 15, r: 7 },
+    ],
+    shadows: [
+      { type: "patrol", spawn: [17, 1], speed: 22, patrol: [[1, 1], [16, 1], [14, 7], [1, 11]] },
+      { type: "patrol", spawn: [16, 11], speed: 23, patrol: [[16, 11], [14, 11], [4, 9], [1, 11]] },
+      { type: "patrol", spawn: [9, 5], speed: 22, patrol: [[6, 5], [9, 9], [14, 7], [16, 1]] },
+    ],
+    boss: null,
+  },
+  {
+    id: "whisper-vault",
+    name: "Whisper Vault",
+    short: "VAULT",
+    intro: "Six beacons hum behind paired seals. Stalkers and blinking shades guard the stacks.",
+    clearLine: "The Vault falls quiet. Above, the Midnight Spire cracks with violet lightning...",
+    palette: {
+      bg: "#051014",
+      floorA: "#0c1f23",
+      floorB: "#0f262b",
+      floorLine: "#15343a",
+      floorAccent: "#23545c",
+      floorAccent2: "#3c5a78",
+      wallTop: "#194148",
+      wallFace: "#14343a",
+      wallSide: "#0f272c",
+      wallEdge: "#2e6f78",
+      wallShadow: "#0a1b1f",
+      wallAccent: "#7ff2e0",
+      hudBg: "#071418",
+      hudLine: "#21515a",
+      hudText: "#dff7f4",
+      hudDim: "#86b8bc",
+      accent: "#8ff8e8",
+      accent2: "#b092ff",
+      accentSoft: "#d8fffa",
+      logoTop: "#e8fffb",
+      logoBottom: "#5cd8cc",
+      logoShadow: "#0f3c44",
+    },
+    map: [
+      "###################",
+      "#.....#.....#.....#",
+      "#.###.#.#.#.#.###.#",
+      "#.................#",
+      "#.###.#.#.#.#.###.#",
+      "#.....#.....#.....#",
+      "###.#####.#####.###",
+      "#.....#.....#.....#",
+      "#.###.#.#.#.#.###.#",
+      "#.................#",
+      "#.###.#.#.#.#.###.#",
+      "#.....#.....#.....#",
+      "###################",
+    ],
+    start: [9, 11],
+    beacons: [
+      [9, 9],
+      [9, 3],
+      [1, 1],
+      [17, 1],
+      [1, 11],
+      [17, 11],
+    ],
+    gates: [
+      { c: 6, r: 3, requires: [0, 1] },
+      { c: 12, r: 3, requires: [1, 2] },
+      { c: 3, r: 6, requires: [0, 2] },
+      { c: 15, r: 6, requires: [2, 3] },
+      { c: 6, r: 9, requires: [2, 4] },
+      { c: 12, r: 9, requires: [3, 5] },
+    ],
+    pickups: [
+      { type: "mote", c: 7, r: 11 },
+      { type: "mote", c: 3, r: 1 },
+      { type: "mote", c: 15, r: 1 },
+      { type: "mote", c: 15, r: 7 },
+      { type: "oil", c: 9, r: 5 },
+      { type: "ward", c: 15, r: 3 },
+      { type: "hush", c: 3, r: 9 },
+      { type: "gild", c: 15, r: 11 },
+    ],
+    shadows: [
+      { type: "patrol", spawn: [3, 7], speed: 24, patrol: [[3, 7], [3, 9], [1, 11], [5, 9]] },
+      { type: "stalker", spawn: [9, 1], speed: 34 },
+      { type: "stalker", spawn: [17, 3], speed: 36 },
+      { type: "blinker", spawn: [11, 1], speed: 30, blinkPeriod: 4.6, blinkActiveFor: 1.7 },
+      { type: "blinker", spawn: [1, 3], speed: 31, blinkPeriod: 4.2, blinkActiveFor: 1.6 },
+      { type: "blinker", spawn: [17, 9], speed: 32, blinkPeriod: 5.0, blinkActiveFor: 1.8 },
+    ],
+    boss: null,
+  },
+  {
+    id: "midnight-spire",
+    name: "Midnight Spire",
+    short: "SPIRE",
+    intro: "Seven beacons crown the Spire. Count-seals open with light while shifting doors blink. The Shadow Warden waits in the Hub.",
+    clearLine: "The Heart Lantern wakes atop the Spire and floods the Hollow Library with dawn.",
+    palette: {
+      bg: "#100714",
+      floorA: "#221226",
+      floorB: "#28162d",
+      floorLine: "#351c3c",
+      floorAccent: "#5a2b5f",
+      floorAccent2: "#7a3148",
+      wallTop: "#4d2950",
+      wallFace: "#3a1e3f",
+      wallSide: "#2b1530",
+      wallEdge: "#8a4a88",
+      wallShadow: "#1a0c1f",
+      wallAccent: "#ffae5e",
+      hudBg: "#120a18",
+      hudLine: "#5a2f60",
+      hudText: "#ffe6e0",
+      hudDim: "#c9a6cc",
+      accent: "#ffae5e",
+      accent2: "#ff6b8a",
+      accentSoft: "#ffe0b8",
+      logoTop: "#ffe0b8",
+      logoBottom: "#ff7e6b",
+      logoShadow: "#4a1830",
+    },
+    map: [
+      "###################",
+      "#.....#.....#.....#",
+      "#..#....#.#....#..#",
+      "#.....#.....#.....#",
+      "###.#####.#####.###",
+      "#.....#.....#.....#",
+      "#.#.#..........#..#",
+      "#.....#.....#.....#",
+      "###.#####.#####.###",
+      "#.....#.....#.....#",
+      "#..#....###....#..#",
+      "#.....#.....#.....#",
+      "###################",
+    ],
+    start: [9, 11],
+    beacons: [
+      [1, 1],
+      [9, 1],
+      [17, 1],
+      [1, 7],
+      [17, 7],
+      [1, 9],
+      [17, 11],
+    ],
+    gates: [
+      { c: 9, r: 4, minLit: 1 },
+      { c: 6, r: 6, minLit: 2 },
+      { c: 12, r: 6, minLit: 3 },
+      { c: 3, r: 4, minLit: 4 },
+      { c: 15, r: 4, minLit: 5 },
+      { c: 12, r: 2, phase: true, period: 5.4, openFor: 2.6, offset: 0.0 },
+      { c: 15, r: 8, phase: true, period: 5.0, openFor: 2.4, offset: 2.8 },
+      { c: 6, r: 10, phase: true, period: 4.6, openFor: 2.2, offset: 0.4 },
+    ],
+    pickups: [
+      { type: "mote", c: 3, r: 1 },
+      { type: "mote", c: 15, r: 1 },
+      { type: "mote", c: 3, r: 5 },
+      { type: "mote", c: 15, r: 9 },
+      { type: "mote", c: 9, r: 7 },
+      { type: "oil", c: 9, r: 3 },
+      { type: "ward", c: 7, r: 9 },
+      { type: "hush", c: 15, r: 11 },
+      { type: "gild", c: 3, r: 3 },
+      { type: "ember", c: 15, r: 5 },
+    ],
+    shadows: [
+      { type: "patrol", spawn: [15, 9], speed: 24, patrol: [[15, 9], [13, 11], [17, 11]] },
+      { type: "patrol", spawn: [17, 5], speed: 25, patrol: [[17, 5], [15, 5], [17, 7], [13, 7]] },
+      { type: "stalker", spawn: [9, 2], speed: 34 },
+      { type: "stalker", spawn: [3, 6], speed: 36 },
+      { type: "blinker", spawn: [1, 11], speed: 31, blinkPeriod: 4.8, blinkActiveFor: 1.8 },
+      { type: "blinker", spawn: [17, 3], speed: 32, blinkPeriod: 4.4, blinkActiveFor: 1.7 },
+    ],
+    boss: { spawn: [9, 6], hp: 4, speed: 22 },
+  },
 ];
 
-const GATE_TILES = [
-  [6, 1],
-  [14, 3],
-  [10, 5],
-  [8, 7],
-  [14, 10],
-];
-
-const SHADOW_SPAWNS = [
-  [17, 1],
-  [16, 11],
-  [9, 5],
-];
-
-const SHADOW_PATROLS = [
-  [
-    [1, 1],
-    [16, 1],
-    [14, 7],
-    [1, 11],
-  ],
-  [
-    [16, 11],
-    [14, 11],
-    [4, 9],
-    [1, 11],
-  ],
-  [
-    [6, 5],
-    [9, 9],
-    [14, 7],
-    [16, 1],
-  ],
-];
-
+// --- Input helpers -----------------------------------------------------------
 function isDown(input, bit) {
   if (!input) return false;
   if (typeof input.down === "function") return !!input.down(bit);
@@ -125,107 +347,196 @@ function axisY(input) {
   return (d ? 1 : 0) - (u ? 1 : 0);
 }
 
-const tileCenterX = (c) => OX + c * TILE + TILE / 2;
-const tileCenterY = (r) => OY + r * TILE + TILE / 2;
+function rgba(hex, alpha) {
+  const h = String(hex || "#ffffff").replace("#", "");
+  const full = h.length === 3 ? h[0] + h[0] + h[1] + h[1] + h[2] + h[2] : h;
+  const n = parseInt(full, 16);
+  if (!Number.isFinite(n)) return `rgba(255,255,255,${alpha})`;
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function drawText(ctx, str, x, y, opts = {}) {
+  if (!ctx || typeof ctx.fillText !== "function") return;
+  text(ctx, str, x, y, opts);
+}
+
+function fillCircle(ctx, x, y, r, color) {
+  if (!ctx) return;
+  if (
+    typeof ctx.beginPath === "function" &&
+    typeof ctx.arc === "function" &&
+    typeof ctx.fill === "function"
+  ) {
+    ctx.save?.();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(0.1, r), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore?.();
+  } else {
+    rect(ctx, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), color);
+  }
+}
+
+function strokeCircle(ctx, x, y, r, color, lineWidth = 1) {
+  if (!ctx) return;
+  if (
+    typeof ctx.beginPath === "function" &&
+    typeof ctx.arc === "function" &&
+    typeof ctx.stroke === "function"
+  ) {
+    ctx.save?.();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(0.1, r), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore?.();
+  }
+}
+
+function wrapText(str, maxChars) {
+  const words = String(str || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let cur = "";
+  for (const word of words) {
+    if (!cur) cur = word;
+    else if ((cur + " " + word).length <= maxChars) cur += " " + word;
+    else {
+      lines.push(cur);
+      cur = word;
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines.length ? lines : [""];
+}
 
 export function createGame({ seed = 1 } = {}) {
   let rng;
-  let state;
-  let score;
-  let lives;
-  let elapsed;
-  let message;
-  let litCount;
-  let beacons;
-  let gates;
-  let player;
-  let invuln;
-  let flareCd;
-  let flareFx;
-  let flareFxX;
-  let flareFxY;
-  let shadows;
-  let respawnFlash;
-  let gateFlash;
+  let runSeed = seed;
+  let state = "title";
+  let score = 0;
+  let lives = START_LIVES;
+  let elapsed = 0;
+  let levelTime = 0;
+  let titleTime = 0;
+  let message = "";
+  let levelIndex = 0;
 
-  const isWall = (c, r) => {
-    if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return true;
-    for (const g of gates) {
-      if (g.c === c && g.r === r) return !g.open;
-    }
-    return MAP[r][c] === "#";
+  let grid = LEVELS[0].map;
+  let startTile = LEVELS[0].start;
+  let beacons = [];
+  let gates = [];
+  let gateGrid = new Map();
+  let pickups = [];
+  let preparedShadows = [];
+  let shadows = [];
+  let boss = null;
+  let bossCfg = null;
+
+  let player = { x: 0, y: 0, facingX: 0, facingY: 1 };
+  let litCount = 0;
+  let invuln = 0;
+  let flareCd = 0;
+  let flareCdMax = FLARE_COOLDOWN;
+  let flareFx = 0;
+  let flareFxX = 0;
+  let flareFxY = 0;
+  let flareFxR = FLARE_RADIUS;
+  let respawnFlash = 0;
+  let gateFlash = 0;
+
+  let shield = false;
+  let aura = 0;
+  let slow = 0;
+  let multTimer = 0;
+
+  let floats = [];
+  let bursts = [];
+  let banner = null;
+  let clearing = false;
+  let clearTimer = 0;
+  let titleMotes = [];
+
+  const currentLevel = () => LEVELS[levelIndex] || LEVELS[0];
+  const activeMult = () => (multTimer > 0 ? 2 : 1);
+
+  // --- FX / feedback ---------------------------------------------------------
+  const addFloat = (x, y, str, color = "#ffd67a", size = 8) => {
+    floats.push({ x, y, text: str, color, size, timer: 0.95, max: 0.95 });
+    if (floats.length > 14) floats.shift();
   };
 
-  const blockedAt = (x, y, radius = PLAYER_RADIUS) => {
+  const addBurst = (x, y, color = "#ffd67a") => {
+    bursts.push({ x, y, color, timer: 0.45, max: 0.45 });
+    if (bursts.length > 12) bursts.shift();
+  };
+
+  // --- Gate rules ------------------------------------------------------------
+  const gateOpenRaw = (g) => {
+    if (g.phase) {
+      const cyc = (((levelTime + g.offset) % g.period) + g.period) % g.period;
+      return cyc < g.openFor;
+    }
+    if (g.minLit != null) return litCount >= g.minLit;
+    if (g.requires) return g.requires.every((bi) => beacons[bi] && beacons[bi].lit);
+    return true;
+  };
+
+  const syncGates = (announce) => {
+    for (const g of gates) {
+      const now = gateOpenRaw(g);
+      if (now === g.open) continue;
+      if (now) {
+        g.flash = g.phase ? 0.18 : 0.5;
+        if (!g.phase) {
+          gateFlash = 0.35;
+          if (announce) {
+            const pal = currentLevel().palette;
+            addFloat(g.x, g.y - 11, "GATE OPEN", pal.accent, 7);
+            addBurst(g.x, g.y, pal.accent);
+            beep(740, 0.06, { slide: 980 });
+          }
+        }
+      }
+      g.open = now;
+    }
+  };
+
+  // --- Collision / BFS -------------------------------------------------------
+  const isWallTile = (c, r) => {
+    if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return true;
+    const g = gateGrid.get(r * COLS + c);
+    if (g) return !g.open;
+    return grid[r][c] === "#";
+  };
+
+  const blockedAt = (x, y, radius = PLAYER_RADIUS, actorX = player.x, actorY = player.y) => {
     const minC = Math.floor((x - radius - OX) / TILE);
     const maxC = Math.floor((x + radius - OX) / TILE);
     const minR = Math.floor((y - radius - OY) / TILE);
     const maxR = Math.floor((y + radius - OY) / TILE);
+    const ac = Math.floor((actorX - OX) / TILE);
+    const ar = Math.floor((actorY - OY) / TILE);
     for (let r = minR; r <= maxR; r++) {
       for (let c = minC; c <= maxC; c++) {
-        if (isWall(c, r)) return true;
+        if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return true;
+        const g = gateGrid.get(r * COLS + c);
+        if (g) {
+          if (!g.open) {
+            // Never trap an actor inside a closing gate.
+            if (ac === c && ar === r) continue;
+            return true;
+          }
+          continue;
+        }
+        if (grid[r][c] === "#") return true;
       }
     }
     return false;
-  };
-
-  const makeShadow = (i) => {
-    const [c, r] = SHADOW_SPAWNS[i];
-    return {
-      index: i,
-      x: tileCenterX(c),
-      y: tileCenterY(r),
-      tileC: c,
-      tileR: r,
-      path: [],
-      moving: null,
-      stun: 0,
-      repath: 0,
-      wp: 0,
-      patrol: SHADOW_PATROLS[i],
-    };
-  };
-
-  const reset = (newSeed = 1) => {
-    rng = createRng(newSeed);
-    state = "playing";
-    score = 0;
-    lives = START_LIVES;
-    elapsed = 0;
-    message = "";
-    litCount = 0;
-    beacons = BEACON_TILES.map(([c, r], i) => ({
-      c,
-      r,
-      x: tileCenterX(c),
-      y: tileCenterY(r),
-      lit: false,
-      gateIndex: i,
-      pulse: 0,
-    }));
-    gates = GATE_TILES.map(([c, r], i) => ({
-      c,
-      r,
-      x: tileCenterX(c),
-      y: tileCenterY(r),
-      open: false,
-      index: i,
-      flash: 0,
-    }));
-    player = {
-      x: tileCenterX(START_TILE[0]),
-      y: tileCenterY(START_TILE[1]),
-      facingX: 0,
-      facingY: 1,
-    };
-    invuln = 0;
-    flareCd = 0;
-    flareFx = 0;
-    flareFxX = 0;
-    flareFxY = 0;
-    gateFlash = 0;
-    respawnFlash = 0.2;
-    shadows = SHADOW_SPAWNS.map((_, i) => makeShadow(i));
   };
 
   const bfsPath = (sc, sr, tc, tr) => {
@@ -253,7 +564,7 @@ export function createGame({ seed = 1 } = {}) {
       for (const [dc, dr] of dirs) {
         const nc = c + dc;
         const nr = r + dr;
-        if (isWall(nc, nr)) continue;
+        if (isWallTile(nc, nr)) continue;
         const nk = nr * COLS + nc;
         if (prev.has(nk)) continue;
         prev.set(nk, key);
@@ -263,8 +574,7 @@ export function createGame({ seed = 1 } = {}) {
     if (!found) return [];
     const out = [];
     let key = targetKey;
-    const start = startKey;
-    while (key !== start && key !== -1) {
+    while (key !== startKey && key !== -1) {
       const c = key % COLS;
       const r = Math.floor(key / COLS);
       out.push([c, r]);
@@ -274,29 +584,477 @@ export function createGame({ seed = 1 } = {}) {
     return out;
   };
 
-  const chooseShadowTarget = (s) => {
-    const pTileC = Math.floor((player.x - OX) / TILE);
-    const pTileR = Math.floor((player.y - OY) / TILE);
-    const dist = Math.hypot(pTileC - s.tileC, pTileR - s.tileR);
-    if (dist <= (litCount >= 3 ? 6.5 : 5.5)) {
-      return [pTileC, pTileR];
-    }
-    const wp = s.patrol[s.wp % s.patrol.length];
-    if (wp[0] === s.tileC && wp[1] === s.tileR) {
-      s.wp = (s.wp + 1) % s.patrol.length;
-    }
-    const nextWp = s.patrol[s.wp % s.patrol.length];
-    return [nextWp[0], nextWp[1]];
-  };
-
-  const recomputeShadowPath = (s) => {
-    const [tc, tr] = chooseShadowTarget(s);
-    s.path = bfsPath(s.tileC, s.tileR, tc, tr);
-    s.repath = 0.3;
+  // --- Shadows / boss setup --------------------------------------------------
+  const makeShadow = (cfg, i) => {
+    const [c, r] = cfg.spawn;
+    return {
+      index: i,
+      type: cfg.type,
+      x: tileCenterX(c),
+      y: tileCenterY(r),
+      tileC: c,
+      tileR: r,
+      spawn: [c, r],
+      path: [],
+      moving: null,
+      stun: 0,
+      repath: 0,
+      wp: cfg.startWp || 0,
+      patrol: cfg.patrol || null,
+      speed: cfg.speed || 26,
+      flash: 0,
+      blinkPeriod: cfg.blinkPeriod || 4.6,
+      blinkActiveFor: cfg.blinkActiveFor || 1.7,
+      blinkOffset: cfg.blinkOffset || 0,
+      blinkActive: false,
+    };
   };
 
   const resetShadows = () => {
-    for (let i = 0; i < shadows.length; i++) shadows[i] = makeShadow(i);
+    shadows = preparedShadows.map((cfg, i) => makeShadow(cfg, i));
+  };
+
+  const resetBossPos = () => {
+    if (!boss || boss.defeated) return;
+    const [bc, br] = boss.spawn;
+    boss.x = tileCenterX(bc);
+    boss.y = tileCenterY(br);
+    boss.tileC = bc;
+    boss.tileR = br;
+    boss.path = [];
+    boss.moving = null;
+    boss.stun = 0;
+    boss.repath = 0;
+    boss.mode = "stalk";
+    boss.patternTimer = 2.6;
+    boss.hitFlash = 0;
+    boss.teleportFx = 0;
+  };
+
+  // --- Level loading ---------------------------------------------------------
+  const loadLevel = (index) => {
+    const level = LEVELS[index] || LEVELS[0];
+    levelIndex = index;
+    grid = level.map;
+    startTile = level.start;
+    levelTime = 0;
+    litCount = 0;
+    message = "";
+    clearing = false;
+    clearTimer = 0;
+    gateFlash = 0;
+    invuln = 1.4;
+    respawnFlash = 0.25;
+    flareCd = 0;
+    flareCdMax = FLARE_COOLDOWN;
+    flareFx = 0;
+    floats = [];
+    bursts = [];
+
+    beacons = level.beacons.map(([c, r]) => ({
+      c,
+      r,
+      x: tileCenterX(c),
+      y: tileCenterY(r),
+      lit: false,
+      pulse: 0,
+    }));
+
+    gateGrid = new Map();
+    gates = level.gates.map((cfg) => {
+      const g = {
+        c: cfg.c,
+        r: cfg.r,
+        x: tileCenterX(cfg.c),
+        y: tileCenterY(cfg.r),
+        requires: cfg.requires || null,
+        minLit: cfg.minLit != null ? cfg.minLit : null,
+        phase: !!cfg.phase,
+        period: cfg.period || 5,
+        openFor: cfg.openFor || 2.4,
+        offset: cfg.offset || 0,
+        open: false,
+        flash: 0,
+      };
+      gateGrid.set(g.r * COLS + g.c, g);
+      return g;
+    });
+    for (const g of gates) g.open = gateOpenRaw(g);
+
+    pickups = (level.pickups || []).map((p, i) => ({
+      type: p.type,
+      c: p.c,
+      r: p.r,
+      x: tileCenterX(p.c),
+      y: tileCenterY(p.r),
+      collected: false,
+      index: i,
+    }));
+
+    preparedShadows = (level.shadows || []).map((cfg) => {
+      const p = {
+        type: cfg.type,
+        spawn: [cfg.spawn[0], cfg.spawn[1]],
+        speed: cfg.speed,
+        patrol: cfg.patrol ? cfg.patrol.map((wp) => [wp[0], wp[1]]) : null,
+        startWp: 0,
+      };
+      if (cfg.type === "blinker") {
+        p.blinkPeriod = cfg.blinkPeriod || 4.6;
+        p.blinkActiveFor = cfg.blinkActiveFor || 1.7;
+        p.blinkOffset = rng.next() * p.blinkPeriod;
+      } else if (cfg.type === "patrol" && p.patrol) {
+        p.startWp = rng.int(0, p.patrol.length - 1);
+      }
+      return p;
+    });
+    resetShadows();
+
+    bossCfg = level.boss || null;
+    if (bossCfg) {
+      const [bc, br] = bossCfg.spawn;
+      boss = {
+        hp: bossCfg.hp,
+        maxHp: bossCfg.hp,
+        speed: bossCfg.speed,
+        spawn: [bc, br],
+        x: tileCenterX(bc),
+        y: tileCenterY(br),
+        tileC: bc,
+        tileR: br,
+        path: [],
+        moving: null,
+        stun: 0,
+        repath: 0,
+        mode: "stalk",
+        patternTimer: 2.8,
+        enraged: false,
+        defeated: false,
+        hitFlash: 0,
+        teleportFx: 0,
+      };
+    } else {
+      boss = null;
+    }
+
+    player.x = tileCenterX(startTile[0]);
+    player.y = tileCenterY(startTile[1]);
+    player.facingX = 0;
+    player.facingY = 1;
+
+    banner = {
+      kind: "intro",
+      title: level.name.toUpperCase(),
+      subtitle: `WING ${index + 1} / ${LEVELS.length}  ·  ${level.beacons.length} BEACONS`,
+      line: level.intro,
+      timer: BANNER_TIME,
+      max: BANNER_TIME,
+    };
+  };
+
+  const makeTitleMotes = () => {
+    const gen = createRng(`${runSeed}:title`);
+    const out = [];
+    for (let i = 0; i < 26; i++) {
+      out.push({
+        x: gen.next() * W,
+        y: 6 + gen.next() * 118,
+        vx: (gen.next() - 0.5) * 10,
+        tw: 0.6 + gen.next() * 1.5,
+        ph: gen.next() * Math.PI * 2,
+        amp: 1 + gen.next() * 3,
+        size: gen.chance(0.3) ? 2 : 1,
+        col: gen.chance(0.5) ? "rgba(255,220,140,0.55)" : "rgba(160,210,255,0.45)",
+      });
+    }
+    return out;
+  };
+
+  const startRunInternal = () => {
+    rng = createRng(runSeed);
+    score = 0;
+    lives = START_LIVES;
+    elapsed = 0;
+    message = "";
+    shield = false;
+    aura = 0;
+    slow = 0;
+    multTimer = 0;
+    loadLevel(0);
+    state = "playing";
+  };
+
+  const reset = (newSeed = 1, options = {}) => {
+    runSeed = newSeed;
+    rng = createRng(runSeed);
+    titleTime = 0;
+    titleMotes = makeTitleMotes();
+    score = 0;
+    lives = START_LIVES;
+    elapsed = 0;
+    message = "";
+    shield = false;
+    aura = 0;
+    slow = 0;
+    multTimer = 0;
+    levelIndex = 0;
+    loadLevel(0);
+    if (options && options.skipTitle === true) {
+      state = "playing";
+    } else {
+      state = "title";
+    }
+  };
+
+  const startRun = () => {
+    startRunInternal();
+  };
+
+  // --- Player actions / damage ----------------------------------------------
+  const scatterShadow = (s, dx, dy) => {
+    const dist = Math.hypot(dx, dy) || 1;
+    const kx = s.x + (dx / dist) * 14;
+    const ky = s.y + (dy / dist) * 14;
+    let tx = s.tileC;
+    let ty = s.tileR;
+    if (!blockedAt(kx, ky, 4, s.x, s.y)) {
+      const cc = Math.max(0, Math.min(COLS - 1, Math.floor((kx - OX) / TILE)));
+      const rr = Math.max(0, Math.min(ROWS - 1, Math.floor((ky - OY) / TILE)));
+      if (!isWallTile(cc, rr)) {
+        tx = cc;
+        ty = rr;
+      }
+    }
+    s.x = tileCenterX(tx);
+    s.y = tileCenterY(ty);
+    s.tileC = tx;
+    s.tileR = ty;
+    s.moving = null;
+    s.path = [];
+    s.repath = 0.1;
+  };
+
+  const teleportBossAway = () => {
+    if (!boss) return;
+    const pc = Math.max(0, Math.min(COLS - 1, Math.floor((player.x - OX) / TILE)));
+    const pr = Math.max(0, Math.min(ROWS - 1, Math.floor((player.y - OY) / TILE)));
+    const startKey = pr * COLS + pc;
+    const dist = new Map([[startKey, 0]]);
+    const q = [[pc, pr]];
+    let bestKey = startKey;
+    let bestD = 0;
+    let head = 0;
+    const dirs = [
+      [0, -1],
+      [0, 1],
+      [-1, 0],
+      [1, 0],
+    ];
+    while (head < q.length) {
+      const [c, r] = q[head++];
+      const d = dist.get(r * COLS + c) || 0;
+      for (const [dc, dr] of dirs) {
+        const nc = c + dc;
+        const nr = r + dr;
+        if (isWallTile(nc, nr)) continue;
+        const nk = nr * COLS + nc;
+        if (dist.has(nk)) continue;
+        dist.set(nk, d + 1);
+        if (d + 1 > bestD) {
+          bestD = d + 1;
+          bestKey = nk;
+        }
+        q.push([nc, nr]);
+      }
+    }
+    const bc = bestKey % COLS;
+    const br = Math.floor(bestKey / COLS);
+    boss.tileC = bc;
+    boss.tileR = br;
+    boss.x = tileCenterX(bc);
+    boss.y = tileCenterY(br);
+    boss.path = [];
+    boss.moving = null;
+    boss.repath = 0;
+    boss.teleportFx = 0.5;
+  };
+
+  const hitBoss = () => {
+    if (!boss || boss.defeated) return;
+    const pal = currentLevel().palette;
+    boss.hp -= 1;
+    boss.hitFlash = 0.35;
+    boss.stun = 1.0;
+    boss.path = [];
+    boss.moving = null;
+    boss.repath = 0;
+    const bonus = 200 * activeMult();
+    score += bonus;
+    addFloat(boss.x, boss.y - 22, `WARDEN HIT +${bonus}`, "#ffb0d0", 8);
+    addBurst(boss.x, boss.y - 4, "#c8b4ff");
+    beep(240, 0.08, { slide: 140 });
+    if (boss.hp <= 0) {
+      boss.hp = 0;
+      boss.defeated = true;
+      boss.stun = 0;
+      const b = 1000 * activeMult();
+      score += b;
+      addFloat(boss.x, boss.y - 26, `WARDEN BANISHED +${b}`, pal.accentSoft, 9);
+      addBurst(boss.x, boss.y - 4, pal.accent);
+      addBurst(boss.x + 4, boss.y - 8, "#c8b4ff");
+      for (const s of shadows) {
+        s.stun = Math.max(s.stun, 1.5);
+        s.path = [];
+        s.moving = null;
+      }
+      beep(880, 0.16, { slide: 1320 });
+    } else if (boss.hp <= 2 && !boss.enraged) {
+      boss.enraged = true;
+      teleportBossAway();
+      boss.patternTimer = 1.6;
+      boss.mode = "sweep";
+      addFloat(boss.x, boss.y - 24, "WARDEN ENRAGED!", "#ff8a8a", 9);
+      beep(160, 0.16, { slide: 90 });
+    }
+  };
+
+  const tryFlare = () => {
+    if (flareCd > 0) return;
+    const auraOn = aura > 0;
+    flareCdMax = auraOn ? FLARE_COOLDOWN_AURA : FLARE_COOLDOWN;
+    flareCd = flareCdMax;
+    flareFx = FLARE_FX_TIME;
+    flareFxX = player.x;
+    flareFxY = player.y;
+    flareFxR = FLARE_RADIUS * (auraOn ? AURA_FLARE_MULT : 1);
+    const radius = flareFxR;
+    beep(520, 0.09, { slide: 190, gain: 0.03 });
+    for (const s of shadows) {
+      const dx = s.x - player.x;
+      const dy = s.y - player.y;
+      const d = Math.hypot(dx, dy);
+      if (d <= radius) {
+        s.stun = Math.max(s.stun, FLARE_STUN);
+        scatterShadow(s, dx || player.facingX || 1, dy || player.facingY || 0);
+      }
+    }
+    if (boss && !boss.defeated) {
+      if (Math.hypot(boss.x - player.x, boss.y - player.y) <= radius) hitBoss();
+    }
+  };
+
+  const startClear = () => {
+    if (clearing) return;
+    clearing = true;
+    clearTimer = CLEAR_TIME;
+    const level = currentLevel();
+    const bonus = 200 * (levelIndex + 1);
+    score += bonus;
+    addFloat(player.x, player.y - 16, `CLEAR BONUS +${bonus}`, level.palette.accent, 9);
+    banner = {
+      kind: "clear",
+      title: `${level.name.toUpperCase()} RELIT`,
+      subtitle: `WING ${levelIndex + 1} CLEARED  ·  +${bonus}`,
+      line: level.clearLine,
+      timer: CLEAR_TIME,
+      max: CLEAR_TIME,
+    };
+    beep(880, 0.12, { slide: 1180 });
+  };
+
+  const finishClear = () => {
+    clearing = false;
+    clearTimer = 0;
+    if (levelIndex >= LEVELS.length - 1) {
+      state = "won";
+      message = WIN_MESSAGE;
+      beep(523, 0.14, { slide: 784 });
+      beep(659, 0.18, { slide: 1046 });
+      return;
+    }
+    levelIndex += 1;
+    loadLevel(levelIndex);
+  };
+
+  const igniteBeacon = (b) => {
+    if (b.lit) return;
+    const pal = currentLevel().palette;
+    b.lit = true;
+    b.pulse = 0.6;
+    litCount += 1;
+    const pts = 100 * activeMult();
+    score += pts;
+    addFloat(b.x, b.y - 16, `BEACON +${pts}`, pal.accent, 8);
+    addBurst(b.x, b.y - 2, pal.accent);
+    beep(660, 0.08, { slide: 880 });
+    syncGates(true);
+    if (litCount >= beacons.length) startClear();
+  };
+
+  const collectPickup = (p) => {
+    if (p.collected) return;
+    p.collected = true;
+    const m = activeMult();
+    let label = "";
+    let color = "#ffd67a";
+    let pts = 0;
+    if (p.type === "mote") {
+      pts = 50 * m;
+      score += pts;
+      label = `SUN MOTE +${pts}`;
+      color = "#ffe27a";
+      beep(980, 0.05, { gain: 0.025 });
+    } else if (p.type === "oil") {
+      aura = Math.max(aura, AURA_TIME);
+      pts = 25 * m;
+      score += pts;
+      label = "STAR OIL · BRIGHT AURA";
+      color = "#ffd67a";
+      for (const s of shadows) {
+        const dx = s.x - player.x;
+        const dy = s.y - player.y;
+        if (Math.hypot(dx, dy) <= 78) {
+          s.stun = Math.max(s.stun, 1.5);
+          scatterShadow(s, dx || 1, dy || 0);
+        }
+      }
+      beep(760, 0.1, { slide: 1200 });
+    } else if (p.type === "ward") {
+      pts = 25 * m;
+      score += pts;
+      const had = shield;
+      shield = true;
+      label = had ? `WARD +${pts}` : `WARD · SHIELD UP +${pts}`;
+      color = "#8fe8ff";
+      beep(620, 0.09, { slide: 920 });
+    } else if (p.type === "hush") {
+      slow = Math.max(slow, SLOW_TIME);
+      pts = 25 * m;
+      score += pts;
+      label = "HUSH BELL · SLOW SHADOWS";
+      color = "#b8c8ff";
+      beep(300, 0.12, { slide: 180 });
+    } else if (p.type === "gild") {
+      multTimer = Math.max(multTimer, MULT_TIME);
+      pts = 25 * m;
+      score += pts;
+      label = "GILDED WICK · x2 SCORE";
+      color = "#ffe27a";
+      beep(1040, 0.08, { slide: 1320 });
+    } else if (p.type === "ember") {
+      pts = 50 * m;
+      score += pts;
+      if (lives < MAX_LIVES) {
+        lives += 1;
+        label = "EMBER HEART · +1 LIFE";
+      } else {
+        label = `EMBER HEART +${pts}`;
+      }
+      color = "#ff9b8a";
+      beep(880, 0.12, { slide: 1180 });
+    }
+    addFloat(p.x, p.y - 14, label, color, 8);
+    addBurst(p.x, p.y, color);
   };
 
   const loseLife = () => {
@@ -304,90 +1062,261 @@ export function createGame({ seed = 1 } = {}) {
     if (lives <= 0) {
       lives = 0;
       state = "over";
-      message = "The shadows claimed your lantern.";
+      message = OVER_MESSAGE;
+      addFloat(player.x, player.y - 14, "LIGHT LOST", "#ff9b8a", 9);
+      beep(140, 0.3, { slide: 60 });
       return;
     }
-    player.x = tileCenterX(START_TILE[0]);
-    player.y = tileCenterY(START_TILE[1]);
+    addFloat(player.x, player.y - 14, "LANTERN DIM", "#ffb0a0", 8);
+    beep(180, 0.16, { slide: 90 });
+    player.x = tileCenterX(startTile[0]);
+    player.y = tileCenterY(startTile[1]);
     player.facingX = 0;
     player.facingY = 1;
     invuln = INVULN_TIME;
     respawnFlash = 0.3;
+    flareCd = 0;
+    flareFx = 0;
     resetShadows();
+    resetBossPos();
   };
 
-  const igniteBeacon = (b) => {
-    b.lit = true;
-    b.pulse = 0.5;
-    litCount += 1;
-    score += 100;
-    const gate = gates[b.gateIndex];
-    if (gate && !gate.open) {
-      gate.open = true;
-      gate.flash = 0.6;
-      gateFlash = 0.25;
+  const onPlayerHit = (attacker) => {
+    if (invuln > 0) return;
+    if (shield) {
+      shield = false;
+      invuln = SHIELD_INVULN;
+      addFloat(player.x, player.y - 14, "WARD BROKEN", "#8fe8ff", 8);
+      addBurst(player.x, player.y, "#8fe8ff");
+      beep(300, 0.1, { slide: 170 });
+      if (attacker && attacker === boss) {
+        boss.stun = Math.max(boss.stun, 0.8);
+        boss.moving = null;
+        boss.path = [];
+        boss.repath = 0;
+      } else if (attacker) {
+        attacker.stun = Math.max(attacker.stun || 0, 1.2);
+        scatterShadow(attacker, attacker.x - player.x, attacker.y - player.y);
+      }
+      return;
     }
-    if (litCount >= beacons.length) {
-      state = "won";
-      message = "Every beacon burns bright!";
-    }
+    loseLife();
   };
 
-  const tryFlare = () => {
-    if (flareCd > 0) return;
-    flareCd = FLARE_COOLDOWN;
-    flareFx = FLARE_FX_TIME;
-    flareFxX = player.x;
-    flareFxY = player.y;
-    for (const s of shadows) {
-      const dx = s.x - player.x;
-      const dy = s.y - player.y;
-      const d = Math.hypot(dx, dy);
-      if (d <= FLARE_RADIUS) {
-        s.stun = FLARE_STUN;
-        // Scatter slightly away from the flash where walkable.
-        const dist = d || 1;
-        const kx = s.x + (dx / dist) * 12;
-        const ky = s.y + (dy / dist) * 12;
-        if (!blockedAt(kx, ky, 5)) {
-          s.x = kx;
-          s.y = ky;
-          s.moving = null;
-          s.tileC = Math.floor((s.x - OX) / TILE);
-          s.tileR = Math.floor((s.y - OY) / TILE);
-          // Snap scatter destination to a tile center for clean pathing.
-          const cc = Math.floor((s.x - OX) / TILE);
-          const rr = Math.floor((s.y - OY) / TILE);
-          if (!isWall(cc, rr)) {
-            s.tileC = cc;
-            s.tileR = rr;
-            s.x = tileCenterX(cc);
-            s.y = tileCenterY(rr);
-          }
-          s.path = [];
+  // --- Shadow and boss AI ----------------------------------------------------
+  const recomputeShadowPath = (s) => {
+    const pTileC = Math.max(0, Math.min(COLS - 1, Math.floor((player.x - OX) / TILE)));
+    const pTileR = Math.max(0, Math.min(ROWS - 1, Math.floor((player.y - OY) / TILE)));
+    let tc = pTileC;
+    let tr = pTileR;
+    const distTile = Math.hypot(pTileC - s.tileC, pTileR - s.tileR);
+    if (s.type === "patrol") {
+      if (distTile <= 4.6 + litCount * 0.35) {
+        tc = pTileC;
+        tr = pTileR;
+      } else {
+        let wp = s.patrol[s.wp % s.patrol.length];
+        if (wp[0] === s.tileC && wp[1] === s.tileR) {
+          s.wp = (s.wp + 1) % s.patrol.length;
+          wp = s.patrol[s.wp % s.patrol.length];
         }
+        tc = wp[0];
+        tr = wp[1];
+      }
+    } else if (s.type === "stalker") {
+      // Stalkers are fast, but only once they catch the lantern's scent.
+      if (distTile > 9) {
+        tc = s.spawn[0];
+        tr = s.spawn[1];
+      }
+    } else if (s.type === "blinker") {
+      // Blinkers lurk in the dark until the lamplighter comes close.
+      if (distTile > 8.5) {
+        s.path = [];
+        s.repath = 0.3;
+        return;
+      }
+    }
+    s.path = bfsPath(s.tileC, s.tileR, tc, tr);
+    s.repath = s.type === "stalker" ? 0.22 : s.type === "blinker" ? 0.25 : 0.38;
+  };
+
+  const moveAlongPath = (obj, speed, dt) => {
+    let budget = speed * dt;
+    let guard = 0;
+    while (budget > 0 && guard < 4) {
+      guard++;
+      if (!obj.moving) {
+        if (obj.path.length === 0) break;
+        const [nc, nr] = obj.path.shift();
+        obj.moving = { c: nc, r: nr };
+      }
+      const tx = tileCenterX(obj.moving.c);
+      const ty = tileCenterY(obj.moving.r);
+      const dx = tx - obj.x;
+      const dy = ty - obj.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= budget + 0.0001) {
+        obj.x = tx;
+        obj.y = ty;
+        obj.tileC = obj.moving.c;
+        obj.tileR = obj.moving.r;
+        obj.moving = null;
+        budget -= dist;
+      } else if (dist > 0) {
+        obj.x += (dx / dist) * budget;
+        obj.y += (dy / dist) * budget;
+        budget = 0;
+      } else {
+        obj.moving = null;
       }
     }
   };
 
-  const update = (input, dtRaw) => {
-    if (state !== "playing") return;
-    const dt = Math.min(Math.max(dtRaw || 1 / 60, 0), 0.05);
-    elapsed += dt;
-    if (invuln > 0) invuln -= dt;
-    if (respawnFlash > 0) respawnFlash -= dt;
-    if (gateFlash > 0) gateFlash -= dt;
-    for (const b of beacons) if (b.pulse > 0) b.pulse -= dt;
-    for (const g of gates) if (g.flash > 0) g.flash -= dt;
-    if (flareCd > 0) flareCd = Math.max(0, flareCd - dt);
-    if (flareFx > 0) flareFx -= dt;
+  const updateShadows = (dt) => {
+    for (const s of shadows) {
+      if (s.flash > 0) s.flash = Math.max(0, s.flash - dt);
+      if (s.stun > 0) {
+        s.stun = Math.max(0, s.stun - dt);
+        s.moving = null;
+        s.path = [];
+        continue;
+      }
+      if (s.type === "blinker") {
+        const cyc = (((levelTime + s.blinkOffset) % s.blinkPeriod) + s.blinkPeriod) % s.blinkPeriod;
+        const active = cyc < s.blinkActiveFor;
+        if (active && !s.blinkActive) {
+          s.flash = 0.25;
+          s.repath = 0;
+        }
+        s.blinkActive = active;
+        if (!active) {
+          s.moving = null;
+          s.path = [];
+          continue;
+        }
+      }
+      if (s.repath > 0) s.repath -= dt;
+      const distP = Math.hypot(player.x - s.x, player.y - s.y);
+      let speed = s.speed + litCount * 0.9;
+      if (s.type === "patrol" && distP <= 116) speed += 8;
+      if (slow > 0) speed *= 0.5;
+      if (aura > 0 && distP <= 44) speed *= 0.55;
+      if (!s.moving && (s.path.length === 0 || s.repath <= 0)) recomputeShadowPath(s);
+      if (!s.moving && s.path.length === 0) continue;
+      moveAlongPath(s, speed, dt);
+    }
+  };
 
-    // Flare action is immediate and responsive.
-    if (isHit(input, A) || (isDown(input, A) && flareCd <= 0)) {
-      tryFlare();
+  const updateBoss = (dt) => {
+    if (!boss || boss.defeated) return;
+    if (boss.hitFlash > 0) boss.hitFlash = Math.max(0, boss.hitFlash - dt);
+    if (boss.teleportFx > 0) boss.teleportFx = Math.max(0, boss.teleportFx - dt);
+    if (boss.stun > 0) {
+      boss.stun = Math.max(0, boss.stun - dt);
+      boss.moving = null;
+      boss.path = [];
+      return;
+    }
+    if (boss.repath > 0) boss.repath -= dt;
+    boss.patternTimer -= dt;
+    if (boss.patternTimer <= 0) {
+      if (boss.mode === "sweep") {
+        boss.mode = "stalk";
+        boss.patternTimer = boss.enraged ? 2.2 : 3.6;
+      } else {
+        boss.mode = "sweep";
+        boss.patternTimer = boss.enraged ? 1.35 : 1.05;
+      }
+    }
+    const distP = Math.hypot(player.x - boss.x, player.y - boss.y);
+    let speed = boss.speed + (boss.enraged ? 5 : 0) + litCount * 0.4;
+    if (boss.mode === "sweep") speed *= 1.75;
+    if (slow > 0) speed *= 0.55;
+    if (aura > 0 && distP <= 52) speed *= 0.8;
+    if (!boss.moving && (boss.path.length === 0 || boss.repath <= 0)) {
+      const pc = Math.max(0, Math.min(COLS - 1, Math.floor((player.x - OX) / TILE)));
+      const pr = Math.max(0, Math.min(ROWS - 1, Math.floor((player.y - OY) / TILE)));
+      boss.path = bfsPath(boss.tileC, boss.tileR, pc, pr);
+      boss.repath = 0.3;
+    }
+    if (!boss.moving && boss.path.length === 0) return;
+    moveAlongPath(boss, speed, dt);
+  };
+
+  const checkCollisions = () => {
+    if (invuln > 0) return;
+    for (const s of shadows) {
+      if (s.stun > 0) continue;
+      if (s.type === "blinker" && !s.blinkActive) continue;
+      if (Math.hypot(player.x - s.x, player.y - s.y) <= 10) {
+        onPlayerHit(s);
+        if (invuln > 0 || state !== "playing") return;
+      }
+    }
+    if (boss && !boss.defeated && boss.stun <= 0) {
+      if (Math.hypot(player.x - boss.x, player.y - boss.y) <= 12) {
+        onPlayerHit(boss);
+      }
+    }
+  };
+
+  // --- Update loop -----------------------------------------------------------
+  const updateTitle = (dt) => {
+    titleTime += dt;
+  };
+
+  const update = (input, dtRaw) => {
+    const dt = Math.min(Math.max(Number(dtRaw) || 1 / 60, 0), 0.05);
+    if (state === "title") {
+      updateTitle(dt);
+      return;
+    }
+    if (state !== "playing") return;
+
+    elapsed += dt;
+    levelTime += dt;
+
+    if (invuln > 0) invuln = Math.max(0, invuln - dt);
+    if (respawnFlash > 0) respawnFlash = Math.max(0, respawnFlash - dt);
+    if (gateFlash > 0) gateFlash = Math.max(0, gateFlash - dt);
+    if (flareCd > 0) flareCd = Math.max(0, flareCd - dt);
+    if (flareFx > 0) flareFx = Math.max(0, flareFx - dt);
+    if (aura > 0) aura = Math.max(0, aura - dt);
+    if (slow > 0) slow = Math.max(0, slow - dt);
+    if (multTimer > 0) multTimer = Math.max(0, multTimer - dt);
+    for (const b of beacons) if (b.pulse > 0) b.pulse = Math.max(0, b.pulse - dt);
+    for (const g of gates) if (g.flash > 0) g.flash = Math.max(0, g.flash - dt);
+    if (boss) {
+      if (boss.hitFlash > 0) boss.hitFlash = Math.max(0, boss.hitFlash - dt);
+      if (boss.teleportFx > 0) boss.teleportFx = Math.max(0, boss.teleportFx - dt);
+    }
+    for (let i = floats.length - 1; i >= 0; i--) {
+      const f = floats[i];
+      f.timer -= dt;
+      f.y -= 16 * dt;
+      if (f.timer <= 0) floats.splice(i, 1);
+    }
+    for (let i = bursts.length - 1; i >= 0; i--) {
+      const b = bursts[i];
+      b.timer -= dt;
+      if (b.timer <= 0) bursts.splice(i, 1);
+    }
+    if (banner) {
+      banner.timer -= dt;
+      if (banner.timer <= 0) banner = null;
     }
 
-    // Player movement with axis-separated wall sliding.
+    syncGates(false);
+
+    if (clearing) {
+      clearTimer -= dt;
+      if (clearTimer <= 0) finishClear();
+      return;
+    }
+
+    if (isHit(input, A) || (isDown(input, A) && flareCd <= 0)) tryFlare();
+
     const ax = axisX(input);
     const ay = axisY(input);
     if (ax !== 0) {
@@ -403,78 +1332,27 @@ export function createGame({ seed = 1 } = {}) {
       if (!blockedAt(player.x, ny)) player.y = ny;
     }
 
-    // Beacon touch.
     for (const b of beacons) {
       if (b.lit) continue;
       if (Math.hypot(player.x - b.x, player.y - b.y) <= 11) {
         igniteBeacon(b);
-        if (state !== "playing") return;
+        if (clearing) return;
       }
     }
 
-    // Shadows.
-    for (const s of shadows) {
-      if (s.stun > 0) {
-        s.stun -= dt;
-        s.moving = null;
-        s.path = [];
-        continue;
-      }
-      if (s.repath > 0) s.repath -= dt;
-      let budget = (Math.hypot(player.x - s.x, player.y - s.y) <= 116 ? 37 : 26) * dt;
-      budget += litCount * 1.2 * dt;
-      let guard = 0;
-      while (budget > 0 && guard < 3) {
-        guard++;
-        if (!s.moving) {
-          if (s.path.length === 0 || s.repath <= 0) recomputeShadowPath(s);
-          if (s.path.length === 0) break;
-          const [nc, nr] = s.path.shift();
-          s.moving = { c: nc, r: nr };
-          s.fromX = s.x;
-          s.fromY = s.y;
-        }
-        const tx = tileCenterX(s.moving.c);
-        const ty = tileCenterY(s.moving.r);
-        const dx = tx - s.x;
-        const dy = ty - s.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist <= budget + 0.0001) {
-          s.x = tx;
-          s.y = ty;
-          s.tileC = s.moving.c;
-          s.tileR = s.moving.r;
-          s.moving = null;
-          budget -= dist;
-        } else {
-          s.x += (dx / dist) * budget;
-          s.y += (dy / dist) * budget;
-          budget = 0;
-        }
-      }
-      // If idle at a tile center with no path, recompute next frame.
-      if (!s.moving && s.path.length === 0) recomputeShadowPath(s);
+    for (const p of pickups) {
+      if (p.collected) continue;
+      if (Math.hypot(player.x - p.x, player.y - p.y) <= 11) collectPickup(p);
     }
 
-    // Shadow collision.
-    if (invuln <= 0) {
-      for (const s of shadows) {
-        if (s.stun > 0) continue;
-        if (Math.hypot(player.x - s.x, player.y - s.y) <= 10.5) {
-          loseLife();
-          break;
-        }
-      }
-    }
+    updateShadows(dt);
+    if (boss && !boss.defeated) updateBoss(dt);
+    checkCollisions();
   };
 
+  // --- Rendering helpers -----------------------------------------------------
   const drawGlow = (ctx, x, y, r, color) => {
-    ctx.save();
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    fillCircle(ctx, x, y, r, color);
   };
 
   const drawHeart = (ctx, x, y, full) => {
@@ -487,234 +1365,1017 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, x + 3, y + 6, 1, 1, c);
   };
 
-  const render = (ctx) => {
-    clear(ctx, "#0a0d1a");
+  const drawFloorTile = (ctx, pal, lvl, r, c) => {
+    const x = OX + c * TILE;
+    const y = OY + r * TILE;
+    const alt = (c + r) % 2 === 0;
+    rect(ctx, x, y, TILE, TILE, alt ? pal.floorA : pal.floorB);
+    if (lvl === 0) {
+      rect(ctx, x, y + 11, TILE, 1, pal.floorLine);
+      const seam = (c * 5 + r * 3) % 2 === 0 ? 4 : 11;
+      rect(ctx, x + seam, y + 11, 1, 5, pal.floorLine);
+      if ((c * 11 + r * 17) % 7 === 0) rect(ctx, x + 5, y + 4, 2, 1, pal.floorAccent);
+      if ((c * 7 + r * 13) % 11 === 0) rect(ctx, x + 10, y + 7, 1, 1, pal.floorAccent2);
+    } else if (lvl === 1) {
+      if ((c + r * 2) % 5 === 0) {
+        rect(ctx, x + 7, y + 6, 2, 2, pal.floorAccent);
+        rect(ctx, x + 7, y + 10, 2, 1, pal.floorAccent);
+      }
+      if ((c * 13 + r * 7) % 9 === 0) rect(ctx, x + 4, y + 11, 5, 1, pal.floorLine);
+      if ((c * 5 + r * 11) % 13 === 0) rect(ctx, x + 11, y + 4, 1, 1, pal.floorAccent2);
+    } else {
+      if ((c * 7 + r * 5) % 8 === 0) {
+        rect(ctx, x + 6, y + 6, 1, 1, pal.floorAccent);
+        rect(ctx, x + 9, y + 9, 1, 1, pal.floorAccent);
+        rect(ctx, x + 7, y + 8, 1, 1, pal.floorAccent2);
+      }
+      if ((c * 3 + r * 7) % 11 === 0) rect(ctx, x + 11, y + 4, 2, 1, pal.floorAccent2);
+      if ((c + r) % 3 === 0) rect(ctx, x + 3, y + 12, 7, 1, pal.floorLine);
+    }
+    rect(ctx, x, y, TILE, 1, "rgba(0,0,0,0.12)");
+    rect(ctx, x, y, 1, TILE, "rgba(0,0,0,0.10)");
+  };
 
-    // Maze floor + walls.
+  const drawWallTile = (ctx, pal, lvl, r, c) => {
+    const x = OX + c * TILE;
+    const y = OY + r * TILE;
+    const border = r === 0 || c === 0 || r === ROWS - 1 || c === COLS - 1;
+    const hash = (c * 7 + r * 13 + lvl * 5) % 7;
+    rect(ctx, x, y, TILE, TILE, border ? pal.wallSide : pal.wallFace);
+    rect(ctx, x + 1, y + 1, TILE - 2, TILE - 3, border ? pal.wallFace : pal.wallTop);
+    rect(ctx, x + 1, y + 1, TILE - 2, 2, pal.wallEdge);
+    rect(ctx, x + 1, y + TILE - 4, TILE - 2, 2, pal.wallShadow);
+    if (lvl === 0) {
+      if (hash === 0) rect(ctx, x + 4, y + 8, 6, 1, pal.wallShadow);
+      else if (hash === 1) rect(ctx, x + 10, y + 5, 1, 5, pal.wallShadow);
+      else if (hash === 2) rect(ctx, x + 5, y + 6, 2, 2, pal.wallAccent);
+      else if (hash === 3) rect(ctx, x + 10, y + 8, 4, 1, pal.wallEdge);
+    } else if (lvl === 1) {
+      if (hash === 0) {
+        rect(ctx, x + 7, y + 5, 2, 6, pal.wallAccent);
+        rect(ctx, x + 5, y + 7, 6, 2, pal.wallAccent);
+      } else if (hash === 1) rect(ctx, x + 5, y + 6, 5, 1, pal.floorAccent);
+      else if (hash === 2) {
+        rect(ctx, x + 6, y + 9, 1, 1, pal.wallAccent);
+        rect(ctx, x + 9, y + 6, 1, 1, pal.floorAccent2);
+      }
+    } else {
+      if (hash === 0) {
+        rect(ctx, x + 4, y + 6, 5, 1, pal.wallAccent);
+        rect(ctx, x + 8, y + 7, 1, 4, pal.wallAccent);
+      } else if (hash === 1) rect(ctx, x + 9, y + 5, 1, 5, pal.wallEdge);
+      else if (hash === 2) rect(ctx, x + 5, y + 9, 4, 1, pal.accent2);
+      else if (hash === 3) rect(ctx, x + 11, y + 6, 2, 2, pal.wallEdge);
+    }
+  };
+
+  const drawGate = (ctx, g, pal, lvl) => {
+    const gx = g.x;
+    const gy = g.y;
+    if (g.phase) {
+      if (g.open) {
+        rect(ctx, gx - 7, gy - 7, 14, 14, "rgba(120,240,255,0.07)");
+        rect(ctx, gx - 7, gy - 7, 14, 2, pal.accent);
+        rect(ctx, gx - 7, gy + 5, 14, 2, pal.accent);
+        rect(ctx, gx - 7, gy - 7, 2, 14, pal.accent);
+        rect(ctx, gx + 5, gy - 7, 2, 14, pal.accent);
+        if (g.flash > 0) rect(ctx, gx - 4, gy - 4, 8, 8, rgba(pal.accent, 0.25));
+      } else {
+        rect(ctx, gx - 7, gy - 7, 14, 14, "#140a1e");
+        rect(ctx, gx - 7, gy - 7, 14, 2, pal.accent2);
+        rect(ctx, gx - 7, gy + 5, 14, 2, pal.accent2);
+        rect(ctx, gx - 7, gy - 7, 2, 14, pal.accent2);
+        rect(ctx, gx + 5, gy - 7, 2, 14, pal.accent2);
+        const pulse = Math.sin(levelTime * 7 + g.r) * 1.4;
+        for (let i = -1; i <= 1; i++) {
+          rect(ctx, gx + i * 4 - 1, gy - 4 + Math.round(pulse), 2, 9, i === 0 ? pal.accent : pal.accent2);
+        }
+        rect(ctx, gx - 5, gy - 4, 10, 8, "rgba(255,107,138,0.22)");
+      }
+      return;
+    }
+    if (g.open) {
+      const glow = g.flash > 0 ? pal.accentSoft : pal.accent;
+      rect(ctx, gx - 7, gy - 7, 14, 14, "rgba(10,14,26,0.45)");
+      rect(ctx, gx - 7, gy - 7, 14, 2, glow);
+      rect(ctx, gx - 7, gy + 5, 14, 2, glow);
+      rect(ctx, gx - 7, gy - 7, 2, 14, glow);
+      rect(ctx, gx + 5, gy - 7, 2, 14, glow);
+      if (g.flash > 0) rect(ctx, gx - 5, gy - 5, 10, 10, rgba(pal.accent, 0.28));
+      return;
+    }
+    rect(ctx, gx - 7, gy - 7, 14, 14, "#191a2a");
+    rect(ctx, gx - 7, gy - 7, 14, 2, lvl === 0 ? "#5b4a3a" : lvl === 1 ? pal.wallEdge : pal.wallAccent);
+    rect(ctx, gx - 7, gy + 5, 14, 2, lvl === 0 ? "#5b4a3a" : lvl === 1 ? pal.wallEdge : pal.wallAccent);
+    if (lvl === 1 && g.requires) {
+      // Pair-resonance gems above the lock bars.
+      for (let k = 0; k < g.requires.length; k++) {
+        const req = g.requires[k];
+        const lit = beacons[req] && beacons[req].lit;
+        const gemX = gx - 4 + k * 5;
+        rect(ctx, gemX, gy - 5, 3, 3, lit ? pal.accent : "#2e3a4a");
+        if (lit) rect(ctx, gemX, gy - 5, 1, 1, pal.accentSoft);
+      }
+      for (let i = -1; i <= 1; i++) {
+        rect(ctx, gx + i * 4 - 1, gy - 1, 2, 6, "#b98a4a");
+        rect(ctx, gx + i * 4 - 1, gy - 1, 2, 1, "#ffe0a0");
+      }
+      rect(ctx, gx - 5, gy + 1, 10, 2, "#6b4a2a");
+    } else if (lvl === 2 && g.minLit != null) {
+      rect(ctx, gx - 6, gy - 6, 12, 12, "#2a1530");
+      for (let i = -1; i <= 1; i++) {
+        rect(ctx, gx + i * 4 - 1, gy - 5, 1, 10, pal.accent2);
+      }
+      const ok = Math.min(litCount, g.minLit);
+      drawText(ctx, `${ok}/${g.minLit}`, gx, gy - 4, {
+        size: 7,
+        align: "center",
+        color: litCount >= g.minLit ? pal.accentSoft : pal.accent,
+      });
+      rect(ctx, gx - 6, gy - 6, 12, 1, pal.wallAccent);
+      rect(ctx, gx - 6, gy + 5, 12, 1, pal.wallAccent);
+    } else {
+      // Lantern Halls brass-barred study door with a keyhole.
+      for (let i = -1; i <= 1; i++) {
+        rect(ctx, gx + i * 4 - 1, gy - 6, 2, 12, "#c28845");
+        rect(ctx, gx + i * 4 - 1, gy - 6, 2, 2, "#ffd48a");
+      }
+      rect(ctx, gx - 3, gy - 2, 6, 4, "#7a4d28");
+      rect(ctx, gx - 1, gy - 1, 2, 2, "#ffd48a");
+    }
+    if (g.flash > 0) rect(ctx, gx - 5, gy - 5, 10, 10, rgba(pal.accent, 0.28));
+  };
+
+  // Local alias avoids shadowing the palette argument name.
+  const drawPickup = (ctx, p, idx) => {
+    const bob = Math.round(Math.sin(elapsed * 4 + idx * 1.7) * 1.5);
+    const x = p.x;
+    const y = p.y + bob;
+    const pulse = 0.5 + Math.sin(elapsed * 5 + idx) * 0.5;
+    let glowCol = "rgba(255,226,122,0.16)";
+    if (p.type === "oil") glowCol = `rgba(255,214,120,${0.16 + pulse * 0.08})`;
+    else if (p.type === "ward") glowCol = `rgba(143,232,255,${0.14 + pulse * 0.08})`;
+    else if (p.type === "hush") glowCol = `rgba(184,168,255,${0.14 + pulse * 0.08})`;
+    else if (p.type === "ember") glowCol = `rgba(255,140,130,${0.14 + pulse * 0.08})`;
+    fillCircle(ctx, x, y, 10 + pulse * 1.5, glowCol);
+    if (p.type === "mote") {
+      rect(ctx, x - 1, y - 5, 2, 10, "#ffe27a");
+      rect(ctx, x - 5, y - 1, 10, 2, "#ffe27a");
+      rect(ctx, x - 2, y - 2, 4, 4, "#fff7cc");
+      rect(ctx, x - 1, y - 1, 2, 2, "#ffffff");
+    } else if (p.type === "oil") {
+      rect(ctx, x - 2, y - 6, 4, 2, "#e8d28a");
+      rect(ctx, x - 4, y - 4, 8, 8, "#3a6ea8");
+      rect(ctx, x - 3, y - 3, 6, 6, "#8fe8ff");
+      rect(ctx, x - 1, y - 4, 2, 8, "#fff3b0");
+      rect(ctx, x - 3, y - 1, 6, 2, "#fff3b0");
+      rect(ctx, x - 4, y - 4, 8, 1, "#1f4f80");
+    } else if (p.type === "ward") {
+      rect(ctx, x - 4, y - 5, 8, 2, "#8fe8ff");
+      rect(ctx, x - 5, y - 3, 10, 5, "#5cc8e8");
+      rect(ctx, x - 4, y + 2, 8, 2, "#3a8fb8");
+      rect(ctx, x - 2, y + 4, 4, 1, "#2a6f98");
+      rect(ctx, x - 1, y - 3, 2, 5, "#e8ffff");
+    } else if (p.type === "hush") {
+      rect(ctx, x - 1, y - 6, 2, 2, "#d8d0ff");
+      rect(ctx, x - 4, y - 4, 8, 3, "#b8a8e8");
+      rect(ctx, x - 5, y - 1, 10, 3, "#9a88d8");
+      rect(ctx, x - 1, y + 2, 2, 2, "#ffe27a");
+      rect(ctx, x - 3, y - 3, 2, 1, "#f0eaff");
+    } else if (p.type === "gild") {
+      rect(ctx, x - 5, y + 3, 10, 2, "#c88a2a");
+      rect(ctx, x - 4, y - 2, 2, 5, "#ffd67a");
+      rect(ctx, x - 1, y - 4, 2, 7, "#ffe9a6");
+      rect(ctx, x + 2, y - 2, 2, 5, "#ffd67a");
+      rect(ctx, x - 4, y + 1, 8, 2, "#ffb84d");
+      rect(ctx, x - 1, y - 6, 2, 2, "#fff7cc");
+    } else if (p.type === "ember") {
+      rect(ctx, x - 4, y - 4, 3, 3, "#ff8a7a");
+      rect(ctx, x + 1, y - 4, 3, 3, "#ff8a7a");
+      rect(ctx, x - 5, y - 2, 10, 4, "#ff9b8a");
+      rect(ctx, x - 3, y + 2, 6, 2, "#ff6b6b");
+      rect(ctx, x - 1, y + 4, 2, 1, "#ffd67a");
+      rect(ctx, x - 1, y - 2, 2, 2, "#ffe9a6");
+    }
+    if (Math.floor(elapsed * 6 + idx) % 3 === 0) {
+      rect(ctx, x + 6, y - 6, 1, 1, "#ffffff");
+      rect(ctx, x - 7, y + 4, 1, 1, "rgba(255,255,255,0.7)");
+    }
+  };
+
+  const drawBeacon = (ctx, b, pal) => {
+    const x = b.x;
+    const y = b.y;
+    const bob = b.lit ? Math.round(Math.sin(elapsed * 4 + b.c) * 1) : 0;
+    rect(ctx, x - 6, y + 6, 12, 3, pal.wallSide);
+    rect(ctx, x - 4, y + 4, 8, 2, pal.wallEdge);
+    if (b.lit) {
+      drawGlow(ctx, x, y - 1, 15 + Math.sin(elapsed * 5 + b.r) * 1.5, rgba(pal.accent, 0.17));
+      drawGlow(ctx, x, y - 1, 9, rgba("#ffd267", 0.28));
+      rect(ctx, x - 4, y - 5 + bob, 8, 9, "#3a2c20");
+      rect(ctx, x - 3, y - 6 + bob, 6, 10, "#ffd267");
+      rect(ctx, x - 2, y - 4 + bob, 4, 5, "#fff3b0");
+      rect(ctx, x - 3, y - 7 + bob, 6, 1, "#8f5d2c");
+      rect(ctx, x - 1, y - 8 + bob, 2, 1, "#ffd267");
+      if (b.pulse > 0) {
+        const rad = 10 + (1 - b.pulse / 0.6) * 14;
+        strokeCircle(ctx, x, y - 1, rad, rgba(pal.accent, b.pulse / 0.6), 2);
+      }
+    } else {
+      rect(ctx, x - 4, y - 4, 8, 8, pal.wallSide);
+      rect(ctx, x - 3, y - 5, 6, 9, "#4a506e");
+      rect(ctx, x - 2, y - 3, 4, 4, pal.wallShadow);
+      rect(ctx, x - 1, y - 2, 2, 2, "#7b7fa0");
+      rect(ctx, x - 3, y - 6, 6, 1, "#8a90b4");
+    }
+  };
+
+  const drawDazedShadow = (ctx, s) => {
+    const bob = Math.round(Math.sin(elapsed * 5 + s.index * 2.1) * 1);
+    const sx = Math.round(s.x);
+    const sy = Math.round(s.y) + bob;
+    drawGlow(ctx, sx, sy, 13, "rgba(120,150,220,0.16)");
+    rect(ctx, sx - 6, sy - 2, 12, 8, "#241f3c");
+    rect(ctx, sx - 5, sy - 5, 10, 4, "#2f2a50");
+    rect(ctx, sx - 7, sy + 6, 4, 2, "#1a1730");
+    rect(ctx, sx + 3, sy + 6, 4, 2, "#1a1730");
+    rect(ctx, sx - 3, sy - 2, 2, 1, "#8fe8ff");
+    rect(ctx, sx + 1, sy - 2, 2, 1, "#8fe8ff");
+    for (let k = 0; k < 3; k++) {
+      const ang = elapsed * 6 + k * 2.1 + s.index;
+      const px = sx + Math.round(Math.cos(ang) * 9);
+      const py = sy - 9 + Math.round(Math.sin(ang) * 3);
+      rect(ctx, px, py, 2, 2, "#ffe27a");
+    }
+  };
+
+  const drawPatrolShadow = (ctx, s) => {
+    const bob = Math.round(Math.sin(elapsed * 5 + s.index * 2.1) * 1);
+    const sx = Math.round(s.x);
+    const sy = Math.round(s.y) + bob;
+    drawGlow(ctx, sx, sy, 12, "rgba(120,60,180,0.22)");
+    rect(ctx, sx - 5, sy - 5, 10, 9, "#120d22");
+    rect(ctx, sx - 6, sy - 3, 12, 5, "#221743");
+    rect(ctx, sx - 7, sy + 1, 3, 5, "#120d22");
+    rect(ctx, sx + 4, sy + 1, 3, 5, "#120d22");
+    rect(ctx, sx - 3, sy + 4, 2, 3, "#1a1233");
+    rect(ctx, sx + 2, sy + 4, 2, 3, "#1a1233");
+    rect(ctx, sx - 4, sy - 6, 8, 2, "#4b3485");
+    const look = player.x < s.x ? -1 : 1;
+    rect(ctx, sx - 4, sy - 3, 3, 2, "#c8b4ff");
+    rect(ctx, sx + 1, sy - 3, 3, 2, "#c8b4ff");
+    rect(ctx, sx - 3 + (look > 0 ? 1 : 0), sy - 3, 1, 2, "#1a0f30");
+    rect(ctx, sx + 2 + (look > 0 ? 1 : 0), sy - 3, 1, 2, "#1a0f30");
+  };
+
+  const drawStalkerShadow = (ctx, s) => {
+    const bob = Math.round(Math.sin(elapsed * 7 + s.index * 1.7) * 1);
+    const sx = Math.round(s.x);
+    const sy = Math.round(s.y) + bob;
+    const dir = Math.sin(elapsed * 8 + s.index) > 0 ? 1 : -1;
+    drawGlow(ctx, sx, sy, 12, "rgba(220,70,130,0.18)");
+    // Lean trailing wisp.
+    rect(ctx, sx - dir * 8, sy + 1, 5, 2, "rgba(120,40,90,0.5)");
+    rect(ctx, sx - dir * 11, sy - 1, 4, 2, "rgba(120,40,90,0.3)");
+    rect(ctx, sx - 4, sy - 7, 8, 11, "#180c20");
+    rect(ctx, sx - 6, sy - 4, 12, 6, "#2c1236");
+    rect(ctx, sx - 7, sy + 2, 3, 6, "#140a1c");
+    rect(ctx, sx + 4, sy + 2, 3, 6, "#140a1c");
+    rect(ctx, sx - 2, sy + 6, 2, 3, "#200f2c");
+    rect(ctx, sx + 1, sy + 6, 2, 3, "#200f2c");
+    // Horn/crest and hot eyes.
+    rect(ctx, sx - 3, sy - 9, 2, 3, "#8a3a6a");
+    rect(ctx, sx + 1, sy - 9, 2, 3, "#8a3a6a");
+    rect(ctx, sx - 4, sy - 4, 3, 2, "#ff7b9c");
+    rect(ctx, sx + 1, sy - 4, 3, 2, "#ff7b9c");
+    rect(ctx, sx - 3 + (dir > 0 ? 1 : 0), sy - 4, 1, 2, "#3a0a22");
+    rect(ctx, sx + 2 - (dir > 0 ? 1 : 0), sy - 4, 1, 2, "#3a0a22");
+  };
+
+  const drawBlinkerShadow = (ctx, s) => {
+    const cyc = (((levelTime + s.blinkOffset) % s.blinkPeriod) + s.blinkPeriod) % s.blinkPeriod;
+    const active = cyc < s.blinkActiveFor;
+    const remainingDim = s.blinkPeriod - cyc;
+    const warning = !active && remainingDim < 0.65;
+    const sx = Math.round(s.x);
+    const sy = Math.round(s.y) + (active ? Math.round(Math.sin(elapsed * 9 + s.index) * 1) : 0);
+    if (!active) {
+      // Dormant in the dark: faint shimmer, then a warning pulse before it wakes.
+      const flicker = yFlicker(elapsed * 12 + s.index);
+      const alpha = warning ? 0.22 + flicker * 0.3 : 0.06 + flicker * 0.05;
+      rect(ctx, sx - 4, sy - 4, 8, 8, `rgba(150,220,255,${alpha})`);
+      rect(ctx, sx - 3, sy - 2, 2, 1, `rgba(200,250,255,${alpha * 2.4})`);
+      rect(ctx, sx + 1, sy - 2, 2, 1, `rgba(200,250,255,${alpha * 2.4})`);
+      if (warning) {
+        rect(ctx, sx - 1, sy - 9, 2, 2, "rgba(180,240,255,0.8)");
+        rect(ctx, sx - 5, sy - 5, 2, 2, "rgba(180,240,255,0.6)");
+        rect(ctx, sx + 3, sy - 5, 2, 2, "rgba(180,240,255,0.6)");
+      }
+      return;
+    }
+    const flicker = 0.75 + yFlicker(elapsed * 18 + s.index) * 0.25;
+    drawGlow(ctx, sx, sy, 14, `rgba(110,220,255,${0.22 * flicker})`);
+    rect(ctx, sx - 5, sy - 6, 10, 11, `rgba(26,58,78,${0.9 * flicker})`);
+    rect(ctx, sx - 6, sy - 3, 12, 6, `rgba(48,122,148,${0.85 * flicker})`);
+    rect(ctx, sx - 7, sy + 2, 3, 5, "#173848");
+    rect(ctx, sx + 4, sy + 2, 3, 5, "#173848");
+    rect(ctx, sx - 4, sy - 8, 8, 2, "#7fefff");
+    rect(ctx, sx - 4, sy - 4, 3, 3, "#d8ffff");
+    rect(ctx, sx + 1, sy - 4, 3, 3, "#d8ffff");
+    rect(ctx, sx - 3, sy - 3, 1, 2, "#0f2e40");
+    rect(ctx, sx + 2, sy - 3, 1, 2, "#0f2e40");
+    if (s.flash > 0) strokeCircle(ctx, sx, sy, 9 + (1 - s.flash / 0.25) * 8, "rgba(143,232,255,0.6)", 2);
+  };
+
+  const yFlicker = (v) => (Math.sin(v) > 0 ? 1 : 0);
+
+  const drawBoss = (ctx) => {
+    if (!boss || boss.defeated) return;
+    const bx = Math.round(boss.x);
+    const by = Math.round(boss.y) + Math.round(Math.sin(elapsed * 3 + 1) * 1);
+    if (boss.teleportFx > 0) {
+      strokeCircle(ctx, bx, by, 14 + (1 - boss.teleportFx / 0.5) * 18, "rgba(190,150,255,0.7)", 2);
+    }
+    drawGlow(ctx, bx, by, 22, boss.enraged ? "rgba(255,80,110,0.16)" : "rgba(150,70,220,0.18)");
+    if (boss.mode === "sweep" && boss.stun <= 0) {
+      drawGlow(ctx, bx, by, 28, "rgba(255,90,120,0.12)");
+    }
+    rect(ctx, bx - 10, by - 8, 20, 18, "#170d22");
+    rect(ctx, bx - 12, by - 3, 24, 11, "#2a1438");
+    rect(ctx, bx - 13, by + 5, 7, 10, "#120a1a");
+    rect(ctx, bx + 6, by + 5, 7, 10, "#120a1a");
+    rect(ctx, bx - 8, by + 12, 6, 4, "#0f0716");
+    rect(ctx, bx + 2, by + 12, 6, 4, "#0f0716");
+    rect(ctx, bx - 9, by - 16, 18, 10, "#3a1c4e");
+    rect(ctx, bx - 7, by - 20, 14, 5, "#4c2564");
+    rect(ctx, bx - 10, by - 24, 3, 6, "#6a347f");
+    rect(ctx, bx - 3, by - 26, 3, 7, "#7a3f93");
+    rect(ctx, bx + 2, by - 26, 3, 7, "#7a3f93");
+    rect(ctx, bx + 7, by - 24, 3, 6, "#6a347f");
+    rect(ctx, bx - 7, by - 12, 14, 9, "#0d0714");
+    const eyeCol = boss.stun > 0 ? "#8fe8ff" : boss.enraged ? "#ff6b6b" : "#ffb0d0";
+    rect(ctx, bx - 5, by - 9, 4, 2, eyeCol);
+    rect(ctx, bx + 1, by - 9, 4, 2, eyeCol);
+    if (boss.enraged) {
+      rect(ctx, bx - 6, by - 10, 2, 1, "#ff9b6b");
+      rect(ctx, bx + 5, by - 10, 2, 1, "#ff9b6b");
+    }
+    rect(ctx, bx - 2, by + 1, 4, 5, boss.stun > 0 ? "#8fe8ff" : "#d06bff");
+    rect(ctx, bx - 1, by + 2, 2, 2, "#ffffff");
+    if (boss.mode === "sweep" && boss.stun <= 0) {
+      rect(ctx, bx - 14, by - 2, 3, 2, "#ff6b8a");
+      rect(ctx, bx + 11, by - 6, 3, 2, "#ff6b8a");
+      rect(ctx, bx - 16, by + 5, 2, 2, "#ff6b8a");
+    }
+    if (boss.hitFlash > 0) {
+      rect(ctx, bx - 12, by - 22, 24, 32, "rgba(255,255,255,0.42)");
+    }
+    if (boss.stun > 0) {
+      for (let k = 0; k < 4; k++) {
+        const ang = elapsed * 7 + k * 1.6;
+        rect(
+          ctx,
+          bx + Math.round(Math.cos(ang) * 16),
+          by - 24 + Math.round(Math.sin(ang) * 4),
+          2,
+          2,
+          "#9ff2ff"
+        );
+      }
+    }
+  };
+
+  const drawPlayer = (ctx, pal) => {
+    if (!player) return;
+    const px = Math.round(player.x);
+    const py = Math.round(player.y);
+    if (aura > 0) {
+      const rad = AURA_RADIUS - 4 + Math.sin(elapsed * 5) * 2;
+      fillCircle(ctx, px, py, AURA_RADIUS, "rgba(255,216,120,0.07)");
+      fillCircle(ctx, px, py, AURA_RADIUS * 0.62, "rgba(255,230,160,0.09)");
+      strokeCircle(ctx, px, py, rad, "rgba(255,214,110,0.38)", 1);
+    }
+    if (invuln > 0 && Math.floor(invuln * 22) % 2 === 0) {
+      if (shield) strokeCircle(ctx, px, py, 12, "rgba(143,232,255,0.75)", 2);
+      return;
+    }
+    // Ground shadow.
+    rect(ctx, px - 5, py + 7, 10, 2, "rgba(0,0,0,0.3)");
+    // Cloak and boots.
+    rect(ctx, px - 5, py + 3, 10, 4, "#25547d");
+    rect(ctx, px - 3, py + 6, 3, 2, "#193b58");
+    rect(ctx, px + 1, py + 6, 3, 2, "#193b58");
+    rect(ctx, px - 4, py - 1, 8, 7, "#2f6a9a");
+    rect(ctx, px - 3, py - 3, 6, 3, "#3f84bd");
+    // Hood.
+    rect(ctx, px - 4, py - 8, 8, 5, "#3a78b0");
+    rect(ctx, px - 5, py - 7, 2, 5, "#306694");
+    rect(ctx, px + 3, py - 7, 2, 5, "#306694");
+    rect(ctx, px - 2, py - 9, 4, 2, "#4f95d0");
+    // Face.
+    rect(ctx, px - 3, py - 5, 6, 4, "#f0d1a8");
+    rect(ctx, px - 2, py - 4, 1, 1, "#172030");
+    rect(ctx, px + 1, py - 4, 1, 1, "#172030");
+    // Golden scarf.
+    rect(ctx, px - 3, py - 1, 6, 1, "#ffcf6a");
+    // Lantern held out.
+    const side = player.facingX < 0 ? -1 : 1;
+    const lx = px + side * 7;
+    const ly = py - 1;
+    rect(ctx, lx - side * 2, ly - 5, 1, 4, "#8a7355");
+    rect(ctx, lx - 2, ly - 3, 5, 1, "#8a6a3a");
+    rect(ctx, lx - 2, ly - 2, 5, 6, "#3a2c20");
+    rect(ctx, lx - 1, ly - 1, 3, 4, "#ffd66b");
+    rect(ctx, lx - 1, ly - 1, 3, 1, "#fff3c0");
+    fillCircle(ctx, lx, ly + 1, 8 + Math.sin(elapsed * 6), "rgba(255,214,110,0.16)");
+    if (shield) {
+      fillCircle(ctx, px, py, 11, "rgba(120,220,255,0.08)");
+      strokeCircle(ctx, px, py, 12 + Math.sin(elapsed * 6), "rgba(143,232,255,0.75)", 2);
+    }
+    if (respawnFlash > 0) {
+      const rr = 8 + (1 - respawnFlash / 0.3) * 16;
+      strokeCircle(ctx, px, py, rr, `rgba(160,230,255,${respawnFlash / 0.3})`, 2);
+    }
+  };
+
+  const drawHud = (ctx, pal) => {
+    const level = currentLevel();
+    rect(ctx, 0, 0, W, 16, pal.hudBg);
+    rect(ctx, 0, 15, W, 1, pal.hudLine);
+    drawText(ctx, `SCORE ${score}`, 6, 4, { color: pal.hudText, size: 8, align: "left" });
+    drawText(
+      ctx,
+      `WING ${levelIndex + 1}/${LEVELS.length}  ${level.short}  ${litCount}/${beacons.length}`,
+      W / 2,
+      4,
+      { color: pal.accent, size: 8, align: "center" }
+    );
+    drawText(ctx, `TIME ${Math.floor(elapsed)}`, W - 6, 4, { color: pal.hudDim, size: 8, align: "right" });
+
+    if (boss && !boss.defeated) {
+      const bw = 104;
+      const bx0 = Math.round((W - bw) / 2);
+      const by0 = 18;
+      rect(ctx, bx0 - 2, by0 - 1, bw + 4, 11, "rgba(8,10,20,0.82)");
+      rect(ctx, bx0, by0, bw, 3, "#2a172a");
+      const fill = Math.max(0, Math.min(bw, Math.round((bw * boss.hp) / boss.maxHp)));
+      if (fill > 0) rect(ctx, bx0, by0, fill, 3, boss.enraged ? "#ff6b8a" : "#c98cff");
+      drawText(ctx, "SHADOW WARDEN", W / 2, by0 + 4, {
+        size: 6,
+        align: "center",
+        color: boss.enraged ? "#ffb0b0" : "#e0c8ff",
+      });
+    }
+
+    // Bottom strip.
+    rect(ctx, 0, 224, W, 16, pal.hudBg);
+    rect(ctx, 0, 224, W, 1, pal.hudLine);
+    drawText(ctx, "FLARE", 6, 228, { color: pal.hudDim, size: 8, align: "left" });
+    const ready = flareCd <= 0;
+    rect(ctx, 40, 228, 78, 8, pal.hudLine);
+    rect(ctx, 41, 229, 76, 6, pal.wallShadow);
+    const ratio = ready ? 1 : 1 - flareCd / Math.max(0.01, flareCdMax);
+    const fillW = Math.round(76 * Math.max(0, Math.min(1, ratio)));
+    if (fillW > 0) {
+      const pulse = ready && Math.floor(elapsed * 5) % 2 === 0;
+      rect(ctx, 41, 229, fillW, 6, ready ? (pulse ? pal.accentSoft : pal.accent) : pal.wallEdge);
+      rect(ctx, 41, 229, fillW, 2, ready ? rgba("#ffffff", 0.4) : pal.wallEdge);
+    }
+    if (ready) {
+      drawText(ctx, "READY", 122, 228, { color: pal.accentSoft, size: 7, align: "left" });
+    } else {
+      drawText(ctx, `${flareCd.toFixed(1)}s`, 122, 228, { color: pal.hudDim, size: 7, align: "left" });
+    }
+
+    // Buff icons / bars.
+    let buffX = 158;
+    if (shield) {
+      rect(ctx, buffX + 1, 228, 6, 2, "#8fe8ff");
+      rect(ctx, buffX, 230, 8, 3, "#5cc8e8");
+      rect(ctx, buffX + 2, 233, 4, 2, "#3a8fb8");
+      buffX += 15;
+    }
+    if (aura > 0) {
+      rect(ctx, buffX + 3, 227, 2, 8, "#ffd67a");
+      rect(ctx, buffX, 230, 8, 2, "#ffd67a");
+      rect(ctx, buffX + 3, 229, 2, 2, "#fff7cc");
+      rect(ctx, buffX + 10, 230, 14, 4, pal.hudLine);
+      rect(ctx, buffX + 10, 230, Math.max(1, Math.round(14 * (aura / AURA_TIME))), 4, "#ffd67a");
+      buffX += 29;
+    }
+    if (slow > 0) {
+      rect(ctx, buffX + 1, 228, 6, 2, "#d8d0ff");
+      rect(ctx, buffX, 230, 8, 3, "#b8a8e8");
+      rect(ctx, buffX + 3, 233, 2, 2, "#ffe27a");
+      rect(ctx, buffX + 10, 230, 14, 4, pal.hudLine);
+      rect(ctx, buffX + 10, 230, Math.max(1, Math.round(14 * (slow / SLOW_TIME))), 4, "#b8a8ff");
+      buffX += 29;
+    }
+    if (multTimer > 0) {
+      drawText(ctx, "x2", buffX, 227, { color: "#ffe27a", size: 8, align: "left" });
+      rect(ctx, buffX + 11, 230, 14, 4, pal.hudLine);
+      rect(ctx, buffX + 11, 230, Math.max(1, Math.round(14 * (multTimer / MULT_TIME))), 4, "#ffe27a");
+      buffX += 29;
+    }
+
+    // Hearts (right aligned).
+    const slots = Math.max(START_LIVES, Math.min(MAX_LIVES, lives));
+    const startX = 314 - slots * 9;
+    for (let i = 0; i < slots; i++) {
+      drawHeart(ctx, startX + i * 9, 228, i < lives);
+    }
+  };
+
+  const drawBanner = (ctx, pal) => {
+    if (!banner) return;
+    const alpha = Math.max(0, Math.min(1, Math.min(banner.timer / 0.3, (banner.max - banner.timer) / 0.2 + 0.35)));
+    const lines = wrapText(banner.line, 46).slice(0, 3);
+    const px = 30;
+    const pw = W - 60;
+    const lineStartY = 40;
+    const footerOffset = lineStartY + lines.length * 10 + 1;
+    const ph = footerOffset + 10;
+    const py = 84 - Math.min(14, (lines.length - 1) * 5);
+    rect(ctx, px, py, pw, ph, `rgba(6,10,22,${0.82 * alpha + 0.12})`);
+    rect(ctx, px, py, pw, 2, rgba(pal.accent, alpha));
+    rect(ctx, px, py + ph - 2, pw, 2, rgba(pal.accent, alpha));
+    rect(ctx, px, py, 2, ph, rgba(pal.accent, alpha));
+    rect(ctx, px + pw - 2, py, 2, ph, rgba(pal.accent, alpha));
+    drawText(ctx, banner.title, W / 2, py + 8, {
+      size: 14,
+      align: "center",
+      color: rgba(banner.kind === "clear" ? pal.accentSoft : pal.hudText, alpha),
+    });
+    drawText(ctx, banner.subtitle, W / 2, py + 26, {
+      size: 8,
+      align: "center",
+      color: rgba(pal.accent, alpha),
+    });
+    for (let i = 0; i < lines.length; i++) {
+      drawText(ctx, lines[i], W / 2, py + lineStartY + i * 10, {
+        size: 8,
+        align: "center",
+        color: rgba(pal.hudText, alpha * 0.92),
+      });
+    }
+    drawText(ctx, banner.kind === "clear" ? "PRESS ON, LAMPLIGHTER" : "A  FLARE  ·  LIGHT EVERY BEACON", W / 2, py + footerOffset, {
+      size: 7,
+      align: "center",
+      color: rgba(pal.hudDim, alpha),
+    });
+  };
+
+  const drawArtBand = (ctx, t) => {
+    rect(ctx, 0, 82, W, 48, "#0b1326");
+    rect(ctx, 0, 126, W, 4, "#16203c");
+    rect(ctx, 0, 130, W, 1, "#24355a");
+
+    // Central shelf stack.
+    rect(ctx, 102, 86, 132, 40, "#0e1830");
+    rect(ctx, 98, 82, 140, 4, "#24355a");
+    rect(ctx, 98, 124, 140, 4, "#1b2948");
+    rect(ctx, 131, 86, 2, 40, "#1c2c4e");
+    rect(ctx, 165, 86, 2, 40, "#1c2c4e");
+    rect(ctx, 199, 86, 2, 40, "#1c2c4e");
+    const bookCols = ["#3b4d7a", "#5a3b6a", "#7a5a3b", "#2f5a5a", "#4b3b7a"];
+    for (let seg = 0; seg < 3; seg++) {
+      const sx = 105 + seg * 34;
+      for (let k = 0; k < 5; k++) {
+        const bw = 3 + ((k * 3 + seg) % 2);
+        const bh = 8 + ((k * 5 + seg * 3) % 7);
+        const col = bookCols[(k + seg * 2) % bookCols.length];
+        rect(ctx, sx + k * 5, 122 - bh, bw, bh, col);
+        rect(ctx, sx + k * 5, 122 - bh, bw, 1, "rgba(255,255,255,0.14)");
+      }
+    }
+
+    // Three beacon flames on the shelf (one for each wing).
+    for (let i = 0; i < 3; i++) {
+      const bx = 122 + i * 42;
+      const by = 100 + Math.round(Math.sin(t * 2.4 + i * 1.7) * 1);
+      const glow = 11 + Math.sin(t * 5 + i) * 2;
+      fillCircle(ctx, bx, by, glow, "rgba(255,210,110,0.16)");
+      rect(ctx, bx - 4, by + 4, 8, 2, "#2a3554");
+      rect(ctx, bx - 3, by - 4, 6, 8, "#3a2c20");
+      rect(ctx, bx - 2, by - 3, 4, 6, "#ffd267");
+      rect(ctx, bx - 1, by - 1, 2, 3, "#fff3b0");
+      rect(ctx, bx - 1, by - 6, 2, 2, "#ffb24f");
+    }
+
+    // Wisp and lantern beam.
+    drawTitleWisp(ctx, 38, 72, t);
+    const lx = 38 + 38;
+    const ly = 72 + 36 + Math.round(Math.sin(t * 2.4));
+    for (let i = 0; i < 5; i++) {
+      rect(ctx, lx + 6 + i * 10, ly - i * 3, 16, 2, `rgba(255,220,140,${0.11 - i * 0.017})`);
+      rect(ctx, lx + 9 + i * 11, ly + i * 2, 14, 1, `rgba(255,220,140,${0.09 - i * 0.014})`);
+    }
+
+    // Shadow Warden silhouette lurking at the right stacks.
+    const sway = Math.round(Math.sin(t * 1.5) * 1);
+    rect(ctx, 250 + sway, 92, 30, 34, "#0b0714");
+    rect(ctx, 244 + sway, 100, 10, 20, "#0b0714");
+    rect(ctx, 276 + sway, 100, 10, 20, "#0b0714");
+    rect(ctx, 256 + sway, 84, 18, 10, "#140b22");
+    rect(ctx, 252 + sway, 78, 4, 8, "#1d1030");
+    rect(ctx, 262 + sway, 74, 5, 10, "#1d1030");
+    rect(ctx, 273 + sway, 78, 4, 8, "#1d1030");
+    rect(ctx, 258 + sway, 92, 4, 2, t % 2 < 1.4 ? "#ff7b9c" : "#a84a70");
+    rect(ctx, 268 + sway, 92, 4, 2, t % 2 < 1.4 ? "#ff7b9c" : "#a84a70");
+    fillCircle(ctx, 265 + sway, 104, 20, "rgba(130,60,190,0.10)");
+
+    // Floor vignette under the art.
+    rect(ctx, 0, 128, W, 2, "rgba(0,0,0,0.35)");
+  };
+
+  const drawTitleWisp = (ctx, x, y, t) => {
+    const bob = Math.round(Math.sin(t * 2.4) * 1);
+    const oy = y + bob;
+    fillCircle(ctx, x + 38, oy + 36, 18 + Math.sin(t * 6) * 2, "rgba(255,210,110,0.10)");
+    rect(ctx, x + 6, oy + 50, 28, 4, "rgba(0,0,0,0.35)");
+    // Cloak.
+    rect(ctx, x + 12, oy + 24, 16, 22, "#2c5a8a");
+    rect(ctx, x + 9, oy + 34, 22, 12, "#234873");
+    rect(ctx, x + 9, oy + 44, 6, 6, "#1a3558");
+    rect(ctx, x + 25, oy + 44, 6, 6, "#1a3558");
+    rect(ctx, x + 18, oy + 30, 4, 16, "#3a78b0");
+    // Hood.
+    rect(ctx, x + 12, oy + 10, 16, 16, "#3a6ea8");
+    rect(ctx, x + 9, oy + 16, 5, 12, "#315e93");
+    rect(ctx, x + 26, oy + 16, 5, 12, "#315e93");
+    rect(ctx, x + 15, oy + 6, 10, 6, "#4f88c6");
+    // Face.
+    rect(ctx, x + 15, oy + 18, 10, 9, "#f0d1a8");
+    rect(ctx, x + 17, oy + 21, 2, 2, "#1a2233");
+    rect(ctx, x + 21, oy + 21, 2, 2, "#1a2233");
+    rect(ctx, x + 19, oy + 25, 2, 1, "#b57e5c");
+    // Scarf.
+    rect(ctx, x + 14, oy + 27, 12, 2, "#ffcf6a");
+    // Arm + lantern.
+    rect(ctx, x + 28, oy + 30, 10, 4, "#2c5a8a");
+    rect(ctx, x + 37, oy + 16, 2, 16, "#7a664f");
+    rect(ctx, x + 34, oy + 28, 8, 2, "#8a6a3a");
+    rect(ctx, x + 34, oy + 30, 8, 12, "#3a2c20");
+    rect(ctx, x + 35, oy + 32, 6, 8, "#ffd66b");
+    rect(ctx, x + 36, oy + 33, 4, 5, "#fff3b0");
+    fillCircle(ctx, x + 38, oy + 36, 11, "rgba(255,220,130,0.18)");
+  };
+
+  const drawLogoWord = (ctx, word, cx, y, scale, colorTop, colorBottom, shadow) => {
+    const gap = Math.max(2, Math.round(scale * 0.75));
+    const adv = 5 * scale + gap;
+    const totalW = word.length * adv - gap;
+    let x = Math.round(cx - totalW / 2);
+    for (const ch of word) {
+      const glyph = GLYPHS[ch];
+      if (glyph) {
+        for (let r = 0; r < 7; r++) {
+          for (let c = 0; c < 5; c++) {
+            if (glyph[r][c] !== "#") continue;
+            if (shadow) rect(ctx, x + c * scale + 2, y + r * scale + 2, scale, scale, shadow);
+            rect(ctx, x + c * scale, y + r * scale, scale, scale, r < 2 ? colorTop : colorBottom);
+          }
+        }
+      }
+      x += adv;
+    }
+  };
+
+  const renderTitle = (ctx) => {
+    const t = titleTime;
+    rect(ctx, 0, 0, W, H, "#070b16");
+    rect(ctx, 0, 0, W, 84, "#0a1022");
+    rect(ctx, 0, 72, W, 62, "#0c162e");
+    rect(ctx, 0, 132, W, 108, "#070c19");
+    rect(ctx, 0, 0, 16, H, "#080d1c");
+    rect(ctx, W - 16, 0, 16, H, "#080d1c");
+
+    for (const m of titleMotes) {
+      const x = (((m.x + t * m.vx) % W) + W) % W;
+      const y = m.y + Math.sin(t * m.tw + m.ph) * m.amp;
+      if (y < 80) rect(ctx, x, y, m.size, m.size, m.col);
+      else if (y < 132) rect(ctx, x, y, 1, 1, "rgba(255,225,150,0.22)");
+    }
+
+    drawArtBand(ctx, t);
+
+    drawLogoWord(ctx, "LANTERN", W / 2, 13, 4, "#fff2b8", "#ffb24f", "#5c3414");
+    drawLogoWord(ctx, "LABYRINTH", W / 2, 46, 3, "#d8f8ff", "#6bd0e8", "#12344a");
+
+    drawText(ctx, "A LAMPLIGHTER WISP TALE", W / 2, 5, {
+      size: 7,
+      align: "center",
+      color: "#8fa8cc",
+    });
+    drawText(ctx, "Light every beacon. Outshine the dark.", W / 2, 71, {
+      size: 8,
+      align: "center",
+      color: "#ffd67a",
+    });
+
+    drawText(ctx, "Wisp, the last lamplighter of the Hollow Library, must", W / 2, 134, {
+      size: 8,
+      align: "center",
+      color: "#d7e2ff",
+    });
+    drawText(ctx, "relight three beacon wings before the Shadow Warden", W / 2, 145, {
+      size: 8,
+      align: "center",
+      color: "#d7e2ff",
+    });
+    drawText(ctx, "snuffs out every story.", W / 2, 156, {
+      size: 8,
+      align: "center",
+      color: "#d7e2ff",
+    });
+
+    rect(ctx, 74, 170, 172, 12, "#101a30");
+    rect(ctx, 74, 170, 172, 1, "#2e4a72");
+    rect(ctx, 74, 181, 172, 1, "#2e4a72");
+    drawText(ctx, "D-PAD  MOVE     A  FLARE", W / 2, 172, {
+      size: 8,
+      align: "center",
+      color: "#9ff2ff",
+    });
+    drawText(ctx, "3 WINGS · 3 LIVES · 5/6/7 BEACONS", W / 2, 187, {
+      size: 7,
+      align: "center",
+      color: "#8fa8cc",
+    });
+
+    const pulse = Math.floor(t * 2.4) % 2 === 0;
+    drawText(ctx, "PRESS A / START", W / 2 + 1, 204, {
+      size: 13,
+      align: "center",
+      color: "#3a2a12",
+    });
+    drawText(ctx, "PRESS A / START", W / 2, 203, {
+      size: 13,
+      align: "center",
+      color: pulse ? "#ffe9a6" : "#ffcf5c",
+    });
+
+    drawText(ctx, "LDL-008  ·  HOLLOW LIBRARY ARCHIVE", W / 2, 224, {
+      size: 7,
+      align: "center",
+      color: "#6d82a8",
+    });
+  };
+
+  const renderEnding = (ctx) => {
+    const t = elapsed;
+    rect(ctx, 0, 0, W, H, "#130d1c");
+    rect(ctx, 0, 0, W, 80, "#1d1430");
+    rect(ctx, 0, 80, W, 80, "#2a1a34");
+    rect(ctx, 0, 160, W, 80, "#3a1f30");
+    fillCircle(ctx, W / 2, 150, 120, "rgba(255,200,110,0.08)");
+    for (let i = 0; i < 7; i++) {
+      const bx = 40 + i * 40;
+      const by = 86 + (i % 2) * 4 + Math.round(Math.sin(t * 3 + i) * 1);
+      fillCircle(ctx, bx, by, 8, "rgba(255,214,110,0.16)");
+      rect(ctx, bx - 3, by - 4, 6, 8, "#3a2c20");
+      rect(ctx, bx - 2, by - 3, 4, 6, "#ffd267");
+      rect(ctx, bx - 1, by - 1, 2, 3, "#fff3b0");
+    }
+    drawTitleWisp(ctx, 136, 106, t);
+    drawText(ctx, "THE HOLLOW LIBRARY WAKES", W / 2, 16, {
+      size: 14,
+      align: "center",
+      color: "#ffe9a6",
+    });
+    drawText(ctx, "The Heart Lantern blazes atop the Midnight Spire.", W / 2, 42, {
+      size: 8,
+      align: "center",
+      color: "#ffe0c0",
+    });
+    drawText(ctx, "Wisp's light wakes every wing, and the shadows", W / 2, 53, {
+      size: 8,
+      align: "center",
+      color: "#ffe0c0",
+    });
+    drawText(ctx, "melt back between the shelves.", W / 2, 64, {
+      size: 8,
+      align: "center",
+      color: "#ffe0c0",
+    });
+    drawText(ctx, `FINAL SCORE ${score}`, W / 2, 182, {
+      size: 12,
+      align: "center",
+      color: "#ffd67a",
+    });
+    drawText(ctx, "Lamplighter Wisp · Keeper of the Last Flame", W / 2, 203, {
+      size: 8,
+      align: "center",
+      color: "#c8fbff",
+    });
+    drawText(ctx, "The Hollow Library is yours to read again.", W / 2, 218, {
+      size: 8,
+      align: "center",
+      color: "#9fb4d8",
+    });
+  };
+
+  const renderOver = (ctx) => {
+    rect(ctx, 0, 0, W, H, "#08070c");
+    rect(ctx, 0, 0, W, 90, "#0d0a14");
+    rect(ctx, 0, 150, W, 90, "#0a0710");
+    fillCircle(ctx, W / 2, 100, 30, "rgba(120,90,150,0.10)");
+    rect(ctx, W / 2 - 6, 96, 12, 16, "#221c2c");
+    rect(ctx, W / 2 - 4, 99, 8, 10, "#4a3b55");
+    rect(ctx, W / 2 - 2, 101, 4, 5, "#7a6688");
+    rect(ctx, W / 2 - 1, 94, 2, 2, "#3a2c44");
+    rect(ctx, W / 2 - 4, 86, 2, 4, "rgba(140,130,160,0.35)");
+    rect(ctx, W / 2 + 2, 82, 2, 4, "rgba(140,130,160,0.25)");
+    drawText(ctx, "THE LIBRARY DARKENS", W / 2, 30, {
+      size: 15,
+      align: "center",
+      color: "#b79ed8",
+    });
+    drawText(ctx, "Wisp's lantern gutters out... for now.", W / 2, 54, {
+      size: 8,
+      align: "center",
+      color: "#8fa8cc",
+    });
+    drawText(ctx, `SCORE ${score}  ·  WING ${levelIndex + 1}/${LEVELS.length}`, W / 2, 182, {
+      size: 10,
+      align: "center",
+      color: "#d7c2e8",
+    });
+    drawText(ctx, "Press A / START to relight the lantern", W / 2, 204, {
+      size: 8,
+      align: "center",
+      color: "#9fb4d8",
+    });
+    drawText(ctx, "Every story deserves another lamp.", W / 2, 220, {
+      size: 8,
+      align: "center",
+      color: "#6d82a8",
+    });
+  };
+
+  const render = (ctx) => {
+    if (!ctx) return;
+    if (state === "title") {
+      renderTitle(ctx);
+      return;
+    }
+    if (state === "won") {
+      renderEnding(ctx);
+      return;
+    }
+    if (state === "over") {
+      renderOver(ctx);
+      return;
+    }
+
+    const level = currentLevel();
+    const pal = level.palette;
+    clear(ctx, pal.bg);
+
+    // Floor and walls.
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
-        const x = OX + c * TILE;
-        const y = OY + r * TILE;
-        const ch = MAP[r][c];
-        if (ch === "#") {
-          const border = r === 0 || c === 0 || r === ROWS - 1 || c === COLS - 1;
-          rect(ctx, x, y, TILE, TILE, border ? "#1c2138" : "#252b47");
-          rect(ctx, x + 1, y + 1, TILE - 2, TILE - 3, border ? "#262c4a" : "#323a60");
-          rect(ctx, x + 1, y + 1, TILE - 2, 2, border ? "#3a4468" : "#485587");
-          rect(ctx, x + 1, y + TILE - 4, TILE - 2, 2, "#161a2f");
-          const hash = (c * 7 + r * 13) % 5;
-          if (hash === 0) rect(ctx, x + 4, y + 8, 6, 1, "#1b2038");
-          else if (hash === 1) rect(ctx, x + 10, y + 5, 1, 5, "#1b2038");
-          else if (hash === 2) rect(ctx, x + 5, y + 6, 2, 2, "#3d4a75");
-        } else {
-          const base = (c + r) % 2 === 0 ? "#12182c" : "#151c33";
-          rect(ctx, x, y, TILE, TILE, base);
-          const speck = (c * 11 + r * 17) % 6;
-          if (speck === 0) rect(ctx, x + 4, y + 11, 1, 1, "#1f2947");
-          else if (speck === 1) rect(ctx, x + 11, y + 4, 2, 1, "#1c2540");
-        }
+        if (grid[r][c] === "#") continue;
+        drawFloorTile(ctx, pal, levelIndex, r, c);
       }
     }
-    // Soft edge around maze.
-    rect(ctx, OX - 2, OY - 1, COLS * TILE + 4, 1, "#2d3558");
-    rect(ctx, OX + COLS * TILE, OY, 2, ROWS * TILE, "#13182b");
-    rect(ctx, OX - 2, OY + ROWS * TILE, COLS * TILE + 4, 1, "#2d3558");
+
+    // Subtle outer frame.
+    rect(ctx, OX - 2, OY - 1, COLS * TILE + 4, 1, pal.hudLine);
+    rect(ctx, OX + COLS * TILE, OY, 2, ROWS * TILE, pal.wallSide);
+    rect(ctx, OX - 2, OY + ROWS * TILE, COLS * TILE + 4, 1, pal.hudLine);
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (grid[r][c] !== "#") continue;
+        // Skip decorative border draw for gate tiles (gates always open/close themselves).
+        if (gateGrid.has(r * COLS + c)) continue;
+        drawWallTile(ctx, pal, levelIndex, r, c);
+      }
+    }
 
     // Gates.
-    for (const g of gates) {
-      const x = g.x;
-      const y = g.y;
-      if (g.open) {
-        const glow = g.flash > 0 ? "#9ff2ff" : "#3d5870";
-        rect(ctx, x - 7, y - 7, 14, 14, "#101627");
-        rect(ctx, x - 7, y - 7, 14, 2, glow);
-        rect(ctx, x - 7, y + 5, 14, 2, glow);
-        rect(ctx, x - 7, y - 7, 2, 14, glow);
-        rect(ctx, x + 5, y - 7, 2, 14, glow);
-        if (g.flash > 0) {
-          rect(ctx, x - 5, y - 5, 10, 10, "rgba(120,240,255,0.25)");
-        }
-      } else {
-        rect(ctx, x - 7, y - 7, 14, 14, "#1b1a26");
-        rect(ctx, x - 7, y - 7, 14, 2, "#5b4a3a");
-        rect(ctx, x - 7, y + 5, 14, 2, "#5b4a3a");
-        // Locked bars.
-        for (let i = -1; i <= 1; i++) {
-          rect(ctx, x + i * 4 - 1, y - 7, 2, 14, "#c28845");
-          rect(ctx, x + i * 4 - 1, y - 7, 2, 2, "#ffd48a");
-        }
-        rect(ctx, x - 3, y - 2, 6, 4, "#7a4d28");
-        rect(ctx, x - 1, y - 1, 2, 2, "#ffd48a");
-      }
-    }
+    for (const g of gates) drawGate(ctx, g, pal, levelIndex);
 
     // Beacons.
-    for (const b of beacons) {
-      const x = b.x;
-      const y = b.y;
-      const bob = b.lit ? Math.round(Math.sin(elapsed * 4 + b.c) * 1) : 0;
-      // Pedestal.
-      rect(ctx, x - 6, y + 6, 12, 3, "#302b48");
-      rect(ctx, x - 4, y + 4, 8, 2, "#49416b");
-      if (b.lit) {
-        drawGlow(ctx, x, y - 1, 15 + Math.sin(elapsed * 5 + b.r) * 1.5, "rgba(255,200,90,0.16)");
-        drawGlow(ctx, x, y - 1, 9, "rgba(255,220,120,0.28)");
-        rect(ctx, x - 4, y - 5 + bob, 8, 9, "#3a2c20");
-        rect(ctx, x - 3, y - 6 + bob, 6, 10, "#ffd267");
-        rect(ctx, x - 2, y - 4 + bob, 4, 5, "#fff3b0");
-        rect(ctx, x - 3, y - 7 + bob, 6, 1, "#8f5d2c");
-        rect(ctx, x - 1, y - 8 + bob, 2, 1, "#ffd267");
-      } else {
-        rect(ctx, x - 4, y - 4, 8, 8, "#2a2940");
-        rect(ctx, x - 3, y - 5, 6, 9, "#55507a");
-        rect(ctx, x - 2, y - 3, 4, 4, "#2f3554");
-        rect(ctx, x - 1, y - 2, 2, 2, "#7b6a9a");
-        rect(ctx, x - 3, y - 6, 6, 1, "#77709c");
+    for (const b of beacons) drawBeacon(ctx, b, pal);
+
+    // Pickups.
+    for (const p of pickups) {
+      if (!p.collected) drawPickup(ctx, p, p.index);
+    }
+
+    // Bursts (pickup / beacon feedback).
+    for (const b of bursts) {
+      const k = 1 - b.timer / b.max;
+      const rad = 4 + k * 18;
+      strokeCircle(ctx, b.x, b.y, rad, rgba(b.color, Math.max(0, 0.65 * (1 - k))), 2);
+      if (k < 0.5) {
+        rect(ctx, b.x - 2, b.y - 2, 4, 4, rgba("#ffffff", 0.5 * (1 - k)));
       }
     }
 
     // Flare ring.
     if (flareFx > 0) {
-      const t = 1 - flareFx / FLARE_FX_TIME;
-      const rad = 10 + (FLARE_RADIUS - 10) * t;
-      ctx.save();
-      ctx.strokeStyle = `rgba(255,224,140,${0.7 * (1 - t * 0.6)})`;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(flareFxX, flareFxY, rad, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(255,255,220,${0.45 * (1 - t)})`;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(flareFxX, flareFxY, rad * 0.72, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
+      const k = 1 - flareFx / FLARE_FX_TIME;
+      const rad = 10 + (flareFxR - 10) * k;
+      strokeCircle(ctx, flareFxX, flareFxY, rad, `rgba(255,224,140,${0.7 * (1 - k * 0.6)})`, 3);
+      strokeCircle(ctx, flareFxX, flareFxY, rad * 0.72, `rgba(255,255,220,${0.45 * (1 - k)})`, 1);
     }
 
     // Shadows.
     for (const s of shadows) {
-      const bob = Math.round(Math.sin(elapsed * 5 + s.index * 2.1) * 1);
-      const sx = Math.round(s.x);
-      const sy = Math.round(s.y) + bob;
       if (s.stun > 0) {
-        // Dazed, dimmer shadow with orbiting sparks.
-        drawGlow(ctx, sx, sy, 13, "rgba(120,150,220,0.16)");
-        rect(ctx, sx - 6, sy - 2, 12, 8, "#241f3c");
-        rect(ctx, sx - 5, sy - 5, 10, 4, "#2f2a50");
-        rect(ctx, sx - 7, sy + 6, 4, 2, "#1a1730");
-        rect(ctx, sx + 3, sy + 6, 4, 2, "#1a1730");
-        rect(ctx, sx - 3, sy - 2, 2, 1, "#8fe8ff");
-        rect(ctx, sx + 1, sy - 2, 2, 1, "#8fe8ff");
-        for (let k = 0; k < 3; k++) {
-          const ang = elapsed * 6 + k * 2.1 + s.index;
-          const px = sx + Math.round(Math.cos(ang) * 9);
-          const py = sy - 9 + Math.round(Math.sin(ang) * 3);
-          rect(ctx, px, py, 2, 2, "#ffe27a");
-        }
+        drawDazedShadow(ctx, s);
+      } else if (s.type === "blinker") {
+        drawBlinkerShadow(ctx, s);
+      } else if (s.type === "stalker") {
+        drawStalkerShadow(ctx, s);
       } else {
-        drawGlow(ctx, sx, sy, 12, "rgba(120,60,180,0.22)");
-        // Wispy cloak body.
-        rect(ctx, sx - 5, sy - 5, 10, 9, "#120d22");
-        rect(ctx, sx - 6, sy - 3, 12, 5, "#221743");
-        rect(ctx, sx - 7, sy + 1, 3, 5, "#120d22");
-        rect(ctx, sx + 4, sy + 1, 3, 5, "#120d22");
-        rect(ctx, sx - 3, sy + 4, 2, 3, "#1a1233");
-        rect(ctx, sx + 2, sy + 4, 2, 3, "#1a1233");
-        rect(ctx, sx - 4, sy - 6, 8, 2, "#4b3485");
-        // Eyes.
-        const look = player.x < s.x ? -1 : 1;
-        rect(ctx, sx - 4, sy - 3, 3, 2, "#c8b4ff");
-        rect(ctx, sx + 1, sy - 3, 3, 2, "#c8b4ff");
-        rect(ctx, sx - 3 + (look > 0 ? 1 : 0), sy - 3, 1, 2, "#1a0f30");
-        rect(ctx, sx + 2 + (look > 0 ? 1 : 0), sy - 3, 1, 2, "#1a0f30");
+        drawPatrolShadow(ctx, s);
       }
     }
 
-    // Player lantern bearer.
-    if (!(invuln > 0 && Math.floor(invuln * 22) % 2 === 0)) {
-      const px = Math.round(player.x);
-      const py = Math.round(player.y);
-      rect(ctx, px - 5, py + 6, 10, 2, "rgba(0,0,0,0.28)");
-      // Cloak / body.
-      rect(ctx, px - 4, py - 1, 8, 7, "#3a5c9a");
-      rect(ctx, px - 3, py - 3, 6, 3, "#4b74bd");
-      rect(ctx, px - 4, py + 3, 8, 3, "#2a4374");
-      // Head.
-      rect(ctx, px - 3, py - 7, 6, 5, "#f0d1a8");
-      rect(ctx, px - 4, py - 9, 8, 3, "#365692");
-      rect(ctx, px - 5, py - 7, 2, 4, "#365692");
-      rect(ctx, px + 3, py - 7, 2, 4, "#365692");
-      // Eyes toward facing.
-      const fx = player.facingX || 0;
-      rect(ctx, px - 2 + (fx > 0 ? 1 : 0), py - 4, 1, 1, "#1a2233");
-      rect(ctx, px + 1 + (fx > 0 ? 1 : 0), py - 4, 1, 1, "#1a2233");
-      // Lantern held out.
-      const side = fx < 0 ? -1 : 1;
-      const lx = px + side * 6;
-      const ly = py - 1;
-      rect(ctx, lx - 1, ly - 4, 1, 3, "#7a6a55");
-      rect(ctx, lx - 2, ly - 1, 4, 5, "#3a2c20");
-      rect(ctx, lx - 1, ly, 2, 3, "#ffd56b");
-      rect(ctx, lx - 1, ly, 2, 1, "#fff3c0");
-      drawGlow(ctx, lx, ly + 1, 8, "rgba(255,214,110,0.25)");
-      // Respawn pulse.
-      if (respawnFlash > 0) {
-        const rr = 8 + (1 - respawnFlash / 0.3) * 16;
-        ctx.save();
-        ctx.strokeStyle = `rgba(160,230,255,${respawnFlash / 0.3})`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(px, py, rr, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
+    // Boss.
+    drawBoss(ctx);
+
+    // Player.
+    drawPlayer(ctx, pal);
+
+    // Floating feedback text.
+    for (const f of floats) {
+      drawText(ctx, f.text, Math.round(f.x), Math.round(f.y), {
+        size: f.size || 8,
+        align: "center",
+        color: rgba(f.color, Math.max(0, Math.min(1, f.timer / 0.35 + 0.25))),
+      });
     }
 
-    // Top HUD.
-    rect(ctx, 0, 0, W, 16, "#0c1020");
-    rect(ctx, 0, 15, W, 1, "#303a66");
-    text(ctx, `SCORE ${score}`, 6, 4, { color: "#f2e6c8", size: 8, align: "left" });
-    text(ctx, `BEACONS ${litCount}/5`, W / 2, 4, { color: "#ffd67a", size: 8, align: "center" });
-    text(ctx, `TIME ${Math.floor(elapsed)}`, W - 6, 4, { color: "#9fb4d8", size: 8, align: "right" });
-
-    // Bottom strip: flare meter + lives + gate note.
-    rect(ctx, 0, 224, W, 16, "#0c1020");
-    rect(ctx, 0, 224, W, 1, "#303a66");
-    text(ctx, "FLARE", 8, 228, { color: "#9fb4d8", size: 8, align: "left" });
-    const ready = flareCd <= 0;
-    rect(ctx, 48, 228, 92, 8, "#1e2640");
-    rect(ctx, 49, 229, 90, 6, "#11182b");
-    const ratio = ready ? 1 : 1 - flareCd / FLARE_COOLDOWN;
-    const fillW = Math.round(90 * Math.max(0, Math.min(1, ratio)));
-    if (fillW > 0) {
-      const pulse = ready && Math.floor(elapsed * 5) % 2 === 0;
-      rect(ctx, 49, 229, fillW, 6, ready ? (pulse ? "#9ff2ff" : "#6bd3e8") : "#3a7a96");
-      rect(ctx, 49, 229, fillW, 2, ready ? "#e0ffff" : "#5a9ab5");
-    }
-    if (ready) {
-      text(ctx, "READY", 150, 228, { color: "#9ff2ff", size: 8, align: "left" });
-    } else {
-      text(ctx, `${flareCd.toFixed(1)}s`, 150, 228, { color: "#6f86a8", size: 8, align: "left" });
-    }
-    for (let i = 0; i < START_LIVES; i++) {
-      drawHeart(ctx, 274 + i * 10, 229, i < lives);
-    }
-    if (gateFlash > 0) {
-      rect(ctx, 190, 226, 72, 12, "#2a5d74");
-      text(ctx, "GATE OPEN", 226, 228, { color: "#c8fbff", size: 8, align: "center" });
-    }
+    drawHud(ctx, pal);
+    drawBanner(ctx, pal);
   };
 
-  const getState = () => ({
-    state,
-    score,
-    lives,
-    time: Math.round(elapsed),
-    label: `BEACONS ${litCount}/5`,
-    message: message || "",
+  const getState = () => {
+    const level = currentLevel();
+    const out = {
+      state,
+      score,
+      level: levelIndex + 1,
+      levels: LEVELS.length,
+      lives,
+      time: Math.round(elapsed),
+      label: `BEACONS ${litCount}/${beacons.length}`,
+      message: message || "",
+      levelName: state === "title" ? LEVELS[0].name : level.name,
+      beacons: litCount,
+      shield: !!shield,
+      aura: Number(aura.toFixed(2)),
+      slow: Number(slow.toFixed(2)),
+      multiplier: activeMult(),
+      playerX: Math.round(player.x),
+      playerY: Math.round(player.y),
+    };
+    if (state !== "title") {
+      out.bossHp = boss && !boss.defeated ? boss.hp : boss ? 0 : undefined;
+      if (out.bossHp === undefined) delete out.bossHp;
+      if (boss && !boss.defeated) out.bossMode = boss.mode;
+    }
+    return out;
+  };
+
+  const getDebugState = () => ({
+    playerX: player.x,
+    playerY: player.y,
+    invuln,
+    flareCd,
+    aura,
+    slow,
+    multTimer,
+    shield,
+    shadows: shadows.map((s) => ({
+      x: s.x,
+      y: s.y,
+      type: s.type,
+      stun: s.stun,
+      active: s.type === "blinker" ? s.blinkActive : true,
+      tileC: s.tileC,
+      tileR: s.tileR,
+    })),
+    boss: boss
+      ? {
+          x: boss.x,
+          y: boss.y,
+          hp: boss.hp,
+          mode: boss.mode,
+          stun: boss.stun,
+          enraged: boss.enraged,
+          defeated: boss.defeated,
+        }
+      : null,
+    gates: gates.map((g) => ({ c: g.c, r: g.r, open: g.open, phase: g.phase })),
   });
 
   reset(seed);
 
-  return { reset, update, render, getState };
+  return { reset, startRun, update, render, getState, getDebugState };
 }
