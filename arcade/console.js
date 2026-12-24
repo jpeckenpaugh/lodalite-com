@@ -14,6 +14,7 @@ import {
   getDisplayConnection,
 } from "../shared/display/session.js";
 import { openPairingOverlay, isPairingOverlayOpen } from "../shared/display/pairing.js";
+import { toggleFullscreen } from "../shared/display/fullscreen.js";
 import { showToast } from "../shared/display/hud.js";
 import { FIXED_DT } from "./engine/constants.js";
 import { createArcadeInput } from "./engine/input.js";
@@ -26,6 +27,9 @@ import { saveLastRun } from "./storage.js";
 const { UP, DOWN, LEFT, RIGHT, A, B, X, Y, START } = BUTTON_BITS;
 const MAX_CATCHUP_STEPS = 5;
 const INPUT_LOG_LIMIT = 640;
+const OVERLAY_BAR_HIDE_MS = 4000;
+const LAUNCH_TIP_MS = 4500;
+const CONNECTION_CHROME_INTERVAL_MS = 200;
 const LIBRARY_VIEW_ALIASES = Object.freeze({
   all: "all",
   games: "all",
@@ -85,6 +89,15 @@ const loadingTitleEl = document.getElementById("loading-title");
 const gamePauseBtn = document.getElementById("game-pause-btn");
 const gameHomeBtn = document.getElementById("game-home-btn");
 const connectButton = document.getElementById("connect-controller");
+const libraryConnectionTextEl = document.getElementById("library-connection-text");
+const libraryFullscreenBtn = document.getElementById("library-fullscreen-btn");
+const gameOverlayBarEl = document.getElementById("game-overlay-bar");
+const gameConnectBtn = document.getElementById("game-connect-btn");
+const gameConnectionTextEl = document.getElementById("game-connection-text");
+const gameFullscreenBtn = document.getElementById("game-fullscreen-btn");
+const gameMetaEl = document.getElementById("game-meta");
+const pausePromptsEl = document.getElementById("pause-prompts");
+const pauseHintEl = document.getElementById("pause-hint");
 const gameTitleEl = document.getElementById("game-title");
 const gameLdlEl = document.getElementById("game-ldl");
 const gamePromptsEl = document.getElementById("game-prompts");
@@ -117,6 +130,13 @@ let urlSeed = null;
 let pairingOpen = false;
 let wakeLock = null;
 let audioUnlocked = false;
+
+// Transient game chrome timers/state.
+let overlayBarHideTimer = null;
+let overlayBarFocusInside = false;
+let launchTipTimer = null;
+let connectionChromeSignature = "";
+let lastConnectionChromeUpdate = 0;
 
 // Remote controller state.
 let remoteButtons = 0; // last physical bitmask from controller (for edge + release tracking)
@@ -282,6 +302,191 @@ function setText(el, value) {
   if (el.textContent !== text) el.textContent = text;
 }
 
+// ---------------------------------------------------------------------------
+// Compact auto-hiding game overlay bar / launch tip
+// ---------------------------------------------------------------------------
+
+function barShouldStayVisible() {
+  if (view !== "game" || !currentGame) return false;
+  return Boolean(
+    paused ||
+      currentGame.ended ||
+      currentGame.failed ||
+      pairingOpen ||
+      control.requireStart,
+  );
+}
+
+function clearOverlayBarHideTimer() {
+  if (overlayBarHideTimer) {
+    clearTimeout(overlayBarHideTimer);
+    overlayBarHideTimer = null;
+  }
+}
+
+function hideGameBar({ force = false } = {}) {
+  clearOverlayBarHideTimer();
+  if (!gameOverlayBarEl) return;
+  if (!force && (view !== "game" || barShouldStayVisible() || overlayBarFocusInside)) return;
+  gameOverlayBarEl.classList.add("is-hidden");
+  gameOverlayBarEl.dataset.visible = "false";
+  gameOverlayBarEl.setAttribute("aria-hidden", "true");
+}
+
+function revealGameBar({ persist = false } = {}) {
+  if (view !== "game" || !gameOverlayBarEl) return;
+  gameOverlayBarEl.classList.remove("is-hidden");
+  gameOverlayBarEl.dataset.visible = "true";
+  gameOverlayBarEl.setAttribute("aria-hidden", "false");
+  clearOverlayBarHideTimer();
+  if (persist || barShouldStayVisible() || overlayBarFocusInside) return;
+  overlayBarHideTimer = setTimeout(() => {
+    overlayBarHideTimer = null;
+    if (view !== "game" || barShouldStayVisible() || overlayBarFocusInside) return;
+    hideGameBar();
+  }, OVERLAY_BAR_HIDE_MS);
+}
+
+function noteGameActivity() {
+  if (view !== "game") return;
+  revealGameBar();
+}
+
+function hideLaunchTip() {
+  if (launchTipTimer) {
+    clearTimeout(launchTipTimer);
+    launchTipTimer = null;
+  }
+  if (gameMetaEl) {
+    gameMetaEl.classList.remove("is-visible");
+    gameMetaEl.setAttribute("aria-hidden", "true");
+  }
+}
+
+function showLaunchTip() {
+  if (!gameMetaEl || view !== "game") return;
+  if (launchTipTimer) {
+    clearTimeout(launchTipTimer);
+    launchTipTimer = null;
+  }
+  gameMetaEl.classList.add("is-visible");
+  gameMetaEl.setAttribute("aria-hidden", "false");
+  launchTipTimer = setTimeout(() => {
+    launchTipTimer = null;
+    if (gameMetaEl) {
+      gameMetaEl.classList.remove("is-visible");
+      gameMetaEl.setAttribute("aria-hidden", "true");
+    }
+  }, LAUNCH_TIP_MS);
+}
+
+// ---------------------------------------------------------------------------
+// Compact connection / fullscreen chrome (replaces shared top-left HUD visually)
+// ---------------------------------------------------------------------------
+
+function computeConnectionChrome() {
+  let snap = null;
+  try {
+    snap = getDisplayConnection()?.getSnapshot?.() || null;
+  } catch {
+    snap = null;
+  }
+  let remote = null;
+  try {
+    remote = adapter?.getRemoteState?.() || null;
+  } catch {
+    remote = null;
+  }
+  let state = "idle";
+  let libraryText = "Connect";
+  let gameText = "Solo";
+  const snapshotConnected = Boolean(
+    snap && snap.phase === "connected" && snap.controllerConnected,
+  );
+  const remoteConnected = Boolean(remote && remote.active && !remote.silent);
+  if (snapshotConnected || remoteConnected) {
+    if (remote?.silent) {
+      state = "disconnected";
+      libraryText = "Disconnected";
+      gameText = "Disconnected";
+    } else if (remote?.requireStart) {
+      state = "reconnected";
+      libraryText = "Press Start";
+      gameText = "Press Start";
+    } else {
+      state = "connected";
+      libraryText = "Connected";
+      gameText = "Connected";
+    }
+  } else if (snap && (snap.phase === "waiting" || snap.phase === "creating")) {
+    state = "pairing";
+    libraryText = "Pairing…";
+    gameText = "Pairing…";
+  } else if (snap && snap.phase === "error") {
+    state = "disconnected";
+    libraryText = "Retry";
+    gameText = "Offline";
+  } else if (snap && snap.phase === "expired") {
+    state = "disconnected";
+    libraryText = "Connect";
+    gameText = "Expired";
+  } else if (
+    snap &&
+    (snap.phase === "disconnected" || (snap.everPaired && !snap.socketOpen))
+  ) {
+    state = "disconnected";
+    libraryText = "Reconnect";
+    gameText = "Disconnected";
+  }
+  return { state, libraryText, gameText };
+}
+
+function updateConnectionChrome(force = false) {
+  const now = performance.now();
+  if (!force && now - lastConnectionChromeUpdate < CONNECTION_CHROME_INTERVAL_MS) return;
+  lastConnectionChromeUpdate = now;
+  const info = computeConnectionChrome();
+  const signature = `${info.state}|${info.libraryText}|${info.gameText}`;
+  if (signature === connectionChromeSignature) return;
+  connectionChromeSignature = signature;
+
+  if (connectButton) {
+    connectButton.dataset.state = info.state;
+    const label = `${info.libraryText} — open controller pairing`;
+    connectButton.setAttribute("aria-label", label);
+    connectButton.title = label;
+  }
+  if (libraryConnectionTextEl) setText(libraryConnectionTextEl, info.libraryText);
+
+  if (gameConnectBtn) {
+    gameConnectBtn.dataset.state = info.state;
+    const label = `Controller connection: ${info.gameText}. Open pairing.`;
+    gameConnectBtn.setAttribute("aria-label", label);
+    gameConnectBtn.title = label;
+  }
+  if (gameConnectionTextEl) setText(gameConnectionTextEl, info.gameText);
+}
+
+function updateFullscreenChrome() {
+  const active = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  for (const button of [libraryFullscreenBtn, gameFullscreenBtn]) {
+    if (!button) continue;
+    button.dataset.active = active ? "true" : "false";
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+    button.setAttribute("aria-label", active ? "Exit fullscreen" : "Toggle fullscreen");
+    button.title = active ? "Exit fullscreen (F)" : "Toggle fullscreen (F)";
+    const label = button.querySelector(".header-btn-label, .bar-btn-label");
+    if (label) label.textContent = active ? "Exit" : "Fullscreen";
+  }
+}
+
+function handleFullscreenClick(event) {
+  event.preventDefault();
+  if (typeof event.currentTarget?.blur === "function") event.currentTarget.blur();
+  unlockAudioOnce();
+  toggleFullscreen();
+}
+
 function applyViewDom() {
   if (appEl) appEl.dataset.view = view;
   if (libraryViewEl) libraryViewEl.hidden = view !== "library";
@@ -296,6 +501,8 @@ function setupGameChrome(id) {
   setText(gameTitleEl, game.title);
   setText(gameHintEl, game.controller.hint);
   if (gamePromptsEl) renderPromptStrip(gamePromptsEl, game.controller);
+  if (pausePromptsEl) renderPromptStrip(pausePromptsEl, game.controller);
+  setText(pauseHintEl, game.controller.hint);
   if (canvas) canvas.setAttribute("aria-label", `${game.ldlId} ${game.title} game screen`);
   if (resultTitleEl) resultTitleEl.textContent = game.title;
   const palette = getCoverPalette(id);
@@ -320,19 +527,29 @@ function updateGameHud(state) {
   const lives = st.lives;
   const time = st.time;
   const label = st.label;
+  const hasLives = lives !== undefined && lives !== null && Number.isFinite(Number(lives));
+  const hasTime = time !== undefined && time !== null && Number.isFinite(Number(time));
   const values = {
     score: formatScore(score),
     best: formatScore(liveBest),
-    lives: Number.isFinite(Number(lives)) ? formatScore(lives) : "—",
-    time: Number.isFinite(Number(time)) ? String(Math.max(0, Math.ceil(Number(time)))) : "—",
-    label: label !== undefined && label !== null && String(label).trim() !== "" ? String(label) : "—",
+    lives: hasLives ? formatScore(lives) : "",
+    time: hasTime ? String(Math.max(0, Math.ceil(Number(time)))) : "",
+    label: label !== undefined && label !== null && String(label).trim() !== "" ? String(label) : "",
   };
   if (hudCache.score !== values.score) setText(hudScoreEl, values.score);
   if (hudCache.best !== values.best) setText(hudBestEl, values.best);
-  if (hudCache.lives !== values.lives) setText(hudLivesEl, values.lives);
-  if (hudCache.time !== values.time) setText(hudTimeEl, values.time);
+  if (hudCache.lives !== values.lives || hudCache.hasLives !== hasLives) {
+    setText(hudLivesEl, values.lives);
+  }
+  if (hudCache.time !== values.time || hudCache.hasTime !== hasTime) {
+    setText(hudTimeEl, values.time);
+  }
   if (hudCache.label !== values.label) setText(hudLabelEl, values.label);
-  hudCache = values;
+  const livesChip = hudLivesEl?.closest(".stat-chip");
+  if (livesChip) livesChip.hidden = !hasLives;
+  const timeChip = hudTimeEl?.closest(".stat-chip");
+  if (timeChip) timeChip.hidden = !hasTime;
+  hudCache = { ...values, hasLives, hasTime };
 }
 
 function updateResultOverlay() {
@@ -390,6 +607,20 @@ function updateOverlays() {
   if (gameHomeBtn) {
     gameHomeBtn.disabled = !inGame || pairingOpen;
   }
+  if (inGame) {
+    if (showPause || showResult) {
+      revealGameBar({ persist: true });
+      hideLaunchTip();
+    } else if (barShouldStayVisible()) {
+      revealGameBar({ persist: true });
+    } else {
+      revealGameBar();
+    }
+  } else {
+    clearOverlayBarHideTimer();
+    hideLaunchTip();
+  }
+  updateConnectionChrome(true);
 }
 
 function setLoading(visible, id = null) {
@@ -464,6 +695,8 @@ function stopCurrentGame() {
   if (loadingOverlayEl) loadingOverlayEl.hidden = true;
   if (pauseOverlayEl) pauseOverlayEl.hidden = true;
   if (resultOverlayEl) resultOverlayEl.hidden = true;
+  hideGameBar({ force: true });
+  hideLaunchTip();
   if (game) {
     try {
       if (typeof game.instance?.destroy === "function") game.instance.destroy();
@@ -607,6 +840,8 @@ function retryGame() {
     if (isEndedState(st)) finishGame(st);
   }
   updateOverlays();
+  if (currentGame && !currentGame.ended) showLaunchTip();
+  else hideLaunchTip();
   sendGameProfile(id);
   playUiSound("launch");
   requestWakeLock();
@@ -623,6 +858,8 @@ function goHome() {
   syncArcadeInput();
   applyViewDom();
   updateOverlays();
+  hideGameBar({ force: true });
+  hideLaunchTip();
   releaseWakeLock();
   if (library) library.renderAll();
   sendGameProfile(LIBRARY_GAME_ID);
@@ -716,6 +953,8 @@ async function launchGame(id, options = {}) {
     if (isEndedState(initialState)) finishGame(initialState);
   }
   updateOverlays();
+  if (currentGame && !currentGame.ended) showLaunchTip();
+  else hideLaunchTip();
   sendGameProfile(id);
   updateUrlGame(id);
   playUiSound("launch");
@@ -1008,6 +1247,9 @@ const adapter = {
     const previous = remoteButtons;
     const edge = next & ~previous;
     remoteButtons = next;
+    // Neutral input heartbeats repeat the same zero mask every ~100ms. Only
+    // actual button-state changes press/release should wake the overlay bar.
+    if (next !== previous) noteGameActivity();
 
     if (pairingOpen) {
       remoteHeld = 0;
@@ -1224,6 +1466,7 @@ function frameLoop(now) {
   lastFrameTime = t;
   // Shared silence check + HUD refresh each animation frame.
   displaySessionTick();
+  updateConnectionChrome();
   if (view === "game" && currentGame) {
     if (!paused && !currentGame.ended && !currentGame.failed) {
       accumulator += elapsed;
@@ -1303,6 +1546,18 @@ function bindUi() {
     openPairingOverlay();
   });
 
+  gameConnectBtn?.addEventListener("click", (event) => {
+    event.preventDefault();
+    gameConnectBtn.blur?.();
+    unlockAudioOnce();
+    openPairingOverlay();
+  });
+
+  libraryFullscreenBtn?.addEventListener("click", handleFullscreenClick);
+  gameFullscreenBtn?.addEventListener("click", handleFullscreenClick);
+  document.addEventListener("fullscreenchange", updateFullscreenChrome);
+  document.addEventListener("webkitfullscreenchange", updateFullscreenChrome);
+
   pauseResumeBtn?.addEventListener("click", (event) => {
     event.preventDefault();
     pauseResumeBtn.blur?.();
@@ -1356,7 +1611,53 @@ function bindUi() {
 
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
-  window.addEventListener("pointerdown", unlockAudioOnce, { passive: true });
+  window.addEventListener(
+    "keydown",
+    () => {
+      noteGameActivity();
+    },
+    { capture: true, passive: true },
+  );
+  window.addEventListener(
+    "pointerdown",
+    () => {
+      unlockAudioOnce();
+      noteGameActivity();
+    },
+    { passive: true },
+  );
+  window.addEventListener(
+    "pointermove",
+    () => {
+      noteGameActivity();
+    },
+    { passive: true },
+  );
+  window.addEventListener(
+    "touchstart",
+    () => {
+      noteGameActivity();
+    },
+    { passive: true },
+  );
+  document.addEventListener("focusin", (event) => {
+    if (view !== "game") return;
+    if (gameOverlayBarEl && event.target instanceof Node && gameOverlayBarEl.contains(event.target)) {
+      overlayBarFocusInside = true;
+      revealGameBar({ persist: true });
+    } else {
+      revealGameBar();
+    }
+  });
+  document.addEventListener("focusout", (event) => {
+    if (!gameOverlayBarEl) return;
+    if (event.relatedTarget instanceof Node && gameOverlayBarEl.contains(event.relatedTarget)) return;
+    if (!overlayBarFocusInside) return;
+    overlayBarFocusInside = false;
+    if (view === "game" && !barShouldStayVisible()) {
+      revealGameBar();
+    }
+  });
   window.addEventListener("blur", () => {
     if (localDown.size > 0) {
       localDown.clear();
@@ -1393,6 +1694,7 @@ async function init() {
 
   bindUi();
   applyViewDom();
+  updateFullscreenChrome();
   updateOverlays();
   exposeArcadeTestHook();
 
@@ -1402,6 +1704,7 @@ async function init() {
     shouldIgnoreShortcut: (event) => isTypingTarget(event.target),
   });
 
+  updateConnectionChrome(true);
   lastFrameTime = performance.now();
   requestAnimationFrame(frameLoop);
 

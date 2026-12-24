@@ -109,6 +109,89 @@ async function waitGameOpen(page, gameId, timeout = 6000) {
   );
 }
 
+async function waitOverlayBar(page, hidden, timeout = 8000) {
+  try {
+    await page.waitForFunction(
+      (wantHidden) => {
+        const bar = document.getElementById("game-overlay-bar");
+        if (!bar) return false;
+        return (
+          bar.getAttribute("aria-hidden") === String(wantHidden) &&
+          bar.classList.contains("is-hidden") === wantHidden
+        );
+      },
+      hidden,
+      { timeout, polling: 50 },
+    );
+  } catch (error) {
+    const snapshot = await page
+      .evaluate(() => {
+        const bar = document.getElementById("game-overlay-bar");
+        const active = document.activeElement;
+        return {
+          aria: bar?.getAttribute("aria-hidden"),
+          className: bar?.className,
+          activeElement: active ? `${active.tagName}#${active.id}.${active.className}` : null,
+          barHasFocus: Boolean(bar && active && bar.contains(active)),
+          paused: window.__ARCADE_TEST__?.getState?.().paused,
+          view: window.__ARCADE_TEST__?.getState?.().view,
+          metaClass: document.getElementById("game-meta")?.className,
+        };
+      })
+      .catch(() => null);
+    throw new Error(
+      `overlay bar did not become ${hidden ? "hidden" : "visible"} within ${timeout}ms: ${JSON.stringify(snapshot)}`,
+    );
+  }
+}
+
+async function waitLaunchTip(page, visible, timeout = 8000) {
+  await page.waitForFunction(
+    (wantVisible) => {
+      const meta = document.getElementById("game-meta");
+      if (!meta) return false;
+      return (
+        meta.classList.contains("is-visible") === wantVisible &&
+        meta.getAttribute("aria-hidden") === String(!wantVisible)
+      );
+    },
+    visible,
+    { timeout, polling: 50 },
+  );
+}
+
+async function assertFullscreenToggle(page, selector) {
+  const button = page.locator(selector);
+  assert.equal(await button.isVisible(), true, `${selector} should be visible`);
+  const started = await page.evaluate(() =>
+    Boolean(document.fullscreenElement || document.webkitFullscreenElement),
+  );
+  assert.equal(started, false, "fullscreen should start inactive");
+  await button.click();
+  await page.waitForTimeout(300);
+  const active = await page.evaluate(() =>
+    Boolean(document.fullscreenElement || document.webkitFullscreenElement),
+  );
+  const pressed = await button.getAttribute("aria-pressed");
+  if (active) {
+    assert.equal(pressed, "true", "fullscreen button should report pressed while fullscreen");
+    assert.match((await button.textContent()) || "", /Exit/i);
+    await button.click();
+    await page.waitForFunction(
+      () => !document.fullscreenElement && !document.webkitFullscreenElement,
+      null,
+      { timeout: 3000 },
+    );
+    await page.waitForFunction(
+      (sel) => document.querySelector(sel)?.getAttribute("aria-pressed") === "false",
+      selector,
+      { timeout: 2000 },
+    );
+  } else {
+    assert.equal(pressed, "false", "unsupported/failed fullscreen should leave pressed state false");
+  }
+}
+
 async function waitControllerProfile(controller, gameId, timeout = 5000) {
   await controller.waitForFunction(
     (id) => window.__CONTROLLER_TEST__?.getState?.().game === id,
@@ -123,6 +206,26 @@ async function launchViaController(display, controller, cdp, gameId) {
   await quickTapButton(controller, cdp, "A");
   await waitGameOpen(page, gameId);
   await waitControllerProfile(controller, gameId);
+}
+
+async function waitCanvasPainted(page, minNonBlank = 500, timeout = 3000) {
+  await page.waitForFunction(
+    (min) => {
+      const c = document.getElementById("game-canvas");
+      if (!c) return false;
+      const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      let nonBlank = 0;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] !== 0) {
+          nonBlank += 1;
+          if (nonBlank >= min) return true;
+        }
+      }
+      return false;
+    },
+    minNonBlank,
+    { timeout, polling: 50 },
+  );
 }
 
 async function canvasInfo(page) {
@@ -481,11 +584,60 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
       count: el.querySelector(".tab-count")?.textContent?.trim() || "",
       ariaSelected: el.getAttribute("aria-selected"),
     }));
+    const visible = (el) => {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0
+      );
+    };
+    const allGamesLink = document.getElementById("library-all-games-link");
+    const libraryFullscreen = document.getElementById("library-fullscreen-btn");
+    const connect = document.getElementById("connect-controller");
+    const sharedHud = document.getElementById("lodalite-hud");
     return {
       covers,
       tabs,
       state: window.__ARCADE_TEST__.getState(),
       activeTag: document.activeElement?.tagName,
+      compact: {
+        view: document.getElementById("arcade-app")?.dataset.view,
+        heading: document.querySelectorAll(".library-heading").length,
+        eyebrow: document.querySelectorAll(".eyebrow").length,
+        libraryPrompts: document.querySelectorAll("#library-prompts").length,
+        promptBar: document.querySelectorAll(".library-prompt-bar").length,
+        promptHint: document.querySelectorAll(".library-prompt-hint").length,
+        footer: document.querySelectorAll(".arcade-footer, footer").length,
+        footerLegend: document.querySelectorAll(".footer-keys, .footer-brand").length,
+        oldCopyVisible: /Choose your next high score|20 ORIGINAL CARTRIDGES|Keyboard: Arrows\/WASD/.test(
+          document.body.innerText,
+        ),
+        visibleBrands: Array.from(document.querySelectorAll(".brand-cluster")).filter(visible).length,
+        visibleBrandTitles: Array.from(document.querySelectorAll(".brand-title")).filter(visible).length,
+        visibleBrandKickers: Array.from(document.querySelectorAll(".brand-kicker")).filter(visible).length,
+        visibleBrandMarks: Array.from(document.querySelectorAll(".brand-mark")).filter(visible).length,
+        allGamesHref: allGamesLink?.getAttribute("href") || "",
+        allGamesVisible: visible(allGamesLink),
+        allGamesText: allGamesLink?.textContent?.trim() || "",
+        libraryFullscreenVisible: visible(libraryFullscreen),
+        connectVisible: visible(connect),
+        connectText: connect?.textContent?.trim() || "",
+        tabsVisible: visible(document.getElementById("library-tabs")),
+        gridVisible: visible(document.getElementById("library-grid")),
+        detailVisible: visible(document.getElementById("library-detail")),
+        sharedHudExists: Boolean(sharedHud),
+        sharedHudDisplay: sharedHud ? getComputedStyle(sharedHud).display : "",
+        sharedHudVisible: visible(sharedHud),
+        sharedHomeVisible: visible(document.getElementById("lodalite-home-link")),
+        sharedFullscreenVisible: visible(document.getElementById("lodalite-fullscreen-btn")),
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      },
     };
   });
 
@@ -532,6 +684,40 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
   assert.equal(info.state.libraryView, "all");
   assert.equal(info.state.selectedId, "ldl-001");
 
+  // Compact library: no marketing heading/prompt bar/footer legend, one brand,
+  // own header controls visible, shared HUD hidden.
+  assert.equal(info.compact.view, "library");
+  assert.equal(info.compact.heading, 0, "library marketing heading should be removed");
+  assert.equal(info.compact.eyebrow, 0, "library eyebrow should be removed");
+  assert.equal(info.compact.libraryPrompts, 0, "library prompt bar should be removed");
+  assert.equal(info.compact.promptBar, 0);
+  assert.equal(info.compact.promptHint, 0);
+  assert.equal(info.compact.footer, 0, "library footer should be removed");
+  assert.equal(info.compact.footerLegend, 0, "footer keyboard legend should be removed");
+  assert.equal(info.compact.oldCopyVisible, false, "removed library copy should not render");
+  assert.equal(info.compact.visibleBrands, 1, "header should show the brand exactly once");
+  assert.equal(info.compact.visibleBrandTitles, 1);
+  assert.equal(info.compact.visibleBrandKickers, 1);
+  assert.equal(info.compact.visibleBrandMarks, 1);
+  assert.equal(info.compact.allGamesHref, "/");
+  assert.equal(info.compact.allGamesVisible, true);
+  assert.match(info.compact.allGamesText, /All games/i);
+  assert.equal(info.compact.libraryFullscreenVisible, true);
+  assert.equal(info.compact.connectVisible, true);
+  assert.match(info.compact.connectText, /Connect/i);
+  assert.equal(info.compact.tabsVisible, true);
+  assert.equal(info.compact.gridVisible, true);
+  assert.equal(info.compact.detailVisible, true);
+  assert.equal(info.compact.sharedHudExists, true);
+  assert.equal(info.compact.sharedHudDisplay, "none", "shared HUD should be hidden on arcade");
+  assert.equal(info.compact.sharedHudVisible, false);
+  assert.equal(info.compact.sharedHomeVisible, false);
+  assert.equal(info.compact.sharedFullscreenVisible, false);
+  assert.ok(
+    info.compact.scrollWidth <= info.compact.innerWidth,
+    "compact library should not overflow horizontally",
+  );
+
   // Tabs are real accessible controls for pointer users too.
   await page.locator('[data-library-view="favorites"]').click();
   await waitArcade(
@@ -543,9 +729,330 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
   await page.locator('[data-library-view="all"]').click();
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "all");
 
+  // Library fullscreen control toggles state cleanly (or is a graceful no-op).
+  await assertFullscreenToggle(page, "#library-fullscreen-btn");
+
   const external = externalRequests(requests);
   assert.deepEqual(external, [], `arcade should not make external requests: ${external.join(", ")}`);
+
+  // Header All games link navigates back to the root lobby.
+  await Promise.all([
+    page.waitForURL((url) => url.pathname === "/"),
+    page.locator("#library-all-games-link").click(),
+  ]);
+  assert.equal(await page.locator("a.game-card").count(), 10);
   assertNoErrors(errors);
+});
+
+// ---------------------------------------------------------------------------
+// Game-first / compact shell layout across desktop and mobile viewports
+// ---------------------------------------------------------------------------
+
+test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/chrome/branding, and mobile rotate hint", { timeout: 60_000 }, async (t) => {
+  const viewports = [
+    { width: 1280, height: 800, minWidth: 1000, minHeight: 750, minArea: 0.8, rotateHint: false },
+    { width: 1440, height: 900, minWidth: 1150, minHeight: 880, minArea: 0.8, rotateHint: false },
+    { width: 1920, height: 1080, minWidth: 1400, minHeight: 1050, minArea: 0.7, fullHeight: true, rotateHint: false },
+    { width: 390, height: 844, fullWidth: true, rotateHint: true },
+    { width: 320, height: 568, fullWidth: true, rotateHint: true },
+    { width: 844, height: 390, fullHeight: true, rotateHint: false },
+  ];
+
+  for (const vp of viewports) {
+    const label = `${vp.width}x${vp.height}`;
+    const context = await browser.newContext({
+      viewport: { width: vp.width, height: vp.height },
+    });
+    t.after(() => context.close());
+    try {
+      const page = await context.newPage();
+      const errors = watchPage(page, `arcade-layout-${label}`);
+      await page.goto(arcadeUrl({}), { waitUntil: "load" });
+      await waitArcadeLibrary(page);
+
+      const library = await page.evaluate(() => {
+        const visible = (el) => {
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            style.display !== "none" &&
+            style.visibility !== "hidden" &&
+            Number(style.opacity) > 0
+          );
+        };
+        const header = document.querySelector(".arcade-header");
+        const headerRect = header?.getBoundingClientRect();
+        const brand = document.querySelector(".brand-cluster");
+        const brandRect = brand?.getBoundingClientRect();
+        const controls = [
+          document.getElementById("library-all-games-link"),
+          document.getElementById("library-fullscreen-btn"),
+          document.getElementById("connect-controller"),
+        ];
+        return {
+          oldChrome: document.querySelectorAll(
+            ".library-heading, .eyebrow, #library-prompts, .library-prompt-bar, .library-prompt-hint, .arcade-footer, .footer-keys, .footer-brand",
+          ).length,
+          oldCopy: /Choose your next high score|20 ORIGINAL CARTRIDGES|Keyboard: Arrows\/WASD/.test(
+            document.body.innerText,
+          ),
+          visibleBrands: Array.from(document.querySelectorAll(".brand-cluster")).filter(visible).length,
+          allGamesHref: document.getElementById("library-all-games-link")?.getAttribute("href") || "",
+          allGamesVisible: visible(document.getElementById("library-all-games-link")),
+          fullscreenVisible: visible(document.getElementById("library-fullscreen-btn")),
+          connectVisible: visible(document.getElementById("connect-controller")),
+          tabsVisible: visible(document.getElementById("library-tabs")),
+          gridVisible: visible(document.getElementById("library-grid")),
+          detailVisible: visible(document.getElementById("library-detail")),
+          tiles: document.querySelectorAll(".game-tile").length,
+          sharedHudDisplay: getComputedStyle(document.getElementById("lodalite-hud")).display,
+          headerInside:
+            Boolean(headerRect) &&
+            headerRect.left >= 0 &&
+            headerRect.right <= window.innerWidth + 0.5 &&
+            headerRect.top >= 0,
+          brandInside:
+            Boolean(brandRect) &&
+            brandRect.left >= 0 &&
+            brandRect.right <= window.innerWidth + 0.5 &&
+            brandRect.width > 0,
+          controlsInside: controls.every((el) => {
+            const rect = el?.getBoundingClientRect();
+            return (
+              Boolean(rect) &&
+              rect.width > 0 &&
+              rect.height > 0 &&
+              rect.left >= 0 &&
+              rect.right <= window.innerWidth + 0.5 &&
+              rect.top >= 0 &&
+              rect.bottom <= window.innerHeight + 0.5
+            );
+          }),
+          scrollWidth: document.documentElement.scrollWidth,
+          bodyScrollWidth: document.body.scrollWidth,
+          innerWidth: window.innerWidth,
+        };
+      });
+
+      assert.equal(library.oldChrome, 0, `${label} compact library should drop old chrome`);
+      assert.equal(library.oldCopy, false, `${label} old library copy/legend should be gone`);
+      assert.equal(library.visibleBrands, 1, `${label} header should show one brand`);
+      assert.equal(library.allGamesHref, "/");
+      assert.equal(library.allGamesVisible, true, `${label} All games link visible`);
+      assert.equal(library.fullscreenVisible, true, `${label} library fullscreen visible`);
+      assert.equal(library.connectVisible, true, `${label} connect controller visible`);
+      assert.equal(library.tabsVisible, true, `${label} tabs visible`);
+      assert.equal(library.gridVisible, true, `${label} grid visible`);
+      assert.equal(library.detailVisible, true, `${label} detail visible`);
+      assert.equal(library.tiles, 20);
+      assert.equal(library.sharedHudDisplay, "none", `${label} shared HUD display none`);
+      assert.equal(library.headerInside, true, `${label} header inside viewport`);
+      assert.equal(library.brandInside, true, `${label} brand inside viewport`);
+      assert.equal(library.controlsInside, true, `${label} header controls inside viewport`);
+      assert.ok(
+        library.scrollWidth <= library.innerWidth && library.bodyScrollWidth <= library.innerWidth,
+        `${label} library should not overflow horizontally`,
+      );
+
+      await page.evaluate(() => window.__ARCADE_TEST__.launchGame("ldl-001", { seed: 7 }));
+      await waitGameOpen(page, "ldl-001");
+
+      const game = await page.evaluate(() => {
+        const visible = (el) => {
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            style.display !== "none" &&
+            style.visibility !== "hidden" &&
+            Number(style.opacity) > 0
+          );
+        };
+        const canvas = document.getElementById("game-canvas");
+        const rect = canvas.getBoundingClientRect();
+        const canvasStyle = getComputedStyle(canvas);
+        const bar = document.getElementById("game-overlay-bar");
+        const meta = document.getElementById("game-meta");
+        const metaStyle = meta ? getComputedStyle(meta) : null;
+        const label = document.getElementById("hud-label");
+        const livesChip = document.getElementById("hud-lives")?.closest(".stat-chip");
+        const timeChip = document.getElementById("hud-time")?.closest(".stat-chip");
+        const rotate = document.getElementById("rotate-hint");
+        const rotateRect = rotate?.getBoundingClientRect();
+        const rotateStyle = rotate ? getComputedStyle(rotate) : null;
+        const fitW = Math.min(window.innerWidth, (window.innerHeight * 4) / 3);
+        const fitH = fitW * 3 / 4;
+        const state = window.__ARCADE_TEST__.getState();
+        const stats = bar?.querySelector(".game-stats") || bar;
+        return {
+          appView: document.getElementById("arcade-app")?.dataset.view,
+          bodyPlaying: document.body.classList.contains("arcade-playing"),
+          canvasDisplay: canvasStyle.display,
+          canvasVisibility: canvasStyle.visibility,
+          canvasRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+          expectedFit: { width: fitW, height: fitH },
+          viewport: { width: window.innerWidth, height: window.innerHeight },
+          barVisible: visible(bar),
+          headerVisible: visible(document.querySelector(".arcade-header")),
+          footerVisible: Array.from(document.querySelectorAll(".arcade-footer, footer")).some(visible),
+          bezelDecorVisible: Array.from(document.querySelectorAll(".bezeltop, .bezel-bottom")).some(visible),
+          legacyHudVisible: Array.from(
+            document.querySelectorAll(".game-hud-row, .game-quick-actions"),
+          ).some(visible),
+          barHasPromptStrip: Boolean(
+            bar?.querySelector(".prompt-strip, #game-meta, #game-prompts, #game-hint"),
+          ),
+          metaTransientCss:
+            metaStyle?.position === "absolute" && metaStyle?.pointerEvents === "none",
+          brandVisible: Array.from(
+            document.querySelectorAll(".brand-cluster, .brand-title, .brand-kicker, .brand-mark"),
+          ).filter(visible).length,
+          sharedHudDisplay: getComputedStyle(document.getElementById("lodalite-hud")).display,
+          labelText: label?.textContent?.trim() || "",
+          stateLabel: state.label,
+          labelVisible: visible(label),
+          labelHiddenWrapper: Boolean(label?.closest("[hidden]")),
+          livesHidden: Boolean(livesChip?.hidden),
+          livesText: document.getElementById("hud-lives")?.textContent || "",
+          timeHidden: Boolean(timeChip?.hidden),
+          timeText: document.getElementById("hud-time")?.textContent || "",
+          visibleStatsText: stats?.innerText.replace(/\s+/g, " ").trim() || "",
+          rotateDisplay: rotateStyle?.display || "",
+          rotateVisible: visible(rotate),
+          rotateText: rotate?.textContent?.trim() || "",
+          rotateRect: rotateRect
+            ? {
+                x: rotateRect.x,
+                y: rotateRect.y,
+                width: rotateRect.width,
+                height: rotateRect.height,
+              }
+            : null,
+          scrollWidth: document.documentElement.scrollWidth,
+          bodyScrollWidth: document.body.scrollWidth,
+          innerWidth: window.innerWidth,
+        };
+      });
+
+      assert.equal(game.appView, "game", `${label} app data-view=game`);
+      assert.equal(game.bodyPlaying, true, `${label} body playing class`);
+      assert.equal(game.canvasDisplay, "block");
+      assert.equal(game.canvasVisibility, "visible");
+      assert.ok(game.canvasRect.width > 0 && game.canvasRect.height > 0, `${label} canvas visible`);
+      assert.ok(
+        Math.abs(game.canvasRect.width - game.expectedFit.width) <= 2 &&
+          Math.abs(game.canvasRect.height - game.expectedFit.height) <= 2,
+        `${label} canvas should be the largest 4:3 fit (got ${game.canvasRect.width}x${game.canvasRect.height}, expected ${game.expectedFit.width}x${game.expectedFit.height})`,
+      );
+      assert.ok(
+        Math.abs(game.canvasRect.width / game.canvasRect.height - 4 / 3) < 0.02,
+        `${label} canvas 4:3 aspect`,
+      );
+      assert.ok(
+        game.canvasRect.x >= -1 &&
+          game.canvasRect.y >= -1 &&
+          game.canvasRect.x + game.canvasRect.width <= game.viewport.width + 1 &&
+          game.canvasRect.y + game.canvasRect.height <= game.viewport.height + 1,
+        `${label} canvas fits inside viewport`,
+      );
+      if (vp.minWidth) {
+        assert.ok(game.canvasRect.width >= vp.minWidth, `${label} canvas width >= ${vp.minWidth}`);
+        assert.ok(game.canvasRect.height >= vp.minHeight, `${label} canvas height >= ${vp.minHeight}`);
+        assert.ok(
+          (game.canvasRect.width * game.canvasRect.height) /
+            (game.viewport.width * game.viewport.height) >= vp.minArea,
+          `${label} canvas fills most of the viewport`,
+        );
+      }
+      if (vp.fullWidth) {
+        assert.ok(
+          game.canvasRect.width >= game.viewport.width - 1,
+          `${label} portrait canvas should fill viewport width`,
+        );
+      }
+      if (vp.fullHeight) {
+        assert.ok(
+          game.canvasRect.height >= game.viewport.height - 1,
+          `${label} canvas should fill viewport height`,
+        );
+      }
+      assert.equal(game.headerVisible, false, `${label} header hidden in game`);
+      assert.equal(game.footerVisible, false, `${label} footer hidden in game`);
+      assert.equal(game.bezelDecorVisible, false, `${label} bezel decor hidden in game`);
+      assert.equal(game.legacyHudVisible, false, `${label} legacy HUD row hidden`);
+      assert.equal(game.barHasPromptStrip, false, `${label} bar should not hold prompts`);
+      assert.equal(game.metaTransientCss, true, `${label} launch tip should be transient CSS`);
+      assert.equal(game.brandVisible, 0, `${label} no branding in game view`);
+      assert.equal(game.sharedHudDisplay, "none", `${label} shared HUD hidden`);
+      assert.equal(game.barVisible, true, `${label} overlay bar should be visible on launch`);
+      assert.equal(game.labelText, game.stateLabel, `${label} hidden HUD label text updates`);
+      assert.equal(game.labelVisible, false, `${label} HUD label not visible`);
+      assert.equal(game.labelHiddenWrapper, true, `${label} HUD label hidden wrapper`);
+      assert.equal(game.livesHidden, true, `${label} empty lives chip hidden`);
+      assert.equal(game.livesText, "");
+      assert.equal(game.timeHidden, true, `${label} empty time chip hidden`);
+      assert.equal(game.timeText, "");
+      assert.equal(/[—–]/.test(game.visibleStatsText), false, `${label} no placeholder dashes`);
+      assert.equal(/LIVES|TIME/.test(game.visibleStatsText), false, `${label} absent stat chips hidden`);
+      assert.ok(
+        game.scrollWidth <= game.innerWidth && game.bodyScrollWidth <= game.innerWidth,
+        `${label} game should not overflow horizontally`,
+      );
+
+      if (vp.rotateHint) {
+        assert.equal(game.rotateVisible, true, `${label} rotate hint should be visible`);
+        assert.match(game.rotateText, /Rotate or go fullscreen/i);
+        assert.ok(game.rotateRect && game.rotateRect.width > 0 && game.rotateRect.height > 0);
+        assert.ok(
+          game.rotateRect.x >= 0 &&
+            game.rotateRect.y >= 0 &&
+            game.rotateRect.x + game.rotateRect.width <= game.viewport.width + 0.5 &&
+            game.rotateRect.y + game.rotateRect.height <= game.viewport.height + 0.5,
+          `${label} rotate hint stays inside viewport`,
+        );
+      } else {
+        assert.equal(game.rotateVisible, false, `${label} rotate hint hidden`);
+        assert.equal(game.rotateDisplay, "none", `${label} rotate hint display none`);
+      }
+
+      if (vp.width === 1280) {
+        // Overlay-bar connection button opens the pairing overlay with own chrome text.
+        await page.locator("#game-connect-btn").click();
+        await page.waitForFunction(
+          () => {
+            const s = window.__LODALITE_DISPLAY_TEST__?.getState?.();
+            const overlay = document.getElementById("pairingOverlay");
+            return Boolean(s && s.pairingOpen && overlay && !overlay.hidden);
+          },
+          null,
+          { timeout: 6000 },
+        );
+        await page.waitForFunction(
+          () =>
+            document.getElementById("game-connect-btn")?.dataset.state === "pairing" &&
+            document.getElementById("game-connection-text")?.textContent === "Pairing…",
+          null,
+          { timeout: 3000 },
+        );
+        assert.equal(await page.locator("#pairingOverlay").isVisible(), true);
+        await page.evaluate(() => window.__LODALITE_DISPLAY_TEST__.closePairing());
+        await page.waitForFunction(
+          () => !window.__LODALITE_DISPLAY_TEST__.getState().pairingOpen,
+          null,
+          { timeout: 3000 },
+        );
+      }
+
+      assertNoErrors(errors);
+    } finally {
+      await context.close();
+    }
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -583,6 +1090,149 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal(pulseCanvas.visible, true);
   assert.ok(pulseCanvas.nonBlank > 1000);
 
+  // Game-first chrome: full-bleed 4:3 canvas, single transient overlay bar,
+  // no persistent library chrome, no visible duplicate status/label.
+  await page.waitForFunction(
+    () => {
+      const text = document.getElementById("game-connection-text");
+      const button = document.getElementById("game-connect-btn");
+      return text?.textContent === "Connected" && button?.dataset.state === "connected";
+    },
+    null,
+    { timeout: 3000 },
+  );
+  await waitLaunchTip(page, true, 1500);
+  const shell = await page.evaluate(() => {
+    const visible = (el) => {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0
+      );
+    };
+    const bar = document.getElementById("game-overlay-bar");
+    const meta = document.getElementById("game-meta");
+    const canvas = document.getElementById("game-canvas");
+    const rect = canvas.getBoundingClientRect();
+    const label = document.getElementById("hud-label");
+    const livesChip = document.getElementById("hud-lives")?.closest(".stat-chip");
+    const timeChip = document.getElementById("hud-time")?.closest(".stat-chip");
+    const stageBezel = document.querySelector(".stage-bezel");
+    const bezelStyle = stageBezel ? getComputedStyle(stageBezel) : null;
+    return {
+      appView: document.getElementById("arcade-app")?.dataset.view,
+      bodyPlaying: document.body.classList.contains("arcade-playing"),
+      barVisible: visible(bar),
+      barAria: bar?.getAttribute("aria-hidden"),
+      barClass: bar?.className || "",
+      barContains: {
+        home: Boolean(bar?.contains(document.getElementById("game-home-btn"))),
+        title: Boolean(bar?.contains(document.getElementById("game-title"))),
+        ldl: Boolean(bar?.contains(document.getElementById("game-ldl"))),
+        score: Boolean(bar?.contains(document.getElementById("hud-score"))),
+        best: Boolean(bar?.contains(document.getElementById("hud-best"))),
+        connect: Boolean(bar?.contains(document.getElementById("game-connect-btn"))),
+        fullscreen: Boolean(bar?.contains(document.getElementById("game-fullscreen-btn"))),
+        pause: Boolean(bar?.contains(document.getElementById("game-pause-btn"))),
+        meta: Boolean(bar?.contains(meta)),
+      },
+      barText: bar?.innerText.replace(/\s+/g, " ").trim() || "",
+      headerVisible: visible(document.querySelector(".arcade-header")),
+      footerVisible: Array.from(document.querySelectorAll(".arcade-footer, footer")).some(visible),
+      bezelDecorVisible: Array.from(document.querySelectorAll(".bezeltop, .bezel-bottom")).some(visible),
+      bezelBackground: bezelStyle?.backgroundColor || "",
+      bezelBorder: bezelStyle?.borderTopWidth || "",
+      bezelShadow: bezelStyle?.boxShadow || "",
+      bezelPadding: bezelStyle?.padding || "",
+      legacyHudVisible: Array.from(document.querySelectorAll(".game-hud-row, .game-quick-actions")).some(
+        visible,
+      ),
+      barHasPromptStrip: Boolean(bar?.querySelector(".prompt-strip, #game-meta, #game-prompts, #game-hint")),
+      metaVisible: visible(meta),
+      metaClass: meta?.className || "",
+      metaAria: meta?.getAttribute("aria-hidden"),
+      metaPromptCount: meta?.querySelectorAll("#game-prompts .prompt-chip").length || 0,
+      metaHint: document.getElementById("game-hint")?.textContent?.trim() || "",
+      metaPosition: meta ? getComputedStyle(meta).position : "",
+      metaPointerEvents: meta ? getComputedStyle(meta).pointerEvents : "",
+      hudLabelText: label?.textContent?.trim() || "",
+      hudLabelVisible: visible(label),
+      hudLabelHiddenWrapper: Boolean(label?.closest("[hidden]")),
+      legacyLabelChips: Array.from(document.querySelectorAll(".stat-chip-label")).filter(visible).length,
+      livesHidden: Boolean(livesChip?.hidden),
+      livesText: document.getElementById("hud-lives")?.textContent || "",
+      timeHidden: Boolean(timeChip?.hidden),
+      timeText: document.getElementById("hud-time")?.textContent || "",
+      visibleStatText: Array.from(document.querySelectorAll("#game-overlay-bar .stat-chip"))
+        .filter(visible)
+        .map((el) => el.innerText.replace(/\s+/g, " ").trim()),
+      score: document.getElementById("hud-score")?.textContent?.trim() || "",
+      best: document.getElementById("hud-best")?.textContent?.trim() || "",
+      canvasRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      brandVisible: Array.from(
+        document.querySelectorAll(".brand-cluster, .brand-title, .brand-kicker, .brand-mark"),
+      ).filter(visible).length,
+      sharedHudDisplay: getComputedStyle(document.getElementById("lodalite-hud")).display,
+    };
+  });
+
+  assert.equal(shell.appView, "game");
+  assert.equal(shell.bodyPlaying, true);
+  assert.equal(shell.barVisible, true, "overlay bar should be visible on launch");
+  assert.equal(shell.barAria, "false");
+  assert.equal(shell.barClass.includes("is-hidden"), false);
+  for (const [name, present] of Object.entries(shell.barContains)) {
+    assert.equal(present, name !== "meta", `overlay bar containment mismatch for ${name}`);
+  }
+  assert.equal(shell.barText.includes("—"), false, "bar should not show em-dash placeholders");
+  assert.equal(shell.barText.includes(pulse.label), false, "status label should be hidden in the bar");
+  assert.equal(shell.headerVisible, false, "game mode should hide the library header");
+  assert.equal(shell.footerVisible, false, "game mode should hide the footer");
+  assert.equal(shell.bezelDecorVisible, false, "game mode should hide bezel decorations");
+  assert.match(shell.bezelBackground, /rgba\(0, 0, 0, 0\)|transparent/);
+  assert.equal(shell.bezelBorder, "0px");
+  assert.equal(shell.bezelShadow, "none");
+  assert.equal(shell.bezelPadding, "0px");
+  assert.equal(shell.legacyHudVisible, false, "legacy HUD row/quick actions should be gone");
+  assert.equal(shell.barHasPromptStrip, false, "prompts/hint should live outside the persistent bar");
+  assert.equal(shell.metaVisible, true, "launch tip should be briefly visible initially");
+  assert.match(shell.metaClass, /is-visible/);
+  assert.equal(shell.metaAria, "false");
+  assert.equal(shell.metaPromptCount, 4);
+  assert.equal(shell.metaHint, GAMES["ldl-001"].controller.hint);
+  assert.equal(shell.metaPosition, "absolute");
+  assert.equal(shell.metaPointerEvents, "none");
+  assert.equal(shell.hudLabelText, pulse.label);
+  assert.equal(shell.hudLabelVisible, false, "#hud-label should stay hidden");
+  assert.equal(shell.hudLabelHiddenWrapper, true);
+  assert.equal(shell.legacyLabelChips, 0, "no duplicate visible status chip");
+  assert.equal(shell.livesHidden, true, "lives chip should hide when absent");
+  assert.equal(shell.livesText, "", "lives chip should not use a placeholder");
+  assert.equal(shell.timeHidden, true, "time chip should hide when absent");
+  assert.equal(shell.timeText, "", "time chip should not use a placeholder");
+  assert.equal(shell.visibleStatText.some((text) => /—|–/.test(text)), false);
+  assert.equal(shell.visibleStatText.some((text) => /LIVES|TIME/.test(text)), false);
+  assert.equal(shell.score, String(pulse.score));
+  assert.equal(shell.best, String(pulse.best));
+  assert.ok(shell.canvasRect.width >= 1000, "canvas width should fill available 4:3 width");
+  assert.ok(shell.canvasRect.height >= 750, "canvas height should fill available 4:3 height");
+  assert.ok(
+    Math.abs(shell.canvasRect.width / shell.canvasRect.height - 4 / 3) < 0.02,
+    "canvas should keep exact 4:3 aspect",
+  );
+  assert.ok(
+    (shell.canvasRect.width * shell.canvasRect.height) / (1280 * 800) >= 0.8,
+    "canvas should cover most of the desktop viewport",
+  );
+  assert.equal(shell.brandVisible, 0, "game mode should not repeat branding");
+  assert.equal(shell.sharedHudDisplay, "none");
+
   // Exercise the Pulse Court controls through the controller.
   const beforePulseInput = await canvasInfo(page);
   await quickTapButton(controller, cdp, "UP");
@@ -591,13 +1241,74 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   await waitCanvasHashChange(page, beforePulseInput.hash, 3000);
   assert.notEqual((await canvasInfo(page)).hash, beforePulseInput.hash);
 
-  // Pause and resume keep the same session.
+  // Pause and resume keep the same session; the pause overlay carries the
+  // controls/hint/keyboard legend/All games link that left the persistent HUD.
   await quickTapButton(controller, cdp, "START");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === true);
   assert.equal(await page.locator("#pause-overlay").isVisible(), true);
+  const pauseChrome = await page.evaluate(() => {
+    const visible = (el) => {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0
+      );
+    };
+    const bar = document.getElementById("game-overlay-bar");
+    const meta = document.getElementById("game-meta");
+    return {
+      controls: visible(document.getElementById("pause-controls")),
+      prompts: visible(document.getElementById("pause-prompts")),
+      promptKeys: Array.from(document.querySelectorAll("#pause-prompts .prompt-key")).map(
+        (el) => el.textContent.trim(),
+      ),
+      promptLabels: Array.from(document.querySelectorAll("#pause-prompts .prompt-label")).map(
+        (el) => el.textContent.trim(),
+      ),
+      hint: visible(document.getElementById("pause-hint")),
+      hintText: document.getElementById("pause-hint")?.textContent?.trim() || "",
+      keys: visible(document.getElementById("pause-keys")),
+      keysText: document.getElementById("pause-keys")?.textContent?.trim() || "",
+      allGamesVisible: visible(document.getElementById("pause-all-games-link")),
+      allGamesHref: document.getElementById("pause-all-games-link")?.getAttribute("href") || "",
+      allGamesText: document.getElementById("pause-all-games-link")?.textContent?.trim() || "",
+      resumeVisible: visible(document.getElementById("pause-resume-btn")),
+      homeVisible: visible(document.getElementById("pause-home-btn")),
+      barHidden: bar?.classList.contains("is-hidden"),
+      barAria: bar?.getAttribute("aria-hidden"),
+      metaActive:
+        meta?.classList.contains("is-visible") === true &&
+        meta?.getAttribute("aria-hidden") === "false",
+      pauseButtonText: document.getElementById("game-pause-btn")?.textContent?.trim() || "",
+    };
+  });
+  assert.equal(pauseChrome.controls, true);
+  assert.equal(pauseChrome.prompts, true);
+  assert.deepEqual(pauseChrome.promptKeys, ["D-PAD", "A", "B", "START"]);
+  assert.deepEqual(pauseChrome.promptLabels, ["Move", "Pulse", "Gate", "Pause"]);
+  assert.equal(pauseChrome.hint, true);
+  assert.equal(pauseChrome.hintText, GAMES["ldl-001"].controller.hint);
+  assert.equal(pauseChrome.keys, true);
+  assert.match(pauseChrome.keysText, /Keyboard:/);
+  assert.match(pauseChrome.keysText, /Enter = Start/);
+  assert.equal(pauseChrome.allGamesVisible, true);
+  assert.equal(pauseChrome.allGamesHref, "/");
+  assert.match(pauseChrome.allGamesText, /All games/i);
+  assert.equal(pauseChrome.resumeVisible, true);
+  assert.equal(pauseChrome.homeVisible, true);
+  assert.equal(pauseChrome.barHidden, false, "overlay bar should remain visible while paused");
+  assert.equal(pauseChrome.barAria, "false");
+  assert.equal(pauseChrome.metaActive, false, "launch tip should hide while paused");
+  assert.equal(pauseChrome.pauseButtonText, "Resume");
   await quickTapButton(controller, cdp, "START");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === false);
   assert.equal(await page.locator("#pause-overlay").isVisible(), false);
+  assert.equal((await page.locator("#game-pause-btn").textContent()).trim(), "Pause");
 
   // Shell retry resets state without touching the connection.
   const beforeRetry = await arcadeState(page);
@@ -619,6 +1330,7 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
     return s.view === "library" && s.currentGameId === null;
   });
   await assertControllerProfile(controller, "arcade-library");
+  assert.equal(await page.locator(".arcade-header").isVisible(), true, "header returns in library");
   const afterHome = await controllerState(controller);
   assert.equal(afterHome.homeSendCount, beforeHome.homeSendCount + 1);
   assert.equal(afterHome.buttons, 0);
@@ -661,6 +1373,230 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal(finalController.paired, true);
   assert.equal(finalController.connected, true);
   assert.equal(finalController.tokenStored, true);
+
+  assertNoErrors(arcade.errors);
+  assertNoErrors(arcade.controllerErrors);
+});
+
+// ---------------------------------------------------------------------------
+// Transient launch tip and auto-hiding overlay bar
+// ---------------------------------------------------------------------------
+
+test("arcade game chrome: launch tip fades ~5s, overlay bar auto-hides ~4s, reappears on mouse/key/touch/focus input, and stays visible while paused", { timeout: 70_000 }, async (t) => {
+  const display = await openArcadeDisplay(t, browser);
+  const { page, errors } = display;
+  await page.evaluate(() => window.__ARCADE_TEST__.launchGame("ldl-013", { seed: 11 }));
+  await waitGameOpen(page, "ldl-013");
+  await waitLaunchTip(page, true, 1500);
+  const launchedAt = Date.now();
+  const initialTip = await page.evaluate(() => {
+    const meta = document.getElementById("game-meta");
+    const bar = document.getElementById("game-overlay-bar");
+    return {
+      metaContainsPrompts: Boolean(meta?.querySelector("#game-prompts .prompt-chip")),
+      metaHint: document.getElementById("game-hint")?.textContent?.trim() || "",
+      promptKeys: Array.from(document.querySelectorAll("#game-prompts .prompt-key")).map((el) =>
+        el.textContent.trim(),
+      ),
+      promptLabels: Array.from(document.querySelectorAll("#game-prompts .prompt-label")).map((el) =>
+        el.textContent.trim(),
+      ),
+      barContainsMeta: Boolean(bar?.contains(meta)),
+      barAria: bar?.getAttribute("aria-hidden"),
+      barHidden: bar?.classList.contains("is-hidden"),
+    };
+  });
+  assert.equal(initialTip.metaContainsPrompts, true);
+  assert.equal(initialTip.metaHint, GAMES["ldl-013"].controller.hint);
+  assert.deepEqual(initialTip.promptKeys, ["D-PAD", "START"]);
+  assert.deepEqual(initialTip.promptLabels, ["Move", "Pause"]);
+  assert.equal(initialTip.barContainsMeta, false, "launch tip is not part of the overlay bar");
+  assert.equal(initialTip.barAria, "false");
+  assert.equal(initialTip.barHidden, false);
+
+  await waitOverlayBar(page, true, 6500);
+  const barHideMs = Date.now() - launchedAt;
+  assert.ok(
+    barHideMs >= 2500 && barHideMs <= 6500,
+    `overlay bar should auto-hide around 4s (observed ${barHideMs}ms)`,
+  );
+  await waitLaunchTip(page, false, 3500);
+  const tipHideMs = Date.now() - launchedAt;
+  assert.ok(
+    tipHideMs >= 3000 && tipHideMs <= 7500,
+    `launch tip should fade around 4.5-5s (observed ${tipHideMs}ms)`,
+  );
+  await page.waitForFunction(
+    () => {
+      const meta = document.getElementById("game-meta");
+      if (!meta) return false;
+      const style = getComputedStyle(meta);
+      return (
+        !meta.classList.contains("is-visible") &&
+        meta.getAttribute("aria-hidden") === "true" &&
+        (style.visibility === "hidden" || Number(style.opacity) <= 0.05)
+      );
+    },
+    null,
+    { timeout: 2000, polling: 50 },
+  );
+
+  async function revealWith(label, action) {
+    await waitOverlayBar(page, true, 6500);
+    await action();
+    await waitOverlayBar(page, false, 2500);
+    await page.waitForFunction(
+      () => Number(getComputedStyle(document.getElementById("game-overlay-bar")).opacity) > 0.9,
+      null,
+      { timeout: 2000, polling: 50 },
+    );
+    const state = await page.evaluate(() => {
+      const bar = document.getElementById("game-overlay-bar");
+      return {
+        aria: bar?.getAttribute("aria-hidden"),
+        hidden: bar?.classList.contains("is-hidden"),
+        opacity: Number(getComputedStyle(bar).opacity),
+      };
+    });
+    assert.equal(state.aria, "false", `${label} should reveal the overlay bar`);
+    assert.equal(state.hidden, false, `${label} should clear is-hidden`);
+    assert.ok(state.opacity > 0.9, `${label} should fade the bar in`);
+  }
+
+  await revealWith("pointermove", async () => {
+    await page.mouse.move(40, 60);
+    await page.mouse.move(220, 180);
+  });
+  await revealWith("pointerdown", async () => {
+    await page.mouse.click(640, 400);
+  });
+  await revealWith("touchstart", async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("touchstart")));
+  });
+  await revealWith("keydown", async () => {
+    await page.keyboard.press("Shift");
+  });
+
+  // Focus inside the bar reveals and pins it; blur lets the hide timer restart.
+  await waitOverlayBar(page, true, 6500);
+  await page.evaluate(() => document.getElementById("game-home-btn")?.focus());
+  await waitOverlayBar(page, false, 2500);
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.id),
+    "game-home-btn",
+    "bar control should receive focus",
+  );
+  await page.waitForTimeout(200);
+  assert.equal(
+    await page.locator("#game-overlay-bar").getAttribute("aria-hidden"),
+    "false",
+    "focus inside bar keeps it visible",
+  );
+  await page.evaluate(() => document.activeElement?.blur());
+  await waitOverlayBar(page, true, 6500);
+
+  // Fullscreen button exists and toggles state cleanly.
+  await page.mouse.move(300, 300);
+  await waitOverlayBar(page, false, 2500);
+  await assertFullscreenToggle(page, "#game-fullscreen-btn");
+
+  // Pausing keeps the bar persistently visible past the auto-hide delay.
+  await page.mouse.move(320, 320);
+  await waitOverlayBar(page, false, 2000);
+  await page.locator("#game-pause-btn").click();
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === true);
+  assert.equal(await page.locator("#pause-overlay").isVisible(), true);
+  assert.equal((await page.locator("#game-pause-btn").textContent()).trim(), "Resume");
+  await page.waitForTimeout(4300);
+  const pausedChrome = await page.evaluate(() => {
+    const bar = document.getElementById("game-overlay-bar");
+    const visible = (el) => {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0
+      );
+    };
+    return {
+      paused: window.__ARCADE_TEST__.getState().paused,
+      barHidden: bar?.classList.contains("is-hidden"),
+      barAria: bar?.getAttribute("aria-hidden"),
+      barOpacity: Number(getComputedStyle(bar).opacity),
+      pauseOverlay: visible(document.getElementById("pause-overlay")),
+      pauseControls: visible(document.getElementById("pause-controls")),
+      pausePrompts: visible(document.getElementById("pause-prompts")),
+      pauseHint: visible(document.getElementById("pause-hint")),
+      pauseKeys: visible(document.getElementById("pause-keys")),
+      pauseLink: visible(document.getElementById("pause-all-games-link")),
+    };
+  });
+  assert.equal(pausedChrome.paused, true);
+  assert.equal(pausedChrome.barHidden, false, "pause should pin the overlay bar");
+  assert.equal(pausedChrome.barAria, "false");
+  assert.ok(pausedChrome.barOpacity > 0.9);
+  assert.equal(pausedChrome.pauseOverlay, true);
+  assert.equal(pausedChrome.pauseControls, true);
+  assert.equal(pausedChrome.pausePrompts, true);
+  assert.equal(pausedChrome.pauseHint, true);
+  assert.equal(pausedChrome.pauseKeys, true);
+  assert.equal(pausedChrome.pauseLink, true);
+
+  // Overlay Resume and Library buttons work with the bar pinned.
+  await page.locator("#pause-resume-btn").click();
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === false);
+  await page.mouse.move(340, 340);
+  await waitOverlayBar(page, false, 2000);
+  await page.locator("#game-home-btn").click();
+  await waitArcade(page, () => {
+    const s = window.__ARCADE_TEST__.getState();
+    return s.view === "library" && s.currentGameId === null;
+  });
+  assert.equal(await page.locator(".arcade-header").isVisible(), true);
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.getElementById("lodalite-hud")).display),
+    "none",
+  );
+
+  assertNoErrors(errors);
+});
+
+// Paired controllers send a neutral input frame every 100ms (protocol
+// heartbeat). These heartbeats must not count as player activity in the shell,
+// otherwise the auto-hiding overlay bar can never hide during a paired game.
+test("arcade paired controller: neutral input heartbeats should not pin the overlay bar, and a real button press should reveal it", { timeout: 40_000 }, async (t) => {
+  const arcade = await pairArcade(t, browser);
+  const { page, controller, cdp } = arcade;
+  await launchViaController(arcade.display, controller, cdp, "ldl-013");
+
+  const hid = await page
+    .waitForFunction(
+      () => {
+        const bar = document.getElementById("game-overlay-bar");
+        return Boolean(
+          bar &&
+            bar.getAttribute("aria-hidden") === "true" &&
+            bar.classList.contains("is-hidden"),
+        );
+      },
+      null,
+      { timeout: 6500, polling: 50 },
+    )
+    .then(() => true)
+    .catch(() => false);
+  assert.equal(
+    hid,
+    true,
+    "paired controller heartbeats must not keep the overlay bar pinned; expected auto-hide ~4s after launch",
+  );
+
+  await quickTapButton(controller, cdp, "UP");
+  await waitOverlayBar(page, false, 2500);
+  assert.equal(await page.locator("#game-overlay-bar").getAttribute("aria-hidden"), "false");
 
   assertNoErrors(arcade.errors);
   assertNoErrors(arcade.controllerErrors);
@@ -831,28 +1767,62 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   assert.ok(state.time > 50 && state.time <= 60, `unexpected marsh time ${state.time}`);
   assert.equal(state.label, "CROSSINGS 0/3");
 
-  const hud = await page.evaluate(() => ({
-    title: document.getElementById("game-title")?.textContent?.trim(),
-    ldl: document.getElementById("game-ldl")?.textContent?.trim(),
-    score: document.getElementById("hud-score")?.textContent?.trim(),
-    best: document.getElementById("hud-best")?.textContent?.trim(),
-    lives: document.getElementById("hud-lives")?.textContent?.trim(),
-    time: document.getElementById("hud-time")?.textContent?.trim(),
-    label: document.getElementById("hud-label")?.textContent?.trim(),
-    hint: document.getElementById("game-hint")?.textContent?.trim(),
-    prompts: Array.from(document.querySelectorAll("#game-prompts .prompt-chip")).map((chip) => ({
-      key: chip.querySelector(".prompt-key")?.textContent?.trim() || "",
-      label: chip.querySelector(".prompt-label")?.textContent?.trim() || "",
-    })),
-  }));
+  const hud = await page.evaluate(() => {
+    const visible = (el) => {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0
+      );
+    };
+    const label = document.getElementById("hud-label");
+    const meta = document.getElementById("game-meta");
+    const livesChip = document.getElementById("hud-lives")?.closest(".stat-chip");
+    const timeChip = document.getElementById("hud-time")?.closest(".stat-chip");
+    return {
+      title: document.getElementById("game-title")?.textContent?.trim(),
+      ldl: document.getElementById("game-ldl")?.textContent?.trim(),
+      score: document.getElementById("hud-score")?.textContent?.trim(),
+      best: document.getElementById("hud-best")?.textContent?.trim(),
+      lives: document.getElementById("hud-lives")?.textContent?.trim(),
+      time: document.getElementById("hud-time")?.textContent?.trim(),
+      livesChipVisible: visible(livesChip),
+      timeChipVisible: visible(timeChip),
+      label: label?.textContent?.trim(),
+      labelVisible: visible(label),
+      labelHiddenWrapper: Boolean(label?.closest("[hidden]")),
+      labelChipVisible: Array.from(document.querySelectorAll(".stat-chip-label")).some(visible),
+      barText: document.getElementById("game-overlay-bar")?.innerText.replace(/\s+/g, " ").trim() || "",
+      hint: document.getElementById("game-hint")?.textContent?.trim(),
+      metaVisible: meta?.classList.contains("is-visible") && visible(meta),
+      metaAria: meta?.getAttribute("aria-hidden"),
+      prompts: Array.from(document.querySelectorAll("#game-prompts .prompt-chip")).map((chip) => ({
+        key: chip.querySelector(".prompt-key")?.textContent?.trim() || "",
+        label: chip.querySelector(".prompt-label")?.textContent?.trim() || "",
+      })),
+    };
+  });
   assert.equal(hud.title, "Marsh Crossing");
   assert.equal(hud.ldl, "LDL-006");
   assert.equal(hud.score, String(state.score));
   assert.equal(hud.best, String(state.best));
   assert.equal(hud.lives, String(state.lives));
   assert.equal(hud.time, String(Math.max(0, Math.ceil(state.time))));
+  assert.equal(hud.livesChipVisible, true, "lives chip should show when present");
+  assert.equal(hud.timeChipVisible, true, "time chip should show when present");
   assert.equal(hud.label, state.label);
+  assert.equal(hud.labelVisible, false, "#hud-label should remain visually hidden");
+  assert.equal(hud.labelHiddenWrapper, true);
+  assert.equal(hud.labelChipVisible, false, "no duplicate visible status label chip");
+  assert.equal(hud.barText.includes("—"), false, "no em-dash placeholders in visible bar");
   assert.equal(hud.hint, profile.hint);
+  assert.equal(hud.metaVisible, true, "launch tip should be visible on launch");
+  assert.equal(hud.metaAria, "false");
   assert.deepEqual(hud.prompts, [
     { key: "D-PAD", label: "Move" },
     { key: "START", label: "Pause" },
@@ -872,6 +1842,60 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === true);
   assert.equal(await page.locator("#pause-overlay").isVisible(), true);
   assert.match((await page.locator("#pause-note").textContent()) || "", /Press START to resume/i);
+  const pauseChrome = await page.evaluate(() => {
+    const visible = (el) => {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0
+      );
+    };
+    return {
+      controls: visible(document.getElementById("pause-controls")),
+      prompts: visible(document.getElementById("pause-prompts")),
+      promptKeys: Array.from(document.querySelectorAll("#pause-prompts .prompt-key")).map(
+        (el) => el.textContent.trim(),
+      ),
+      promptLabels: Array.from(document.querySelectorAll("#pause-prompts .prompt-label")).map(
+        (el) => el.textContent.trim(),
+      ),
+      hint: document.getElementById("pause-hint")?.textContent?.trim() || "",
+      hintVisible: visible(document.getElementById("pause-hint")),
+      keys: document.getElementById("pause-keys")?.textContent?.trim() || "",
+      keysVisible: visible(document.getElementById("pause-keys")),
+      allGamesVisible: visible(document.getElementById("pause-all-games-link")),
+      allGamesHref: document.getElementById("pause-all-games-link")?.getAttribute("href") || "",
+      allGamesText: document.getElementById("pause-all-games-link")?.textContent?.trim() || "",
+      resumeVisible: visible(document.getElementById("pause-resume-btn")),
+      homeVisible: visible(document.getElementById("pause-home-btn")),
+      barHidden: document.getElementById("game-overlay-bar")?.classList.contains("is-hidden"),
+      barAria: document.getElementById("game-overlay-bar")?.getAttribute("aria-hidden"),
+      metaActive:
+        document.getElementById("game-meta")?.classList.contains("is-visible") === true &&
+        document.getElementById("game-meta")?.getAttribute("aria-hidden") === "false",
+    };
+  });
+  assert.equal(pauseChrome.controls, true);
+  assert.equal(pauseChrome.prompts, true);
+  assert.deepEqual(pauseChrome.promptKeys, ["D-PAD", "START"]);
+  assert.deepEqual(pauseChrome.promptLabels, ["Move", "Pause"]);
+  assert.equal(pauseChrome.hint, profile.hint);
+  assert.equal(pauseChrome.hintVisible, true);
+  assert.match(pauseChrome.keys, /Keyboard:/);
+  assert.equal(pauseChrome.keysVisible, true);
+  assert.equal(pauseChrome.allGamesVisible, true);
+  assert.equal(pauseChrome.allGamesHref, "/");
+  assert.match(pauseChrome.allGamesText, /All games/i);
+  assert.equal(pauseChrome.resumeVisible, true);
+  assert.equal(pauseChrome.homeVisible, true);
+  assert.equal(pauseChrome.barHidden, false);
+  assert.equal(pauseChrome.barAria, "false");
+  assert.equal(pauseChrome.metaActive, false, "pause overlay replaces the launch tip");
   const paused = await arcadeState(page);
   assert.equal(paused.remote.held, 0);
   assert.equal(paused.remote.latched, 0);
@@ -932,7 +1956,7 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
 // Gravity Foundry result/retry/best-score persistence
 // ---------------------------------------------------------------------------
 
-test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overlay, best score persistence, A/START retry fresh seed, B Home", { timeout: 70_000 }, async (t) => {
+test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overlay, best score persistence, A/START retry fresh seed, B Home", { timeout: 80_000 }, async (t) => {
   const arcade = await pairArcade(t, browser);
   const { page, controller, cdp, code } = arcade;
   await launchViaController(arcade.display, controller, cdp, "ldl-007");
@@ -943,6 +1967,39 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   const initialHudLabel = (await page.locator("#hud-label").textContent()).trim();
   assert.equal(initialHudLabel, "LINES 0/8");
   assert.equal((await page.locator("#hud-time").textContent()).trim(), "0");
+  const gravityHud = await page.evaluate(() => {
+    const visible = (el) => {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0
+      );
+    };
+    const label = document.getElementById("hud-label");
+    return {
+      labelHidden: !visible(label) && Boolean(label?.closest("[hidden]")),
+      livesHidden: Boolean(document.getElementById("hud-lives")?.closest(".stat-chip")?.hidden),
+      livesText: document.getElementById("hud-lives")?.textContent || "",
+      timeHidden: Boolean(document.getElementById("hud-time")?.closest(".stat-chip")?.hidden),
+      timeChipVisible: visible(document.getElementById("hud-time")?.closest(".stat-chip")),
+      barText: document.getElementById("game-overlay-bar")?.innerText.replace(/\s+/g, " ").trim() || "",
+      metaVisible: visible(document.getElementById("game-meta")),
+      hint: document.getElementById("game-hint")?.textContent?.trim() || "",
+    };
+  });
+  assert.equal(gravityHud.labelHidden, true, "#hud-label stays in a hidden wrapper");
+  assert.equal(gravityHud.livesHidden, true, "absent lives chip should be hidden");
+  assert.equal(gravityHud.livesText, "", "absent lives chip should not render a placeholder");
+  assert.equal(gravityHud.timeHidden, false, "present time chip should show");
+  assert.equal(gravityHud.timeChipVisible, true);
+  assert.equal(/[—–]/.test(gravityHud.barText), false, "no em-dash placeholders in the bar");
+  assert.equal(gravityHud.metaVisible, true, "launch tip should be transiently visible");
+  assert.equal(gravityHud.hint, GAMES["ldl-007"].controller.hint);
   const promptLabels = (await page.locator("#game-prompts .prompt-label").allTextContents()).map((v) =>
     v.trim(),
   );
@@ -985,6 +2042,75 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   assert.equal((await page.locator("#result-score").textContent()).trim(), String(over1.score));
   assert.ok(Number((await page.locator("#result-best").textContent()).trim()) >= over1.score);
   assert.equal(await page.locator("#result-newbest").isVisible(), true);
+  const resultChrome = await page.evaluate(() => {
+    const isVisible = (el) => {
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0
+      );
+    };
+    const card = document.querySelector("#result-overlay .overlay-card");
+    const rect = card?.getBoundingClientRect();
+    const overlay = document.getElementById("result-overlay");
+    const bar = document.getElementById("game-overlay-bar");
+    return {
+      overlayVisible: isVisible(overlay),
+      cardVisible: isVisible(card),
+      cardRect: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      hasPauseControls: Boolean(overlay?.querySelector("#pause-controls")),
+      hasPromptStrip: Boolean(overlay?.querySelector(".prompt-strip")),
+      hasKeyLegend: Boolean(overlay?.querySelector("#pause-keys")),
+      compactText: overlay?.innerText.replace(/\s+/g, " ").trim() || "",
+      retryVisible: isVisible(document.getElementById("result-retry-btn")),
+      homeVisible: isVisible(document.getElementById("result-home-btn")),
+      barHidden: bar?.classList.contains("is-hidden"),
+      barAria: bar?.getAttribute("aria-hidden"),
+    };
+  });
+  assert.equal(resultChrome.overlayVisible, true);
+  assert.equal(resultChrome.cardVisible, true);
+  assert.ok(resultChrome.cardRect, "result card should have a box");
+  assert.ok(resultChrome.cardRect.x >= 0 && resultChrome.cardRect.y >= 0);
+  assert.ok(
+    resultChrome.cardRect.x + resultChrome.cardRect.width <= resultChrome.viewport.width + 1 &&
+      resultChrome.cardRect.y + resultChrome.cardRect.height <= resultChrome.viewport.height + 1,
+    "result card should fit in the viewport",
+  );
+  assert.ok(
+    resultChrome.cardRect.height <= Math.min(420, resultChrome.viewport.height * 0.55),
+    "result overlay should stay compact",
+  );
+  assert.equal(resultChrome.hasPauseControls, false, "result overlay should not embed pause controls");
+  assert.equal(resultChrome.hasPromptStrip, false, "result overlay should stay compact without prompts");
+  assert.equal(resultChrome.hasKeyLegend, false, "result overlay should not embed the keyboard legend");
+  assert.equal(/Keyboard:/.test(resultChrome.compactText), false);
+  assert.equal(resultChrome.retryVisible, true);
+  assert.equal(resultChrome.homeVisible, true);
+  assert.equal(resultChrome.barHidden, false, "overlay bar should stay visible during result");
+  assert.equal(resultChrome.barAria, "false");
+
+  // Auto-hide timer must not hide the bar while the result overlay is open.
+  await page.waitForTimeout(4300);
+  const resultBarAfter = await page.evaluate(() => {
+    const bar = document.getElementById("game-overlay-bar");
+    return {
+      hidden: bar?.classList.contains("is-hidden"),
+      aria: bar?.getAttribute("aria-hidden"),
+      opacity: Number(getComputedStyle(bar).opacity),
+      ended: window.__ARCADE_TEST__.getState().game.ended,
+    };
+  });
+  assert.equal(resultBarAfter.ended, true);
+  assert.equal(resultBarAfter.hidden, false, "result overlay should keep the bar visible");
+  assert.equal(resultBarAfter.aria, "false");
+  assert.ok(resultBarAfter.opacity > 0.9, "result bar should remain fully visible");
 
   const bestAfter1 = over1.best;
   assert.equal(bestAfter1, over1.score);
@@ -1078,6 +2204,8 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   assert.equal(deepCanvas.width, 320);
   assert.equal(deepCanvas.height, 240);
   assert.equal(deepCanvas.visible, true);
+  assert.equal((await page.locator("#game-connection-text").textContent()).trim(), "Solo");
+  assert.equal(await page.locator("#game-overlay-bar").getAttribute("aria-hidden"), "false");
 
   // H returns from the game to the library.
   await page.keyboard.press("h");
@@ -1171,6 +2299,15 @@ test("arcade reconnect: Dust Circuit held accelerate clears/pauses on disconnect
   assert.equal((await page.locator("#game-title").textContent()).trim(), "Dust Circuit");
   assert.equal((await page.locator("#game-ldl").textContent()).trim(), "LDL-019");
   assert.match((await page.locator("#game-hint").textContent()) || "", /accelerates/i);
+  await page.waitForFunction(
+    () => {
+      const text = document.getElementById("game-connection-text");
+      const button = document.getElementById("game-connect-btn");
+      return text?.textContent === "Connected" && button?.dataset.state === "connected";
+    },
+    null,
+    { timeout: 3000 },
+  );
 
   // Hold RIGHT (accelerate) through the controller CDP touch input.
   const rightPoint = { ...(await centerOf(controller, '[data-button="RIGHT"]')), id: 1 };
@@ -1202,6 +2339,16 @@ test("arcade reconnect: Dust Circuit held accelerate clears/pauses on disconnect
   assert.equal(disconnected.remote.requireStart, true);
   assert.equal(await page.locator("#pause-overlay").isVisible(), true);
   assert.match((await page.locator("#pause-note").textContent()) || "", /Controller disconnected/i);
+  assert.match((await page.locator("#pause-hint").textContent()) || "", /accelerates/i);
+  await page.waitForFunction(
+    () => {
+      const text = document.getElementById("game-connection-text");
+      const button = document.getElementById("game-connect-btn");
+      return text?.textContent === "Disconnected" && button?.dataset.state === "disconnected";
+    },
+    null,
+    { timeout: 3000 },
+  );
   await page.waitForTimeout(320);
   assert.equal((await arcadeState(page)).time, disconnected.time, "disconnect should freeze the active game");
   assert.ok(disconnected.time <= heldTime);
@@ -1215,6 +2362,15 @@ test("arcade reconnect: Dust Circuit held accelerate clears/pauses on disconnect
   await assertControllerProfile(reopened.page, "ldl-019");
   assert.equal((await arcadeState(page)).paused, true, "reconnect should keep game paused");
   assert.equal((await arcadeState(page)).requireStart, true);
+  await page.waitForFunction(
+    () => {
+      const text = document.getElementById("game-connection-text");
+      const button = document.getElementById("game-connect-btn");
+      return text?.textContent === "Press Start" && button?.dataset.state === "reconnected";
+    },
+    null,
+    { timeout: 3000 },
+  );
 
   // A must not bypass requireStart; the game remains paused and frozen.
   const beforeA = await arcadeState(page);
@@ -1233,6 +2389,15 @@ test("arcade reconnect: Dust Circuit held accelerate clears/pauses on disconnect
     return s.paused === false && s.requireStart === false && s.remote.held === 0;
   });
   assert.equal(await page.locator("#pause-overlay").isVisible(), false);
+  await page.waitForFunction(
+    () => {
+      const text = document.getElementById("game-connection-text");
+      const button = document.getElementById("game-connect-btn");
+      return text?.textContent === "Connected" && button?.dataset.state === "connected";
+    },
+    null,
+    { timeout: 3000 },
+  );
   await page.waitForTimeout(260);
   const resumed = await arcadeState(page);
   await waitArcade(
@@ -1392,6 +2557,18 @@ test("arcade pairing overlay blocks library and active-game input until closed",
   assert.equal(pausedAfter.remote.held, 0);
   assert.equal(pausedAfter.remote.latched, 0);
   assert.equal(await page.locator("#pause-overlay").isVisible(), true);
+  assert.equal(
+    await page.locator("#game-overlay-bar").getAttribute("aria-hidden"),
+    "false",
+    "pairing pause should keep the overlay bar visible",
+  );
+  await page.waitForFunction(
+    () =>
+      document.getElementById("game-connection-text")?.textContent === "Pairing…" &&
+      document.getElementById("game-connect-btn")?.dataset.state === "pairing",
+    null,
+    { timeout: 2000 },
+  );
 
   await page.evaluate(() => window.__LODALITE_DISPLAY_TEST__.closePairing());
   await waitArcade(page, () => !window.__ARCADE_TEST__.getState().pairingOpen);
@@ -1519,6 +2696,7 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
       8000,
     );
     await assertControllerProfile(controller, id);
+    await waitCanvasPainted(page, 500, 3000);
 
     const canvas = await canvasInfo(page);
     assert.equal(canvas.width, 320, `${id} canvas backing width`);
@@ -1538,6 +2716,74 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
     );
 
     const before = await arcadeState(page);
+    const hud = await page.evaluate(() => {
+      const visible = (el) => {
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.display !== "none" &&
+          style.visibility !== "hidden" &&
+          Number(style.opacity) > 0
+        );
+      };
+      const bar = document.getElementById("game-overlay-bar");
+      const stats = bar?.querySelector(".game-stats") || bar;
+      const label = document.getElementById("hud-label");
+      const livesChip = document.getElementById("hud-lives")?.closest(".stat-chip");
+      const timeChip = document.getElementById("hud-time")?.closest(".stat-chip");
+      return {
+        score: document.getElementById("hud-score")?.textContent?.trim() || "",
+        best: document.getElementById("hud-best")?.textContent?.trim() || "",
+        label: label?.textContent?.trim() || "",
+        labelVisible: visible(label),
+        labelHiddenWrapper: Boolean(label?.closest("[hidden]")),
+        livesHidden: Boolean(livesChip?.hidden),
+        livesVisible: visible(livesChip),
+        livesText: document.getElementById("hud-lives")?.textContent || "",
+        timeHidden: Boolean(timeChip?.hidden),
+        timeVisible: visible(timeChip),
+        timeText: document.getElementById("hud-time")?.textContent || "",
+        visibleStatsText: stats?.innerText.replace(/\s+/g, " ").trim() || "",
+        visiblePromptChips: bar?.querySelectorAll(".prompt-strip .prompt-chip").length || 0,
+        metaPromptChips: document.querySelectorAll("#game-meta #game-prompts .prompt-chip").length,
+        hint: document.getElementById("game-hint")?.textContent?.trim() || "",
+        sharedHudDisplay: getComputedStyle(document.getElementById("lodalite-hud")).display,
+      };
+    });
+    const hasLives = Number.isFinite(before.lives);
+    const hasTime = Number.isFinite(before.time);
+    assert.equal(hud.score, String(before.score), `${id} HUD score`);
+    assert.equal(hud.best, String(before.best), `${id} HUD best`);
+    assert.equal(hud.label, before.label, `${id} hidden HUD label text`);
+    assert.equal(hud.labelVisible, false, `${id} HUD label must stay visually hidden`);
+    assert.equal(hud.labelHiddenWrapper, true, `${id} HUD label hidden wrapper`);
+    assert.equal(hud.livesHidden, !hasLives, `${id} lives chip hidden match`);
+    assert.equal(hud.livesVisible, hasLives, `${id} lives chip visibility`);
+    assert.equal(
+      hud.livesText,
+      hasLives ? String(Math.max(0, Math.floor(before.lives))) : "",
+      `${id} lives chip text/no placeholder`,
+    );
+    assert.equal(hud.timeHidden, !hasTime, `${id} time chip hidden match`);
+    assert.equal(hud.timeVisible, hasTime, `${id} time chip visibility`);
+    assert.equal(
+      hud.timeText,
+      hasTime ? String(Math.max(0, Math.ceil(before.time))) : "",
+      `${id} time chip text/no placeholder`,
+    );
+    assert.equal(/[—–]/.test(hud.visibleStatsText), false, `${id} no em-dash placeholders`);
+    assert.ok(
+      !before.label || !hud.visibleStatsText.includes(before.label),
+      `${id} status label should not duplicate visibly`,
+    );
+    assert.equal(hud.visiblePromptChips, 0, `${id} overlay bar should not hold prompt chips`);
+    assert.ok(hud.metaPromptChips > 0, `${id} transient launch tip should hold prompt chips`);
+    assert.equal(hud.hint, GAMES[id].controller.hint, `${id} transient hint text`);
+    assert.equal(hud.sharedHudDisplay, "none", `${id} shared HUD should stay hidden`);
+
     const beforeCanvas = await canvasInfo(page);
     const allowed = new Set(meta.controller.buttons);
 

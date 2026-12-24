@@ -140,6 +140,26 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   requests; 20 distinct pixel-art cover canvases (non-blank, unique data URLs)
   and LDL-001..LDL-020 titles/LDL numbers matching `shared/arcade-games.js`;
   accessible All Games / Favorites / Recently Played tabs
+- Compact library: no heading/eyebrow/description, no `#library-prompts` prompt
+  bar, no footer keyboard legend; one visible brand cluster; own header
+  `#library-all-games-link` (`href="/"`, navigates to the root lobby),
+  `#library-fullscreen-btn` toggle, and `#connect-controller`; shared
+  `#lodalite-hud` is `display:none`
+- Game-first layout across 1280x800, 1440x900, 1920x1080, 390x844, 320x568,
+  and 844x390: `#arcade-app[data-view="game"]` hides header/footer/bezel
+  decorations/legacy HUD and sizes the canvas to the largest 4:3 viewport fit
+  (full-bleed desktop, full-width portrait with rotate/fullscreen hint, no
+  horizontal overflow, no branding in game view)
+- Overlay bar + launch tip: `#game-overlay-bar` holds Library/ident/stats/
+  connection/fullscreen/pause, hides absent lives/time chips (no em-dash
+  placeholders), keeps `#hud-label` text updated in a hidden wrapper; auto-hides
+  after ~4s and reappears on pointermove/pointerdown/touchstart/keydown/focus;
+  transient `#game-meta` prompt/hint tip fades after ~4.5s; pause/result keep
+  the bar visible; pause overlay carries `#pause-controls`, `#pause-prompts`,
+  `#pause-hint`, `#pause-keys`, Resume/Library, and an All games link; result
+  overlay is compact without pause/prompt/legend blocks; fullscreen toggles
+  cleanly; paired-controller heartbeat test guards against neutral input frames
+  pinning the auto-hiding bar (plus real button input revealing it)
 - Persistent Wire session: `/arcade/?wire=...&controllerBase=...` pairs to the
   `arcade-library` profile; launching with controller A, pausing/resuming,
   shell retry, switching to another game, and Home all reuse the same pairing
@@ -151,11 +171,14 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   filtering/order; exact `localStorage` persistence and reload survival
 - Stage lifecycle (Marsh Crossing + Gravity Foundry): canvas backing 320x240,
   4:3 visible non-blank canvas with smoothing disabled; HUD title/LDL/score/
-  best/lives/time/label and prompt strip/hint match the shared profile; START
-  pauses (updates frozen, remote input neutral) and resumes; pause B/Home and
-  result B/Home return to the library; Gravity Foundry hard-drop game over shows
-  result overlay, saves best score in state + `localStorage`, updates library
-  tile/detail after reload, and A/START retries with a fresh seed/reset state
+  best/lives/time and hidden `#hud-label` match the shared profile; present
+  lives/time chips visible and absent ones hidden/empty; launch hint/prompts
+  rendered; START pauses (updates frozen, remote input neutral) and resumes;
+  pause overlay controls/prompts/hint/keyboard legend/All games link; pause
+  B/Home and result B/Home return to the library; Gravity Foundry hard-drop
+  game over shows a compact result overlay, saves best score in state +
+  `localStorage`, updates library tile/detail after reload, and A/START retries
+  with a fresh seed/reset state
 - Deep link `?game=ldl-001&seed=42` launches with the requested seed; full
   keyboard fallback covers arrows/WASD navigation, Z/J = A, X/K = B, Enter =
   START, Escape pause/resume, and H home
@@ -172,8 +195,10 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   (jitter finite and `>= 0`, `ms` readout); visible universal Home control sends
   one `home` frame on release without altering the input bitmask
 - All 20 cartridges launch through the shell in Chromium with a distinct seed,
-  controller profile sync, 320x240 non-blank canvas, mapped D-pad + A/B inputs,
-  observable state/canvas response, no errors, and no external requests
+  controller profile sync, 320x240 painted canvas, mapped D-pad + A/B inputs,
+  observable state/canvas response, HUD score/best/label and conditional
+  lives/time chip parity, transient prompt/hint content, no errors, and no
+  external requests
 - Direct Worker relay probe: `arcade-library` session, display->controller
   canonical `{type:"game",game}` frames, and controller->display `{type:"home"}`
   frame while keeping input relay alive

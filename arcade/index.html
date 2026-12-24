@@ -21,28 +21,20 @@
           </div>
         </div>
         <div class="header-actions">
-          <span class="cabinet-lights" aria-hidden="true"><i></i><i></i><i></i></span>
-          <button id="connect-controller" class="btn btn-connect" type="button">Connect Controller</button>
+          <a id="library-all-games-link" class="header-chip header-link" href="/" title="Back to all games">All games</a>
+          <button id="library-fullscreen-btn" class="header-chip header-btn" type="button" title="Toggle fullscreen (F)" aria-label="Toggle fullscreen" aria-pressed="false">
+            <span class="btn-icon" aria-hidden="true">⛶</span><span class="header-btn-label">Fullscreen</span>
+          </button>
+          <button id="connect-controller" class="btn btn-connect header-status" type="button" title="Connect controller — open pairing" data-state="idle">
+            <span class="conn-dot" aria-hidden="true"></span><span id="library-connection-text">Connect</span>
+          </button>
         </div>
       </header>
-
-      <div class="hud-clearance" aria-hidden="true"></div>
 
       <main class="arcade-main">
         <section id="library-view" class="library-view" aria-label="Retro Arcade library">
           <div class="library-top">
-            <div class="library-heading">
-              <div class="library-title-block">
-                <span class="eyebrow">20 ORIGINAL CARTRIDGES · ONE PHONE CONTROLLER</span>
-                <h1>Choose your next high score.</h1>
-                <p>Short, original arcade rounds. Favorite what you love and jump back in with one button.</p>
-              </div>
-              <div id="library-tabs" class="library-tabs" role="tablist" aria-label="Library views"></div>
-            </div>
-            <div class="library-prompt-bar">
-              <div id="library-prompts" class="prompt-strip" aria-label="Library controls"></div>
-              <p class="library-prompt-hint">D-pad moves · A launches · X favorites · Y/START switches views</p>
-            </div>
+            <div id="library-tabs" class="library-tabs" role="tablist" aria-label="Library views"></div>
           </div>
 
           <div class="library-layout">
@@ -57,31 +49,36 @@
         </section>
 
         <section id="game-view" class="game-view" aria-label="Game stage" hidden>
-          <div class="game-hud-row">
-            <div class="game-ident">
+          <div id="game-overlay-bar" class="game-overlay-bar" data-visible="true" aria-label="Game status and controls">
+            <div class="game-bar-left">
+              <button id="game-home-btn" class="game-bar-btn" type="button" title="Back to library">
+                <span aria-hidden="true">←</span><span>Library</span>
+              </button>
               <span id="game-ldl" class="game-ldl">LDL-001</span>
               <h1 id="game-title" class="game-title">Pulse Court</h1>
             </div>
+
             <div class="game-stats" aria-label="Game status">
-              <div class="stat-chip"><span class="stat-label">SCORE</span><strong id="hud-score">0</strong></div>
-              <div class="stat-chip"><span class="stat-label">BEST</span><strong id="hud-best">0</strong></div>
-              <div class="stat-chip"><span class="stat-label">LIVES</span><strong id="hud-lives">—</strong></div>
-              <div class="stat-chip"><span class="stat-label">TIME</span><strong id="hud-time">—</strong></div>
-              <div class="stat-chip stat-chip-label"><span class="stat-label">STATUS</span><strong id="hud-label">—</strong></div>
+              <div class="stat-chip" data-stat="score"><span class="stat-label">SCORE</span><strong id="hud-score">0</strong></div>
+              <div class="stat-chip" data-stat="best"><span class="stat-label">BEST</span><strong id="hud-best">0</strong></div>
+              <div class="stat-chip" data-stat="lives" hidden><span class="stat-label">LIVES</span><strong id="hud-lives"></strong></div>
+              <div class="stat-chip" data-stat="time" hidden><span class="stat-label">TIME</span><strong id="hud-time"></strong></div>
+              <span hidden data-stat="label"><strong id="hud-label" class="sr-only"></strong></span>
             </div>
-            <div class="game-quick-actions">
-              <button id="game-pause-btn" class="btn btn-small" type="button">Pause</button>
-              <button id="game-home-btn" class="btn btn-small" type="button">Library</button>
+
+            <div class="game-bar-right">
+              <button id="game-connect-btn" class="game-bar-btn bar-connection" type="button" title="Controller connection — open pairing" aria-label="Controller connection" data-state="idle">
+                <span class="conn-dot" aria-hidden="true"></span><span id="game-connection-text" class="conn-text">Solo</span>
+              </button>
+              <button id="game-fullscreen-btn" class="game-bar-btn" type="button" title="Toggle fullscreen (F)" aria-label="Toggle fullscreen" aria-pressed="false">
+                <span class="btn-icon" aria-hidden="true">⛶</span><span class="bar-btn-label">Fullscreen</span>
+              </button>
+              <button id="game-pause-btn" class="game-bar-btn" type="button">Pause</button>
             </div>
           </div>
 
           <div class="stage-area">
             <div class="stage-bezel">
-              <div class="bezeltop" aria-hidden="true">
-                <span class="bezel-led"></span>
-                <span class="bezel-marquee">RETRO ARCADE SYSTEM</span>
-                <span class="bezel-led"></span>
-              </div>
               <div class="canvas-frame">
                 <canvas id="game-canvas" width="320" height="240" aria-label="Game screen"></canvas>
                 <div id="loading-overlay" class="stage-overlay stage-overlay-loading" hidden>
@@ -92,7 +89,7 @@
                   </div>
                 </div>
                 <div id="pause-overlay" class="stage-overlay" hidden>
-                  <div class="overlay-card">
+                  <div class="overlay-card overlay-pause">
                     <span class="overlay-kicker">GAME PAUSED</span>
                     <h2>Paused</h2>
                     <p id="pause-note" class="overlay-note">Press START to resume.</p>
@@ -100,6 +97,13 @@
                       <button id="pause-resume-btn" class="btn btn-primary" type="button">Resume <span class="key-tag">START</span></button>
                       <button id="pause-home-btn" class="btn btn-secondary" type="button">Library <span class="key-tag">B</span></button>
                     </div>
+                    <div id="pause-controls" class="pause-controls">
+                      <span class="controls-label">CONTROLS</span>
+                      <div id="pause-prompts" class="detail-prompts"></div>
+                      <p id="pause-hint" class="detail-hint"></p>
+                    </div>
+                    <div id="pause-keys" class="pause-keys">Keyboard: Arrows/WASD move · Z/J = A · X/K = B · Enter = Start · Esc = Pause · H = Home</div>
+                    <a id="pause-all-games-link" class="overlay-link" href="/">All games</a>
                   </div>
                 </div>
                 <div id="result-overlay" class="stage-overlay" hidden>
@@ -120,27 +124,17 @@
                   </div>
                 </div>
               </div>
-              <div class="bezel-bottom" aria-hidden="true">
-                <span class="bezel-vent"></span>
-                <span class="bezel-vent"></span>
-                <span class="bezel-vent"></span>
-                <span class="bezel-vent"></span>
-                <span class="bezel-vent"></span>
-              </div>
             </div>
 
-            <div class="game-meta">
+            <div id="rotate-hint" class="rotate-hint" aria-hidden="true">Rotate or go fullscreen for a larger view</div>
+
+            <div id="game-meta" class="game-meta" aria-hidden="true">
               <div id="game-prompts" class="prompt-strip game-prompts" aria-label="Game controls"></div>
               <p id="game-hint" class="game-hint"></p>
             </div>
           </div>
         </section>
       </main>
-
-      <footer class="arcade-footer">
-        <span class="footer-brand">RETRO ARCADE · LODALITE.COM</span>
-        <span class="footer-keys">Keyboard: Arrows/WASD · Z/J = A · X/K = B · Enter = Start · Esc = Pause · H = Home · Space = Favorite</span>
-      </footer>
     </div>
     <script type="module" src="./console.js"></script>
   </body>
