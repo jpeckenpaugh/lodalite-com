@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+.wrangler-dry-run/
+test-artifacts/
+playwright-report/
+.DS_Store
+*.log

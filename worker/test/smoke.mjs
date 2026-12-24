@@ -1,0 +1,646 @@
+// Local smoke tests for the Lodalite wire Worker + SessionRoom DO.
+// Run with the dev server on 127.0.0.1:8787:
+//   node worker/test/smoke.mjs main
+//   node worker/test/smoke.mjs ttl   (server started with --var PAIRING_TTL_MS:900)
+// Uses only Node built-ins (global fetch/WebSocket, node:net, node:assert).
+
+import assert from "node:assert/strict";
+import net from "node:net";
+
+const BASE = process.env.BASE_URL || "http://127.0.0.1:8787";
+const WS_BASE = BASE.replace(/^http/, "ws");
+const BASE_URL = new URL(BASE);
+const PORT = Number(BASE_URL.port || (BASE_URL.protocol === "https:" ? 443 : 80));
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timeout: ${label}`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+class TestClient {
+  constructor(url, name) {
+    this.name = name;
+    this.url = url;
+    this.messages = [];
+    this.waiters = [];
+    this.openedFlag = false;
+    this.closedInfo = null;
+    this.closed = new Promise((resolve) => {
+      this.resolveClosed = resolve;
+    });
+    this.ws = new WebSocket(url);
+    this.ws.addEventListener("open", () => {
+      this.openedFlag = true;
+    });
+    this.ws.addEventListener("message", (event) => {
+      let parsed;
+      if (typeof event.data === "string") {
+        try {
+          parsed = JSON.parse(event.data);
+        } catch {
+          parsed = event.data;
+        }
+      } else {
+        parsed = event.data;
+      }
+      const waiter = this.waiters.shift();
+      if (waiter) waiter.resolve(parsed);
+      else this.messages.push(parsed);
+    });
+    this.ws.addEventListener("close", (event) => {
+      this.closedInfo = {
+        code: event.code,
+        reason: event.reason,
+        wasClean: event.wasClean,
+      };
+      this.resolveClosed(this.closedInfo);
+      while (this.waiters.length) {
+        const waiter = this.waiters.shift();
+        waiter.reject(
+          new Error(
+            `${this.name}: closed (${event.code} ${event.reason}) while waiting for a message`,
+          ),
+        );
+      }
+    });
+    this.ws.addEventListener("error", () => {
+      // Close event carries the code; error here is expected for rejected handshakes.
+    });
+  }
+
+  async waitOpen(timeout = 3000) {
+    if (this.openedFlag) return this;
+    if (this.closedInfo) {
+      throw new Error(`${this.name}: closed before open (${this.closedInfo.code})`);
+    }
+    await withTimeout(
+      new Promise((resolve, reject) => {
+        const onOpen = () => {
+          cleanup();
+          resolve();
+        };
+        const onClose = () => {
+          cleanup();
+          reject(
+            new Error(
+              `${this.name}: closed before open (${this.closedInfo?.code} ${this.closedInfo?.reason})`,
+            ),
+          );
+        };
+        const cleanup = () => {
+          this.ws.removeEventListener("open", onOpen);
+          this.ws.removeEventListener("close", onClose);
+        };
+        this.ws.addEventListener("open", onOpen);
+        this.ws.addEventListener("close", onClose);
+        if (this.openedFlag) onOpen();
+      }),
+      timeout,
+      `${this.name}: open`,
+    );
+    return this;
+  }
+
+  send(payload) {
+    if (typeof payload === "string") this.ws.send(payload);
+    else this.ws.send(JSON.stringify(payload));
+  }
+
+  async nextMessage(timeout = 2500) {
+    if (this.messages.length > 0) return this.messages.shift();
+    if (this.closedInfo) {
+      throw new Error(
+        `${this.name}: closed (${this.closedInfo.code} ${this.closedInfo.reason}) before expected message`,
+      );
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      };
+      const timer = setTimeout(() => {
+        const index = this.waiters.indexOf(waiter);
+        if (index >= 0) this.waiters.splice(index, 1);
+        reject(new Error(`${this.name}: timed out waiting for message`));
+      }, timeout);
+      this.waiters.push(waiter);
+    });
+  }
+
+  async expectNoMessage(ms = 120) {
+    await sleep(ms);
+    assert.equal(
+      this.messages.length,
+      0,
+      `${this.name}: unexpected messages ${JSON.stringify(this.messages)}`,
+    );
+  }
+
+  async waitClose(timeout = 3000) {
+    if (this.closedInfo) return this.closedInfo;
+    return withTimeout(this.closed, timeout, `${this.name}: close`);
+  }
+
+  close() {
+    try {
+      this.ws.close();
+    } catch {
+      // already closed
+    }
+  }
+
+  terminate() {
+    this.ws.close();
+  }
+}
+
+async function expectMessage(client, expected, timeout = 2500) {
+  const actual = await client.nextMessage(timeout);
+  assert.deepEqual(actual, expected, `${client.name}: unexpected message`);
+  return actual;
+}
+
+async function expectPaired(client, { resumed, token = null }) {
+  const msg = await client.nextMessage();
+  assert.equal(msg.type, "paired", `${client.name}: expected paired, got ${JSON.stringify(msg)}`);
+  assert.equal(msg.resumed, resumed, `${client.name}: resumed flag`);
+  assert.match(
+    msg.reconnectToken,
+    /^[0-9a-f]{64}$/,
+    `${client.name}: reconnectToken format`,
+  );
+  if (token !== null) assert.equal(msg.reconnectToken, token);
+  assert.deepEqual(
+    Object.keys(msg).sort(),
+    ["reconnectToken", "resumed", "type"],
+    `${client.name}: paired keys`,
+  );
+  return msg.reconnectToken;
+}
+
+async function expectClose(client, code) {
+  const info = await client.waitClose();
+  assert.equal(
+    info.code,
+    code,
+    `${client.name}: expected close ${code}, got ${info.code} (${info.reason})`,
+  );
+  return info;
+}
+
+function rawHttp(path, { method = "GET", headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host: "127.0.0.1", port: PORT }, () => {
+      const merged = {
+        Host: `127.0.0.1:${PORT}`,
+        Connection: "close",
+        ...headers,
+      };
+      let request = `${method} ${path} HTTP/1.1\r\n`;
+      for (const [key, value] of Object.entries(merged)) {
+        request += `${key}: ${value}\r\n`;
+      }
+      request += "\r\n";
+      socket.write(request);
+    });
+    let data = "";
+    const finish = (raw) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(raw);
+    };
+    const timer = setTimeout(() => finish(data), 3000);
+    socket.on("data", (chunk) => {
+      data += chunk.toString("latin1");
+      if (data.includes("\r\n\r\n")) finish(data);
+    });
+    socket.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    socket.on("close", () => {
+      clearTimeout(timer);
+      resolve(data);
+    });
+  });
+}
+
+function rawStatus(raw) {
+  const match = /^HTTP\/1\.[01] (\d{3})/.exec(raw);
+  assert.ok(match, `no HTTP status in raw response: ${raw.slice(0, 120)}`);
+  return Number(match[1]);
+}
+
+const UPGRADE_HEADERS = {
+  Upgrade: "websocket",
+  Connection: "Upgrade",
+  "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+  "Sec-WebSocket-Version": "13",
+};
+
+async function createSession(origin = null) {
+  const headers = {};
+  if (origin) headers.Origin = origin;
+  const res = await fetch(`${BASE}/api/session`, { method: "POST", headers });
+  assert.equal(res.status, 200, "POST /api/session status");
+  const data = await res.json();
+  assert.match(data.code, /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/, "code alphabet/format");
+  assert.ok(Number.isFinite(data.expiresAt), "expiresAt number");
+  assert.match(data.displayToken, /^[0-9a-f]{64}$/, "displayToken format");
+  assert.deepEqual(
+    Object.keys(data).sort(),
+    ["code", "displayToken", "expiresAt"],
+    "session response keys",
+  );
+  return { ...data, headers: res.headers };
+}
+
+function displayUrl(code, token) {
+  return `${WS_BASE}/ws/display?code=${encodeURIComponent(code)}&token=${encodeURIComponent(token)}`;
+}
+
+function controllerUrl(code, token = null) {
+  const base = `${WS_BASE}/ws/controller?code=${encodeURIComponent(code)}`;
+  return token === null ? base : `${base}&token=${encodeURIComponent(token)}`;
+}
+
+async function testHealthAndCors() {
+  const health = await fetch(`${BASE}/health`);
+  assert.equal(health.status, 200);
+  const body = await health.json();
+  assert.equal(body.ok, true);
+  assert.ok(body.service);
+
+  const resOrigin = await fetch(`${BASE}/health`, {
+    headers: { Origin: "https://lodalite.com" },
+  });
+  assert.equal(resOrigin.status, 200);
+  assert.equal(
+    resOrigin.headers.get("access-control-allow-origin"),
+    "https://lodalite.com",
+  );
+  assert.match(resOrigin.headers.get("vary") || "", /Origin/i);
+
+  for (const origin of [
+    "http://localhost:3000",
+    "http://127.0.0.1:8080",
+    "https://localhost:8443",
+  ]) {
+    const res = await fetch(`${BASE}/health`, { headers: { Origin: origin } });
+    assert.equal(res.status, 200, `health allowed origin ${origin}`);
+    assert.equal(res.headers.get("access-control-allow-origin"), origin);
+  }
+
+  const bad = await fetch(`${BASE}/health`, {
+    headers: { Origin: "https://evil.example" },
+  });
+  assert.equal(bad.status, 403);
+  assert.equal(bad.headers.get("access-control-allow-origin"), null);
+
+  const preflight = await fetch(`${BASE}/api/session`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: "https://lodalite.com",
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "content-type",
+    },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(
+    preflight.headers.get("access-control-allow-origin"),
+    "https://lodalite.com",
+  );
+  assert.match(preflight.headers.get("access-control-allow-methods") || "", /POST/);
+  assert.match(
+    preflight.headers.get("access-control-allow-headers") || "",
+    /Content-Type/i,
+  );
+
+  const preflightLocal = await fetch(`${BASE}/ws/controller`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: "http://localhost:5173",
+      "Access-Control-Request-Method": "GET",
+    },
+  });
+  assert.equal(preflightLocal.status, 204);
+  assert.equal(
+    preflightLocal.headers.get("access-control-allow-origin"),
+    "http://localhost:5173",
+  );
+
+  const preflightBad = await fetch(`${BASE}/api/session`, {
+    method: "OPTIONS",
+    headers: { Origin: "https://evil.example" },
+  });
+  assert.equal(preflightBad.status, 403);
+
+  const sessionCors = await fetch(`${BASE}/api/session`, {
+    method: "POST",
+    headers: { Origin: "https://lodalite.com" },
+  });
+  assert.equal(sessionCors.status, 200);
+  assert.equal(
+    sessionCors.headers.get("access-control-allow-origin"),
+    "https://lodalite.com",
+  );
+  assert.equal(sessionCors.headers.get("cache-control"), "no-store");
+
+  const sessionBadOrigin = await fetch(`${BASE}/api/session`, {
+    method: "POST",
+    headers: { Origin: "https://evil.example" },
+  });
+  assert.equal(sessionBadOrigin.status, 403);
+
+  const getSessionRes = await fetch(`${BASE}/api/session`);
+  assert.equal(getSessionRes.status, 405);
+  assert.equal(getSessionRes.headers.get("allow"), "POST");
+
+  const notFound = await fetch(`${BASE}/nope`);
+  assert.equal(notFound.status, 404);
+
+  const noUpgrade = await rawHttp("/ws/controller?code=ABC234");
+  assert.equal(rawStatus(noUpgrade), 426);
+
+  console.log("PASS health, CORS, preflight, 404/405/426");
+}
+
+async function testMainFlow() {
+  const session = await createSession("https://lodalite.com");
+  const { code, expiresAt, displayToken } = session;
+  const ttl = expiresAt - Date.now();
+  assert.ok(ttl > 240_000 && ttl <= 300_000, `default TTL ~5min, got ${ttl}`);
+
+  // Controller without display must be rejected with 4003 and not consume code.
+  const noDisplay = new TestClient(controllerUrl(code), "controller-no-display");
+  await expectClose(noDisplay, 4003);
+
+  // Display connects and receives waiting.
+  const display1 = new TestClient(displayUrl(code, displayToken), "display1");
+  await display1.waitOpen();
+  await expectMessage(display1, { type: "waiting", code, expiresAt });
+
+  // Controller pairs without token.
+  const c1 = new TestClient(controllerUrl(code), "controller1");
+  await c1.waitOpen();
+  const token = await expectPaired(c1, { resumed: false });
+  await expectMessage(display1, { type: "controllerConnected", resumed: false });
+
+  // Code reuse and bad token are rejected with 4002.
+  const reuse = new TestClient(controllerUrl(code), "controller-reuse");
+  await expectClose(reuse, 4002);
+  const badToken = new TestClient(controllerUrl(code, "deadbeef"), "controller-bad-token");
+  await expectClose(badToken, 4002);
+
+  // Relayed input (buttons masked to 10 bits, extra fields stripped).
+  c1.send({ type: "input", seq: 1, buttons: 3, extra: "ignored" });
+  await expectMessage(display1, { type: "input", seq: 1, buttons: 3 });
+  c1.send({ type: "input", seq: 2, buttons: 1027 });
+  await expectMessage(display1, { type: "input", seq: 2, buttons: 3 });
+  // Stale/allowed-shape frames are still relayed; the display handles dedupe.
+  c1.send({ type: "input", seq: 1, buttons: 0 });
+  await expectMessage(display1, { type: "input", seq: 1, buttons: 0 });
+
+  // Ping/pong and displayStatus pathways.
+  c1.send({ type: "ping", id: 42, t0: 1000.5 });
+  await expectMessage(display1, { type: "ping", id: 42, t0: 1000.5 });
+  display1.send({ type: "pong", id: 42, t0: 1000.5, junk: true });
+  await expectMessage(c1, { type: "pong", id: 42, t0: 1000.5 });
+  display1.send({ type: "displayStatus", fps: 59.94, junk: true });
+  await expectMessage(c1, { type: "displayStatus", fps: 59.94 });
+
+  // Malformed UTF-8/JSON frame rejected with 4005; display notified.
+  c1.send("{not json");
+  await expectClose(c1, 4005);
+  await expectMessage(display1, { type: "controllerDisconnected" });
+
+  // Reconnect with token works and notifies display.
+  const c2 = new TestClient(controllerUrl(code, token), "controller2");
+  await c2.waitOpen();
+  await expectPaired(c2, { resumed: true, token });
+  await expectMessage(display1, { type: "controllerReconnected" });
+
+  // Non-integer input rejected with 4005 and never relayed.
+  c2.send({ type: "input", seq: 1.5, buttons: 1 });
+  await expectClose(c2, 4005);
+  await expectMessage(display1, { type: "controllerDisconnected" });
+
+  // String buttons rejected with 4005.
+  const c2b = new TestClient(controllerUrl(code, token), "controller2b");
+  await c2b.waitOpen();
+  await expectPaired(c2b, { resumed: true, token });
+  await expectMessage(display1, { type: "controllerReconnected" });
+  c2b.send({ type: "input", seq: 1, buttons: "3" });
+  await expectClose(c2b, 4005);
+  await expectMessage(display1, { type: "controllerDisconnected" });
+
+  // Wrong-direction type rejected with 4005.
+  const c3 = new TestClient(controllerUrl(code, token), "controller3");
+  await c3.waitOpen();
+  await expectPaired(c3, { resumed: true, token });
+  await expectMessage(display1, { type: "controllerReconnected" });
+  c3.send({ type: "pong", id: 1, t0: 1 });
+  await expectClose(c3, 4005);
+  await expectMessage(display1, { type: "controllerDisconnected" });
+
+  // Controller reconnect replaces a live controller socket without notifying
+  // the display that the controller disconnected.
+  const c4 = new TestClient(controllerUrl(code, token), "controller4");
+  await c4.waitOpen();
+  await expectPaired(c4, { resumed: true, token });
+  await expectMessage(display1, { type: "controllerReconnected" });
+
+  const c5 = new TestClient(controllerUrl(code, token), "controller5");
+  await c5.waitOpen();
+  await expectPaired(c5, { resumed: true, token });
+  await expectMessage(display1, { type: "controllerReconnected" });
+  await expectClose(c4, 4000);
+  await display1.expectNoMessage(120);
+
+  c5.send({ type: "input", seq: 3, buttons: 1 });
+  await expectMessage(display1, { type: "input", seq: 3, buttons: 1 });
+
+  // A newer display connection with the same valid token replaces the old one.
+  const display2 = new TestClient(displayUrl(code, displayToken), "display2");
+  await display2.waitOpen();
+  await expectMessage(display2, { type: "controllerConnected", resumed: true });
+  await expectClose(display1, 4000);
+  await c5.expectNoMessage(120);
+  c5.send({ type: "input", seq: 4, buttons: 16 });
+  await expectMessage(display2, { type: "input", seq: 4, buttons: 16 });
+
+  // Display invalid frames are rejected and controller gets displayDisconnected.
+  display2.send(JSON.stringify({ type: "displayStatus", fps: "fast" }));
+  await expectClose(display2, 4005);
+  await expectMessage(c5, { type: "displayDisconnected" });
+  c5.send({ type: "input", seq: 5, buttons: 0 });
+  await c5.expectNoMessage(120);
+
+  // Display reconnect while controller is live; relay continues.
+  const display3 = new TestClient(displayUrl(code, displayToken), "display3");
+  await display3.waitOpen();
+  await expectMessage(display3, { type: "controllerConnected", resumed: true });
+  c5.send({ type: "input", seq: 6, buttons: 5 });
+  await expectMessage(display3, { type: "input", seq: 6, buttons: 5 });
+  display3.send({ type: "displayStatus", fps: 60 });
+  await expectMessage(c5, { type: "displayStatus", fps: 60 });
+  display3.close();
+  await expectClose(display3, 1000);
+  await expectMessage(c5, { type: "displayDisconnected" });
+
+  // Display reconnect again, then controller disconnect notification.
+  const display4 = new TestClient(displayUrl(code, displayToken), "display4");
+  await display4.waitOpen();
+  await expectMessage(display4, { type: "controllerConnected", resumed: true });
+  c5.close();
+  await expectClose(c5, 1000);
+  await expectMessage(display4, { type: "controllerDisconnected" });
+
+  const c6 = new TestClient(controllerUrl(code, token), "controller6");
+  await c6.waitOpen();
+  await expectPaired(c6, { resumed: true, token });
+  await expectMessage(display4, { type: "controllerReconnected" });
+  c6.close();
+  await expectClose(c6, 1000);
+  await expectMessage(display4, { type: "controllerDisconnected" });
+  display4.close();
+  await expectClose(display4, 1000);
+
+  console.log("PASS pairing, relay, masking, validation, close codes 4000/4002/4003/4005");
+}
+
+async function testPreUpgradeAndOrigins() {
+  const { code, displayToken } = await createSession();
+
+  const unknownDisplay = await rawHttp(
+    `/ws/display?code=000000&token=x`,
+    { headers: UPGRADE_HEADERS },
+  );
+  assert.equal(rawStatus(unknownDisplay), 404, "unknown display session -> 404");
+
+  const badDisplayToken = await rawHttp(
+    `/ws/display?code=${code}&token=not-the-token`,
+    { headers: UPGRADE_HEADERS },
+  );
+  assert.equal(rawStatus(badDisplayToken), 401, "bad display token -> 401");
+
+  const missingDisplayToken = await rawHttp(
+    `/ws/display?code=${code}`,
+    { headers: UPGRADE_HEADERS },
+  );
+  assert.equal(rawStatus(missingDisplayToken), 401, "missing display token -> 401");
+
+  const evilOrigin = await rawHttp(
+    `/ws/display?code=${code}&token=not-the-token`,
+    { headers: { ...UPGRADE_HEADERS, Origin: "https://evil.example" } },
+  );
+  assert.equal(rawStatus(evilOrigin), 403, "evil WS origin -> 403");
+
+  for (const origin of [
+    "https://lodalite.com",
+    "http://localhost:3000",
+    "http://127.0.0.1:9999",
+    "https://lodalite-wire.example.workers.dev",
+  ]) {
+    const res = await rawHttp(
+      `/ws/display?code=${code}&token=not-the-token`,
+      { headers: { ...UPGRADE_HEADERS, Origin: origin } },
+    );
+    assert.equal(rawStatus(res), 401, `WS origin allowed: ${origin}`);
+  }
+
+  // Allowed origin reaches the DO and completes the upgrade with 101.
+  const allowedUpgrade = await rawHttp(
+    `/ws/display?code=${code}&token=${displayToken}`,
+    { headers: { ...UPGRADE_HEADERS, Origin: "https://lodalite.com" } },
+  );
+  assert.equal(rawStatus(allowedUpgrade), 101, "allowed origin upgrade -> 101");
+
+  // Unknown controller session closes with 4004 (after upgrade).
+  const unknownController = new TestClient(controllerUrl("000000"), "controller-unknown");
+  await expectClose(unknownController, 4004);
+
+  // Missing code on a WS upgrade fails pre-upgrade with 404.
+  const missingCode = await rawHttp(`/ws/controller`, { headers: UPGRADE_HEADERS });
+  assert.equal(rawStatus(missingCode), 404, "missing code -> 404");
+
+  console.log("PASS pre-upgrade 401/404, WS origin validation, close 4004");
+}
+
+async function testTtl() {
+  const s1 = await createSession();
+  const ttl = s1.expiresAt - Date.now();
+  assert.ok(ttl > 0 && ttl < 3000, `short TTL expected, got ${ttl}ms`);
+
+  // Unpaired expiry: controller without token -> 4001; display upgrade -> 404.
+  await sleep(1200);
+  const expiredController = new TestClient(controllerUrl(s1.code), "expired-controller");
+  await expectClose(expiredController, 4001);
+  const expiredDisplay = await rawHttp(
+    `/ws/display?code=${s1.code}&token=${s1.displayToken}`,
+    { headers: UPGRADE_HEADERS },
+  );
+  assert.equal(rawStatus(expiredDisplay), 404, "expired unpaired display -> 404");
+
+  // Display connected, wait past expiry, controller pairing still -> 4001.
+  const s2 = await createSession();
+  const display = new TestClient(displayUrl(s2.code, s2.displayToken), "ttl-display");
+  await display.waitOpen();
+  await expectMessage(display, { type: "waiting", code: s2.code, expiresAt: s2.expiresAt });
+  await sleep(1200);
+  const lateController = new TestClient(controllerUrl(s2.code), "late-controller");
+  await expectClose(lateController, 4001);
+  display.close();
+  await expectClose(display, 1000);
+
+  // Once paired, reconnect token keeps working past the pairing-code TTL.
+  const s3 = await createSession();
+  const disp = new TestClient(displayUrl(s3.code, s3.displayToken), "paired-ttl-display");
+  await disp.waitOpen();
+  await expectMessage(disp, { type: "waiting", code: s3.code, expiresAt: s3.expiresAt });
+  const ctl = new TestClient(controllerUrl(s3.code), "paired-ttl-controller");
+  await ctl.waitOpen();
+  const token = await expectPaired(ctl, { resumed: false });
+  await expectMessage(disp, { type: "controllerConnected", resumed: false });
+  await sleep(1300);
+  const ctl2 = new TestClient(controllerUrl(s3.code, token), "paired-ttl-reconnect");
+  await ctl2.waitOpen();
+  await expectPaired(ctl2, { resumed: true, token });
+  await expectMessage(disp, { type: "controllerReconnected" });
+  ctl2.send({ type: "input", seq: 1, buttons: 7 });
+  await expectMessage(disp, { type: "input", seq: 1, buttons: 7 });
+  ctl2.close();
+  ctl.close();
+  disp.close();
+
+  console.log("PASS expiry 4001/404 and non-expiring paired reconnect token");
+}
+
+async function main() {
+  const mode = process.argv[2] || "main";
+  if (mode === "main") {
+    await testHealthAndCors();
+    await testMainFlow();
+    await testPreUpgradeAndOrigins();
+  } else if (mode === "ttl") {
+    await testTtl();
+  } else {
+    throw new Error(`unknown mode ${mode}`);
+  }
+}
+
+main().catch((err) => {
+  console.error("FAIL:", err);
+  process.exit(1);
+});

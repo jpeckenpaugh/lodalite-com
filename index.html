@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Game Pending</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background: #fff;
+        color: #000;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      body {
+        overflow: hidden;
+      }
+
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+        touch-action: none;
+        background: #fff;
+      }
+
+      /* The INDEX companion floats above the page at the bottom-right, where
+         the touch controls live. While a run is active the canvas moves above
+         it so every control stays tappable; menus hand priority back. */
+      body.game-active canvas {
+        position: relative;
+        z-index: 1000000;
+      }
+    </style>
+    <link rel="icon" type="image/x-icon" href="favicon.ico">
+</head>
+  <body>
+    <canvas id="gameCanvas" aria-label="Black and white stick figure side-scroller game"></canvas>
+    <script type="module" src="src/main.js"></script>
+</body>
+</html>

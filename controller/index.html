@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#090c11" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="format-detection" content="telephone=no" />
+    <title>Lodalite Controller</title>
+    <link rel="stylesheet" href="./controller.css" />
+  </head>
+  <body>
+    <div id="rotate-prompt" class="rotate-prompt" role="dialog" aria-modal="true" aria-labelledby="rotate-title">
+      <div class="rotate-phone" aria-hidden="true"></div>
+      <h1 id="rotate-title">Rotate your phone</h1>
+      <p>Turn your phone sideways to use the controller.</p>
+    </div>
+
+    <main id="app">
+      <section id="code-screen" class="screen code-screen" hidden aria-labelledby="code-title">
+        <div class="card code-card">
+          <p class="eyebrow">Lodalite</p>
+          <h1 id="code-title">Connect controller</h1>
+          <p class="code-help">Enter the 6-character code shown on your display.</p>
+          <form id="code-form" novalidate>
+            <label class="sr-only" for="code-input">Pairing code</label>
+            <input
+              id="code-input"
+              class="code-input"
+              name="code"
+              type="text"
+              inputmode="text"
+              maxlength="6"
+              placeholder="K7M4QP"
+              autocomplete="off"
+              autocapitalize="characters"
+              autocorrect="off"
+              spellcheck="false"
+              enterkeyhint="go"
+              aria-describedby="code-error"
+            />
+            <p id="code-error" class="form-error" role="alert" hidden></p>
+            <button id="code-submit" class="primary-btn" type="submit">Connect</button>
+          </form>
+          <p class="code-note">Codes expire after 5 minutes and work once.</p>
+        </div>
+      </section>
+
+      <section id="status-screen" class="screen status-screen" hidden>
+        <div class="card status-card" role="status" aria-live="polite">
+          <div id="status-spinner" class="spinner" aria-hidden="true"></div>
+          <h1 id="status-title" class="status-title">Connecting</h1>
+          <p id="status-message" class="status-message"></p>
+          <p id="status-code" class="status-code" hidden></p>
+          <button id="status-change-code" class="secondary-btn" type="button" hidden>Enter a different code</button>
+        </div>
+      </section>
+
+      <div id="confirm-flash" class="confirm-flash" hidden>
+        <div class="confirm-card" role="status" aria-live="assertive">
+          <div class="confirm-check" aria-hidden="true">
+            <svg viewBox="0 0 24 24" focusable="false">
+              <path
+                d="M5 12.5l4.2 4.2L19 7"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </div>
+          <h1 id="confirm-title">Connected</h1>
+          <p id="confirm-subtitle">Controller ready</p>
+        </div>
+      </div>
+
+      <section id="gamepad-screen" class="gamepad-screen" hidden aria-label="Game controller">
+        <div id="reconnect-notice" class="reconnect-notice" role="status" hidden>
+          Reconnected — press Start to resume
+        </div>
+
+        <button
+          id="diag-toggle"
+          class="diag-toggle"
+          type="button"
+          aria-label="Toggle diagnostics"
+          aria-controls="diag-panel"
+          aria-expanded="false"
+        >
+          i
+        </button>
+        <aside id="diag-panel" class="diag-panel" aria-label="Diagnostics" hidden>
+          <div class="diag-metric">
+            <span class="diag-label">RTT</span>
+            <span class="diag-value" id="diag-rtt">—</span>
+          </div>
+          <div class="diag-metric">
+            <span class="diag-label">Input rate</span>
+            <span class="diag-value" id="diag-rate">0.0 /s</span>
+          </div>
+          <div class="diag-metric">
+            <span class="diag-label">Display FPS</span>
+            <span class="diag-value" id="diag-fps">—</span>
+          </div>
+        </aside>
+
+        <div class="gamepad-layout">
+          <div class="dpad-zone">
+            <div id="dpad" class="dpad" role="group" aria-label="Directional pad">
+              <div class="dpad-face dpad-up" data-button="UP" role="button" aria-label="Up" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path
+                    d="M6 14.5L12 8l6 6.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+              <div class="dpad-face dpad-left" data-button="LEFT" role="button" aria-label="Left" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path
+                    d="M6 14.5L12 8l6 6.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+              <div class="dpad-hub" aria-hidden="true"></div>
+              <div class="dpad-face dpad-right" data-button="RIGHT" role="button" aria-label="Right" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path
+                    d="M6 14.5L12 8l6 6.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+              <div class="dpad-face dpad-down" data-button="DOWN" role="button" aria-label="Down" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path
+                    d="M6 14.5L12 8l6 6.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <div class="center-zone">
+            <button class="pill-btn pill-start" data-button="START" type="button" aria-label="Start" aria-pressed="false">
+              Start
+            </button>
+            <button class="pill-btn pill-select" data-button="SELECT" type="button" aria-label="Select" aria-pressed="false">
+              Select
+            </button>
+          </div>
+
+          <div class="actions-zone">
+            <div class="action-cluster" role="group" aria-label="Action buttons">
+              <button class="action-btn action-y" data-button="Y" type="button" aria-label="Y button" aria-pressed="false">
+                <span class="action-glyph">Y</span>
+                <span class="action-hint">Power</span>
+              </button>
+              <button class="action-btn action-x" data-button="X" type="button" aria-label="X button" aria-pressed="false">
+                <span class="action-glyph">X</span>
+                <span class="action-hint">Dash</span>
+              </button>
+              <button class="action-btn action-b" data-button="B" type="button" aria-label="B button" aria-pressed="false">
+                <span class="action-glyph">B</span>
+                <span class="action-hint">Attack</span>
+              </button>
+              <button class="action-btn action-a" data-button="A" type="button" aria-label="A button" aria-pressed="false">
+                <span class="action-glyph">A</span>
+                <span class="action-hint">Jump</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./controller.js"></script>
+  </body>
+</html>
