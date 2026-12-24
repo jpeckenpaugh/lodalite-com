@@ -2115,7 +2115,7 @@ export function createGame({ seed = 1 } = {}) {
       color: pulse ? "#ffe9a6" : "#ffcf5c",
     });
 
-    drawText(ctx, "LDL-008  ·  HOLLOW LIBRARY ARCHIVE", W / 2, 224, {
+    drawText(ctx, "HOLLOW LIBRARY ARCHIVE", W / 2, 224, {
       size: 7,
       align: "center",
       color: "#6d82a8",

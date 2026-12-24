@@ -363,23 +363,30 @@ function noteGameActivity() {
   revealGameBar();
 }
 
-function hideLaunchTip() {
+function hideLaunchTip({ instant = false } = {}) {
   if (launchTipTimer) {
     clearTimeout(launchTipTimer);
     launchTipTimer = null;
   }
   if (gameMetaEl) {
     gameMetaEl.classList.remove("is-visible");
+    if (instant) gameMetaEl.classList.add("is-instant-hidden");
     gameMetaEl.setAttribute("aria-hidden", "true");
   }
 }
 
 function showLaunchTip() {
-  if (!gameMetaEl || view !== "game") return;
+  if (!gameMetaEl || view !== "game" || currentGamePhase() === "title") {
+    hideLaunchTip({ instant: true });
+    return;
+  }
   if (launchTipTimer) {
     clearTimeout(launchTipTimer);
     launchTipTimer = null;
   }
+  gameMetaEl.classList.remove("is-instant-hidden");
+  // Flush styles so the restored transition can animate opacity from 0 to 1.
+  void gameMetaEl.offsetWidth;
   gameMetaEl.classList.add("is-visible");
   gameMetaEl.setAttribute("aria-hidden", "false");
   launchTipTimer = setTimeout(() => {
@@ -584,8 +591,11 @@ function updateGameHud(state) {
   if (levelChip) levelChip.hidden = !showStats || !hasLevel;
   hudCache = { ...values, hasLives, hasTime, hasLevel };
   if (phaseChanged) {
-    if (phase === "playing" && previousPhase === "title") {
+    if (phase === "title") {
+      hideLaunchTip({ instant: true });
+    } else if (phase === "playing" && previousPhase === "title") {
       noteGameActivity();
+      showLaunchTip();
     }
     updateOverlays();
   }
@@ -1039,8 +1049,7 @@ async function launchGame(id, options = {}) {
     if (isEndedState(initialState)) finishGame(initialState);
   }
   updateOverlays();
-  if (currentGame && !currentGame.ended) showLaunchTip();
-  else hideLaunchTip();
+  hideLaunchTip({ instant: true });
   sendGameProfile(id);
   updateUrlGame(id);
   playUiSound("launch");

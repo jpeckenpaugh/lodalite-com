@@ -2101,7 +2101,7 @@ export function createGame({ seed = 1 } = {}) {
     text(ctx, "PRESS A / START", W / 2, 216, {
       color: blink ? "#ffe27a" : "#8f7a3a", size: 13, align: "center",
     });
-    text(ctx, "LDL-009", 8, H - 12, { color: "#415a80", size: 7, align: "left" });
+    text(ctx, "STAR SWARM", 8, H - 12, { color: "#415a80", size: 7, align: "left" });
   };
 
   const render = (ctx) => {

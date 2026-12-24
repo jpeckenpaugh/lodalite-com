@@ -993,6 +993,14 @@ body.arcade-playing .stage-area {
   transform: translateX(-50%) translateY(0);
 }
 
+.game-meta.is-instant-hidden {
+  display: none !important;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(-50%) translateY(8px);
+  transition: none;
+}
+
 .game-prompts {
   justify-content: center;
 }

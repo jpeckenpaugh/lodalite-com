@@ -1861,7 +1861,7 @@ export function createGame({ seed = 1 } = {}) {
     txt(ctx, "PRESS A / START", W / 2 + 2, 205, "#2b0d08", 13, "center");
     txt(ctx, "PRESS A / START", W / 2, 203, promptCol, 13, "center");
 
-    txt(ctx, "LDL-003  //  HELIOS DEFENSE GRID", W / 2, 227, "#40558f", 8, "center");
+    txt(ctx, "HELIOS DEFENSE GRID", W / 2, 227, "#40558f", 8, "center");
   }
 
   function renderWon(ctx) {

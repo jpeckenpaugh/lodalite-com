@@ -2063,7 +2063,7 @@ export function createGame({ seed = 1 } = {}) {
       align: "center",
     });
     rect(ctx, 174 - 20, 199, 40, 1, pulse ? "#ffd447" : "#6b5a3a");
-    text(ctx, "LDL-014", 314, 230, { color: "#3a4a7a", size: 6, align: "right" });
+    text(ctx, "CLOCKTOWER CLIMB", 314, 230, { color: "#3a4a7a", size: 6, align: "right" });
   };
 
   const drawHud = (ctx) => {

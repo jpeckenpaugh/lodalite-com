@@ -1605,7 +1605,7 @@ export function createGame({ seed = 1 } = {}) {
       r(ctx, 86, 223, 148, 1, "#3cffb8");
       txt(ctx, "PRESS A / START", W / 2, 208, "#ffffff", 12, "center");
     }
-    txt(ctx, "LDL-005 // 3 SECTORS", W / 2, 228, "#4f8a7a", 8, "center");
+    txt(ctx, "3 SECTORS", W / 2, 228, "#4f8a7a", 8, "center");
   }
 
   function renderEnding(ctx) {

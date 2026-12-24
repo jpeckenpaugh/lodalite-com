@@ -2485,7 +2485,7 @@ export function createGame({ seed = 1 } = {}) {
     // Top tag line.
     fill(ctx, 0, 0, W, 14, "#060a10");
     fill(ctx, 0, 14, W, 1, "#2c3d52");
-    label(ctx, "LDL-020  //  KESTREL-9 DEFENSE", 6, 4, "#9fb7c9", 7, "left", true);
+    label(ctx, "KESTREL-9 DEFENSE", 6, 4, "#9fb7c9", 7, "left", true);
     label(ctx, "3 ASSAULTS", W - 6, 4, "#ffb347", 7, "right", true);
 
     // Logo flanking mini tanks.

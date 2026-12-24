@@ -169,7 +169,9 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   once playing, keeps `#hud-label` text updated in a hidden wrapper; auto-hides
   after ~4s and reappears on
   pointermove/pointerdown/touchstart/keydown/focus; transient `#game-meta`
-  prompt/hint tip fades after ~4.5s; pause/result keep the bar visible; pause
+  prompt/hint tip is suppressed/hidden while `gameState === "title"`, appears
+  after title -> playing confirm (A/START), retry `skipTitle`, and fades after
+  ~4.5s; pause hides the tip; pause/result keep the bar visible; pause
   overlay carries `#pause-controls`, `#pause-prompts`, `#pause-hint`,
   `#pause-keys`, Resume/Library, and an All games link; result overlay is
   compact, title-only without LDL, and omits pause/prompt/legend blocks;
@@ -190,8 +192,8 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   4:3 visible non-blank canvas with smoothing disabled; HUD title/score/best/
   level/lives/time and hidden `#hud-label` match the shared profile (no LDL
   badge); present lives/time/level chips visible and absent ones hidden/empty;
-  launch
-  hint/prompts rendered; START pauses (updates frozen, remote input neutral)
+  prompt/hint tip hidden on title and shown after START confirms play; START
+  pauses (updates frozen, remote input neutral)
   and resumes; pause overlay controls/prompts/hint/keyboard legend/All games
   link; pause B/Home and result B/Home return to the library; Gravity Foundry
   hard-drop game over shows a compact title-only result overlay, saves best
@@ -208,7 +210,9 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   `requireStart` gate or start the run, START clears the gate and starts level 1
   directly; opening pairing over a title does not pause, blocks keyboard input
   while open, and closing leaves the title intact and startable; a real level
-  advance updates the visible `LEVEL n/N` chip (Orbital Defense 1/3 -> 2/3)
+  advance updates the visible `LEVEL n/N` chip (Orbital Defense 1/3 -> 2/3);
+  launch tip is hidden on title, appears after START, hides on pause, does not
+  return on resume, and reappears/fades ~4.5s after retry `skipTitle`
 - Disconnect/reconnect (Dust Circuit): holding accelerate then closing the
   controller clears held/latched input, pauses/freezes the game, sets
   `requireStart`, and shows disconnected status; token reopen (including a
@@ -227,8 +231,9 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   and no overlays, rejects pause, then confirms via controller START or A
   (per profile) into playing level 1; controller profile sync, 320x240 canvas,
   mapped D-pad + A/B inputs, observable state/canvas response, HUD
-  score/best/level/label and conditional lives/time chip parity, transient
-  prompt/hint content, no errors, and no external requests
+  score/best/level/label and conditional lives/time chip parity, hidden tip on
+  title then transient prompt/hint content after start, no errors, and no
+  external requests
 - Direct Worker relay probe: `arcade-library` session, display->controller
   canonical `{type:"game",game}` frames, and controller->display `{type:"home"}`
   frame while keeping input relay alive
@@ -242,12 +247,14 @@ Wave 2 pure-module simulation (`e2e/arcade-wave2.test.mjs`, Node only):
   renders an original non-blank title with story/controls/PRESS prompt, ignores
   gameplay input while on title, exposes `startRun()` and
   `reset(seed,{skipTitle:true})` direct-to-playing, and deterministically
-  reproduces the same state for the same seed/input sequence
+  reproduces the same state for the same seed/input sequence; source outside
+  comments and every rendered `fillText` title/playfield/ending string are
+  checked to contain no visible `LDL-0xx` text
 - Deterministic long-run simulation across all 20 modules with varied input
   scripts (up to 120s each) verifies valid state/level/score/lives/time values,
-  constant `levels`, non-empty ending/over messages, and representative
-  multi-level progression/win (including Skyshield clearing all three levels and
-  winning)
+  constant `levels`, non-empty ending/over messages, no rendered `LDL-0xx`
+  strings, and representative multi-level progression/win (including Skyshield
+  clearing all three levels and winning)
 
 
 Polish pass (`e2e/polish.test.mjs`):

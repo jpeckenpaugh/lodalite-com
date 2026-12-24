@@ -2340,7 +2340,7 @@ export function createGame({ seed = 1 } = {}) {
       fr(ctx, gx, 62, 4, 3, "#1c303c");
     }
     // top tags
-    txt(ctx, "LDL-017", 8, 6, "#5ba2a4", 7, "left", true);
+    txt(ctx, "THE BRASSWORKS", 8, 6, "#5ba2a4", 7, "left", true);
     txt(ctx, "ORIGINAL CARTRIDGE", W - 8, 6, "#4d7f83", 7, "right", true);
 
     // Logo with extrusion
@@ -2487,7 +2487,7 @@ export function createGame({ seed = 1 } = {}) {
     fr(ctx, 236, 200, 2, 20, "#7a4d16");
     txt(ctx, "PRESS A / START", W / 2, 205, on ? "#241308" : "#ffc247", 11, "center", true);
 
-    txt(ctx, "LDL-017  ·  DEMOLITION UNIT SPARKY  ·  THE BRASSWORKS", W / 2, 226, "#5b7f83", 7, "center", true);
+    txt(ctx, "DEMOLITION UNIT SPARKY  ·  THE BRASSWORKS", W / 2, 226, "#5b7f83", 7, "center", true);
   }
 
   function render(ctx) {

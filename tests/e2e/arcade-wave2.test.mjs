@@ -106,6 +106,68 @@ async function loadGameModule(id) {
   return import(new URL(`../../arcade/games/${id}.js`, import.meta.url).href);
 }
 
+function stripJsComments(source) {
+  let out = "";
+  let index = 0;
+  let mode = "code";
+  let quote = "";
+  while (index < source.length) {
+    const ch = source[index];
+    const next = source[index + 1];
+    if (mode === "code") {
+      if (ch === "/" && next === "/") {
+        mode = "line";
+        index += 2;
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        mode = "block";
+        index += 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        mode = "string";
+        quote = ch;
+      }
+      out += ch;
+      index += 1;
+    } else if (mode === "line") {
+      if (ch === "\n") {
+        mode = "code";
+        out += ch;
+      }
+      index += 1;
+    } else if (mode === "block") {
+      if (ch === "*" && next === "/") {
+        mode = "code";
+        index += 2;
+      } else {
+        index += 1;
+      }
+    } else {
+      out += ch;
+      if (ch === "\\" && index + 1 < source.length) {
+        out += source[index + 1];
+        index += 2;
+        continue;
+      }
+      if (ch === quote) mode = "code";
+      index += 1;
+    }
+  }
+  return out;
+}
+
+function assertNoRenderedLdl(ctx, id, label) {
+  for (const text of ctx.texts) {
+    assert.equal(
+      /LDL-\d+/i.test(text),
+      false,
+      `${id} ${label} must not render LDL- text (drew ${JSON.stringify(text)})`,
+    );
+  }
+}
+
 function assertValidState(s, id, label = "state") {
   assert.ok(s && typeof s === "object", `${id} ${label} should be an object`);
   assert.ok(
@@ -165,6 +227,11 @@ test("wave 2 cartridge contract: all 20 modules are pure, start on title, draw o
       `${id} must only read profile gameplay buttons (no START/Home/X/Y/SELECT)`,
     );
     assert.match(source, /\bcreateRng\b/, `${id} should use the seeded RNG helper`);
+    assert.equal(
+      /LDL-\d+/i.test(stripJsComments(source)),
+      false,
+      `${id} rendered strings/source code outside comments must not contain LDL- ids`,
+    );
 
     const mod = await loadGameModule(id);
     assert.equal(typeof mod.createGame, "function", `${id} createGame export`);
@@ -198,6 +265,7 @@ test("wave 2 cartridge contract: all 20 modules are pure, start on title, draw o
       titleCtx.trace && titleCtx.trace.some((entry) => entry[0] === "rect"),
       `${id} title should paint pixels`,
     );
+    assertNoRenderedLdl(titleCtx, id, "title");
     const titleHash = JSON.stringify(titleCtx.trace);
 
     // Gameplay input is ignored while on the title screen (update may animate).
@@ -226,6 +294,7 @@ test("wave 2 cartridge contract: all 20 modules are pure, start on title, draw o
     const playCtx = makeCtx({ trace: true });
     game.render(playCtx);
     assert.ok(playCtx.drawCalls > 25, `${id} playing render should be visible`);
+    assertNoRenderedLdl(playCtx, id, "playing");
     assert.notEqual(
       JSON.stringify(playCtx.trace),
       titleHash,
@@ -321,7 +390,11 @@ test("wave 2 multi-level simulation: all 20 cartridges survive long deterministi
       for (let tick = 0; tick < 60 * 120; tick += 1) {
         const { pressed, held } = simulationPattern(patternIndex, tick);
         game.update(makeInputFrame(held, pressed, 0), 1 / 60);
-        if (tick % 60 === 0) game.render(ctx);
+        if (tick % 60 === 0) {
+          ctx.texts.length = 0;
+          game.render(ctx);
+          assertNoRenderedLdl(ctx, id, `playfield pattern ${patternIndex} tick ${tick}`);
+        }
         const s = game.getState();
         assertValidState(s, id, `pattern ${patternIndex} tick ${tick}`);
         assert.equal(s.levels, levels0, `${id} levels must stay constant for a run`);
@@ -329,6 +402,9 @@ test("wave 2 multi-level simulation: all 20 cartridges survive long deterministi
         sawStates.add(s.state);
         if (s.level > bestLevel) bestLevel = s.level;
         if (s.state === "won" || s.state === "over") {
+          const endCtx = makeCtx();
+          game.render(endCtx);
+          assertNoRenderedLdl(endCtx, id, `${s.state} ending pattern ${patternIndex}`);
           if (typeof s.message === "string" && s.message.trim().length > 0) {
             sawEndMessage = true;
           }

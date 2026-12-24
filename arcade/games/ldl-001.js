@@ -1244,7 +1244,7 @@ export function createGame({ seed = 1 } = {}) {
     txt(ctx, "SOLAR", 246, 219, "#ffb703", 8, "center");
     r(ctx, 104, 222, 12, 1, "#1e3a5c");
     r(ctx, 204, 222, 12, 1, "#1e3a5c");
-    txt(ctx, "LDL-001  ORBITAL PULSE LEAGUE FINALS", W / 2, 228, "#4e6a94", 7, "center");
+    txt(ctx, "ORBITAL PULSE LEAGUE FINALS", W / 2, 228, "#4e6a94", 7, "center");
   }
 
   function renderBackground(ctx, cf) {
@@ -1659,7 +1659,7 @@ export function createGame({ seed = 1 } = {}) {
       txt(ctx, "Recharge your retry cores and rally again.", W / 2, 146, "#9fb7d9", 8, "center");
       txt(ctx, `REACHED ${cf.name} - LEVEL ${level}/${levels}`, W / 2, 166, p.accent, 8, "center");
     }
-    txt(ctx, "LDL-001  PULSE COURT", W / 2, 190, "#4e6a94", 8, "center");
+    txt(ctx, "PULSE COURT", W / 2, 190, "#4e6a94", 8, "center");
   }
 
   function renderToast(ctx) {

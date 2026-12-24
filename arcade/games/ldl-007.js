@@ -1729,7 +1729,7 @@ export function createGame({ seed = 1 } = {}) {
       size: 11,
       align: "center",
     });
-    text(ctx, "LDL-007", 6, 6, { color: "#5f7488", size: 7, align: "left" });
+    text(ctx, "GRAVITY FOUNDRY", 6, 6, { color: "#5f7488", size: 7, align: "left" });
     text(ctx, "FOUNDRY STATION", W - 6, 6, { color: "#5f7488", size: 7, align: "right" });
   };
 

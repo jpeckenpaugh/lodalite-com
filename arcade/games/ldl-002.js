@@ -1210,7 +1210,7 @@ export function createGame({ seed = 1 } = {}) {
     // Prompt pulses between gold and white, always visible.
     const promptColor = Math.floor(animTime * 2.4) % 2 === 0 ? "#ffe08a" : "#ffffff";
     txt(ctx, "PRESS A / START", W / 2, 213, promptColor, 12, "center");
-    txt(ctx, "LDL-002  LUMINA MINERS GUILD", W / 2, 230, "#3f607c", 7, "center");
+    txt(ctx, "LUMINA MINERS GUILD", W / 2, 230, "#3f607c", 7, "center");
   }
 
   function drawBackground(ctx, cfg) {

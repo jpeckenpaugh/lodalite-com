@@ -2225,7 +2225,7 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, 70, 208, 180, 1, "#59e6ff");
     r(ctx, 70, 227, 180, 1, "#59e6ff");
     txt(ctx, "PRESS A / START", W / 2, 212, promptOn ? "#ffffff" : "#59e6ff", 13, "center");
-    txt(ctx, "LDL-004  //  DRIFT SECTOR", W / 2, 232, "#4f7aa3", 7, "center");
+    txt(ctx, "DRIFT SECTOR", W / 2, 232, "#4f7aa3", 7, "center");
   }
 
   function formatTime(sec) {
@@ -2280,7 +2280,7 @@ export function createGame({ seed = 1 } = {}) {
     txt(ctx, `FINAL SCORE ${String(score).padStart(6, "0")}`, W / 2, 176, "#ffe66d", 12, "center");
     txt(ctx, `TIME ${formatTime(elapsed)}  HULL ${hull}/${MAX_HULL}  RANK ${rank}`, W / 2, 194, "#7dffb3", 8, "center");
     txt(ctx, "THREE ZONES CLEARED // NOVA RETURNS TO PORT", W / 2, 218, "#59e6ff", 8, "center");
-    txt(ctx, "LDL-004  //  DRIFT SECTOR", W / 2, 232, "#4f7aa3", 7, "center");
+    txt(ctx, "DRIFT SECTOR", W / 2, 232, "#4f7aa3", 7, "center");
   }
 
   function renderOver(ctx) {

@@ -190,13 +190,40 @@ async function waitLaunchTip(page, visible, timeout = 8000) {
     (wantVisible) => {
       const meta = document.getElementById("game-meta");
       if (!meta) return false;
+      const classOk = meta.classList.contains("is-visible") === wantVisible;
+      const ariaOk = meta.getAttribute("aria-hidden") === String(!wantVisible);
+      if (!classOk || !ariaOk) return false;
+      if (!wantVisible) return true;
+      const style = getComputedStyle(meta);
+      const rect = meta.getBoundingClientRect();
       return (
-        meta.classList.contains("is-visible") === wantVisible &&
-        meta.getAttribute("aria-hidden") === String(!wantVisible)
+        rect.width > 0 &&
+        rect.height > 0 &&
+        style.visibility !== "hidden" &&
+        Number(style.opacity) > 0.5
       );
     },
     visible,
     { timeout, polling: 50 },
+  );
+}
+
+async function waitLaunchTipFullyHidden(page, timeout = 2500) {
+  await waitLaunchTip(page, false, timeout);
+  await page.waitForFunction(
+    () => {
+      const meta = document.getElementById("game-meta");
+      if (!meta) return false;
+      const style = getComputedStyle(meta);
+      return (
+        !meta.classList.contains("is-visible") &&
+        meta.getAttribute("aria-hidden") === "true" &&
+        style.visibility === "hidden" &&
+        Number(style.opacity) <= 0.05
+      );
+    },
+    null,
+    { timeout: 2000, polling: 50 },
   );
 }
 
@@ -246,10 +273,12 @@ async function launchViaController(display, controller, cdp, gameId, { startRun 
   await quickTapButton(controller, cdp, "A");
   await waitGameOpen(page, gameId);
   await waitGameTitle(page, gameId);
+  await waitLaunchTipFullyHidden(page, 1500);
   await waitControllerProfile(controller, gameId);
   if (startRun) {
     await quickTapButton(controller, cdp, "START");
     await waitGamePlaying(page, gameId);
+    await waitLaunchTip(page, true, 1500);
   }
 }
 
@@ -1045,6 +1074,10 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
           ),
           metaTransientCss:
             metaStyle?.position === "absolute" && metaStyle?.pointerEvents === "none",
+          metaVisible: visible(meta),
+          metaClass: meta?.className || "",
+          metaAria: meta?.getAttribute("aria-hidden"),
+          metaPromptChips: meta?.querySelectorAll("#game-prompts .prompt-chip").length || 0,
           brandVisible: Array.from(
             document.querySelectorAll(".brand-cluster, .brand-title, .brand-kicker, .brand-mark"),
           ).filter(visible).length,
@@ -1133,6 +1166,10 @@ test("arcade shell layout: full-bleed 4:3 canvas, compact library, no overflow/c
       assert.equal(game.legacyHudVisible, false, `${label} legacy HUD row hidden`);
       assert.equal(game.barHasPromptStrip, false, `${label} bar should not hold prompts`);
       assert.equal(game.metaTransientCss, true, `${label} launch tip should be transient CSS`);
+      assert.equal(game.metaVisible, false, `${label} launch tip hidden on title`);
+      assert.equal(game.metaClass.includes("is-visible"), false, `${label} title tip no visible class`);
+      assert.equal(game.metaAria, "true", `${label} title tip aria-hidden`);
+      assert.ok(game.metaPromptChips > 0, `${label} staged prompt chips remain in DOM`);
       assert.equal(game.brandVisible, 0, `${label} no branding in game view`);
       assert.equal(game.sharedHudDisplay, "none", `${label} shared HUD hidden`);
       assert.equal(game.gameLdlExists, false, `${label} game LDL node removed`);
@@ -1253,6 +1290,10 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
       pauseOverlayVisible: visible(document.getElementById("pause-overlay")),
       resultOverlayVisible: visible(document.getElementById("result-overlay")),
       barVisible: visible(document.getElementById("game-overlay-bar")),
+      metaVisible: visible(document.getElementById("game-meta")),
+      metaClass: document.getElementById("game-meta")?.className || "",
+      metaAria: document.getElementById("game-meta")?.getAttribute("aria-hidden"),
+      metaPromptCount: document.querySelectorAll("#game-meta #game-prompts .prompt-chip").length,
     };
   });
   assert.equal(titleChrome.statsVisible, false, "stat chips hidden on title");
@@ -1261,12 +1302,17 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal(titleChrome.pauseOverlayVisible, false, "no pause overlay on title");
   assert.equal(titleChrome.resultOverlayVisible, false, "no result overlay on title");
   assert.equal(titleChrome.barVisible, true, "title still shows the transient bar");
+  assert.equal(titleChrome.metaVisible, false, "launch tip hidden on title");
+  assert.equal(titleChrome.metaClass.includes("is-visible"), false, "title tip has no visible class");
+  assert.equal(titleChrome.metaAria, "true", "title tip marked aria-hidden");
+  assert.ok(titleChrome.metaPromptCount > 0, "prompt DOM stays staged for later tip display");
 
   // Pausing on the title is rejected; START confirms the title and starts play.
   assert.equal(await page.evaluate(() => window.__ARCADE_TEST__.pause()), false);
   assert.equal((await arcadeState(page)).paused, false, "title must ignore pause");
   await quickTapButton(controller, cdp, "START");
   await waitGamePlaying(page, "ldl-001");
+  await waitLaunchTip(page, true, 1500);
   const pulse = await arcadeState(page);
   assert.equal(pulse.gameState, "playing");
   assert.equal(pulse.game.title, "Pulse Court");
@@ -1413,7 +1459,7 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal(shell.bezelPadding, "0px");
   assert.equal(shell.legacyHudVisible, false, "legacy HUD row/quick actions should be gone");
   assert.equal(shell.barHasPromptStrip, false, "prompts/hint should live outside the persistent bar");
-  assert.equal(shell.metaVisible, true, "launch tip should be briefly visible initially");
+  assert.equal(shell.metaVisible, true, "launch tip visible after START confirms title");
   assert.match(shell.metaClass, /is-visible/);
   assert.equal(shell.metaAria, "false");
   assert.equal(shell.metaPromptCount, 4);
@@ -1560,6 +1606,7 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
     beforeRetry.game.seed,
   );
   assert.equal((await page.locator("#result-overlay").isVisible()), false);
+  await waitLaunchTip(page, true, 1500);
 
   // Universal Home button returns to the library and restores arcade-library.
   const beforeHome = await controllerState(controller);
@@ -1583,6 +1630,7 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal((await page.locator("#game-title").textContent()).trim(), "Drift Sector");
   assert.equal(await page.locator("#game-ldl").count(), 0);
   assert.equal((await arcadeState(page)).gameState, "title");
+  await waitLaunchTipFullyHidden(page, 1500);
   await quickTapButton(controller, cdp, "START");
   await waitGamePlaying(page, "ldl-004");
   await quickTapButton(controller, cdp, "UP");
@@ -1633,8 +1681,17 @@ test("arcade game chrome: launch tip fades ~5s, overlay bar auto-hides ~4s, reap
   await waitGameTitle(page, "ldl-013");
   assert.equal((await arcadeState(page)).gameState, "title", "launch starts on title");
   assert.equal(await page.locator("#game-pause-btn").isVisible(), false, "pause button hidden on title");
+  await waitLaunchTipFullyHidden(page, 1500);
+  assert.equal(await page.locator("#game-meta").isVisible(), false, "launch tip hidden on title");
+  await page.waitForTimeout(300);
+  await waitLaunchTipFullyHidden(page, 500);
+
+  // Enter confirms the title and starts the run; the tip appears only now.
+  await page.evaluate(() => document.activeElement?.blur?.());
+  await page.keyboard.press("Enter");
+  await waitGamePlaying(page, "ldl-013");
+  const startedAt = Date.now();
   await waitLaunchTip(page, true, 1500);
-  const launchedAt = Date.now();
   const initialTip = await page.evaluate(() => {
     const meta = document.getElementById("game-meta");
     const bar = document.getElementById("game-overlay-bar");
@@ -1661,16 +1718,16 @@ test("arcade game chrome: launch tip fades ~5s, overlay bar auto-hides ~4s, reap
   assert.equal(initialTip.barHidden, false);
 
   await waitOverlayBar(page, true, 6500);
-  const barHideMs = Date.now() - launchedAt;
+  const barHideMs = Date.now() - startedAt;
   assert.ok(
     barHideMs >= 2500 && barHideMs <= 6500,
     `overlay bar should auto-hide around 4s (observed ${barHideMs}ms)`,
   );
   await waitLaunchTip(page, false, 3500);
-  const tipHideMs = Date.now() - launchedAt;
+  const tipHideMs = Date.now() - startedAt;
   assert.ok(
     tipHideMs >= 3000 && tipHideMs <= 7500,
-    `launch tip should fade around 4.5-5s (observed ${tipHideMs}ms)`,
+    `launch tip should fade around 4.5s after start (observed ${tipHideMs}ms)`,
   );
   await page.waitForFunction(
     () => {
@@ -1745,13 +1802,6 @@ test("arcade game chrome: launch tip fades ~5s, overlay bar auto-hides ~4s, reap
   await page.mouse.move(300, 300);
   await waitOverlayBar(page, false, 2500);
   await assertFullscreenToggle(page, "#game-fullscreen-btn");
-
-  // Confirm the title screen so pause/resume can be exercised.
-  await page.evaluate(() => {
-    document.activeElement?.blur?.();
-    window.__ARCADE_TEST__.startRun();
-  });
-  await waitGamePlaying(page, "ldl-013");
   await page.locator("#game-pause-btn").waitFor({ state: "visible", timeout: 2000 });
 
   // Pausing keeps the bar persistently visible past the auto-hide delay.
@@ -1826,6 +1876,7 @@ test("arcade paired controller: neutral input heartbeats should not pin the over
   const arcade = await pairArcade(t, browser);
   const { page, controller, cdp } = arcade;
   await launchViaController(arcade.display, controller, cdp, "ldl-013");
+  await waitLaunchTip(page, true, 1500);
 
   const hid = await page
     .waitForFunction(
@@ -1845,7 +1896,7 @@ test("arcade paired controller: neutral input heartbeats should not pin the over
   assert.equal(
     hid,
     true,
-    "paired controller heartbeats must not keep the overlay bar pinned; expected auto-hide ~4s after launch",
+    "paired controller heartbeats must not keep the overlay bar pinned; expected auto-hide ~4s after start",
   );
 
   await quickTapButton(controller, cdp, "UP");
@@ -2101,7 +2152,7 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   assert.equal(hud.barText.includes("—"), false, "no em-dash placeholders in visible bar");
   assert.equal(/LDL-\d+/.test(hud.barText), false, "overlay bar should not show LDL IDs");
   assert.equal(hud.hint, profile.hint);
-  assert.equal(hud.metaVisible, true, "launch tip should be visible on launch");
+  assert.equal(hud.metaVisible, true, "launch tip visible after START starts the run");
   assert.equal(hud.metaAria, "false");
   assert.deepEqual(hud.prompts, [
     { key: "D-PAD", label: "Move" },
@@ -2297,7 +2348,7 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   assert.equal(/[—–]/.test(gravityHud.barText), false, "no em-dash placeholders in the bar");
   assert.equal(/LDL-\d+/.test(gravityHud.barText), false, "bar should show title only");
   assert.equal(/LDL-\d+/.test(gravityHud.visibleText), false, "game view should not show LDL IDs");
-  assert.equal(gravityHud.metaVisible, true, "launch tip should be transiently visible");
+  assert.equal(gravityHud.metaVisible, true, "launch tip visible after starting the run");
   assert.equal(gravityHud.hint, GAMES["ldl-007"].controller.hint);
   const promptLabels = (await page.locator("#game-prompts .prompt-label").allTextContents()).map((v) =>
     v.trim(),
@@ -2432,6 +2483,7 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
     );
   }, seed1);
   assert.equal(await page.locator("#result-overlay").isVisible(), false);
+  await waitLaunchTip(page, true, 1500);
   assert.equal(await page.locator("#hud-score").textContent(), "0");
   assert.equal((await arcadeState(page)).best, bestAfter1, "best should survive retry");
   const seed2 = (await arcadeState(page)).game.seed;
@@ -2451,6 +2503,7 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
     );
   }, seed2);
   assert.equal(await page.locator("#result-overlay").isVisible(), false);
+  await waitLaunchTip(page, true, 1500);
   const seed3 = (await arcadeState(page)).game.seed;
   assert.notEqual(seed3, seed2);
   assert.ok((await arcadeState(page)).best >= over2.score);
@@ -2532,6 +2585,8 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
     "game view should not display LDL IDs",
   );
   assert.equal(await page.locator("#game-pause-btn").isVisible(), false, "pause hidden on title");
+  await waitLaunchTipFullyHidden(page, 1500);
+  assert.equal(await page.locator("#game-meta").isVisible(), false, "launch tip hidden on deep-link title");
   const deepCanvas = await canvasInfo(page);
   assert.equal(deepCanvas.width, 320);
   assert.equal(deepCanvas.height, 240);
@@ -2543,6 +2598,7 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   // Enter = START confirms the title screen, then later pauses/resumes.
   await page.keyboard.press("Enter");
   await waitGamePlaying(page, "ldl-001");
+  await waitLaunchTip(page, true, 1500);
 
   // H returns from the game to the library.
   await page.keyboard.press("h");
@@ -3022,6 +3078,53 @@ test("arcade wave 2 level chip: hidden on title, shows LEVEL 1/3 while playing, 
   assertNoErrors(errors);
 });
 
+test("arcade wave 2 launch tip: hidden on title, appears after START, hides on pause, and reappears/fades after retry skipTitle", { timeout: 40_000 }, async (t) => {
+  const display = await openArcadeDisplay(t, browser, { game: "ldl-001", seed: 42 });
+  const { page, errors } = display;
+  await waitGameTitle(page, "ldl-001");
+
+  // Title: no visible launch tip, even after a little title animation time.
+  await waitLaunchTipFullyHidden(page, 1500);
+  assert.equal(await page.locator("#game-meta").isVisible(), false, "launch tip hidden on title");
+  await page.waitForTimeout(300);
+  await waitLaunchTipFullyHidden(page, 500);
+  assert.equal(await page.locator("#game-meta").isVisible(), false, "title keeps tip hidden");
+
+  // Starting the run reveals the transient tip.
+  await page.keyboard.press("Enter");
+  await waitGamePlaying(page, "ldl-001");
+  await waitLaunchTip(page, true, 1500);
+  assert.equal(await page.locator("#game-meta").isVisible(), true, "tip visible after START");
+
+  // Pausing while the tip is active hides it; resuming does not resurrect it.
+  await page.keyboard.press("Escape");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === true);
+  await waitLaunchTipFullyHidden(page, 1500);
+  assert.equal(await page.locator("#game-meta").isVisible(), false, "pause hides active launch tip");
+  assert.equal(await page.locator("#pause-overlay").isVisible(), true);
+  await page.keyboard.press("Escape");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === false);
+  await page.waitForTimeout(200);
+  await waitLaunchTipFullyHidden(page, 500);
+  assert.equal(await page.locator("#game-meta").isVisible(), false, "resume keeps tip hidden");
+
+  // Retry skipTitle goes straight to playing and shows/fades the tip again.
+  const beforeRetry = await arcadeState(page);
+  await page.evaluate(() => window.__ARCADE_TEST__.retry());
+  await waitGamePlaying(page, "ldl-001");
+  const retryStartedAt = Date.now();
+  assert.notEqual((await arcadeState(page)).game.seed, beforeRetry.game.seed);
+  await waitLaunchTip(page, true, 1500);
+  assert.equal(await page.locator("#game-meta").isVisible(), true, "retry skipTitle shows tip");
+  await waitLaunchTipFullyHidden(page, 6500);
+  const retryFadeMs = Date.now() - retryStartedAt;
+  assert.ok(
+    retryFadeMs >= 3000 && retryFadeMs <= 7500,
+    `retry launch tip should fade ~4.5s after retry (observed ${retryFadeMs}ms)`,
+  );
+  assertNoErrors(errors);
+});
+
 // ---------------------------------------------------------------------------
 // Pairing overlay blocks library and game input (local + remote hook)
 // ---------------------------------------------------------------------------
@@ -3242,6 +3345,7 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
     );
     await waitGameOpen(page, id, 8000);
     await waitGameTitle(page, id, 8000);
+    await waitLaunchTipFullyHidden(page, 1500);
     await assertControllerProfile(controller, id);
     await waitCanvasPainted(page, 500, 3000);
 
@@ -3287,6 +3391,9 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
         pauseVisible: visible(document.getElementById("game-pause-btn")),
         pauseOverlay: visible(document.getElementById("pause-overlay")),
         resultOverlay: visible(document.getElementById("result-overlay")),
+        metaVisible: visible(document.getElementById("game-meta")),
+        metaClass: document.getElementById("game-meta")?.className || "",
+        metaAria: document.getElementById("game-meta")?.getAttribute("aria-hidden"),
         overlaysHidden:
           document.getElementById("pause-overlay")?.hidden === true &&
           document.getElementById("result-overlay")?.hidden === true,
@@ -3297,6 +3404,9 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
     assert.equal(titleUi.pauseVisible, false, `${id} pause button hidden on title`);
     assert.equal(titleUi.pauseOverlay, false, `${id} no pause overlay on title`);
     assert.equal(titleUi.resultOverlay, false, `${id} no result overlay on title`);
+    assert.equal(titleUi.metaVisible, false, `${id} launch tip hidden on title`);
+    assert.equal(titleUi.metaClass.includes("is-visible"), false, `${id} title tip has no visible class`);
+    assert.equal(titleUi.metaAria, "true", `${id} title tip aria-hidden`);
     assert.equal(titleUi.overlaysHidden, true, `${id} overlays hidden on title`);
 
     // Pause is rejected on title; START confirms and begins level 1.
@@ -3309,6 +3419,7 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
     const confirmButton = index % 2 === 1 && allowed.has("A") ? "A" : "START";
     await quickTapButton(controller, cdp, confirmButton);
     await waitGamePlaying(page, id, 8000);
+    await waitLaunchTip(page, true, 1500);
     await waitCanvasHashChange(page, titleCanvas.hash, 3000);
 
     const before = await arcadeState(page);
@@ -3356,6 +3467,8 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
         timeText: document.getElementById("hud-time")?.textContent || "",
         visibleStatsText: stats?.innerText.replace(/\s+/g, " ").trim() || "",
         visiblePromptChips: bar?.querySelectorAll(".prompt-strip .prompt-chip").length || 0,
+        metaVisible: visible(document.getElementById("game-meta")),
+        metaAria: document.getElementById("game-meta")?.getAttribute("aria-hidden"),
         metaPromptChips: document.querySelectorAll("#game-meta #game-prompts .prompt-chip").length,
         hint: document.getElementById("game-hint")?.textContent?.trim() || "",
         sharedHudDisplay: getComputedStyle(document.getElementById("lodalite-hud")).display,
@@ -3398,6 +3511,8 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
       `${id} status label should not duplicate visibly`,
     );
     assert.equal(hud.visiblePromptChips, 0, `${id} overlay bar should not hold prompt chips`);
+    assert.equal(hud.metaVisible, true, `${id} launch tip visible after START/A starts the run`);
+    assert.equal(hud.metaAria, "false", `${id} launch tip aria-visible after start`);
     assert.ok(hud.metaPromptChips > 0, `${id} transient launch tip should hold prompt chips`);
     assert.equal(hud.hint, GAMES[id].controller.hint, `${id} transient hint text`);
     assert.equal(hud.sharedHudDisplay, "none", `${id} shared HUD should stay hidden`);

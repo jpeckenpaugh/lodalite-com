@@ -1819,7 +1819,7 @@ export function createGame({ seed = 1 } = {}) {
     ringCircle(ctx, 160, emblemY + 18, pulseR, "rgba(159,242,255,0.20)", 1);
 
     // Logo lettering with shadow and accent underline.
-    text(ctx, "DRIFTWATCH ARCHIVE // LDL-010", W / 2, 3, {
+    text(ctx, "DRIFTWATCH ARCHIVE", W / 2, 3, {
       color: "#5d86b0",
       size: 7,
       align: "center",

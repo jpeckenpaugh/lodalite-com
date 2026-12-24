@@ -2172,7 +2172,7 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     // Eyebrow.
-    text(ctx, "LDL-015  ·  WIND RIDER", W / 2, 12, { color: "#ffd9a8", size: 8, align: "center" });
+    text(ctx, "WIND RIDER", W / 2, 12, { color: "#ffd9a8", size: 8, align: "center" });
 
     // Logo lettering with pixel shadow.
     const drawLogo = (str, y, size, color, shadow, accent) => {

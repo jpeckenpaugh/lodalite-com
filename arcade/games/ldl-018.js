@@ -2338,7 +2338,7 @@ export function createGame({ seed = 1 } = {}) {
     ctx.fillText("THE CITY SLEEPS. THE COURIER IS GONE.", 30, 197);
     ctx.fillStyle = "#8fa3b8";
     ctx.font = "bold 7px monospace";
-    ctx.fillText("LDL-018  MIDNIGHT COURIER", 30, 208);
+    ctx.fillText("MIDNIGHT COURIER", 30, 208);
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
   }
@@ -2515,7 +2515,7 @@ export function createGame({ seed = 1 } = {}) {
 
     ctx.fillStyle = "#4f6382";
     ctx.font = "bold 6px monospace";
-    ctx.fillText("LDL-018  ·  ORIGINAL CARTRIDGE  ·  TOWER NOCTURNE AT MIDNIGHT", W / 2, 235);
+    ctx.fillText("ORIGINAL CARTRIDGE  ·  TOWER NOCTURNE AT MIDNIGHT", W / 2, 235);
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
   }

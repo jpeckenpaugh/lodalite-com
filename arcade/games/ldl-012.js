@@ -2448,7 +2448,7 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, Math.round(mx), Math.round(my), 1, 1, shade);
     }
 
-    text(ctx, "LDL-012  ·  UNDERMINE MINING GUILD", W / 2, 6, {
+    text(ctx, "UNDERMINE MINING GUILD", W / 2, 6, {
       color: "#9c8a6c",
       size: 7,
       align: "center",
