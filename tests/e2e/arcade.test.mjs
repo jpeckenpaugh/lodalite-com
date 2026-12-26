@@ -3246,12 +3246,7 @@ test("arcade wave 2 title pairing gate: pairing overlay on title does not pause,
   const { page, errors } = display;
   await waitGameTitle(page, "ldl-003");
   assert.equal(await page.locator("#game-pause-btn").isVisible(), false, "pause hidden on title");
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(80);
-  const escapedTitle = await arcadeState(page);
-  assert.equal(escapedTitle.gameState, "title", "Escape must not leave title");
-  assert.equal(escapedTitle.paused, false, "Escape pause is ignored on title");
-  assert.equal(await page.locator("#pause-overlay").isVisible(), false);
+  assert.equal(await page.locator("#pause-overlay").isVisible(), false, "no pause overlay on title");
 
   await page.evaluate(() => window.__LODALITE_DISPLAY_TEST__.openPairing());
   await page.waitForFunction(
@@ -3263,7 +3258,7 @@ test("arcade wave 2 title pairing gate: pairing overlay on title does not pause,
     null,
     { timeout: 8000 },
   );
-  for (const key of ["Enter", "z", "ArrowUp", "Escape", "h"]) {
+  for (const key of ["Enter", "a", "ArrowUp", "Escape", "h"]) {
     await page.keyboard.press(key);
   }
   await page.waitForTimeout(150);
@@ -3455,7 +3450,7 @@ test("arcade pairing overlay blocks library and active-game input until closed",
   await sendRemote(18, 0);
   await sendRemote(19, BITS.START);
   await sendRemote(20, 0);
-  for (const key of ["ArrowUp", "z", "Enter", "Escape", "h"]) {
+  for (const key of ["ArrowUp", "a", "Enter", "Escape", "h"]) {
     await page.keyboard.press(key);
   }
   await waitRemoteSeq(page, 20, 3000);

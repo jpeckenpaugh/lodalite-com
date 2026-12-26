@@ -209,7 +209,7 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   keyboard fallback covers arrow navigation, tile focus highlight +
   Enter launch, A/Space = A, B = B, X favorite, Y view cycling, Escape
   pause/resume, and H home
-- Wave 2 title gating: pause/Escape are rejected on title; title reconnect
+- Wave 2 title gating: pause is ignored on title (Escape/B return to library); title reconnect
   disconnect does not pause or show the pause overlay, A cannot clear the
   `requireStart` gate or start the run, START clears the gate and starts level 1
   directly; opening pairing over a title does not pause, blocks keyboard input
