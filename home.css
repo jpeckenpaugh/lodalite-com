@@ -593,7 +593,6 @@ svg {
   gap: clamp(14px, 2vw, 26px);
   width: min(100%, 1180px);
   min-width: 0;
-  margin-top: clamp(12px, 1.8vmin, 18px);
   padding: clamp(13px, 1.4vw, 18px) clamp(14px, 1.8vw, 22px);
   overflow: hidden;
   border: 1px solid var(--border);
@@ -634,6 +633,10 @@ svg {
     transparent
   );
   opacity: 0.7;
+}
+
+.arcade-entry + .game-grid {
+  margin-top: clamp(12px, 1.8vmin, 18px);
 }
 
 .arcade-entry:hover {
@@ -877,8 +880,11 @@ svg {
     font-size: 0.72rem;
   }
 
-  .arcade-entry {
+  .arcade-entry + .game-grid {
     margin-top: 12px;
+  }
+
+  .arcade-entry {
     padding: 14px 14px 16px;
     border-radius: 18px;
   }

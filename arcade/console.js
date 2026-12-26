@@ -16,7 +16,7 @@ import {
 import { openPairingOverlay, isPairingOverlayOpen } from "../shared/display/pairing.js";
 import { toggleFullscreen } from "../shared/display/fullscreen.js";
 import { showToast } from "../shared/display/hud.js";
-import { FIXED_DT } from "./engine/constants.js";
+import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT, FIXED_DT } from "./engine/constants.js";
 import { createArcadeInput } from "./engine/input.js";
 import { beep, unlockAudio } from "./engine/audio.js";
 import { createLibrary, LIBRARY_VIEWS } from "./library.js";
@@ -49,17 +49,15 @@ const LIBRARY_VIEW_ALIASES = Object.freeze({
 
 const KEY_TO_BIT = Object.freeze({
   ArrowUp: UP,
-  KeyW: UP,
   ArrowDown: DOWN,
-  KeyS: DOWN,
   ArrowLeft: LEFT,
-  KeyA: LEFT,
   ArrowRight: RIGHT,
-  KeyD: RIGHT,
-  KeyZ: A,
-  KeyJ: A,
-  KeyX: B,
-  KeyK: B,
+  // Letter keys match the console's button labels. Space is a second A key.
+  KeyA: A,
+  Space: A,
+  KeyB: B,
+  KeyX: X,
+  KeyY: Y,
   Enter: START,
   NumpadEnter: START,
 });
@@ -71,6 +69,11 @@ const libraryViewEl = document.getElementById("library-view");
 const gameViewEl = document.getElementById("game-view");
 const canvas = document.getElementById("game-canvas");
 const ctx = canvas?.getContext("2d") || null;
+// Supersampling factor for the canvas backing store. Games keep drawing in
+// 320x240 logical coordinates; the context transform maps those to a larger
+// integer-multiple backing store so text rasterizes crisply while rects and
+// sprites stay on an even pixel grid.
+let renderScale = 1;
 const pauseOverlayEl = document.getElementById("pause-overlay");
 const pauseNoteEl = document.getElementById("pause-note");
 const pauseResumeBtn = document.getElementById("pause-resume-btn");
@@ -556,6 +559,32 @@ function applyViewDom() {
   if (gameViewEl) gameViewEl.hidden = view !== "game";
   document.body.classList.toggle("arcade-playing", view === "game");
   updateNativeGamepad();
+  resizeCanvasBacking();
+}
+
+function resizeCanvasBacking() {
+  if (!canvas) return;
+  const dpr = Math.max(1, Number(window.devicePixelRatio) || 1);
+  const rect = canvas.getBoundingClientRect();
+  const frameRect = canvas.parentElement?.getBoundingClientRect();
+  const cssWidth = rect.width || frameRect?.width || VIRTUAL_WIDTH;
+  const cssHeight = rect.height || frameRect?.height || VIRTUAL_HEIGHT;
+  if (cssWidth <= 0 || cssHeight <= 0) return;
+  // Largest integer multiple of the 320x240 virtual display that fits the
+  // canvas at its displayed device-pixel size. Integer scaling keeps every
+  // logical pixel on an even device-pixel grid.
+  const fit = Math.min(
+    (cssWidth * dpr) / VIRTUAL_WIDTH,
+    (cssHeight * dpr) / VIRTUAL_HEIGHT,
+  );
+  const scale = Math.max(1, Math.min(8, Math.round(fit)));
+  if (renderScale !== scale || canvas.width !== VIRTUAL_WIDTH * scale || canvas.height !== VIRTUAL_HEIGHT * scale) {
+    renderScale = scale;
+    canvas.width = VIRTUAL_WIDTH * scale;
+    canvas.height = VIRTUAL_HEIGHT * scale;
+    if (appEl) appEl.dataset.renderScale = String(scale);
+  }
+  if (ctx) ctx.imageSmoothingEnabled = false;
 }
 
 function computeNativePadVisible() {
@@ -1147,6 +1176,7 @@ async function launchGame(id, options = {}) {
   clearTouchInputs();
   syncArcadeInput();
   applyViewDom();
+  resizeCanvasBacking();
   setupGameChrome(id);
   setLoading(false);
   if (pauseOverlayEl) pauseOverlayEl.hidden = true;
@@ -1239,6 +1269,10 @@ function triggerHome(source = "remote") {
 function handleEscapeKey() {
   if (pairingOpen || control.requireStart) return;
   if (view !== "game" || !currentGame || currentGame.ended) return;
+  if (currentGamePhase() === "title") {
+    goHome();
+    return;
+  }
   if (paused) resumeGame();
   else pauseGame();
 }
@@ -1251,17 +1285,14 @@ function resolveEventCode(event) {
   if (key === "Escape") return "Escape";
   if (key === "Backspace") return "Backspace";
   if (key === "Enter") return "Enter";
+  if (key === " ") return "Space";
   if (key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight") return key;
   if (key.length === 1) {
     const lower = key.toLowerCase();
-    if (lower === "w") return "KeyW";
-    if (lower === "s") return "KeyS";
     if (lower === "a") return "KeyA";
-    if (lower === "d") return "KeyD";
-    if (lower === "z") return "KeyZ";
-    if (lower === "j") return "KeyJ";
+    if (lower === "b") return "KeyB";
     if (lower === "x") return "KeyX";
-    if (lower === "k") return "KeyK";
+    if (lower === "y") return "KeyY";
     if (lower === "h") return "KeyH";
   }
   return "";
@@ -1301,6 +1332,76 @@ function releaseLocalBit(code) {
   syncArcadeInput();
 }
 
+// Route keyboard A/B/START directly while a modal overlay (title, pause,
+// result) is active. Going through the held-mask edge detector here would let
+// suppression from a still-held movement/pause key swallow fresh key presses.
+function handleModalKey(code, event) {
+  if (pairingOpen || view !== "game" || !currentGame) return false;
+  const bit = KEY_TO_BIT[code];
+  if (!bit) return false;
+  const isA = bit === A;
+  const isB = bit === B;
+  const isStart = bit === START;
+  if (!isA && !isB && !isStart) return false;
+
+  if (control.requireStart) {
+    // Reconnect gate: only START clears it, matching handleEdges().
+    if (!isStart) return false;
+    event.preventDefault();
+    if (event.repeat) return true;
+    control.requireStart = false;
+    if (currentGame.ended) retryGame();
+    else if (paused) resumeGame();
+    else if (currentGamePhase() === "title") startRunFromTitle();
+    updateOverlays();
+    return true;
+  }
+
+  if (currentGame.ended) {
+    if (isA || isStart) {
+      event.preventDefault();
+      if (!event.repeat) retryGame();
+      return true;
+    }
+    if (isB) {
+      event.preventDefault();
+      if (!event.repeat) goHome();
+      return true;
+    }
+    return false;
+  }
+
+  if (paused) {
+    if (isStart) {
+      event.preventDefault();
+      if (!event.repeat) resumeGame();
+      return true;
+    }
+    if (isB) {
+      event.preventDefault();
+      if (!event.repeat) goHome();
+      return true;
+    }
+    return false;
+  }
+
+  if (currentGamePhase() === "title") {
+    if (isA || isStart) {
+      event.preventDefault();
+      if (!event.repeat) startRunFromTitle();
+      return true;
+    }
+    if (isB) {
+      event.preventDefault();
+      if (!event.repeat) goHome();
+      return true;
+    }
+    return false;
+  }
+
+  return false;
+}
+
 function onKeyDown(event) {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const code = resolveEventCode(event);
@@ -1308,9 +1409,25 @@ function onKeyDown(event) {
   if (isTypingTarget(event.target)) return;
   unlockAudioOnce();
 
-  if (isInteractiveTarget(event.target) && (code === "Enter" || event.key === " ")) {
-    // Let native button/link activation work while keyboard focus is on a control.
+  const activeGameplay =
+    view === "game" &&
+    currentGame &&
+    !paused &&
+    !currentGame.ended &&
+    !currentGame.failed &&
+    currentGamePhase() !== "title";
+
+  if (
+    isInteractiveTarget(event.target) &&
+    (code === "Enter" || event.key === " ") &&
+    !activeGameplay
+  ) {
+    // Let native button/link activation work while keyboard focus is on a control
+    // in menus and overlays. During active gameplay Space/A always reach the game.
     return;
+  }
+  if (activeGameplay && event.target instanceof HTMLElement) {
+    event.target.blur?.();
   }
 
   if (pairingOpen) return;
@@ -1321,14 +1438,6 @@ function onKeyDown(event) {
     return;
   }
 
-  if (code === "Space") {
-    if (view === "library" && !control.requireStart) {
-      event.preventDefault();
-      if (!event.repeat) library.toggleFavorite();
-    }
-    return;
-  }
-
   if (code === "Escape" || code === "Backspace" || code === "KeyH") {
     event.preventDefault();
     if (event.repeat) return;
@@ -1336,6 +1445,8 @@ function onKeyDown(event) {
     else triggerHome("local");
     return;
   }
+
+  if (handleModalKey(code, event)) return;
 
   const bit = KEY_TO_BIT[code];
   if (!bit) return;
@@ -1806,7 +1917,10 @@ function frameLoop(now) {
     }
     if (currentGame && !currentGame.failed) {
       try {
-        if (ctx) ctx.imageSmoothingEnabled = false;
+        if (ctx) {
+          ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+          ctx.imageSmoothingEnabled = false;
+        }
         currentGame.instance.render(ctx);
       } catch (error) {
         handleRuntimeError(error, "render");
@@ -1986,9 +2100,21 @@ function bindUi() {
       // Optional pointer capability query.
     }
   }
-  window.addEventListener("resize", refreshTouchMode);
-  window.addEventListener("orientationchange", refreshTouchMode);
-  window.visualViewport?.addEventListener("resize", refreshTouchMode);
+  window.addEventListener("resize", () => {
+    refreshTouchMode();
+    resizeCanvasBacking();
+  });
+  window.addEventListener("orientationchange", () => {
+    refreshTouchMode();
+    resizeCanvasBacking();
+  });
+  window.visualViewport?.addEventListener("resize", () => {
+    refreshTouchMode();
+    resizeCanvasBacking();
+  });
+  if (typeof ResizeObserver === "function" && canvas?.parentElement) {
+    new ResizeObserver(() => resizeCanvasBacking()).observe(canvas.parentElement);
+  }
   window.addEventListener(
     "pointerdown",
     () => {

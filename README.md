@@ -42,8 +42,8 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
   hazards, bonus pickups/power-ups, escalating objectives, and an ending. The
   game HUD tracks score, best, level, and optional lives/time.
 - Browse **All Games**, **Favorites**, and **Recently Played** with the D-pad;
-  A launches, B goes back, X favorites, Y/Start cycles views. Each cover has
-  original pixel art and its LDL number.
+  A launches, B goes back, X favorites, Y/Start cycles views. Each tile shows a
+  gameplay screenshot from the beginning of level 1.
 - The phone keeps a universal **Home** button to return to the library from any
   game. Each game maps to the D-pad plus at most two actions (A/B), START
   pauses/resumes, and labels/prompts update with the active cartridge.
@@ -74,13 +74,13 @@ display FPS.
 
 ## Architecture
 
-- **Lobby** — static `index.html` + `home.css` + `home.js` 10-tile game grid plus
-  a Retro Arcade collection entry.
+- **Lobby** — static `index.html` + `home.css` + `home.js` Retro Arcade banner
+  above the 10-tile game grid.
 - **Games** — zero-build game pages at root `/<game-id>/`, each with a display
   adapter under its `display/` directory and optional game-side remote seams.
 - **Retro Arcade console** — `arcade/` with a shared 320×240 fixed-60Hz engine
   (`arcade/engine/`), 20 cartridge modules (`arcade/games/ldl-001.js` …
-  `ldl-020.js`), cartridge covers, and the persistent-pairing library shell.
+  `ldl-020.js`), gameplay screenshot tiles, and the persistent-pairing library shell.
 - **Shared display shell** — `shared/display/` provides session creation,
   pairing QR overlay, connection/reconnect handling, HUD, fullscreen, FPS
   reporting, and the controller relay test hook.

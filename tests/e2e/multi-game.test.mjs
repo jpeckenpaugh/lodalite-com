@@ -490,6 +490,30 @@ test("home menu: root shows ten classic games plus Retro Arcade entry, links wor
   assertNoErrors(errors);
 
   await page.goto(`${STATIC_BASE}/`, { waitUntil: "load" });
+  const homeOrder = await page.evaluate(() => {
+    const main = document.getElementById("games");
+    const entry = main?.querySelector("a.arcade-entry");
+    const grid = main?.querySelector(".game-grid");
+    const entryRect = entry?.getBoundingClientRect();
+    const gridRect = grid?.getBoundingClientRect();
+    return {
+      entryBeforeGrid: Boolean(
+        entry &&
+          grid &&
+          entry.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+      entryAboveGrid: Boolean(entryRect && gridRect && entryRect.top < gridRect.top),
+      cardsInGrid: grid?.querySelectorAll("a.game-card").length || 0,
+      removedLabels: /Vibe Games|Laptop \+ phone|keyboard \+ phone|keyboard \+ controller|Phone gamepad|Phone \+ keyboard/i.test(
+        main?.innerText || "",
+      ),
+    };
+  });
+  assert.equal(homeOrder.entryBeforeGrid, true, "Retro Arcade banner should come before the game grid");
+  assert.equal(homeOrder.entryAboveGrid, true, "Retro Arcade banner should render above the game grid");
+  assert.equal(homeOrder.cardsInGrid, 10, "game grid below the banner should contain the ten games");
+  assert.equal(homeOrder.removedLabels, false, "removed device/listing wording should not appear on the home page");
+
   const cards = await page.evaluate(() =>
     Array.from(document.querySelectorAll("a.game-card")).map((card) => ({
       href: card.getAttribute("href"),

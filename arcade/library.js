@@ -5,7 +5,6 @@ import {
   ARCADE_GAME_IDS,
   ARCADE_GAMES,
 } from "../shared/arcade-games.js";
-import { renderCover } from "./covers.js";
 import {
   loadFavorites,
   saveFavorites,
@@ -210,7 +209,7 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
       tile.tabIndex = id === selectedId ? 0 : -1;
       tile.innerHTML = `
         <div class="tile-cover-wrap">
-          <canvas class="tile-cover" width="96" height="120" aria-hidden="true"></canvas>
+          <img class="tile-cover" src="./screenshots/${id}.png" width="640" height="480" alt="" aria-hidden="true" draggable="false">
         </div>
         <span class="tile-title">${title}</span>
         <button type="button" class="tile-favorite${favorite ? " active" : ""}" aria-pressed="${favorite ? "true" : "false"}" aria-label="${favorite ? `Remove ${title} from favorites` : `Add ${title} to favorites`}">
@@ -218,7 +217,6 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
         </button>`;
       tile.classList.toggle("selected", id === selectedId);
       tile.classList.toggle("is-favorite", favorite);
-      renderCover(tile.querySelector("canvas"), id);
 
       const favoriteButton = tile.querySelector(".tile-favorite");
       favoriteButton?.addEventListener("click", (event) => {

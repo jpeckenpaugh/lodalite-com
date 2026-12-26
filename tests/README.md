@@ -60,8 +60,10 @@ Game Pending (`e2e/remote-controller.test.mjs`):
 Multi-game home menu, Vacuum Town, and session metadata
 (`e2e/multi-game.test.mjs`):
 
-- Home menu at `/`: the ten non-arcade cards match `shared/games.js` hrefs,
-  titles, and genres; every card advertises Connect Controller; clicking each
+- Home menu at `/`: the **Retro Arcade** banner sits above the ten-game grid
+  (cards match `shared/games.js` hrefs, titles, and genres) with no removed
+  device wording or section labels; every card advertises Connect Controller;
+  clicking each
   card loads its game page with the game-specific Connect Controller control
   and no console/page/HTTP errors or 404s (Game Pending exposes its canvas title
   item); the visible `a.arcade-entry[href="/arcade/"]` banner loads the 20-tile
@@ -137,10 +139,10 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
 
 - Root lobby Retro Arcade entry: visible `a.arcade-entry[href="/arcade/"]`,
   loads the 20-game library with zero console/page/HTTP errors and no external
-  requests; 20 distinct pixel-art cover canvases (non-blank, unique data URLs,
-  no drawn text/wordmarks/IDs) and titles matching `shared/arcade-games.js`;
-  accessible All Games / Favorites / Recently Played tabs with Favorites and
-  Recently Played empty states
+  requests; 20 distinct 640×480 gameplay screenshot images from the start of
+  level 1 (non-blank, unique data URLs) and titles matching
+  `shared/arcade-games.js`; accessible All Games / Favorites / Recently Played
+  tabs with Favorites and Recently Played empty states
 - Simplified compact library tiles: artwork + prominent title + visible
   32-36px favorite star (`aria-pressed`, Add/Remove label, star click toggles
   without launching and persists), no `#library-detail`/detail classes, no
@@ -152,8 +154,9 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   `#lodalite-hud` is `display:none`
 - Direct tile interaction: clicking a tile launches immediately to the
   cartridge **title screen** in one click; focusing a tile updates the selected
-  highlight/`aria-selected`; keyboard Enter launches the focused/selected tile;
-  Z/J = A, X/K = B; controller D-pad selection, A launch, X favorite, Y/START
+  highlight/`aria-selected`; keyboard Enter or Space launches the focused/selected
+  tile; A/Space = A, B = B, X = favorite, Y = cycle view; controller D-pad
+  selection, A launch, X favorite, Y/START
   view cycling, B back to All Games; Favorites/Recently Played filtering/order,
   tab counts, and localStorage star-state persistence across reload
 - Game-first layout across 1280x800, 1440x900, 1920x1080, 390x844, 320x568,
@@ -203,8 +206,9 @@ Retro Arcade console (`e2e/arcade.test.mjs`):
   fresh seed/reset state
 - Deep link `?game=ldl-001&seed=42` opens the title screen with the requested
   seed and Enter/START confirms; full
-  keyboard fallback covers arrows/WASD navigation, tile focus highlight +
-  Enter launch, Z/J = A, X/K = B, Escape pause/resume, and H home
+  keyboard fallback covers arrow navigation, tile focus highlight +
+  Enter launch, A/Space = A, B = B, X favorite, Y view cycling, Escape
+  pause/resume, and H home
 - Wave 2 title gating: pause/Escape are rejected on title; title reconnect
   disconnect does not pause or show the pause overlay, A cannot clear the
   `requireStart` gate or start the run, START clears the gate and starts level 1

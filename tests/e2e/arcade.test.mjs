@@ -349,6 +349,18 @@ async function canvasInfo(page) {
   });
 }
 
+function assertLogicalCanvas(info, label) {
+  assert.ok(
+    info.width >= 320 && info.width % 320 === 0,
+    `${label}: backing width ${info.width} should be an integer multiple of 320`,
+  );
+  assert.equal(
+    info.height,
+    (info.width / 320) * 240,
+    `${label}: backing height should preserve the 4:3 logical display`,
+  );
+}
+
 async function waitCanvasHashChange(page, previousHash, timeout = 3000) {
   await page.waitForFunction(
     (oldHash) => {
@@ -814,24 +826,46 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
     entry.click(),
   ]);
   await waitArcadeLibrary(page);
+  await page.waitForFunction(
+    () => {
+      const imgs = Array.from(document.querySelectorAll(".game-tile img.tile-cover"));
+      return imgs.length === 20 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+    },
+    null,
+    { timeout: 8000 },
+  );
 
   const info = await page.evaluate(() => {
     const covers = Array.from(document.querySelectorAll(".game-tile")).map((tile) => {
-      const canvas = tile.querySelector("canvas.tile-cover");
-      const ctx = canvas.getContext("2d");
-      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const img = tile.querySelector("img.tile-cover");
+      let width = 0;
+      let height = 0;
       let nonBlank = 0;
       let hash = 2166136261;
-      for (let i = 0; i < data.length; i += 4) {
-        if (data[i + 3] !== 0) nonBlank += 1;
-        hash ^= data[i];
-        hash = Math.imul(hash, 16777619);
-        hash ^= data[i + 1];
-        hash = Math.imul(hash, 16777619);
-        hash ^= data[i + 2];
-        hash = Math.imul(hash, 16777619);
-        hash ^= data[i + 3];
-        hash = Math.imul(hash, 16777619);
+      let dataUrl = "";
+      let src = "";
+      if (img && img.complete && img.naturalWidth > 0) {
+        width = img.naturalWidth;
+        height = img.naturalHeight;
+        src = img.getAttribute("src") || "";
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0);
+        const data = ctx.getImageData(0, 0, width, height).data;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] !== 0) nonBlank += 1;
+          hash ^= data[i];
+          hash = Math.imul(hash, 16777619);
+          hash ^= data[i + 1];
+          hash = Math.imul(hash, 16777619);
+          hash ^= data[i + 2];
+          hash = Math.imul(hash, 16777619);
+          hash ^= data[i + 3];
+          hash = Math.imul(hash, 16777619);
+        }
+        dataUrl = canvas.toDataURL();
       }
       const star = tile.querySelector(".tile-favorite");
       const starRect = star?.getBoundingClientRect();
@@ -850,11 +884,12 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
           width: starRect?.width || 0,
           height: starRect?.height || 0,
         },
-        width: canvas.width,
-        height: canvas.height,
+        src,
+        width,
+        height,
         nonBlank,
         hash: hash >>> 0,
-        dataUrl: canvas.toDataURL(),
+        dataUrl,
       };
     });
     const tabs = Array.from(document.querySelectorAll("#library-tabs [role='tab']")).map((el) => ({
@@ -937,10 +972,11 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
     const meta = ARCADE_GAMES[cover.id];
     assert.ok(meta, `missing arcade metadata for ${cover.id}`);
     assert.equal(cover.title, meta.title, `${cover.id} title should match shared/arcade-games.js`);
-    assert.equal(cover.width, 96);
-    assert.equal(cover.height, 120);
-    assert.ok(cover.nonBlank > 500, `${cover.id} cover canvas should be non-blank`);
-    assert.ok(cover.dataUrl.startsWith("data:image/png"), `${cover.id} cover should serialize`);
+    assert.equal(cover.src, `./screenshots/${cover.id}.png`, `${cover.id} should use its gameplay screenshot`);
+    assert.equal(cover.width, 640);
+    assert.equal(cover.height, 480);
+    assert.ok(cover.nonBlank > 500, `${cover.id} gameplay screenshot should be non-blank`);
+    assert.ok(cover.dataUrl.startsWith("data:image/png"), `${cover.id} screenshot should serialize`);
     assert.equal(cover.legacyChildren, false, `${cover.id} should not render legacy LDL/genre/best nodes`);
     assert.equal(
       /LDL-\d+|LODALITE|NO SCORE YET|\bBEST\b|\bACTION\b|\bPUZZLE\b|\bRACING\b/.test(cover.tileText),
@@ -960,18 +996,20 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
       `${cover.id} star height ${cover.star.height} should be 32-36px`,
     );
   }
-  const coverSource = await (await fetch(`${STATIC_BASE}/arcade/covers.js`)).text();
-  assert.equal(/\b(fillText|strokeText)\s*\(/.test(coverSource), false, "covers should not draw text");
-  assert.equal(/LDL-\d{3}|LODALITE/.test(coverSource), false, "covers should not include wordmarks/IDs");
+  assert.equal(
+    new Set(info.covers.map((cover) => cover.src)).size,
+    20,
+    "all 20 cartridges should use distinct gameplay screenshot files",
+  );
   assert.equal(
     new Set(info.covers.map((cover) => cover.hash)).size,
     20,
-    "all 20 cartridge covers should draw distinct pixel art",
+    "all 20 gameplay screenshots should contain distinct pixels",
   );
   assert.equal(
     new Set(info.covers.map((cover) => cover.dataUrl)).size,
     20,
-    "all 20 cartridge covers should have distinct data URLs",
+    "all 20 gameplay screenshots should have distinct data URLs",
   );
   for (const id of ARCADE_GAME_IDS) {
     assert.equal(GAMES[id]?.id, id);
@@ -1522,8 +1560,7 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.deepEqual(promptKeys.map((v) => v.trim()), ["D-PAD", "A", "B", "START"]);
   assert.deepEqual(promptLabels.map((v) => v.trim()), ["Move", "Pulse", "Gate", "Pause"]);
   const pulseCanvas = await canvasInfo(page);
-  assert.equal(pulseCanvas.width, 320);
-  assert.equal(pulseCanvas.height, 240);
+  assertLogicalCanvas(pulseCanvas, "Pulse Court");
   assert.equal(pulseCanvas.visible, true);
   assert.ok(pulseCanvas.nonBlank > 1000);
 
@@ -2267,8 +2304,7 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   await assertControllerProfile(controller, "ldl-006");
 
   const canvas = await canvasInfo(page);
-  assert.equal(canvas.width, 320);
-  assert.equal(canvas.height, 240);
+  assertLogicalCanvas(canvas, "Marsh Crossing");
   assert.equal(canvas.visible, true);
   assert.ok(canvas.nonBlank > 1000);
   assert.ok(Math.abs(canvas.rect.width / canvas.rect.height - 4 / 3) < 0.08, "canvas should keep 4:3 aspect");
@@ -2451,7 +2487,7 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   assert.equal(await page.locator("#pause-overlay").isVisible(), false);
   assert.equal((await arcadeState(page)).connection.code, code);
 
-  // Pause overlay B (keyboard fallback X/K) also returns to library.
+  // Pause overlay B (keyboard B) also returns to library.
   await quickTapButton(controller, cdp, "A");
   await waitGameOpen(page, "ldl-006");
   await waitGameTitle(page, "ldl-006");
@@ -2459,7 +2495,7 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   await waitGamePlaying(page, "ldl-006");
   await quickTapButton(controller, cdp, "START");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === true);
-  await page.keyboard.press("x");
+  await page.keyboard.press("b");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
   assert.equal(await page.locator("#pause-overlay").isVisible(), false);
 
@@ -2747,10 +2783,10 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
 });
 
 // ---------------------------------------------------------------------------
-// Deep links + full keyboard fallback (arrows/WASD/Z/J/X/K/Enter/Escape/H)
+// Deep links + full keyboard fallback (arrows / A / Space / B / X / Y / Enter / Escape / H)
 // ---------------------------------------------------------------------------
 
-test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD select, focus+Enter launch, Z/J=A, X/K=B, Escape pause, H home", { timeout: 60_000 }, async (t) => {
+test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows select, A/Space=A, B=B, X favorite, Y view, Enter=Start, Escape pause, H home", { timeout: 60_000 }, async (t) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -2780,12 +2816,23 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   await waitLaunchTipFullyHidden(page, 1500);
   assert.equal(await page.locator("#game-meta").isVisible(), false, "launch tip hidden on deep-link title");
   const deepCanvas = await canvasInfo(page);
-  assert.equal(deepCanvas.width, 320);
-  assert.equal(deepCanvas.height, 240);
+  assertLogicalCanvas(deepCanvas, "deep link");
   assert.equal(deepCanvas.visible, true);
   assert.ok(deepCanvas.nonBlank > 500);
   assert.equal((await page.locator("#game-connection-text").textContent()).trim(), "Solo");
   assert.equal(await page.locator("#game-overlay-bar").getAttribute("aria-hidden"), "false");
+
+  // Escape and B both back out of a cartridge title screen to the library.
+  await page.keyboard.press("Escape");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
+  await page.evaluate(() => window.__ARCADE_TEST__.launchGame("ldl-001", { seed: 42 }));
+  await waitGameOpen(page, "ldl-001");
+  await waitGameTitle(page, "ldl-001");
+  await page.keyboard.press("b");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
+  await page.evaluate(() => window.__ARCADE_TEST__.launchGame("ldl-001", { seed: 42 }));
+  await waitGameOpen(page, "ldl-001");
+  await waitGameTitle(page, "ldl-001");
 
   // Enter = START confirms the title screen, then later pauses/resumes.
   await page.keyboard.press("Enter");
@@ -2800,23 +2847,36 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   const cols = state.library.columns || 5;
   const downId = ARCADE_GAME_IDS[Math.min(19, cols)];
 
-  // Arrows and WASD both drive library D-pad navigation.
+  // Arrows drive library D-pad navigation.
   await page.keyboard.press("ArrowRight");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-002");
   await page.keyboard.press("ArrowLeft");
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-001");
-  await page.keyboard.press("d");
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-002");
-  await page.keyboard.press("a");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-001");
   await page.keyboard.press("ArrowDown");
   await waitArcade(page, (id) => window.__ARCADE_TEST__.getState().selectedId === id, downId);
   await page.keyboard.press("ArrowUp");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-001");
-  await page.keyboard.press("s");
-  await waitArcade(page, (id) => window.__ARCADE_TEST__.getState().selectedId === id, downId);
-  await page.keyboard.press("w");
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-001");
+
+  // X toggles favorite on the selected tile; pressing it again clears it.
+  await page.keyboard.press("x");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().favorites.includes("ldl-001"));
+  await page.keyboard.press("x");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().favorites.length === 0);
+
+  // Y cycles library views; B returns from non-All views to All Games.
+  await page.keyboard.press("y");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "favorites");
+  await page.keyboard.press("b");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "all");
+
+  // Space = A launches the selected tile, then confirms its title screen.
+  await page.keyboard.press("Space");
+  await waitGameOpen(page, "ldl-001");
+  await waitGameTitle(page, "ldl-001");
+  await page.keyboard.press("Space");
+  await waitGamePlaying(page, "ldl-001");
+  await page.keyboard.press("h");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
 
   // Enter launches the selected tile (title screen), then H returns.
   await page.keyboard.press("Enter");
@@ -2847,17 +2907,7 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   await page.keyboard.press("h");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
 
-  // X and K = B return from non-All library views to All Games.
-  await page.evaluate(() => window.__ARCADE_TEST__.setLibraryView("favorites"));
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "favorites");
-  await page.keyboard.press("x");
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "all");
-  await page.evaluate(() => window.__ARCADE_TEST__.setLibraryView("favorites"));
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "favorites");
-  await page.keyboard.press("k");
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "all");
-
-  // Z = A launches selected Crystal Cascade (title), confirms it, then
+  // A key = A launches selected Crystal Cascade (title), confirms it, then
   // launches the waiting ball as gameplay input.
   async function pressKeyUntilScore(key, timeout = 9000) {
     const deadline = Date.now() + timeout;
@@ -2870,35 +2920,35 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   }
   await page.evaluate(() => window.__ARCADE_TEST__.selectGame("ldl-002"));
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-002");
-  await page.keyboard.press("z");
+  await page.keyboard.press("a");
   await waitGameOpen(page, "ldl-002");
   await waitGameTitle(page, "ldl-002");
   assert.equal((await arcadeState(page)).score, 0);
-  await page.keyboard.press("z");
+  await page.keyboard.press("a");
   await waitGamePlaying(page, "ldl-002");
-  await pressKeyUntilScore("z");
+  await pressKeyUntilScore("a");
 
-  // J = A launches, confirms, and plays Crystal Cascade as well.
+  // Space = A launches, confirms, and plays Crystal Cascade as well.
   await page.keyboard.press("h");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
   await page.evaluate(() => window.__ARCADE_TEST__.selectGame("ldl-002"));
-  await page.keyboard.press("j");
+  await page.keyboard.press("Space");
   await waitGameOpen(page, "ldl-002");
   await waitGameTitle(page, "ldl-002");
-  await page.keyboard.press("j");
+  await page.keyboard.press("Space");
   await waitGamePlaying(page, "ldl-002");
-  await pressKeyUntilScore("j");
+  await pressKeyUntilScore("Space");
 
-  // K = B hard-drops a Gravity Foundry piece and earns score via keyboard.
+  // B hard-drops a Gravity Foundry piece and earns score via keyboard.
   await page.keyboard.press("h");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
   await page.evaluate(() => window.__ARCADE_TEST__.selectGame("ldl-007"));
-  await page.keyboard.press("z");
+  await page.keyboard.press("a");
   await waitGameOpen(page, "ldl-007");
   await waitGameTitle(page, "ldl-007");
   await page.keyboard.press("Enter");
   await waitGamePlaying(page, "ldl-007");
-  await pressKeyUntilScore("k");
+  await pressKeyUntilScore("b");
 
   // Enter = START pauses/resumes Gravity Foundry; Escape also toggles pause; H homes.
   await page.keyboard.press("Enter");
@@ -2910,8 +2960,16 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows/WASD
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === true);
   await page.keyboard.press("Escape");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === false);
-  await page.keyboard.press("h");
+
+  // B returns to the library from the pause overlay even when another key is
+  // still held from gameplay (suppressed-input state must not swallow B).
+  await page.keyboard.down("ArrowLeft");
+  await page.keyboard.press("Enter");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().paused === true);
+  assert.equal(await page.locator("#pause-overlay").isVisible(), true);
+  await page.keyboard.press("b");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
+  await page.keyboard.up("ArrowLeft");
   assert.equal((await arcadeState(page)).connection.phase, "idle");
 
   assertNoErrors(errors);
@@ -3253,7 +3311,7 @@ test("arcade wave 2 level chip: hidden on title, shows LEVEL 1/3 while playing, 
     while (Date.now() < deadline) {
       const state = await arcadeState(page);
       if (state.gameState !== "playing" || state.level >= 2) break;
-      await page.keyboard.press("z");
+      await page.keyboard.press("a");
       await page.waitForTimeout(70);
     }
   } finally {
@@ -3548,8 +3606,7 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
     assert.equal(titleState.score, 0, `${id} title score starts at 0`);
     assert.equal(titleState.game.seed, 100 + index, `${id} launch seed`);
     const titleCanvas = await canvasInfo(page);
-    assert.equal(titleCanvas.width, 320, `${id} title canvas backing width`);
-    assert.equal(titleCanvas.height, 240, `${id} title canvas backing height`);
+    assertLogicalCanvas(titleCanvas, `${id} title canvas`);
     assert.equal(titleCanvas.visible, true, `${id} title canvas should be visible`);
     assert.ok(
       titleCanvas.rect.width > 0 && titleCanvas.rect.height > 0,

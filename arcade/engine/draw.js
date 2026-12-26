@@ -3,8 +3,10 @@ import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "./constants.js";
 
 export function clear(ctx, color = "#0b1020") {
   if (!ctx) return;
-  const width = ctx.canvas?.width || VIRTUAL_WIDTH;
-  const height = ctx.canvas?.height || VIRTUAL_HEIGHT;
+  // Always clear in logical virtual-display units; the canvas backing store
+  // may be supersampled by the console shell.
+  const width = VIRTUAL_WIDTH;
+  const height = VIRTUAL_HEIGHT;
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = color;
   ctx.fillRect(0, 0, width, height);

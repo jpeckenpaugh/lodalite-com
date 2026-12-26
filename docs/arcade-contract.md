@@ -5,7 +5,10 @@ shell behavior. All code is vanilla ES modules with no build step.
 
 ## Virtual display and timing
 
-- Virtual canvas: **320 × 240**, integer pixel coordinates, `imageSmoothingEnabled = false`.
+- Virtual canvas: **320 × 240** logical coordinates, integer pixel coordinates,
+  `imageSmoothingEnabled = false`. The console shell may render into a larger
+  integer-multiple backing store (scaling the context transform) to rasterize
+  text crisply; cartridges keep drawing in 320×240 logical units.
 - CSS scales the canvas preserving **4:3** aspect ratio with nearest-neighbor rendering.
 - Simulation: **fixed 60 Hz** (`FIXED_DT = 1 / 60`). The shell runs an accumulator
   and caps catch-up steps; rendering can happen every animation frame.
@@ -150,8 +153,9 @@ Shell behavior:
 
 - Launching a game creates `createGame({ seed })` and displays its **title
   screen** (`state: "title"`). Title update may animate; gameplay ignores input.
-- On the title screen, **A or START** starts the run (`startRun()`); if a
-  reconnect gate is active, only START may confirm/start.
+- On the title screen, **A or START** starts the run (`startRun()`);
+  **B, Escape, H, or Backspace** returns to the library; if a reconnect gate is
+  active, only START may confirm/start.
 - While `playing`, START pauses/resumes as before. When state becomes `won` or
   `over`, the shell shows the compact result overlay (Retry / Library); Retry
   calls `reset(newSeed, { skipTitle: true })` for immediate fresh play.
@@ -232,9 +236,9 @@ hints are the single source of truth in `shared/arcade-games.js` /
 - Library views: **All Games**, **Favorites**, **Recently Played**; controller
   D-pad navigates, A launches, B goes back/returns to All Games, X toggles
   favorite, Y/START cycles views; pointer/touch/keyboard equivalents too.
-- Library shows 20 consistent cartridge covers with original pixel artwork and
-  LDL numbers, plus category tags (Action/Puzzle/Racing), best score, favorites,
-  recent order, and a large clearly highlighted selected tile/detail panel.
+- Library shows 20 gameplay screenshot tiles from the beginning of level 1,
+  with titles and favorite stars, plus favorites/recent views and a clearly
+  highlighted selected tile.
 - Game stage draws the 320×240 virtual canvas nearest-neighbor, outer HUD with
   title/LDL/score/best/lives/time, a matching control prompt strip, pause
   overlay (Start resume, B Home; input cleared while paused), and result overlay
@@ -251,8 +255,9 @@ hints are the single source of truth in `shared/arcade-games.js` /
 - Fullscreen (`F`/HUD), compact connection pill/toast, wake lock where supported
   (request while playing/visible, release on hidden), display FPS reported to
   controller ~1/s. Controller diagnostics include RTT, jitter, input rate, FPS.
-- Keyboard fallback: Arrow keys/WASD = D-pad, Z/J = A, X/K = B, Enter = Start,
-  Escape = pause, Backspace or H = Home/library.
+- Keyboard fallback: Arrow keys = D-pad, A or Space = A, B = B, X = favorite,
+  Y = cycle library view, Enter = Start, Escape = pause, Backspace or H =
+  Home/library.
 - Preserve test hooks: shared `window.__LODALITE_DISPLAY_TEST__` plus
   `window.__ARCADE_TEST__` exposing view/current game/library selection/favorites/
   recent/paused/requireStart/game state and helper methods for QA (launch/home/

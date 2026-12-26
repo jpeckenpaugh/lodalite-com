@@ -541,7 +541,7 @@ body #lodalite-toast {
 .tile-cover-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 4 / 5;
+  aspect-ratio: 4 / 3;
   border-radius: 9px;
   overflow: hidden;
   background: #060a14;
@@ -553,8 +553,9 @@ body #lodalite-toast {
   display: block;
   width: 100%;
   height: 100%;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+  object-fit: cover;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .tile-title {
