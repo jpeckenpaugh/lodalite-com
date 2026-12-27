@@ -19,6 +19,10 @@
       {
         "name": "LEADERBOARD",
         "class_name": "LeaderboardRoom"
+      },
+      {
+        "name": "LOBBY",
+        "class_name": "LobbyRoom"
       }
     ]
   },
@@ -30,6 +34,10 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["LeaderboardRoom"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["LobbyRoom"]
     }
   ],
   "observability": {

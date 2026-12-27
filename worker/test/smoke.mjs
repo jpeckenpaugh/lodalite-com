@@ -2,6 +2,8 @@
 // Run with the dev server on 127.0.0.1:8787:
 //   node worker/test/smoke.mjs main
 //   node worker/test/smoke.mjs ttl   (server started with --var PAIRING_TTL_MS:900)
+// Optional lobby env overrides for faster expiry tests:
+//   --var LOBBY_INVITE_TTL_MS:800 --var LOBBY_STALE_MS:1500
 // Uses only Node built-ins (global fetch/WebSocket, node:net, node:assert).
 
 import assert from "node:assert/strict";
@@ -1198,6 +1200,539 @@ async function testLeaderboard() {
   );
 }
 
+function lobbyUrl() {
+  return `${WS_BASE}/ws/lobby`;
+}
+
+async function nextOfType(client, type, predicate = null, max = 400) {
+  for (let i = 0; i < max; i++) {
+    let msg;
+    try {
+      msg = await client.nextMessage();
+    } catch (err) {
+      if (client.closedInfo) return null;
+      throw err;
+    }
+    if (msg && msg.type === type && (!predicate || predicate(msg))) return msg;
+    if (msg && msg.type === "error" && type !== "error") {
+      // Unexpected server error while looking for another frame.
+      throw new Error(
+        `${client.name}: unexpected error ${msg.code} while waiting for ${type}`,
+      );
+    }
+  }
+  throw new Error(`${client.name}: did not receive ${type} within ${max} frames`);
+}
+
+function waitForLobby(client, predicate = null) {
+  return nextOfType(client, "lobby", predicate);
+}
+
+async function lobbyHello(client, playerId, nickname) {
+  await client.waitOpen();
+  client.send({ type: "hello", playerId, nickname });
+  const frame = await waitForLobby(
+    client,
+    (msg) => msg.you && msg.you.playerId === playerId,
+  );
+  return frame;
+}
+
+async function expectLobbyError(client, code) {
+  const msg = await nextOfType(client, "error", (m) => m.code === code);
+  assert.ok(msg && msg.message, `${client.name}: error ${code} message`);
+  return msg;
+}
+
+function assertLobbyFrameShape(frame, label = "lobby") {
+  assert.equal(frame.type, "lobby", `${label}: type`);
+  assert.ok(frame.you && typeof frame.you === "object", `${label}: you`);
+  assert.ok(Array.isArray(frame.players), `${label}: players`);
+  assert.ok(Array.isArray(frame.tables), `${label}: tables`);
+  assert.ok(Array.isArray(frame.invites), `${label}: invites`);
+  assert.ok(Number.isFinite(frame.serverTime), `${label}: serverTime`);
+  for (const key of ["playerId", "nickname", "view", "gameId", "tableCode"]) {
+    assert.ok(key in frame.you, `${label}: you.${key}`);
+  }
+  for (const p of frame.players) {
+    assert.deepEqual(
+      Object.keys(p).sort(),
+      ["gameId", "nickname", "playerId", "tableCode", "view"],
+      `${label}: player keys`,
+    );
+  }
+}
+
+function assertTableShape(table) {
+  assert.deepEqual(
+    Object.keys(table).sort(),
+    [
+      "allowSpectators",
+      "code",
+      "createdAt",
+      "gameId",
+      "gameTitle",
+      "hostName",
+      "hostPlayerId",
+      "maxControllers",
+      "mode",
+      "public",
+      "seat2Connected",
+      "spectatorCount",
+      "status",
+      "updatedAt",
+    ],
+    "table keys",
+  );
+}
+
+async function testLobby() {
+  const suffix = Date.now().toString(36);
+
+  // Pre-upgrade / method / origin validation mirrors other /ws routes.
+  const noUpgrade = await rawHttp("/ws/lobby");
+  assert.equal(rawStatus(noUpgrade), 426, "lobby non-upgrade -> 426");
+  const badOrigin = await rawHttp("/ws/lobby", {
+    headers: { ...UPGRADE_HEADERS, Origin: "https://evil.example" },
+  });
+  assert.equal(rawStatus(badOrigin), 403, "lobby bad origin -> 403");
+  for (const origin of ["https://lodalite.com", "http://localhost:3000"]) {
+    const ok = await rawHttp("/ws/lobby", {
+      headers: { ...UPGRADE_HEADERS, Origin: origin },
+    });
+    assert.equal(rawStatus(ok), 101, `lobby origin allowed ${origin}`);
+  }
+  const getLobby = await fetch(`${BASE}/ws/lobby`, { method: "POST" });
+  assert.equal(getLobby.status, 405, "POST /ws/lobby -> 405");
+
+  // Malformed frame before hello closes with 4005.
+  const malformed = new TestClient(lobbyUrl(), "lobby-malformed");
+  await malformed.waitOpen();
+  malformed.send("{not json");
+  await expectClose(malformed, 4005);
+
+  // Non-hello first frame is rejected as unauthenticated/hello required.
+  const noHello = new TestClient(lobbyUrl(), "lobby-no-hello");
+  await noHello.waitOpen();
+  noHello.send({ type: "resync" });
+  await expectLobbyError(noHello, "hello_required");
+  await expectClose(noHello, 4005);
+
+  // Invalid playerId / nickname rejected before joining.
+  for (const [label, hello] of [
+    ["short id", { type: "hello", playerId: "short", nickname: "Ann" }],
+    ["bad id chars", { type: "hello", playerId: "bad id!!", nickname: "Ann" }],
+    ["empty nickname", { type: "hello", playerId: `badnick_${suffix}`, nickname: "  !!! " }],
+  ]) {
+    const bad = new TestClient(lobbyUrl(), `lobby-bad-${label}`);
+    await bad.waitOpen();
+    bad.send(hello);
+    const err = await nextOfType(bad, "error");
+    assert.ok(err && err.code, `${label}: error frame`);
+    await expectClose(bad, 4005);
+  }
+
+  const idA = `lob_${suffix}_a`;
+  const idB = `lob_${suffix}_b`;
+  const idC = `lob_${suffix}_c`;
+  const a = new TestClient(lobbyUrl(), "lobby-a");
+  const b = new TestClient(lobbyUrl(), "lobby-b");
+  const c = new TestClient(lobbyUrl(), "lobby-c");
+
+  const aFrame = await lobbyHello(a, idA, "  Alice!!!  ");
+  assertLobbyFrameShape(aFrame, "a hello");
+  assert.equal(aFrame.you.nickname, "Alice", "nickname sanitized/truncated");
+  assert.equal(aFrame.you.view, "home");
+  assert.equal(aFrame.you.gameId, null);
+  assert.equal(aFrame.you.tableCode, null);
+  assert.deepEqual(aFrame.tables, []);
+  assert.deepEqual(aFrame.invites, []);
+  assert.ok(aFrame.players.some((p) => p.playerId === idA));
+
+  const longNick = `VeryLongNickname_${suffix}_Extra`;
+  const bFrame = await lobbyHello(b, idB, longNick);
+  assert.equal(bFrame.you.nickname.length, 24, "nickname truncated to 24");
+  assert.ok(
+    bFrame.players.some((p) => p.playerId === idA && p.nickname === "Alice"),
+    "b sees a in roster",
+  );
+  const aSeesB = await waitForLobby(
+    a,
+    (m) => m.players.some((p) => p.playerId === idB),
+  );
+  assert.ok(aSeesB, "a sees b join");
+
+  const cFrame = await lobbyHello(c, idC, "Carol");
+  assert.ok(cFrame.players.length >= 3);
+
+  // Presence update is broadcast to all clients and reflected in you/players.
+  a.send({ type: "presence", view: "lobby", gameId: "ldl-001", tableCode: null });
+  const aPresence = await waitForLobby(
+    a,
+    (m) => m.you.view === "lobby" && m.you.gameId === "ldl-001",
+  );
+  assert.equal(aPresence.you.tableCode, null);
+  const bPresence = await waitForLobby(
+    b,
+    (m) => m.players.some((p) => p.playerId === idA && p.view === "lobby"),
+  );
+  assert.ok(bPresence);
+  const cPresence = await waitForLobby(
+    c,
+    (m) => m.players.some((p) => p.playerId === idA && p.gameId === "ldl-001"),
+  );
+  assert.ok(cPresence);
+
+  // Presence serves as heartbeat; invalid presence returns an error, stays open.
+  a.send({ type: "presence", view: "bogus" });
+  await expectLobbyError(a, "invalid_presence");
+  a.send({ type: "presence", view: "home", gameId: "Bad_Game" });
+  await expectLobbyError(a, "invalid_game_id");
+  a.send({ type: "presence", view: "table", gameId: "ldl-001", tableCode: "AB!@" });
+  await expectLobbyError(a, "invalid_table_code");
+
+  // ping/pong and resync.
+  a.send({ type: "ping", t: 1234 });
+  const pong = await nextOfType(a, "pong");
+  assert.equal(pong.t, 1234);
+  a.send({ type: "resync" });
+  const resync = await waitForLobby(a, (m) => m.you.playerId === idA);
+  assertLobbyFrameShape(resync, "resync");
+
+  const codeA = `T${suffix}`.toUpperCase().slice(0, 12);
+  const tableA = {
+    code: codeA,
+    gameId: "ldl-001",
+    gameTitle: "Pulse Court",
+    mode: "2p",
+    maxControllers: 2,
+    allowSpectators: true,
+    status: "waiting",
+    seat2Connected: false,
+    spectatorCount: 0,
+    hostPlayerId: "spoofed",
+  };
+  a.send({ type: "registerTable", table: tableA });
+  const aTableFrame = await waitForLobby(a, (m) =>
+    m.tables.some((t) => t.code === codeA),
+  );
+  const regTable = aTableFrame.tables.find((t) => t.code === codeA);
+  assertTableShape(regTable);
+  assert.equal(regTable.hostPlayerId, idA, "hostPlayerId derived from sender");
+  assert.equal(regTable.hostName, "Alice", "hostName defaults to sender nickname");
+  assert.equal(regTable.public, true, "public defaults true");
+  assert.ok(regTable.createdAt > 0 && regTable.updatedAt >= regTable.createdAt);
+  const bTableFrame = await waitForLobby(b, (m) =>
+    m.tables.some((t) => t.code === codeA),
+  );
+  assert.equal(bTableFrame.tables.find((t) => t.code === codeA).hostPlayerId, idA);
+
+  // Invalid table registration validation errors.
+  for (const [label, table, code] of [
+    ["bad code", { ...tableA, code: "A!" }, "invalid_table_code"],
+    ["bad gameId", { ...tableA, code: `X${suffix}`.slice(0, 12), gameId: "Bad_Game" }, "invalid_table"],
+    ["bad mode", { ...tableA, code: `X${suffix}`.slice(0, 12), mode: "3p" }, "invalid_table"],
+    ["bad maxControllers", { ...tableA, code: `X${suffix}`.slice(0, 12), maxControllers: 3 }, "invalid_table"],
+    ["bad status", { ...tableA, code: `X${suffix}`.slice(0, 12), status: "open" }, "invalid_table"],
+  ]) {
+    a.send({ type: "registerTable", table });
+    await expectLobbyError(a, code);
+    assert.ok(label);
+  }
+
+  // Private table is visible to host, hidden from other players.
+  const codePriv = `P${suffix}`.toUpperCase().slice(0, 12);
+  b.send({
+    type: "registerTable",
+    table: {
+      ...tableA,
+      code: codePriv,
+      gameId: "vacuum-town",
+      gameTitle: "Vacuum Town",
+      mode: "1p",
+      maxControllers: 1,
+      public: false,
+    },
+  });
+  const bPriv = await waitForLobby(b, (m) =>
+    m.tables.some((t) => t.code === codePriv),
+  );
+  assert.ok(bPriv.tables.some((t) => t.code === codePriv), "host sees private table");
+  const aAfterPriv = await waitForLobby(
+    a,
+    (m) => m.tables.some((t) => t.code === codeA),
+  );
+  assert.ok(
+    !aAfterPriv.tables.some((t) => t.code === codePriv),
+    "non-host cannot see private table",
+  );
+  // Force a fresh resync on a to ensure private never leaks.
+  a.send({ type: "resync" });
+  const aResyncPriv = await waitForLobby(a, (m) => m.you.playerId === idA);
+  assert.ok(!aResyncPriv.tables.some((t) => t.code === codePriv));
+
+  // updateTable is host-only and partial.
+  a.send({ type: "updateTable", code: codePriv, status: "playing" });
+  await expectLobbyError(a, "forbidden");
+  b.send({ type: "updateTable", code: codePriv, status: "playing", spectatorCount: 3 });
+  const bUpdated = await waitForLobby(
+    b,
+    (m) =>
+      m.tables.some(
+        (t) => t.code === codePriv && t.status === "playing" && t.spectatorCount === 3,
+      ),
+  );
+  assert.ok(bUpdated);
+  a.send({ type: "updateTable", code: codeA, status: "playing", seat2Connected: true });
+  const aUpdated = await waitForLobby(
+    a,
+    (m) =>
+      m.tables.some(
+        (t) => t.code === codeA && t.status === "playing" && t.seat2Connected === true,
+      ),
+  );
+  assert.ok(aUpdated.tables.find((t) => t.code === codeA).updatedAt >= regTable.updatedAt);
+
+  // unregisterTable is host-only.
+  b.send({ type: "unregisterTable", code: codeA });
+  await expectLobbyError(b, "forbidden");
+  b.send({ type: "unregisterTable", code: codePriv });
+  const bUnreg = await waitForLobby(
+    b,
+    (m) => !m.tables.some((t) => t.code === codePriv),
+  );
+  assert.ok(bUnreg);
+  const aSeesUnreg = await waitForLobby(
+    a,
+    (m) => !m.tables.some((t) => t.code === codePriv),
+  );
+  assert.ok(aSeesUnreg);
+
+  // Seat-2 invite disallowed when seat2Connected or table is not 2p.
+  a.send({ type: "invite", targetPlayerId: idB, code: codeA, role: "seat2" });
+  await expectLobbyError(a, "seat_unavailable");
+  a.send({ type: "updateTable", code: codeA, seat2Connected: false });
+  await waitForLobby(a, (m) => m.tables.some((t) => t.code === codeA && !t.seat2Connected));
+
+  const code1p = `O${suffix}`.toUpperCase().slice(0, 12);
+  c.send({
+    type: "registerTable",
+    table: {
+      ...tableA,
+      code: code1p,
+      mode: "1p",
+      maxControllers: 1,
+      allowSpectators: true,
+    },
+  });
+  await waitForLobby(c, (m) => m.tables.some((t) => t.code === code1p));
+  a.send({ type: "invite", targetPlayerId: idB, code: code1p, role: "seat2" });
+  await expectLobbyError(a, "seat_unavailable");
+
+  // Watch invite disallowed when allowSpectators is false.
+  c.send({ type: "updateTable", code: code1p, allowSpectators: false });
+  await waitForLobby(c, (m) => m.tables.some((t) => t.code === code1p && !t.allowSpectators));
+  a.send({ type: "invite", targetPlayerId: idB, code: code1p, role: "watch" });
+  await expectLobbyError(a, "spectators_disabled");
+  c.send({ type: "updateTable", code: code1p, allowSpectators: true });
+  await waitForLobby(c, (m) => m.tables.some((t) => t.code === code1p && t.allowSpectators));
+
+  // Invite validation errors: self, offline target, missing table, bad role.
+  a.send({ type: "invite", targetPlayerId: idA, code: codeA, role: "watch" });
+  await expectLobbyError(a, "invalid_target");
+  a.send({ type: "invite", targetPlayerId: `offline_${suffix}`, code: codeA, role: "watch" });
+  await expectLobbyError(a, "target_offline");
+  a.send({ type: "invite", targetPlayerId: idB, code: `ZZZ${suffix}`.toUpperCase().slice(0, 12), role: "watch" });
+  await expectLobbyError(a, "table_not_found");
+  a.send({ type: "invite", targetPlayerId: idB, code: codeA, role: "driver" });
+  await expectLobbyError(a, "invalid_role");
+
+  // Invite create + pending in personalized lobby frame + duplicate rejection.
+  a.send({ type: "invite", targetPlayerId: idB, code: codeA, role: "seat2" });
+  const invitedToA = await nextOfType(a, "invited");
+  const inviteToB = await nextOfType(b, "invite");
+  const invite = inviteToB.invite;
+  assert.deepEqual(invitedToA.invite, invite, "sender/target see same invite");
+  assert.deepEqual(
+    Object.keys(invite).sort(),
+    [
+      "code",
+      "createdAt",
+      "expiresAt",
+      "fromName",
+      "fromPlayerId",
+      "gameId",
+      "gameTitle",
+      "id",
+      "role",
+      "targetName",
+      "targetPlayerId",
+    ],
+    "invite keys",
+  );
+  assert.equal(invite.fromPlayerId, idA);
+  assert.equal(invite.targetPlayerId, idB);
+  assert.equal(invite.code, codeA);
+  assert.equal(invite.role, "seat2");
+  assert.equal(invite.fromName, "Alice");
+  assert.equal(invite.gameId, "ldl-001");
+  assert.equal(invite.gameTitle, "Pulse Court");
+  assert.equal(invite.expiresAt - invite.createdAt, 30_000, "invite TTL 30s");
+  const bInviteLobby = await waitForLobby(
+    b,
+    (m) => m.invites.some((inv) => inv.id === invite.id),
+  );
+  assert.equal(bInviteLobby.invites.length, 1);
+  const aInviteLobby = await waitForLobby(a, (m) => m.you.playerId === idA);
+  assert.equal(aInviteLobby.invites.length, 0, "sender has no incoming invite");
+
+  a.send({ type: "invite", targetPlayerId: idB, code: codeA, role: "seat2" });
+  await expectLobbyError(a, "duplicate_invite");
+
+  // Non-target cannot resolve; target declines.
+  c.send({ type: "declineInvite", inviteId: invite.id });
+  await expectLobbyError(c, "forbidden");
+  b.send({ type: "declineInvite", inviteId: invite.id });
+  const bDeclined = await nextOfType(b, "inviteResolved");
+  const aDeclined = await nextOfType(a, "inviteResolved");
+  assert.equal(bDeclined.accepted, false);
+  assert.equal(bDeclined.invite.id, invite.id);
+  assert.deepEqual(aDeclined, bDeclined);
+  await waitForLobby(b, (m) => m.invites.length === 0);
+  a.send({ type: "declineInvite", inviteId: invite.id });
+  await expectLobbyError(a, "invite_not_found");
+  b.send({ type: "acceptInvite", inviteId: invite.id });
+  await expectLobbyError(b, "invite_not_found");
+
+  // Accept flow (seat2).
+  a.send({ type: "invite", targetPlayerId: idB, code: codeA, role: "seat2" });
+  const invited2 = await nextOfType(a, "invited");
+  const invite2B = await nextOfType(b, "invite");
+  assert.equal(invited2.invite.id, invite2B.invite.id);
+  await waitForLobby(b, (m) => m.invites.some((inv) => inv.id === invite2B.invite.id));
+  b.send({ type: "acceptInvite", inviteId: invite2B.invite.id });
+  const bAccepted = await nextOfType(b, "inviteResolved");
+  const aAccepted = await nextOfType(a, "inviteResolved");
+  assert.equal(bAccepted.accepted, true, "accept resolved true");
+  assert.equal(bAccepted.invite.id, invite2B.invite.id);
+  assert.equal(aAccepted.accepted, true, "sender notified accepted");
+  await waitForLobby(b, (m) => m.invites.length === 0);
+
+  // Accept flow (watch).
+  a.send({ type: "invite", targetPlayerId: idC, code: codeA, role: "watch" });
+  const invited3 = await nextOfType(a, "invited");
+  const invite3C = await nextOfType(c, "invite");
+  assert.equal(invited3.invite.role, "watch");
+  c.send({ type: "acceptInvite", inviteId: invite3C.invite.id });
+  const cAccepted = await nextOfType(c, "inviteResolved");
+  const aAccepted2 = await nextOfType(a, "inviteResolved");
+  assert.equal(cAccepted.accepted, true);
+  assert.equal(aAccepted2.invite.id, invite3C.invite.id);
+
+  // Invite expiry (default 30s; can be shortened with LOBBY_INVITE_TTL_MS).
+  // Drain to a clean point first.
+  a.send({ type: "resync" });
+  await waitForLobby(a, (m) => m.you.playerId === idA);
+  b.send({ type: "resync" });
+  await waitForLobby(b, (m) => m.you.playerId === idB);
+  a.send({ type: "invite", targetPlayerId: idB, code: codeA, role: "watch" });
+  const expInvited = await nextOfType(a, "invited");
+  const expInviteB = await nextOfType(b, "invite");
+  assert.equal(expInvited.invite.id, expInviteB.invite.id);
+  const waitMs = Math.max(0, expInviteB.invite.expiresAt - Date.now()) + 350;
+  await sleep(waitMs);
+  // A ping triggers lazy pruning and pushes expiry notifications.
+  b.send({ type: "ping", t: 9 });
+  const expB = await nextOfType(b, "inviteExpired");
+  const expA = await nextOfType(a, "inviteExpired");
+  assert.equal(expB.inviteId, expInviteB.invite.id);
+  assert.equal(expA.inviteId, expInviteB.invite.id);
+  b.send({ type: "acceptInvite", inviteId: expInviteB.invite.id });
+  await expectLobbyError(b, "invite_not_found");
+
+  // Rate limit: fresh sender may create at most 10 invites per minute.
+  const idR = `rate_${suffix}`;
+  const r = new TestClient(lobbyUrl(), "lobby-rate-sender");
+  await lobbyHello(r, idR, "RateSender");
+  const rateCodes = [];
+  for (let i = 0; i < 6; i++) {
+    const code = `R${i}${suffix}`.toUpperCase().slice(0, 12);
+    rateCodes.push(code);
+    r.send({ type: "registerTable", table: { ...tableA, code } });
+    await waitForLobby(r, (m) => m.tables.some((t) => t.code === code));
+  }
+  for (let i = 0; i < 5; i++) {
+    for (const role of ["seat2", "watch"]) {
+      r.send({ type: "invite", targetPlayerId: idB, code: rateCodes[i], role });
+    }
+  }
+  // 11th invite (on the 6th table) is rate-limited.
+  r.send({ type: "invite", targetPlayerId: idB, code: rateCodes[5], role: "seat2" });
+  await expectLobbyError(r, "rate_limited");
+  // Clean up rate sender's tables.
+  for (const code of rateCodes) {
+    r.send({ type: "unregisterTable", code });
+  }
+  r.close();
+  await r.waitClose();
+
+  // Host disconnect removes hosted tables and broadcasts; pending invites are cancelled.
+  const idH = `host_${suffix}`;
+  const idW = `watch_${suffix}`;
+  const h = new TestClient(lobbyUrl(), "lobby-host");
+  const w = new TestClient(lobbyUrl(), "lobby-watch");
+  await lobbyHello(h, idH, "Hosty");
+  await lobbyHello(w, idW, "Watcher");
+  const codeH = `H${suffix}`.toUpperCase().slice(0, 12);
+  h.send({ type: "registerTable", table: { ...tableA, code: codeH } });
+  await waitForLobby(w, (m) => m.tables.some((t) => t.code === codeH));
+  h.send({ type: "invite", targetPlayerId: idW, code: codeH, role: "watch" });
+  await nextOfType(w, "invite");
+  h.close();
+  await h.waitClose();
+  const afterHostClose = await waitForLobby(
+    w,
+    (m) =>
+      !m.players.some((p) => p.playerId === idH) &&
+      !m.tables.some((t) => t.code === codeH),
+  );
+  assert.equal(afterHostClose.invites.length, 0, "host disconnect cancels invites");
+  assert.ok(afterHostClose.tables.every((t) => t.hostPlayerId !== idH));
+  w.close();
+  await w.waitClose();
+
+  // Explicit leave removes player and broadcasts to remaining clients.
+  c.send({ type: "leave" });
+  await expectClose(c, 1000);
+  const aAfterLeave = await waitForLobby(
+    a,
+    (m) => !m.players.some((p) => p.playerId === idC),
+  );
+  assert.ok(aAfterLeave);
+
+  // Existing non-lobby routes are unaffected.
+  const stillNoUpgrade = await rawHttp("/ws/controller?code=ABC234");
+  assert.equal(rawStatus(stillNoUpgrade), 426, "controller route still 426");
+  const stillMissingCode = await rawHttp("/ws/controller", { headers: UPGRADE_HEADERS });
+  assert.equal(rawStatus(stillMissingCode), 404, "controller missing code still 404");
+
+  // Unsupported frame type returns an error without closing the socket.
+  a.send({ type: "game", gameId: "ldl-001" });
+  await expectLobbyError(a, "unsupported_message");
+  a.send({ type: "ping", t: 5 });
+  assert.equal((await nextOfType(a, "pong")).t, 5, "socket stays open after error");
+
+  // Close remaining clients.
+  for (const client of [a, b]) {
+    client.close();
+    await client.waitClose();
+  }
+
+  console.log(
+    "PASS lobby: hello/roster, presence, tables public/private host-only, invites accept/decline/expiry/rate-limit, disconnect cleanup",
+  );
+}
+
 async function testTtl() {
   const s1 = await createSession();
   const ttl = s1.expiresAt - Date.now();
@@ -1543,6 +2078,7 @@ async function main() {
     await testRoomMultiParticipant();
     await testRoomConfigErrorsAndCap();
     await testLeaderboard();
+    await testLobby();
   } else if (mode === "ttl") {
     await testTtl();
   } else {

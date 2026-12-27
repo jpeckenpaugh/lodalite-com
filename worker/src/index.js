@@ -7,8 +7,10 @@
 //   GET  /ws/display?code=...&token=...
 //   GET  /ws/controller?code=...[&token=...][&seat=1|2]
 //   GET  /ws/watch?code=...    (read-only spectator)
+//   GET  /ws/lobby             (Arcade Lobby push WebSocket)
 // Each pairing code maps to its own SessionRoom Durable Object.
 // All leaderboard traffic goes to one ephemeral LeaderboardRoom Durable Object.
+// All Arcade Lobby traffic goes to one ephemeral LobbyRoom Durable Object.
 
 import {
   DEFAULT_GAME_ID,
@@ -17,6 +19,7 @@ import {
   normalizeCode,
 } from "./util.js";
 import { SessionRoom } from "./session-room.js";
+import { LobbyRoom } from "./lobby-room.js";
 import {
   DEFAULT_LEADERBOARD_LIMIT,
   LeaderboardRoom,
@@ -25,7 +28,7 @@ import {
   validateLeaderboardEntry,
 } from "./leaderboard-room.js";
 
-export { SessionRoom, LeaderboardRoom };
+export { SessionRoom, LeaderboardRoom, LobbyRoom };
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const SESSION_CREATE_ATTEMPTS = 8;
@@ -292,6 +295,23 @@ async function handleLeaderboard(request, env, url, origin, method) {
   return json({ ok: true, entry: data.entry, entries: data.entries }, 200, origin);
 }
 
+function handleLobbyWebSocket(request, env, origin) {
+  if (request.method !== "GET") {
+    return plainError(405, "method not allowed", origin, { Allow: "GET" });
+  }
+  const upgrade = request.headers.get("Upgrade");
+  if (!upgrade || upgrade.toLowerCase() !== "websocket") {
+    return plainError(426, "expected websocket upgrade", origin);
+  }
+  if (!isWebSocketOriginAllowed(origin)) {
+    return plainError(403, "origin not allowed", null);
+  }
+
+  const id = env.LOBBY.idFromName("global");
+  const stub = env.LOBBY.get(id);
+  return stub.fetch(request);
+}
+
 function handleWebSocket(request, env, url, origin) {
   if (request.method !== "GET") {
     return plainError(405, "method not allowed", origin, { Allow: "GET" });
@@ -346,6 +366,10 @@ export default {
 
     if (url.pathname === "/api/leaderboard") {
       return handleLeaderboard(request, env, url, origin, method);
+    }
+
+    if (url.pathname === "/ws/lobby") {
+      return handleLobbyWebSocket(request, env, origin);
     }
 
     if (

@@ -97,8 +97,12 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
   leaf-only rebalancing/reattach if someone leaves). Nodes forward small binary
   replay batches; Worker traffic is limited to signaling/control and rare
   per-edge fallback.
-- Open the **Room** button in a game view for the room code, spectator link,
-  seat-2 link (Pulse Court only) and QR code.
+- **Arcade Lobby / matchmaking:** `/lobby/` shows generated player identity,
+  online presence, live public tables, **Join 2P** (Pulse Court open seat) and
+  **Watch** buttons, plus direct player invitations (accept/decline) — no
+  copying links around. Opening **Room** in a game view creates the host session
+  if needed, auto-lists the game in the lobby (toggleable), and keeps links/QR
+  only as a secondary fallback.
 - Design notes: [`docs/p2p-multiplayer-plan.md`](docs/p2p-multiplayer-plan.md).
 
 ## How it works
@@ -141,8 +145,10 @@ display FPS.
   seat 1/2, spectator `/ws/watch` joins, room roster/config, WebRTC signaling
   relay, and per-edge fallback, plus the ephemeral `LeaderboardRoom` API.
 - **Multiplayer client modules** — `shared/p2p.js` (WebRTC PeerLink +
-  relay transport), `arcade/multiplayer/` (topology, replay-log, replay-host,
-  p2p-host, room-host), `watch/` (spectator replay page).
+  relay transport), `shared/player-identity.js` (generated identity),
+  `shared/lobby-client.js`, `arcade/multiplayer/` (topology, replay-log,
+  replay-host, p2p-host, room-host), `watch/` (spectator replay page), `lobby/`
+  (presence/table/invite matchmaking page).
 
 The full protocol and behavior contract is in
 [`docs/implementation-contract.md`](docs/implementation-contract.md); the

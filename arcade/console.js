@@ -5,8 +5,11 @@ import {
   BUTTON_BITS,
   BUTTON_MASK,
   DISCONNECT_TIMEOUT_MS,
+  resolveWireUrl,
 } from "../shared/protocol.js";
 import { ARCADE_GAMES, ARCADE_LIBRARY, LIBRARY_GAME_ID } from "../shared/arcade-games.js";
+import { getPlayerIdentity } from "../shared/player-identity.js";
+import { createLobbyClient } from "../shared/lobby-client.js";
 import {
   initDisplaySession,
   displaySessionTick,
@@ -52,6 +55,7 @@ const TWO_PLAYER_GAME_IDS = new Set(["ldl-001"]);
 const OVERLAY_BAR_HIDE_MS = 4000;
 const LAUNCH_TIP_MS = 4500;
 const CONNECTION_CHROME_INTERVAL_MS = 200;
+const LOBBY_TABLE_MIN_INTERVAL_MS = 1000;
 const LIBRARY_VIEW_ALIASES = Object.freeze({
   all: "all",
   games: "all",
@@ -145,6 +149,24 @@ const control = {
   requireStart: false,
   lastActivity: 0,
 };
+
+let lobbyClient = null;
+let lobbyIdentity = null;
+let lobbyInitStarted = false;
+let lobbyStateCache = null;
+let lobbyTablesCache = [];
+let lobbyPlayersCache = [];
+let lobbyConnected = false;
+let lobbyLastError = "";
+let lobbyListingEnabled = true;
+let lobbyRegisteredCode = "";
+let lastRegisteredTable = null;
+let lastLobbyTableKey = "";
+let lobbyTableTimer = null;
+let lobbyTableForce = false;
+let lobbyTableSyncedAt = 0;
+let lastLobbyPresenceKey = "";
+let lastConnectionCode = "";
 
 let library = null;
 let view = "library";
@@ -468,6 +490,489 @@ function syncRoomConfig() {
   }
 }
 
+function currentConnectionSnapshot() {
+  try {
+    return getDisplayConnection()?.getSnapshot?.() || null;
+  } catch {
+    return null;
+  }
+}
+
+function ensureHostSession() {
+  const connection = getDisplayConnection();
+  let snap = currentConnectionSnapshot();
+  if (connection && typeof connection.connect === "function") {
+    const phase = snap?.phase || "idle";
+    const hasLiveSession =
+      Boolean(snap?.code) && (phase === "waiting" || phase === "connected");
+    if (!hasLiveSession && phase !== "creating") {
+      // Push the current game's room config before creating the session so
+      // Pulse Court (2P) advertises maxControllers=2 from the first room frame.
+      syncRoomConfig();
+      connection.connect();
+    }
+  }
+  if (roomHost) roomHost.setOpen(true);
+  updateRoomUi();
+  return true;
+}
+
+function isLobbyConnected() {
+  if (lobbyClient) {
+    try {
+      if (typeof lobbyClient.isConnected === "function") {
+        return Boolean(lobbyClient.isConnected());
+      }
+    } catch {
+      // Fall back to the cached state.
+    }
+  }
+  return lobbyConnected;
+}
+
+function applyLobbyStateToCache(state) {
+  if (!state || typeof state !== "object") return;
+  lobbyStateCache = state;
+  if (typeof state.connected === "boolean") {
+    lobbyConnected = state.connected;
+  } else if (state.status === "connected") {
+    lobbyConnected = true;
+  } else if (state.status === "closed" || state.status === "reconnecting") {
+    lobbyConnected = false;
+  }
+  if (Array.isArray(state.tables)) lobbyTablesCache = state.tables;
+  if (Array.isArray(state.players)) lobbyPlayersCache = state.players;
+  if (typeof state.error === "string" && state.error) lobbyLastError = state.error;
+}
+
+function refreshLobbyCacheFromClient() {
+  if (!lobbyClient) return;
+  try {
+    const state = lobbyClient.getState?.();
+    if (state) applyLobbyStateToCache(state);
+  } catch {
+    // Cache refresh is best-effort.
+  }
+  try {
+    if (typeof lobbyClient.isConnected === "function") {
+      lobbyConnected = Boolean(lobbyClient.isConnected());
+    }
+  } catch {
+    // Keep cached state.
+  }
+  if (!lobbyLastError && lobbyStateCache && typeof lobbyStateCache.error === "string") {
+    lobbyLastError = lobbyStateCache.error;
+  }
+}
+
+function handleLobbyConnectionChange() {
+  const wasConnected = lobbyConnected;
+  refreshLobbyCacheFromClient();
+  const connected = isLobbyConnected();
+  lobbyConnected = connected;
+  if (connected && !wasConnected) {
+    lobbyLastError = "";
+    lastLobbyPresenceKey = "";
+    updateLobbyPresence(true);
+    scheduleLobbyTableSync({ force: true, immediate: true });
+  } else if (!connected && wasConnected) {
+    // The server removes a host's table when its lobby socket drops, so clear
+    // local registration state and re-register on the next connect.
+    cancelLobbyTableTimer();
+    lobbyRegisteredCode = "";
+    lastRegisteredTable = null;
+    lastLobbyTableKey = "";
+  }
+  updateRoomUi();
+}
+
+function initLobbyClient() {
+  if (lobbyInitStarted) return;
+  lobbyInitStarted = true;
+  try {
+    lobbyIdentity = getPlayerIdentity();
+  } catch {
+    lobbyIdentity = {
+      playerId: `display-${Date.now().toString(36)}`,
+      nickname: loadPlayerName() || "Host",
+      color: "#3df2c8",
+    };
+  }
+  try {
+    let wireUrl = "";
+    try {
+      wireUrl = resolveWireUrl();
+    } catch {
+      wireUrl = "";
+    }
+    lobbyClient = createLobbyClient({
+      identity: lobbyIdentity,
+      ...(wireUrl ? { wireUrl } : {}),
+      onState: () => handleLobbyConnectionChange(),
+      onLobby: (lobby) => {
+        if (lobby && typeof lobby === "object") {
+          lobbyStateCache = lobby;
+          if (Array.isArray(lobby.tables)) lobbyTablesCache = lobby.tables;
+          if (Array.isArray(lobby.players)) lobbyPlayersCache = lobby.players;
+        }
+        lobbyConnected = true;
+        lobbyLastError = "";
+        updateLobbyPresence(false);
+        scheduleLobbyTableSync({});
+        updateRoomUi();
+      },
+      onError: (error) => {
+        lobbyLastError = typeof error === "string" ? error : error?.message || "Lobby error";
+        updateRoomUi();
+      },
+    });
+    refreshLobbyCacheFromClient();
+    try {
+      lobbyClient.connect();
+    } catch (error) {
+      lobbyLastError = error?.message || "Could not connect to Arcade Lobby";
+    }
+    refreshLobbyCacheFromClient();
+    updateLobbyPresence(true);
+    scheduleLobbyTableSync({ force: true, immediate: true });
+    updateRoomUi();
+  } catch (error) {
+    lobbyLastError = error?.message || "Arcade Lobby unavailable";
+    console.warn("[arcade] lobby client unavailable", error);
+    updateRoomUi();
+  }
+}
+
+function updateLobbyPresence(force = false) {
+  if (!lobbyClient || typeof lobbyClient.setPresence !== "function") return false;
+  if (!isLobbyConnected()) {
+    lastLobbyPresenceKey = "";
+    return false;
+  }
+  const snap = currentConnectionSnapshot();
+  const code = snap && typeof snap.code === "string" ? snap.code : "";
+  const payload = {
+    // Server accepts home|lobby|game|table|watch; the arcade library maps to lobby.
+    view: view === "game" ? "game" : "lobby",
+    gameId: view === "game" && currentGame ? currentGame.id : LIBRARY_GAME_ID,
+    tableCode: code,
+  };
+  const key = JSON.stringify(payload);
+  if (!force && key === lastLobbyPresenceKey) return false;
+  try {
+    const result = lobbyClient.setPresence(payload);
+    if (result === false) return false;
+  } catch {
+    return false;
+  }
+  lastLobbyPresenceKey = key;
+  return true;
+}
+
+function currentRoomParticipants() {
+  const snap = currentConnectionSnapshot();
+  const room = lastRoomState || (snap && snap.room) || null;
+  return room && Array.isArray(room.participants) ? room.participants : [];
+}
+
+function buildDesiredLobbyTable() {
+  if (!lobbyListingEnabled) return null;
+  const snap = currentConnectionSnapshot();
+  const code = snap && typeof snap.code === "string" ? snap.code : "";
+  if (!code || view !== "game" || !currentGame) return null;
+  const gameId = currentGame.id;
+  const gameMeta = ARCADE_GAMES[gameId];
+  const participants = currentRoomParticipants();
+  const spectatorCount = participants.filter((p) => p && p.role === "spectator").length;
+  const seat2InRoom = participants.some(
+    (p) => p && p.role === "controller" && p.seat === 2,
+  );
+  const seat2Connected = Boolean(
+    seat2InRoom ||
+      snap?.seat2Connected ||
+      p2pLinkOpen(2) ||
+      (supportsTwoPlayer(gameId) && seat2IsConnected()),
+  );
+  const phase = currentGamePhase();
+  const finished = Boolean(
+    currentGame.ended ||
+      currentGame.failed ||
+      isEndedState(currentGame.finalState) ||
+      phase === "won" ||
+      phase === "over",
+  );
+  let status = "playing";
+  if (finished) status = "finished";
+  else if (!phase || phase === "title") status = "waiting";
+  const mode = gameId === "ldl-001" ? "2p" : "1p";
+  const maxControllers = gameId === "ldl-001" ? 2 : 1;
+  const identity = lobbyIdentity || {};
+  const hostName =
+    (typeof identity.nickname === "string" && identity.nickname.trim()) ||
+    loadPlayerName() ||
+    "Host";
+  return {
+    code,
+    gameId,
+    gameTitle: gameMeta?.title || gameId,
+    mode,
+    maxControllers,
+    hostPlayerId: identity.playerId || "display",
+    hostName,
+    allowSpectators: true,
+    status,
+    seat2Connected,
+    spectatorCount,
+    public: true,
+  };
+}
+
+function cancelLobbyTableTimer() {
+  if (lobbyTableTimer) {
+    clearTimeout(lobbyTableTimer);
+    lobbyTableTimer = null;
+  }
+  lobbyTableForce = false;
+}
+
+function callLobbyTableMethod(name, payload) {
+  if (!lobbyClient || typeof lobbyClient[name] !== "function") return false;
+  try {
+    return lobbyClient[name](payload) !== false;
+  } catch (error) {
+    lobbyLastError = error?.message || "Lobby request failed";
+    return false;
+  }
+}
+
+function sendLobbyTableUpdate(table) {
+  if (!lobbyClient || !table) return false;
+  try {
+    // Include code at both levels so the Worker's partial-update handler and
+    // the shared client's nested table payload stay compatible.
+    if (typeof lobbyClient.send === "function") {
+      const sent = lobbyClient.send({ type: "updateTable", code: table.code, table });
+      if (sent !== false) return true;
+    }
+  } catch (error) {
+    lobbyLastError = error?.message || "Lobby update failed";
+  }
+  return callLobbyTableMethod("updateTable", table);
+}
+
+function unregisterLobbyTableNow(code = lobbyRegisteredCode) {
+  cancelLobbyTableTimer();
+  const target = code || lobbyRegisteredCode;
+  if (target && lobbyClient && typeof lobbyClient.unregisterTable === "function") {
+    try {
+      lobbyClient.unregisterTable(target);
+    } catch {
+      // Best-effort removal.
+    }
+  }
+  if (!code || code === lobbyRegisteredCode) {
+    lobbyRegisteredCode = "";
+    lastRegisteredTable = null;
+    lastLobbyTableKey = "";
+  }
+  lobbyTableSyncedAt = 0;
+}
+
+function applyLobbyTableSync() {
+  const force = lobbyTableForce;
+  lobbyTableForce = false;
+  if (!lobbyClient) return;
+  const desired = buildDesiredLobbyTable();
+  if (!desired) {
+    if (lobbyRegisteredCode) unregisterLobbyTableNow(lobbyRegisteredCode);
+    return;
+  }
+  if (!isLobbyConnected()) {
+    if (lobbyRegisteredCode && lobbyRegisteredCode !== desired.code) {
+      unregisterLobbyTableNow(lobbyRegisteredCode);
+    }
+    return;
+  }
+  if (lobbyRegisteredCode && lobbyRegisteredCode !== desired.code) {
+    unregisterLobbyTableNow(lobbyRegisteredCode);
+  }
+  const key = JSON.stringify(desired);
+  if (lobbyRegisteredCode === desired.code) {
+    if (!force && key === lastLobbyTableKey) {
+      lastRegisteredTable = { ...desired };
+      return;
+    }
+    lobbyTableSyncedAt = Date.now();
+    const ok = sendLobbyTableUpdate(desired);
+    if (ok) {
+      lastLobbyTableKey = key;
+      lastRegisteredTable = { ...desired };
+    }
+  } else {
+    lobbyTableSyncedAt = Date.now();
+    const ok = callLobbyTableMethod("registerTable", desired);
+    if (ok) {
+      lobbyRegisteredCode = desired.code;
+      lastLobbyTableKey = key;
+      lastRegisteredTable = { ...desired };
+    }
+  }
+  updateRoomUi();
+}
+
+function scheduleLobbyTableSync({ force = false, immediate = false } = {}) {
+  if (!lobbyClient) return;
+  if (force) lobbyTableForce = true;
+  if (immediate) {
+    if (lobbyTableTimer) {
+      clearTimeout(lobbyTableTimer);
+      lobbyTableTimer = null;
+    }
+    applyLobbyTableSync();
+    return;
+  }
+  const now = Date.now();
+  const elapsed = now - lobbyTableSyncedAt;
+  const wait = Math.max(0, LOBBY_TABLE_MIN_INTERVAL_MS - elapsed);
+  if (wait <= 0) {
+    if (lobbyTableTimer) {
+      clearTimeout(lobbyTableTimer);
+      lobbyTableTimer = null;
+    }
+    applyLobbyTableSync();
+    return;
+  }
+  if (lobbyTableTimer) return;
+  lobbyTableTimer = setTimeout(() => {
+    lobbyTableTimer = null;
+    applyLobbyTableSync();
+  }, wait);
+}
+
+function setLobbyListing(enabled) {
+  const next = Boolean(enabled);
+  if (next === lobbyListingEnabled) return lobbyListingEnabled;
+  lobbyListingEnabled = next;
+  if (!lobbyListingEnabled) {
+    unregisterLobbyTableNow();
+    updateRoomUi();
+  } else {
+    scheduleLobbyTableSync({ force: true, immediate: true });
+  }
+  return lobbyListingEnabled;
+}
+
+function syncLobbyForLifecycle() {
+  updateLobbyPresence(false);
+  scheduleLobbyTableSync({});
+}
+
+function isLobbyTableListed(code = null) {
+  const activeCode = code ?? (currentConnectionSnapshot()?.code || "");
+  return Boolean(
+    lobbyRegisteredCode &&
+      activeCode &&
+      lobbyRegisteredCode === activeCode &&
+      lastRegisteredTable &&
+      lastRegisteredTable.public === true,
+  );
+}
+
+function getLobbyPanelState() {
+  return {
+    available: Boolean(lobbyClient),
+    connected: isLobbyConnected(),
+    listed: isLobbyTableListed(),
+    public: lobbyListingEnabled,
+    playerCount: lobbyPlayersCache.length,
+    tableCount: lobbyTablesCache.length,
+    error: lobbyLastError || "",
+  };
+}
+
+function buildLobbySummary() {
+  refreshLobbyCacheFromClient();
+  let state = lobbyStateCache;
+  try {
+    const next = lobbyClient?.getState?.();
+    if (next) state = next;
+  } catch {
+    // Use cached state.
+  }
+  const tables = Array.isArray(state?.tables) ? state.tables : lobbyTablesCache;
+  const players = Array.isArray(state?.players) ? state.players : lobbyPlayersCache;
+  return {
+    connected: isLobbyConnected(),
+    listed: isLobbyTableListed(),
+    listInLobby: lobbyListingEnabled,
+    identity: lobbyIdentity
+      ? {
+          playerId: lobbyIdentity.playerId,
+          nickname: lobbyIdentity.nickname,
+          color: lobbyIdentity.color,
+        }
+      : null,
+    table: lastRegisteredTable ? { ...lastRegisteredTable } : null,
+    desiredTable: buildDesiredLobbyTable(),
+    tableCode: lobbyRegisteredCode || "",
+    tables: tables.map((table) => ({
+      code: table?.code || "",
+      gameId: table?.gameId || "",
+      gameTitle: table?.gameTitle || "",
+      mode: table?.mode || "",
+      maxControllers: table?.maxControllers ?? 1,
+      status: table?.status || "",
+      hostName: table?.hostName || "",
+      seat2Connected: Boolean(table?.seat2Connected),
+      spectatorCount: Number(table?.spectatorCount) || 0,
+      public: table?.public !== false,
+    })),
+    players: players.map((player) => ({
+      playerId: player?.playerId || "",
+      nickname: player?.nickname || "",
+      view: player?.view || "",
+      gameId: player?.gameId || "",
+      tableCode: player?.tableCode || "",
+    })),
+    playerCount: players.length,
+    tableCount: tables.length,
+    error: lobbyLastError || "",
+  };
+}
+
+function buildLobbyCompact() {
+  refreshLobbyCacheFromClient();
+  return {
+    connected: isLobbyConnected(),
+    listed: isLobbyTableListed(),
+    listInLobby: lobbyListingEnabled,
+    table: lastRegisteredTable ? { ...lastRegisteredTable } : null,
+    playerCount: lobbyPlayersCache.length,
+    tableCount: lobbyTablesCache.length,
+    error: lobbyLastError || "",
+  };
+}
+
+function shutdownLobby() {
+  cancelLobbyTableTimer();
+  const code = lobbyRegisteredCode || currentConnectionSnapshot()?.code || "";
+  if (code && lobbyClient && typeof lobbyClient.unregisterTable === "function") {
+    try {
+      lobbyClient.unregisterTable(code);
+    } catch {
+      // Best-effort cleanup on page hide.
+    }
+  }
+  lobbyRegisteredCode = "";
+  lastRegisteredTable = null;
+  lastLobbyTableKey = "";
+  try {
+    lobbyClient?.close?.();
+  } catch {
+    // Ignore close errors.
+  }
+}
+
 function updateRoomUi() {
   if (!roomHost) return;
   try {
@@ -478,6 +983,8 @@ function updateRoomUi() {
       gameId: view === "game" && currentGame ? currentGame.id : null,
       view,
       p2p: p2pHost?.getSnapshot?.() || null,
+      lobby: getLobbyPanelState(),
+      listInLobby: lobbyListingEnabled,
     });
   } catch {
     // Room UI is best-effort and must never break gameplay.
@@ -879,6 +1386,7 @@ function updateGameHud(state) {
   const previousPhase = currentGame.chromeState ?? null;
   const phaseChanged = previousPhase !== phase;
   currentGame.chromeState = phase;
+  if (phaseChanged) scheduleLobbyTableSync({});
   const score = Number.isFinite(Number(st.score)) ? Math.max(0, Math.floor(Number(st.score))) : 0;
   currentGame.lastScore = score;
   const savedBest = library ? library.getBest(currentGame.id) : 0;
@@ -1148,6 +1656,7 @@ function stopCurrentGame() {
   const game = currentGame;
   persistCheckpoint();
   currentGame = null;
+  if (lobbyRegisteredCode) unregisterLobbyTableNow();
   if (replayHost) replayHost.clear();
   lastReplaySyncAt = 0;
   accumulator = 0;
@@ -1280,6 +1789,7 @@ function finishGame(state) {
   updateGameHud(state);
   setLoading(false);
   releaseWakeLock();
+  scheduleLobbyTableSync({});
   playUiSound(state.state === "won" ? "won" : "over");
   const cp = readCheckpointSafe(currentGame.instance);
   if (cp) persistCheckpoint();
@@ -1362,6 +1872,7 @@ function startRunFromTitle() {
   }
   updateOverlays();
   noteGameActivity();
+  syncLobbyForLifecycle();
   return true;
 }
 
@@ -1422,6 +1933,7 @@ function retryGame() {
   else hideLaunchTip();
   sendGameProfile(id);
   syncRoomConfig();
+  syncLobbyForLifecycle();
   updateRoomUi();
   playUiSound("launch");
   requestWakeLock();
@@ -1447,6 +1959,8 @@ function goHome() {
   updateNativeGamepad();
   updateUrlGame(null);
   syncRoomConfig();
+  updateLobbyPresence(false);
+  scheduleLobbyTableSync({ force: true });
   updateRoomUi();
   return true;
 }
@@ -1559,6 +2073,8 @@ async function launchGame(id, options = {}) {
     checkpoint,
     playerCount: supportsTwoPlayer(id) && seat2IsConnected() ? 2 : 1,
   });
+  updateLobbyPresence(false);
+  scheduleLobbyTableSync({ force: true });
   updateRoomUi();
   updateUrlGame(id);
   playUiSound("launch");
@@ -1931,6 +2447,7 @@ function handleControllerLinkEvent(seat, state, metrics = {}) {
     }
   }
   updateRoomUi();
+  scheduleLobbyTableSync({});
 }
 
 function initMultiplayer() {
@@ -1966,7 +2483,8 @@ function initMultiplayer() {
     },
   });
   roomHost = createRoomHost({
-    onNeedPair: () => openPairingOverlay(),
+    onEnsureSession: () => ensureHostSession(),
+    onListChange: (checked) => setLobbyListing(checked),
   });
 }
 
@@ -2087,6 +2605,7 @@ const adapter = {
     ensureReplayPlayerCountForSeat2();
     syncSeat2Input();
     updateRoomUi();
+    scheduleLobbyTableSync({});
     return true;
   },
 
@@ -2098,6 +2617,7 @@ const adapter = {
     resetSeat2PhysicalInput();
     syncSeat2Input();
     updateRoomUi();
+    scheduleLobbyTableSync({});
     return wasActive;
   },
 
@@ -2176,6 +2696,7 @@ const adapter = {
         resetSeat2PhysicalInput();
         syncSeat2Input();
         updateRoomUi();
+        scheduleLobbyTableSync({});
       }
     }
     return p1Lost;
@@ -2193,6 +2714,23 @@ const adapter = {
     lastRoomState = room || null;
     if (p2pHost) p2pHost.updateRoomFrame(room || null);
     updateRoomUi();
+    scheduleLobbyTableSync({});
+  },
+
+  onConnectionStateChange(snapshot) {
+    const code = snapshot && typeof snapshot.code === "string" ? snapshot.code : "";
+    if (code !== lastConnectionCode) {
+      const previous = lastConnectionCode;
+      lastConnectionCode = code;
+      if (previous && lobbyRegisteredCode && lobbyRegisteredCode === previous) {
+        unregisterLobbyTableNow(previous);
+      } else if (lobbyRegisteredCode && lobbyRegisteredCode !== code) {
+        unregisterLobbyTableNow(lobbyRegisteredCode);
+      }
+    }
+    updateLobbyPresence(false);
+    scheduleLobbyTableSync({});
+    updateRoomUi();
   },
 
   onSignal(from, data) {
@@ -2206,6 +2744,10 @@ const adapter = {
     } catch {
       // Ignore configuration errors before a socket exists.
     }
+    const snap = connection?.getSnapshot?.() || null;
+    lastConnectionCode = snap && typeof snap.code === "string" ? snap.code : "";
+    updateLobbyPresence(false);
+    scheduleLobbyTableSync({});
     updateRoomUi();
   },
 
@@ -2365,6 +2907,9 @@ function buildRoomSummary() {
     maxParticipants: room?.maxParticipants || 14,
     maxControllers: room?.maxControllers || currentRoomConfig().maxControllers,
     seat2Connected: Boolean(snap?.seat2Connected),
+    listed: isLobbyTableListed(),
+    listInLobby: lobbyListingEnabled,
+    lobbyConnected: isLobbyConnected(),
     p2p: p2pHost?.getSnapshot?.() || null,
     invites: roomHost?.getInvites?.() || { code: "", watchUrl: "", p2Url: "" },
   };
@@ -2425,6 +2970,7 @@ function buildPublicState() {
     remote: adapter.getRemoteState(),
     p2: adapter.getSeat2State(),
     room: buildRoomSummary(),
+    lobby: buildLobbyCompact(),
     replay: replayHost?.summary?.() || null,
     touchMode: Boolean(touchMode),
     touchHeld: effectiveTouchHeld(),
@@ -2483,6 +3029,9 @@ function exposeArcadeTestHook() {
     getGame: () => adapter.getGameSnapshot(),
     getConnection: () => getDisplayConnection()?.getSnapshot?.() || null,
     getRoom: () => buildRoomSummary(),
+    getLobby: () => buildLobbySummary(),
+    host: () => ensureHostSession(),
+    setListInLobby: (enabled) => setLobbyListing(enabled),
     getReplay: () => replayHost?.summary?.() || null,
     getP2P: () => p2pHost?.getSnapshot?.() || null,
     getSpectatorTree: () => p2pHost?.snapshotTopology?.() || null,
@@ -2812,6 +3361,7 @@ function bindUi() {
   });
   window.addEventListener("pagehide", () => {
     persistCheckpoint();
+    shutdownLobby();
   });
 
   // Re-evaluate native touch mode on orientation/pointer/viewport changes.
@@ -2901,6 +3451,7 @@ async function init() {
     adapter,
     shouldIgnoreShortcut: (event) => isTypingTarget(event.target),
   });
+  initLobbyClient();
   syncRoomConfig();
   updateRoomUi();
 

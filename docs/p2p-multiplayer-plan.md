@@ -161,3 +161,22 @@ low-rate image-stream fallback can be added; not the first path.
    scoring, temporary root overflow, per-edge relay fallback.
 5. **Verification & production rollout:** Worker deploy + static site, test
    two-player and spectator flows, confirm Worker stays control-only.
+
+## Phase: Arcade Lobby & matchmaking (replacing manual invite links)
+
+The P2P transport remains unchanged; add a social/discovery control plane:
+
+- **Player identity:** per-browser `playerId` + generated nickname in localStorage,
+  shared by display, controller, watch, and lobby pages.
+- **Arcade Lobby Durable Object (`LobbyRoom`):** one global instance with `/ws/lobby`
+  WebSocket push. Holds presence (players online/playing/watching), public table
+  summaries, and short-lived invites. No game/replay/WebRTC traffic.
+- **Host display registers its active room/table** (room code, game, mode,
+  maxControllers, seats, spectator count, public flag) in the lobby; updates only
+  on lifecycle/roster changes; removes on Home/close.
+- **Players join from the lobby:** Pulse Court open seat button → controller seat 2
+  directly; live tables have Watch buttons → `/watch/` directly. No URL copying.
+- **Invites:** lobby participants can invite online players to a table seat/watch;
+  target gets push notification and accept/decline routes directly; 30s expiry.
+- **Quick join / table list:** public tables, online player roster, social panel.
+- Keep existing `/watch/?code=` and `/controller/?code=&seat=2` links as fallback.

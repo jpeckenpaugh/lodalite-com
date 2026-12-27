@@ -126,6 +126,11 @@ export function initDisplaySession({ gameId = "game-pending", adapter: displayAd
     onStateChange(snapshot) {
       updatePairingOverlay(snapshot);
       refreshHud(snapshot);
+      try {
+        adapter.onConnectionStateChange?.(snapshot);
+      } catch {
+        // Host shell lobby sync is best-effort.
+      }
     },
     onControllerConnected() {
       handleControllerConnected();

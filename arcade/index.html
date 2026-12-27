@@ -145,31 +145,44 @@
                 </div>
                 <button id="room-close-btn" class="room-close-btn" type="button" aria-label="Close room panel">×</button>
               </div>
-              <div class="room-panel-status" id="room-status">Not paired</div>
+              <div class="room-panel-status" id="room-status">Not hosting — click Room to go live</div>
+              <div class="room-lobby-status" id="room-lobby-status" data-state="connecting">Connecting to Arcade Lobby…</div>
+              <div class="room-lobby-actions">
+                <label class="room-list-toggle" for="room-list-toggle">
+                  <input id="room-list-toggle" type="checkbox" checked>
+                  <span>List in Arcade Lobby</span>
+                </label>
+                <a id="room-lobby-link" class="room-lobby-link" href="/lobby/" target="_blank" rel="noopener">Open Lobby</a>
+              </div>
               <div class="room-row">
                 <span class="room-label">Code</span>
                 <code id="room-code" class="room-code">—</code>
                 <button id="room-copy-code" class="room-copy-btn" type="button">Copy</button>
               </div>
               <div class="room-counts" id="room-counts">No participants yet</div>
-              <div class="room-invite">
-                <label for="room-watch-url">Spectator link</label>
-                <div class="room-invite-row">
-                  <input id="room-watch-url" type="text" readonly spellcheck="false" autocomplete="off" aria-label="Spectator invite link">
-                  <button id="room-copy-watch" class="room-copy-btn" type="button">Copy</button>
+              <details id="room-fallback" class="room-fallback">
+                <summary>Direct invite links &amp; QR (fallback)</summary>
+                <div class="room-fallback-body">
+                  <div class="room-invite">
+                    <label for="room-watch-url">Spectator link</label>
+                    <div class="room-invite-row">
+                      <input id="room-watch-url" type="text" readonly spellcheck="false" autocomplete="off" aria-label="Spectator invite link">
+                      <button id="room-copy-watch" class="room-copy-btn" type="button">Copy</button>
+                    </div>
+                  </div>
+                  <div id="room-p2-row" class="room-invite" hidden>
+                    <label for="room-p2-url">Player 2 link (Pulse Court)</label>
+                    <div class="room-invite-row">
+                      <input id="room-p2-url" type="text" readonly spellcheck="false" autocomplete="off" aria-label="Player 2 invite link">
+                      <button id="room-copy-p2" class="room-copy-btn" type="button">Copy</button>
+                    </div>
+                  </div>
+                  <div class="room-panel-body">
+                    <div id="room-qr" class="room-qr" aria-live="polite"></div>
+                    <p id="room-hint" class="room-hint">Click Room to create a room and list it in the Arcade Lobby.</p>
+                  </div>
                 </div>
-              </div>
-              <div id="room-p2-row" class="room-invite" hidden>
-                <label for="room-p2-url">Player 2 link (Pulse Court)</label>
-                <div class="room-invite-row">
-                  <input id="room-p2-url" type="text" readonly spellcheck="false" autocomplete="off" aria-label="Player 2 invite link">
-                  <button id="room-copy-p2" class="room-copy-btn" type="button">Copy</button>
-                </div>
-              </div>
-              <div class="room-panel-body">
-                <div id="room-qr" class="room-qr" aria-live="polite"></div>
-                <p id="room-hint" class="room-hint">Open Connect to create a room code and invites.</p>
-              </div>
+              </details>
             </div>
           </div>
         </section>

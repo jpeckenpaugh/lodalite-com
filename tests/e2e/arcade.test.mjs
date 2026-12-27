@@ -1905,7 +1905,15 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
 
   // Entire sequence reused one display WebSocket and one session creation.
   assert.equal(net.sessionRequests.length, 1, "must not create another Wire session");
-  assert.equal(net.websockets.length, 1, "must not open another display WebSocket");
+  assert.equal(
+    net.websockets.filter((url) => /\/ws\/display/.test(url)).length,
+    1,
+    "must not open another display WebSocket",
+  );
+  assert.ok(
+    net.websockets.filter((url) => /\/ws\/lobby/.test(url)).length <= 1,
+    "display maintains at most one lobby WebSocket",
+  );
   const finalState = await arcadeState(page);
   assert.equal(finalState.connection.code, code);
   assert.equal(finalState.connection.phase, "connected");

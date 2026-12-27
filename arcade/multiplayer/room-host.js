@@ -92,7 +92,11 @@ function setInputValue(el, value) {
   if (el.value !== value) el.value = value;
 }
 
-export function createRoomHost({ onNeedPair = null } = {}) {
+export function createRoomHost({
+  onNeedPair = null,
+  onEnsureSession = null,
+  onListChange = null,
+} = {}) {
   const button = typeof document !== "undefined" ? document.getElementById("game-room-btn") : null;
   const badge = typeof document !== "undefined" ? document.getElementById("room-count-badge") : null;
   const panel = typeof document !== "undefined" ? document.getElementById("room-panel") : null;
@@ -108,6 +112,10 @@ export function createRoomHost({ onNeedPair = null } = {}) {
   const copyP2Btn = typeof document !== "undefined" ? document.getElementById("room-copy-p2") : null;
   const qrEl = typeof document !== "undefined" ? document.getElementById("room-qr") : null;
   const hintEl = typeof document !== "undefined" ? document.getElementById("room-hint") : null;
+  const lobbyStatusEl =
+    typeof document !== "undefined" ? document.getElementById("room-lobby-status") : null;
+  const listToggleEl =
+    typeof document !== "undefined" ? document.getElementById("room-list-toggle") : null;
 
   let open = false;
   let lastWatchUrl = "";
@@ -140,9 +148,20 @@ export function createRoomHost({ onNeedPair = null } = {}) {
       event.preventDefault();
       button.blur?.();
       const code = state.lastCode || "";
-      if (!code && typeof onNeedPair === "function" && !open) {
-        onNeedPair();
-        return;
+      if (!code) {
+        if (typeof onEnsureSession === "function") {
+          if (!open) {
+            onEnsureSession();
+            setOpen(true);
+          } else {
+            setOpen(false);
+          }
+          return;
+        }
+        if (typeof onNeedPair === "function" && !open) {
+          onNeedPair();
+          return;
+        }
       }
       setOpen(!open);
       if (open) state.updateLast?.();
@@ -153,6 +172,16 @@ export function createRoomHost({ onNeedPair = null } = {}) {
       event.preventDefault();
       closeBtn.blur?.();
       setOpen(false);
+    });
+  }
+  if (listToggleEl) {
+    listToggleEl.addEventListener("change", () => {
+      const next = Boolean(listToggleEl.checked);
+      try {
+        onListChange?.(next);
+      } catch {
+        // Listing toggle is best-effort.
+      }
     });
   }
   if (copyCodeBtn) {
@@ -193,7 +222,15 @@ export function createRoomHost({ onNeedPair = null } = {}) {
     updateLast: null,
   };
 
-  function update({ connection = null, room = null, gameId = null, view = "library", p2p = null } = {}) {
+  function update({
+    connection = null,
+    room = null,
+    gameId = null,
+    view = "library",
+    p2p = null,
+    lobby = null,
+    listInLobby = true,
+  } = {}) {
     if (!panel) return;
     const snap = connection || null;
     const code = snap && typeof snap.code === "string" ? snap.code : "";
@@ -206,6 +243,14 @@ export function createRoomHost({ onNeedPair = null } = {}) {
     const maxParticipants = effectiveRoom?.maxParticipants || 14;
     const isGameView = view === "game";
     const p2Supported = isGameView && gameId === "ldl-001";
+    const seat2InRoom = participants.some((p) => p && p.role === "controller" && p.seat === 2);
+    const seat2Connected = Boolean(
+      seat2InRoom || snap?.seat2Connected || (p2p && p2p.controllers && p2p.controllers.p2 && p2p.controllers.p2.open),
+    );
+    const lobbyConnected = Boolean(lobby && lobby.connected);
+    const lobbyAvailable = lobby ? lobby.available !== false : false;
+    const listed = Boolean(lobby && lobby.listed);
+    const publicListing = lobby && typeof lobby.public === "boolean" ? lobby.public : Boolean(listInLobby);
 
     const watchUrl = buildWatchUrl(code);
     const p2Url = p2Supported ? buildP2Url(code, controllerBase) : "";
@@ -223,6 +268,7 @@ export function createRoomHost({ onNeedPair = null } = {}) {
       } else {
         parts.push("No participants yet");
       }
+      if (p2Supported) parts.push(seat2Connected ? "Player 2 connected" : "Player 2 open");
       const treeOpen = p2p && p2p.treeLinks
         ? Object.values(p2p.treeLinks).filter((entry) => entry && entry.open).length
         : 0;
@@ -237,19 +283,71 @@ export function createRoomHost({ onNeedPair = null } = {}) {
       badge.hidden = badgeText === "";
     }
     if (statusEl) {
-      if (!code) setText(statusEl, "Not paired");
-      else if (snap?.phase === "waiting") setText(statusEl, "Waiting for controller");
-      else if (snap?.phase === "connected" || snap?.phase === "disconnected") setText(statusEl, "Room live");
-      else if (snap?.phase === "expired") setText(statusEl, "Code expired — reopen Connect");
-      else if (snap?.phase === "creating") setText(statusEl, "Creating room…");
-      else setText(statusEl, snap?.phase ? String(snap.phase) : "Room");
+      const phase = snap?.phase || "";
+      if (!code) {
+        if (phase === "creating") setText(statusEl, "Creating room…");
+        else if (phase === "error") setText(statusEl, "Could not create room — click Room to retry");
+        else if (phase === "expired") setText(statusEl, "Room expired — click Room to host again");
+        else setText(statusEl, "Not hosting — click Room to go live");
+      } else if (phase === "waiting") setText(statusEl, "Room live — waiting for controller");
+      else if (phase === "connected" || phase === "disconnected") setText(statusEl, "Room live");
+      else if (phase === "expired") setText(statusEl, "Code expired — click Room to host again");
+      else if (phase === "creating") setText(statusEl, "Creating room…");
+      else setText(statusEl, phase ? String(phase) : "Room live");
+    }
+    if (listToggleEl) {
+      listToggleEl.disabled = !isGameView;
+      if (listToggleEl.checked !== publicListing) listToggleEl.checked = publicListing;
+    }
+    if (panel) {
+      panel.dataset.listed = listed ? "true" : "false";
+      panel.dataset.lobby = lobbyConnected ? "online" : lobbyAvailable ? "connecting" : "unavailable";
+    }
+    if (lobbyStatusEl) {
+      let stateName = "connecting";
+      let text = "Connecting to Arcade Lobby…";
+      if (!lobbyAvailable && !lobbyConnected) {
+        stateName = "unavailable";
+        text = "Arcade Lobby unavailable — direct links still work";
+      } else if (!lobbyConnected) {
+        stateName = "connecting";
+        text = "Arcade Lobby connecting…";
+      } else if (listed) {
+        stateName = "listed";
+        const counts = [];
+        if (Number(lobby?.playerCount) > 0) counts.push(`${Number(lobby.playerCount)} online`);
+        if (Number(lobby?.tableCount) > 0) {
+          counts.push(`${Number(lobby.tableCount)} table${Number(lobby.tableCount) === 1 ? "" : "s"}`);
+        }
+        text = `Listed in Arcade Lobby${counts.length ? ` · ${counts.join(" · ")}` : ""}`;
+      } else if (!publicListing) {
+        stateName = "private";
+        text = "Not listed — private (links still work)";
+      } else if (code && isGameView) {
+        stateName = "listing";
+        text = "Listing in Arcade Lobby…";
+      } else {
+        stateName = "connected";
+        text = "Connected to Arcade Lobby — start a game to list it";
+      }
+      lobbyStatusEl.dataset.state = stateName;
+      setText(lobbyStatusEl, text);
     }
     if (hintEl) {
-      const hint = !code
-        ? "Open Connect to create a room code and invites."
-        : p2Supported
-          ? "Share the spectator link for live viewing, or the Player 2 link for Pulse Court 2P."
-          : "Share the spectator link to let others watch this run live.";
+      let hint;
+      if (!code) {
+        hint = "Click Room to create a room and list it in the Arcade Lobby. Direct links are fallback.";
+      } else if (listed) {
+        hint = p2Supported
+          ? "Players can join seat 2 or watch from the Arcade Lobby. Fallback links below still work."
+          : "Spectators can watch from the Arcade Lobby. Fallback links below still work.";
+      } else if (!publicListing) {
+        hint = "Not listed in the Arcade Lobby. Turn listing on, or share the fallback links below.";
+      } else if (!lobbyConnected) {
+        hint = "Arcade Lobby offline — share the fallback links below to invite directly.";
+      } else {
+        hint = "Preparing this table for the Arcade Lobby. Fallback links below still work.";
+      }
       setText(hintEl, hint);
     }
     if (qrEl) {
@@ -280,8 +378,8 @@ export function createRoomHost({ onNeedPair = null } = {}) {
     if (!isGameView && open) setOpen(false);
     if (button) {
       const label = !code
-        ? "Room — create pairing room"
-        : `Room ${code}${spectators ? ` — ${spectators} spectator${spectators === 1 ? "" : "s"}` : ""}`;
+        ? "Room — host and list in Arcade Lobby"
+        : `Room ${code}${listed ? " — listed in Arcade Lobby" : ""}${spectators ? ` — ${spectators} spectator${spectators === 1 ? "" : "s"}` : ""}`;
       if (button.getAttribute("aria-label") !== label) {
         button.setAttribute("aria-label", label);
         button.title = label;
