@@ -141,6 +141,15 @@ Frontier Patrol, Fuse Factory, Midnight Courier, and Iron Outpost. All 20
 cartridges now expose 2-world/6-stage campaign slices, 30 Hz presentation
 metadata, checkpoints/Continue, Cycles, and death/clear/completion beats.
 
+### Wave 3.4 — Worlds 3–4 (full 12-stage campaigns)
+
+All 20 cartridges were expanded from 6 to **12 stages across 4 worlds** (4×3):
+each adds World 3 and World 4 with distinct themes, a named rival/elite and
+boss/climax + reward per world, a multi-phase final boss and campaign epilogue,
+progressive mastery verbs (B/X/Y where declared), 12-stage Cycles/checkpoints,
+and Wave 3.2 transition beats for every new stage/world. Profiles, docs, and
+tests updated to 12 stages / 4 worlds.
+
 ### Tests & verification
 
 - Updated Wave 2 node contract test to allow X/Y gameplay reads (still forbids

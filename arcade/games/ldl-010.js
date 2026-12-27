@@ -1,11 +1,16 @@
-// LDL-010 Skyshield — Wave 3 campaign slice (Worlds 1-2, Cycles, story beats)
+// LDL-010 Skyshield — Wave 3 full campaign (4 Worlds / 12 stages, Cycles, story beats)
 // Skyshield: the floating islands' last shield engineer.
 // Steer the Aegis Reticle and keep the Drift Isles aloft.
 // World 1 (Drift Isles): 1-1 Cloudbreak, 1-2 Thunder Run, 1-3 Solar Storm.
 // World 2 (Aurora Reach): 2-1 Frostlight Gate (safe B tutorial),
 //   2-2 Vesper's Gale (rival Vesper Kite), 2-3 Aurora Maw (Colossus climax).
+// World 3 (Typhoon Ridge): 3-1 Monsoon Gate (safe X tutorial),
+//   3-2 Sable's Squall (rival Sable Vane), 3-3 Maelstrom Crown (Titan climax).
+// World 4 (Eclipse Citadel): 4-1 Stormgate Gauntlet, 4-2 Squallfang Rematch,
+//   4-3 Eclipse Citadel (three-phase Stormwarden finale + campaign epilogue).
 // Controls: D-pad moves the reticle, A raises an interception field,
-//   B fires a wide Surge Pulse (World 2 mastery verb; A alone still clears).
+//   B fires a wide Surge Pulse (W2+ mastery verb), X deploys an Aegis Lattice
+//   auto-turret (W3+ mastery verb). A alone still clears every stage.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
@@ -24,11 +29,13 @@ const LEFT = BUTTON_BITS.LEFT;
 const RIGHT = BUTTON_BITS.RIGHT;
 const A = BUTTON_BITS.A;
 const B = BUTTON_BITS.B;
+const X = BUTTON_BITS.X;
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
 const HUD_H = 18;
-const TOTAL_LEVELS = 6;
+const TOTAL_LEVELS = 12;
+const TOTAL_WORLDS = 4;
 const CHECKPOINT_VERSION = 1;
 
 // Transition / story beat timings (seconds). Gameplay freezes while a beat runs;
@@ -45,6 +52,12 @@ const COMPLETE_SKIP_DELAY = 0.85;
 const SURGE_COOLDOWN = 4.2;
 const SURGE_RADIUS = 76;
 const SURGE_LIFE = 0.5;
+
+const LATTICE_COOLDOWN = 11.5;
+const LATTICE_LIFE = 5.2;
+const LATTICE_RADIUS = 38;
+const LATTICE_TICK = 0.44;
+const LATTICE_BLAST_LIFE = 0.24;
 
 const RETICLE_SPEED = 146;
 const RETICLE_MIN_X = 9;
@@ -169,6 +182,102 @@ const ISLAND_PALETTE_NORTH = {
   beaconBase: "#6a4a9a",
   glow: "rgba(190,150,255,0.24)",
   thruster: "#ffd98a",
+};
+
+const ISLAND_PALETTE_MONSOON = {
+  rock: "#2c3a52",
+  rockDark: "#1c2638",
+  rockLight: "#4c6684",
+  top: "#1f6a70",
+  topLight: "#3fa8a0",
+  topHi: "#aef2e4",
+  edge: "#12404a",
+  grass: "#6fe0c0",
+  beacon: "#7fe8ff",
+  beaconHi: "#e8ffff",
+  beaconBase: "#2c5f8f",
+  glow: "rgba(90,220,210,0.20)",
+  thruster: "#7fffe8",
+};
+
+const ISLAND_PALETTE_GALE = {
+  rock: "#343a58",
+  rockDark: "#202540",
+  rockLight: "#586696",
+  top: "#2a5a86",
+  topLight: "#4f8fc0",
+  topHi: "#c0ecff",
+  edge: "#173658",
+  grass: "#7cc8f0",
+  beacon: "#b8f0ff",
+  beaconHi: "#ffffff",
+  beaconBase: "#345a9a",
+  glow: "rgba(120,200,255,0.20)",
+  thruster: "#9fe0ff",
+};
+
+const ISLAND_PALETTE_MAELSTROM = {
+  rock: "#252a4a",
+  rockDark: "#171a32",
+  rockLight: "#414a82",
+  top: "#1a5a6a",
+  topLight: "#2f9a9a",
+  topHi: "#b0fff2",
+  edge: "#103a48",
+  grass: "#5fe0cc",
+  beacon: "#ffe27a",
+  beaconHi: "#fffbe0",
+  beaconBase: "#3a4a8a",
+  glow: "rgba(80,255,230,0.22)",
+  thruster: "#7fffe0",
+};
+
+const ISLAND_PALETTE_ECLIPSE = {
+  rock: "#2a2438",
+  rockDark: "#191524",
+  rockLight: "#4a4066",
+  top: "#3a2a4e",
+  topLight: "#6a4a80",
+  topHi: "#e0c0f0",
+  edge: "#241830",
+  grass: "#b88ad8",
+  beacon: "#ff7ab8",
+  beaconHi: "#ffe0f0",
+  beaconBase: "#4a2a5e",
+  glow: "rgba(220,120,255,0.20)",
+  thruster: "#ff8ac8",
+};
+
+const ISLAND_PALETTE_STORMWALL = {
+  rock: "#263040",
+  rockDark: "#161c28",
+  rockLight: "#48566e",
+  top: "#34506a",
+  topLight: "#5c88a8",
+  topHi: "#d0ecff",
+  edge: "#1c3044",
+  grass: "#8cc8e8",
+  beacon: "#ff6a6a",
+  beaconHi: "#ffd0d0",
+  beaconBase: "#3a4a6a",
+  glow: "rgba(255,110,110,0.18)",
+  thruster: "#ff9a8a",
+};
+
+const ISLAND_PALETTE_CITADEL = {
+  rock: "#1e1a2e",
+  rockDark: "#100e1c",
+  rockLight: "#3e3658",
+  top: "#3a1e38",
+  topLight: "#6a2e58",
+  topHi: "#ffb0d0",
+  edge: "#241024",
+  grass: "#e08ab8",
+  beacon: "#ffcf6a",
+  beaconHi: "#fff4d0",
+  beaconBase: "#4a2a4a",
+  glow: "rgba(255,150,180,0.22)",
+  thruster: "#ff9ab0",
 };
 
 const LEVELS = [
@@ -351,14 +460,198 @@ const LEVELS = [
     tokenTypes: ["extend", "repair", "double", "slow", "surge"],
     fail: "The Aurora Maw swallowed the Reach and its isles.",
   },
+  {
+    world: 3,
+    stage: 1,
+    worldName: "TYPHOON RIDGE",
+    stageName: "MONSOON GATE",
+    name: "MONSOON GATE",
+    sub: "Warm rain-laden winds sweep the ridge's outer isles",
+    clearStory: "Monsoon Gate holds; Wren's lattice steadies the rain-lashed Typhoon Ridge.",
+    tip: "NEW: X = AEGIS LATTICE (AUTO-FIRE) - A STILL CLEARS",
+    introTime: 1.7,
+    weather: "monsoon",
+    sky: ["#071620", "#0c2630", "#123844", "#1a4c58", "#246a70"],
+    horizon: "#2f8a88",
+    cloud: "rgba(110,190,180,0.22)",
+    cloud2: "rgba(170,235,220,0.14)",
+    star: "#d8f6f0",
+    star2: "#ffe7b0",
+    accent: "#7fffe8",
+    banner: "#ffe27a",
+    islands: [
+      { x: 46, y: 194 },
+      { x: 118, y: 202 },
+      { x: 198, y: 190 },
+      { x: 270, y: 198 },
+    ],
+    islandPalette: ISLAND_PALETTE_MONSOON,
+    tokenTimes: [1.5, 4.2, 7.2, 10.2],
+    tokenTypes: ["extend", "surge", "repair", "rapid"],
+    fail: "Monsoon Gate collapsed and the Typhoon Ridge isles fell.",
+  },
+  {
+    world: 3,
+    stage: 2,
+    worldName: "TYPHOON RIDGE",
+    stageName: "SABLE'S SQUALL",
+    name: "SABLE'S SQUALL",
+    sub: "Rival ace Sable Vane dives in on the Squallfang",
+    clearStory: "Sable Vane's Squallfang spins into the cloud wall; her gale breaks over the ridge.",
+    bossType: "vane",
+    introTime: 1.7,
+    weather: "gale",
+    sky: ["#0c1628", "#14243e", "#1e3656", "#2a4c72", "#3a6a90"],
+    horizon: "#4a88a8",
+    cloud: "rgba(140,190,225,0.24)",
+    cloud2: "rgba(210,235,255,0.16)",
+    star: "#e4f2ff",
+    star2: "#bfffe8",
+    accent: "#a8f0ff",
+    banner: "#ffe27a",
+    islands: [
+      { x: 42, y: 196 },
+      { x: 112, y: 202 },
+      { x: 190, y: 190 },
+      { x: 266, y: 200 },
+    ],
+    islandPalette: ISLAND_PALETTE_GALE,
+    tokenTimes: [1.7, 5.2, 8.8, 12.2],
+    tokenTypes: ["double", "rapid", "surge", "repair"],
+    fail: "Sable Vane's Squallfang tore the ridge isles from the sky.",
+  },
+  {
+    world: 3,
+    stage: 3,
+    worldName: "TYPHOON RIDGE",
+    stageName: "MAELSTROM CROWN",
+    name: "MAELSTROM CROWN",
+    sub: "The Maelstrom Titan rises inside the eye of the storm",
+    clearStory: "The Maelstrom Titan sinks into calm water; the Storm Anchor steadies the ridge.",
+    bossType: "maelstrom",
+    introTime: 1.8,
+    weather: "maelstrom",
+    sky: ["#081422", "#0e2238", "#153450", "#1e4e68", "#287088"],
+    horizon: "#3a98a8",
+    cloud: "rgba(120,220,220,0.22)",
+    cloud2: "rgba(190,255,240,0.14)",
+    star: "#e0fbff",
+    star2: "#ffe7a8",
+    accent: "#7ffff0",
+    banner: "#ffe27a",
+    islands: [
+      { x: 30, y: 198 },
+      { x: 92, y: 190 },
+      { x: 160, y: 202 },
+      { x: 228, y: 188 },
+      { x: 290, y: 196 },
+    ],
+    islandPalette: ISLAND_PALETTE_MAELSTROM,
+    tokenTimes: [1.8, 5.4, 8.8, 12.2, 15.6],
+    tokenTypes: ["extend", "repair", "double", "slow", "surge"],
+    fail: "The Maelstrom Titan dragged the ridge isles into the deep.",
+  },
+  {
+    world: 4,
+    stage: 1,
+    worldName: "ECLIPSE CITADEL",
+    stageName: "STORMGATE GAUNTLET",
+    name: "STORMGATE GAUNTLET",
+    sub: "Break through the Citadel's outer storm wall and gauntlet",
+    clearStory: "Stormgate's gauntlet is broken; the Citadel's black keep looms ahead.",
+    introTime: 1.8,
+    weather: "eclipse",
+    sky: ["#0e0818", "#1a0e2c", "#281440", "#3a1c58", "#522a70"],
+    horizon: "#6a3a88",
+    cloud: "rgba(170,110,200,0.24)",
+    cloud2: "rgba(235,170,235,0.14)",
+    star: "#f0e0ff",
+    star2: "#ffb0d8",
+    accent: "#ff9ad0",
+    banner: "#ffe27a",
+    islands: [
+      { x: 40, y: 196 },
+      { x: 112, y: 202 },
+      { x: 192, y: 190 },
+      { x: 268, y: 200 },
+    ],
+    islandPalette: ISLAND_PALETTE_ECLIPSE,
+    tokenTimes: [1.6, 4.8, 8.0, 11.2, 14.4],
+    tokenTypes: ["extend", "surge", "rapid", "repair", "double"],
+    fail: "The Stormgate gauntlet ground the last isles into ash.",
+  },
+  {
+    world: 4,
+    stage: 2,
+    worldName: "ECLIPSE CITADEL",
+    stageName: "SQUALLFANG REMATCH",
+    name: "SQUALLFANG REMATCH",
+    sub: "Sable Vane returns in the rebuilt Squallfang Mk II",
+    clearStory: "Sable Vane's rebuilt Squallfang folds; she abandons the Citadel's storm wall.",
+    bossType: "vane2",
+    introTime: 1.7,
+    weather: "stormwall",
+    sky: ["#0a0e18", "#141a2c", "#1e283e", "#2a3854", "#384c6c"],
+    horizon: "#4c6488",
+    cloud: "rgba(120,145,190,0.28)",
+    cloud2: "rgba(190,215,245,0.14)",
+    star: "#e0ecff",
+    star2: "#ff9a9a",
+    accent: "#ff9a9a",
+    banner: "#ffe27a",
+    islands: [
+      { x: 42, y: 196 },
+      { x: 112, y: 202 },
+      { x: 190, y: 190 },
+      { x: 266, y: 200 },
+    ],
+    islandPalette: ISLAND_PALETTE_STORMWALL,
+    tokenTimes: [1.7, 5.0, 8.4, 11.6, 14.8],
+    tokenTypes: ["double", "rapid", "surge", "repair", "extend"],
+    fail: "Sable Vane's rematch shattered the Citadel approach.",
+  },
+  {
+    world: 4,
+    stage: 3,
+    worldName: "ECLIPSE CITADEL",
+    stageName: "ECLIPSE CITADEL",
+    name: "ECLIPSE CITADEL",
+    sub: "The three-phase Eclipse Stormwarden guards the final storm",
+    clearStory: "The Eclipse Stormwarden shatters and dawn breaks over all four skies.",
+    bossType: "eclipse",
+    introTime: 2.0,
+    weather: "citadel",
+    sky: ["#0a0612", "#140a20", "#1e0e30", "#2c1440", "#3e1c54"],
+    horizon: "#5a2a6a",
+    cloud: "rgba(150,80,170,0.26)",
+    cloud2: "rgba(255,150,200,0.14)",
+    star: "#f4e4ff",
+    star2: "#ffcf6a",
+    accent: "#ff7ab8",
+    banner: "#ffe27a",
+    islands: [
+      { x: 28, y: 198 },
+      { x: 90, y: 190 },
+      { x: 160, y: 202 },
+      { x: 230, y: 188 },
+      { x: 292, y: 196 },
+    ],
+    islandPalette: ISLAND_PALETTE_CITADEL,
+    tokenTimes: [1.8, 5.2, 8.4, 11.6, 14.8, 18.0],
+    tokenTypes: ["extend", "repair", "double", "slow", "surge", "repair"],
+    fail: "The Eclipse Stormwarden drowned the last isles in black storm.",
+  },
 ];
 
-const WORLD_CLEAR_STORY =
-  "The Cinder Dreadnought is wrecked and sunlight returns to the Drift Isles. An aurora beacon calls Wren north to the Aurora Reach.";
+const WORLD_CLEAR_STORY = {
+  1: "The Cinder Dreadnought is wrecked and sunlight returns to the Drift Isles. An aurora beacon calls Wren north to the Aurora Reach.",
+  2: "The Northlight Colossus breaks apart and the aurora core restores the Reach. A monsoon horn calls Wren west to Typhoon Ridge.",
+  3: "The Maelstrom Titan sinks and the Storm Anchor steadies Typhoon Ridge. Beyond the cloudline, the Eclipse Citadel's storm wall closes in.",
+};
 const ENDING_STORY =
-  "The Northlight Colossus breaks apart and the aurora core restores the Reach. Wren's shield holds; the Drift Isles drift on.";
+  "The Eclipse Stormwarden shatters and dawn breaks through the storm wall. Every isle from Drift to Citadel holds aloft; Wren's shield endures.";
 const ENDING_STORY_MAX =
-  "The Northlight Colossus breaks apart and the aurora core restores the Reach. Wren's shield holds; Cycle 99 mastered!";
+  "The Eclipse Stormwarden shatters and dawn returns to all four skies. Wren's shield endures through Cycle 99!";
 
 const SHIELD_LOGO = [
   "................",
@@ -452,12 +745,20 @@ function sanitizeCheckpoint(cp) {
   if (cp.v !== CHECKPOINT_VERSION) return null;
   const lvl = cp.level;
   if (!Number.isInteger(lvl) || lvl < 1 || lvl > TOTAL_LEVELS) return null;
+  const cfg = LEVELS[lvl - 1];
+  if (cp.world !== undefined && cp.world !== null) {
+    if (!Number.isInteger(cp.world) || cp.world < 1 || cp.world > TOTAL_WORLDS) return null;
+    if (cp.world !== cfg.world) return null;
+  }
+  if (cp.stage !== undefined && cp.stage !== null) {
+    if (!Number.isInteger(cp.stage) || cp.stage < 1 || cp.stage > 3) return null;
+    if (cp.stage !== cfg.stage) return null;
+  }
   const seedNum = Number(cp.seed);
   if (!Number.isFinite(seedNum)) return null;
   const scoreNum = Number(cp.score);
   if (!Number.isFinite(scoreNum) || scoreNum < 0) return null;
   const elapsedNum = Number(cp.elapsed);
-  const cfg = LEVELS[lvl - 1];
   return {
     v: CHECKPOINT_VERSION,
     seed: Math.floor(seedNum) >>> 0,
@@ -481,11 +782,124 @@ const CAUSE_NAMES = {
   meteor: "METEOR",
   frostMeteor: "FROST METEOR",
   solarMeteor: "SOLAR METEOR",
+  stormMeteor: "MONSOON METEOR",
+  eclipseMeteor: "ECLIPSE METEOR",
   bolt: "SPLIT BOLT",
   shard: "STORM SHARD",
   bomb: "DRONE BOMB",
   missile: "HOMING MISSILE",
   comet: "AURORA COMET",
+};
+
+function themeForWorld(world) {
+  if (world === 2) return "frost";
+  if (world === 3) return "storm";
+  if (world === 4) return "eclipse";
+  return "base";
+}
+
+function projectileTheme(p) {
+  if (!p) return "base";
+  if (p.eclipse) return "eclipse";
+  if (p.storm) return "storm";
+  if (p.frost) return "frost";
+  if (p.solar) return "solar";
+  return "base";
+}
+
+const THEME_COLORS = {
+  base: {
+    main: "#ff7a4a",
+    bright: "#ffcf6a",
+    dark: "#c94a32",
+    glow: "rgba(255,120,60,0.22)",
+    trail: "rgba(255,140,80,0.35)",
+    ember: "#ffb35c",
+    missile: "#d94f3a",
+    missileBright: "#ff9b6a",
+    bolt: "#c7a6ff",
+    boltDark: "#7c55d6",
+    shard: "#9ff2ff",
+    shardDark: "#6fb6e8",
+    bomb: "#ffcf6a",
+    bombDark: "#3a3550",
+    core: "#ffb35c",
+  },
+  solar: {
+    main: "#ffe27a",
+    bright: "#fff4c8",
+    dark: "#c97a2a",
+    glow: "rgba(255,210,110,0.25)",
+    trail: "rgba(255,140,80,0.35)",
+    ember: "#ffe27a",
+    missile: "#d94f3a",
+    missileBright: "#ff9b6a",
+    bolt: "#c7a6ff",
+    boltDark: "#7c55d6",
+    shard: "#9ff2ff",
+    shardDark: "#6fb6e8",
+    bomb: "#ffcf6a",
+    bombDark: "#3a3550",
+    core: "#ffcf6a",
+  },
+  frost: {
+    main: "#8fe8ff",
+    bright: "#f0ffff",
+    dark: "#3a8ab0",
+    glow: "rgba(140,230,255,0.25)",
+    trail: "rgba(140,230,255,0.35)",
+    ember: "#9fffe6",
+    missile: "#3a7ab0",
+    missileBright: "#7fd8ff",
+    bolt: "#9fffe6",
+    boltDark: "#3a9a9a",
+    shard: "#bff6ff",
+    shardDark: "#5fc8c8",
+    bomb: "#5fc8d8",
+    bombDark: "#2a4a66",
+    core: "#9fffe6",
+  },
+  storm: {
+    main: "#6fe8c8",
+    bright: "#e8fff8",
+    dark: "#1f6a6a",
+    glow: "rgba(90,230,200,0.24)",
+    trail: "rgba(110,230,200,0.38)",
+    ember: "#7fffe8",
+    missile: "#2a6a8a",
+    missileBright: "#7fe8ff",
+    bolt: "#8ffff0",
+    boltDark: "#2a8a8a",
+    shard: "#b8fff4",
+    shardDark: "#3fa8a8",
+    bomb: "#7fffe0",
+    bombDark: "#2a4a5a",
+    core: "#7fffe0",
+  },
+  eclipse: {
+    main: "#ff6f9a",
+    bright: "#ffe0f0",
+    dark: "#7a2048",
+    glow: "rgba(220,100,255,0.26)",
+    trail: "rgba(255,110,170,0.38)",
+    ember: "#ff8ac8",
+    missile: "#6a2a7a",
+    missileBright: "#ff8ad0",
+    bolt: "#d48aff",
+    boltDark: "#6a2a9a",
+    shard: "#ffb0e0",
+    shardDark: "#9a4a9a",
+    bomb: "#ff7ab8",
+    bombDark: "#3a2448",
+    core: "#ff7ab8",
+  },
+};
+
+const BOSS_COLORS = {
+  base: { main: "#ffcf6a", blast: "#ff7a5c", body: "#ffb35c", core: "#ffe27a", ring: "#ffe27a", hot: "#ff7a4a" },
+  frost: { main: "#9fffe6", blast: "#ffe27a", body: "#9fffe6", core: "#ffe27a", ring: "#ffe27a", hot: "#ff7aa8" },
+  storm: { main: "#7fffe8", blast: "#4fd8c8", body: "#7fffe0", core: "#ffe27a", ring: "#7fffe8", hot: "#ffcf6a" },
+  eclipse: { main: "#ff7ab8", blast: "#d48aff", body: "#ff8ac8", core: "#ffe0f0", ring: "#ff9ad0", hot: "#ff6f9a" },
 };
 
 function buildQueue(levelIndex) {
@@ -535,9 +949,76 @@ function buildQueue(levelIndex) {
     }
     return q;
   }
-  // 2-3: opening aurora comets before the Colossus arrives.
-  q.push({ t: 1.3, kind: "meteor", speed: 64, frost: true });
-  q.push({ t: 2.5, kind: "meteor", speed: 64, frost: true });
+  if (levelIndex === 5) {
+    // 2-3: opening aurora comets before the Colossus arrives.
+    q.push({ t: 1.3, kind: "meteor", speed: 64, frost: true });
+    q.push({ t: 2.5, kind: "meteor", speed: 64, frost: true });
+    return q;
+  }
+  if (levelIndex === 6) {
+    // 3-1 Monsoon Gate: safe, roomy front to try the Aegis Lattice.
+    for (let i = 0; i < 10; i++) {
+      q.push({ t: 0.8 + i * 0.95, kind: "meteor", speed: 52, storm: true });
+    }
+    q.push({ t: 5.6, kind: "bolt", storm: true });
+    q.push({ t: 8.8, kind: "bolt", storm: true });
+    q.sort((a, b) => a.t - b.t);
+    return q;
+  }
+  if (levelIndex === 7) {
+    // 3-2 Sable's Squall: light storm volley while Sable Vane enters.
+    for (let i = 0; i < 4; i++) {
+      q.push({ t: 1.1 + i * 1.3, kind: "meteor", speed: 62, storm: true });
+    }
+    q.push({ t: 6.2, kind: "bolt", storm: true });
+    q.push({ t: 9.6, kind: "bolt", storm: true });
+    return q;
+  }
+  if (levelIndex === 8) {
+    // 3-3 Maelstrom Crown: opening squall before the Titan rises.
+    q.push({ t: 1.3, kind: "meteor", speed: 66, storm: true });
+    q.push({ t: 2.6, kind: "meteor", speed: 66, storm: true });
+    q.push({ t: 4.0, kind: "bolt", storm: true });
+    return q;
+  }
+  if (levelIndex === 9) {
+    // 4-1 Stormgate Gauntlet: three escalating waves, no boss.
+    for (let i = 0; i < 14; i++) {
+      q.push({ t: 0.4 + i * 0.62, kind: "meteor", speed: 78, eclipse: true });
+    }
+    for (let i = 0; i < 8; i++) {
+      q.push({ t: 1.2 + i * 1.55, kind: "bolt", eclipse: true });
+    }
+    for (let i = 0; i < 5; i++) {
+      q.push({ t: 2.4 + i * 2.15, kind: "bomber" });
+    }
+    for (let i = 0; i < 8; i++) {
+      q.push({ t: 9.6 + i * 0.52, kind: "meteor", speed: 96, eclipse: true });
+    }
+    for (let i = 0; i < 4; i++) {
+      q.push({ t: 12.2 + i * 1.6, kind: "bolt", eclipse: true });
+    }
+    for (let i = 0; i < 8; i++) {
+      q.push({ t: 14.4 + i * 0.5, kind: "meteor", speed: 104, eclipse: true });
+    }
+    q.sort((a, b) => a.t - b.t);
+    return q;
+  }
+  if (levelIndex === 10) {
+    // 4-2 Squallfang Rematch: opening storm wall while Sable Vane returns.
+    for (let i = 0; i < 4; i++) {
+      q.push({ t: 1.0 + i * 1.2, kind: "meteor", speed: 68, eclipse: true });
+    }
+    q.push({ t: 5.8, kind: "bolt", eclipse: true });
+    q.push({ t: 8.8, kind: "bolt", eclipse: true });
+    q.push({ t: 6.4, kind: "bomber" });
+    return q;
+  }
+  // 4-3 Eclipse Citadel: opening eclipse volley before the Stormwarden.
+  q.push({ t: 1.2, kind: "meteor", speed: 70, eclipse: true });
+  q.push({ t: 2.3, kind: "meteor", speed: 70, eclipse: true });
+  q.push({ t: 3.4, kind: "bolt", eclipse: true });
+  q.push({ t: 4.5, kind: "bolt", eclipse: true });
   return q;
 }
 
@@ -606,6 +1087,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let bombers = [];
   let boss = null;
   let blasts = [];
+  let lattices = [];
   let particles = [];
   let floaters = [];
   let tokens = [];
@@ -614,6 +1096,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let cooldown = 0;
   let cooldownMax = BLAST_COOLDOWN;
   let surgeCooldown = 0;
+  let latticeCooldown = 0;
   let shake = 0;
 
   const setCycle = (value) => {
@@ -651,8 +1134,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     floaters.push({ x: clamp(x, 22, W - 22), y, label, color, life: 0.8 });
   };
 
-  const addBlast = (x, y, maxR, life, depth) => {
-    blasts.push({ x, y, maxR, life, age: 0, depth, hitSet: new Set() });
+  const addBlast = (x, y, maxR, life, depth, lattice = false) => {
+    blasts.push({ x, y, maxR, life, age: 0, depth, hitSet: new Set(), lattice });
   };
 
   const countAlive = () => {
@@ -750,6 +1233,69 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         { ox: 34, oy: 2 },
       ],
     },
+    vane: {
+      name: "SABLE VANE",
+      hp: 30,
+      baseY: 58,
+      amp: 98,
+      speed: 0.95,
+      ySpeed: 1.8,
+      entry: 66,
+      fireBase: 1.12,
+      boltBase: 2.8,
+      missileBase: 3.7,
+      weakpoints: [{ ox: 0, oy: 0 }],
+    },
+    vane2: {
+      name: "SABLE VANE - SQUALLFANG MK II",
+      hp: 64,
+      baseY: 56,
+      amp: 108,
+      speed: 1.08,
+      ySpeed: 2.0,
+      entry: 70,
+      fireBase: 0.95,
+      boltBase: 2.4,
+      missileBase: 3.2,
+      weakpoints: [
+        { ox: -26, oy: 0 },
+        { ox: 26, oy: 0 },
+      ],
+    },
+    maelstrom: {
+      name: "MAELSTROM TITAN",
+      hp: 56,
+      baseY: 60,
+      amp: 72,
+      speed: 0.5,
+      ySpeed: 0.86,
+      entry: 62,
+      fireBase: 1.2,
+      boltBase: 2.7,
+      missileBase: 3.6,
+      weakpoints: [
+        { ox: -36, oy: 2 },
+        { ox: 36, oy: 2 },
+      ],
+    },
+    eclipse: {
+      name: "ECLIPSE STORMWARDEN",
+      hp: 96,
+      baseY: 58,
+      amp: 76,
+      speed: 0.54,
+      ySpeed: 0.92,
+      entry: 68,
+      fireBase: 1.08,
+      boltBase: 2.4,
+      missileBase: 3.2,
+      phases: 3,
+      weakpoints: [
+        { ox: -42, oy: 0 },
+        { ox: 0, oy: -6 },
+        { ox: 42, oy: 0 },
+      ],
+    },
   };
 
   const createBoss = (idx) => {
@@ -762,6 +1308,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       variant,
       name: def.name,
       frost: lv.world === 2,
+      storm: lv.world === 3,
+      eclipse: lv.world === 4,
       x: W / 2,
       y: -52,
       baseY: def.baseY,
@@ -781,8 +1329,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       boltTimer: 2.4,
       missileTimer: 3.6,
       hitFlash: 0,
-      weakFlash: [0, 0],
+      weakFlash: def.weakpoints.map(() => 0),
       weakpoints: def.weakpoints.map((wp) => ({ ...wp })),
+      phase: 1,
+      phases: def.phases || 2,
     };
   };
 
@@ -790,13 +1340,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const q = buildQueue(idx).map((item) => ({ ...item }));
     if (tuning.pressureMul > 1) {
       const extra = Math.floor((tuning.pressureMul - 1) * 10);
-      const isW2 = LEVELS[idx].world === 2;
+      const extraTheme = themeForWorld(LEVELS[idx].world);
       for (let i = 0; i < extra; i++) {
         q.push({
           t: 2.2 + i * (1.55 / Math.max(1, tuning.pressureMul)),
           kind: "meteor",
           speed: 58 + i * 3,
-          frost: isW2,
+          frost: extraTheme === "frost",
+          storm: extraTheme === "storm",
+          eclipse: extraTheme === "eclipse",
         });
       }
     }
@@ -836,12 +1388,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     projectiles = [];
     bombers = [];
     blasts = [];
+    lattices = [];
     tokens = [];
     particles = [];
     floaters = [];
     cooldown = 0;
     cooldownMax = BLAST_COOLDOWN;
     surgeCooldown = 0;
+    latticeCooldown = 0;
     clearBonus = 0;
     clearKind = "stage";
     clearInfo = null;
@@ -881,6 +1435,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     bombers = [];
     boss = null;
     blasts = [];
+    lattices = [];
     particles = [];
     floaters = [];
     tokens = [];
@@ -888,6 +1443,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     cooldown = 0;
     cooldownMax = BLAST_COOLDOWN;
     surgeCooldown = 0;
+    latticeCooldown = 0;
     shake = 0;
   };
 
@@ -974,7 +1530,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const triggerSurge = () => {
     if (state !== "playing" || phase !== "combat") return;
-    if (LEVELS[level].world !== 2) return;
+    if (LEVELS[level].world < 2) return;
     if (surgeCooldown > 0) return;
     surgeCooldown = SURGE_COOLDOWN;
     blasts.push({
@@ -1002,6 +1558,50 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     addFloater(reticle.x, reticle.y - 22, "SURGE PULSE!", "#ffe27a");
     shake = Math.max(shake, 0.14);
+  };
+
+  const triggerLattice = () => {
+    if (state !== "playing" || phase !== "combat") return;
+    if (LEVELS[level].world < 3) return;
+    if (latticeCooldown > 0) return;
+    latticeCooldown = LATTICE_COOLDOWN;
+    lattices.push({
+      x: reticle.x,
+      y: reticle.y,
+      life: LATTICE_LIFE,
+      age: 0,
+      tick: 0.06,
+    });
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const sp = 30 + (i % 2) * 18;
+      particles.push({
+        x: reticle.x,
+        y: reticle.y,
+        vx: Math.cos(ang) * sp,
+        vy: Math.sin(ang) * sp,
+        life: 0.28,
+        color: i % 2 === 0 ? "#7fffe8" : "#ffe27a",
+        size: 2,
+      });
+    }
+    addFloater(reticle.x, reticle.y - 24, "AEGIS LATTICE!", "#7fffe8");
+    shake = Math.max(shake, 0.1);
+  };
+
+  const updateLattices = (dt) => {
+    for (const lat of lattices) {
+      lat.age += dt;
+      lat.life -= dt;
+      lat.tick -= dt;
+      while (lat.tick <= 0 && lat.life > 0) {
+        lat.tick += LATTICE_TICK;
+        addBlast(lat.x, lat.y, LATTICE_RADIUS, LATTICE_BLAST_LIFE, 0, true);
+      }
+    }
+    if (lattices.some((lat) => lat.life <= 0)) {
+      lattices = lattices.filter((lat) => lat.life > 0);
+    }
   };
 
   const damageIsland = (isl, x, y, cause) => {
@@ -1054,8 +1654,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const pressureSpeed = () => Math.min(1.45, 1 + (tuning.pressureMul - 1) * 0.45);
   const layerCount = () => projectileLayers(tuning.enemyHpMul);
+  const levelFlags = () => {
+    const theme = themeForWorld(LEVELS[level].world);
+    return {
+      frost: theme === "frost",
+      storm: theme === "storm",
+      eclipse: theme === "eclipse",
+    };
+  };
 
-  const spawnAimedFromTop = (speed, solar = false, frost = false) => {
+  const spawnAimedFromTop = (speed, flags = {}) => {
     const alive = aliveList();
     if (!alive.length) return;
     const target = rng.pick(alive);
@@ -1071,8 +1679,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     projectiles.push({
       id: nextId++,
       kind: "meteor",
-      solar,
-      frost,
+      solar: !!flags.solar,
+      frost: !!flags.frost,
+      storm: !!flags.storm,
+      eclipse: !!flags.eclipse,
       x: startX,
       y: startY,
       vx: (dx / dist) * sp,
@@ -1089,7 +1699,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     });
   };
 
-  const spawnAimedFrom = (x, y, speed, frost = LEVELS[level].world === 2) => {
+  const spawnAimedFrom = (x, y, speed, flags = levelFlags()) => {
     const alive = aliveList();
     if (!alive.length) return;
     const target = rng.pick(alive);
@@ -1100,11 +1710,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const dist = Math.hypot(dx, dy) || 1;
     const sp = speed * pressureSpeed();
     const layers = layerCount();
+    const frost = !!flags.frost;
+    const storm = !!flags.storm;
+    const eclipse = !!flags.eclipse;
     projectiles.push({
       id: nextId++,
       kind: "meteor",
-      solar: !frost,
+      solar: !frost && !storm && !eclipse,
       frost,
+      storm,
+      eclipse,
       x,
       y,
       vx: (dx / dist) * sp,
@@ -1121,7 +1736,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     });
   };
 
-  const spawnSplitter = (frost = LEVELS[level].world === 2) => {
+  const spawnSplitter = (flags = levelFlags()) => {
     const alive = aliveList();
     if (!alive.length) return;
     const target = rng.pick(alive);
@@ -1137,7 +1752,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     projectiles.push({
       id: nextId++,
       kind: "bolt",
-      frost,
+      frost: !!flags.frost,
+      storm: !!flags.storm,
+      eclipse: !!flags.eclipse,
       x: startX,
       y: startY,
       vx: (dx / dist) * speed,
@@ -1158,7 +1775,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const splitProjectile = (p) => {
     p.dead = true;
-    addExplosion(p.x, p.y, p.frost ? "#9fffe6" : "#c7a6ff", 10, 70);
+    addExplosion(p.x, p.y, THEME_COLORS[projectileTheme(p)].bolt, 10, 70);
     const alive = aliveList();
     if (!alive.length) return;
     let firstTarget = null;
@@ -1183,7 +1800,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       projectiles.push({
         id: nextId++,
         kind: "shard",
-        frost: p.frost,
+        frost: !!p.frost,
+        storm: !!p.storm,
+        eclipse: !!p.eclipse,
         x: sx,
         y: sy,
         vx: (dx / dist) * speed,
@@ -1206,12 +1825,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!alive.length || !boss) return;
     const target = rng.pick(alive);
     const layers = layerCount();
-    const frost = boss.frost;
+    const frost = !!boss.frost;
+    const storm = !!boss.storm;
+    const eclipse = !!boss.eclipse;
+    const offset =
+      boss.variant === "vesper"
+        ? 22
+        : boss.variant === "vane"
+          ? 18
+          : boss.variant === "vane2"
+            ? 22
+            : boss.variant === "maelstrom"
+              ? 40
+              : boss.variant === "eclipse"
+                ? 48
+                : 46;
     projectiles.push({
       id: nextId++,
       kind: "missile",
       frost,
-      x: boss.x + side * (boss.variant === "vesper" ? 22 : 46),
+      storm,
+      eclipse,
+      x: boss.x + side * offset,
       y: boss.y + 10,
       vx: side * 34,
       vy: -8,
@@ -1232,10 +1867,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const spawnBomber = () => {
     const dir = rng.chance(0.5) ? 1 : -1;
     const hp = Math.max(1, Math.ceil(tuning.enemyHpMul));
+    const flags = levelFlags();
     bombers.push({
       id: nextId++,
       kind: "bomber",
-      frost: LEVELS[level].world === 2,
+      frost: flags.frost,
+      storm: flags.storm,
+      eclipse: flags.eclipse,
       x: dir > 0 ? -18 : W + 18,
       y: 58 + rng.int(0, 18),
       dir,
@@ -1266,7 +1904,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     projectiles.push({
       id: nextId++,
       kind: "bomb",
-      frost: b.frost,
+      frost: !!b.frost,
+      storm: !!b.storm,
+      eclipse: !!b.eclipse,
       x: sx,
       y: sy,
       vx: (dx / dist) * speed,
@@ -1284,9 +1924,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const spawnFromQueue = (item) => {
-    const frost = !!item.frost || LEVELS[level].world === 2;
-    if (item.kind === "meteor") spawnAimedFromTop(item.speed || 48, false, frost);
-    else if (item.kind === "bolt") spawnSplitter(frost);
+    const lf = levelFlags();
+    const flags = {
+      solar: !!item.solar,
+      frost: !!item.frost || lf.frost,
+      storm: !!item.storm || lf.storm,
+      eclipse: !!item.eclipse || lf.eclipse,
+    };
+    if (item.kind === "meteor") spawnAimedFromTop(item.speed || 48, flags);
+    else if (item.kind === "bolt") spawnSplitter(flags);
     else if (item.kind === "bomber") spawnBomber();
   };
 
@@ -1358,19 +2004,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   // ------------------------------------------------------------------- boss
 
+  const bossThemeKey = (b) =>
+    b && b.eclipse ? "eclipse" : b && b.storm ? "storm" : b && b.frost ? "frost" : "base";
+
   const defeatBoss = () => {
     if (!boss || boss.dead) return;
     boss.dead = true;
     clearBonus = addScore(Math.round(1200 * tuning.bonusMul));
-    const bossColor = boss.frost ? "#9fffe6" : "#ffcf6a";
-    addExplosion(boss.x, boss.y, bossColor, 36, 160);
-    addExplosion(boss.x - 34, boss.y, boss.frost ? "#ffe27a" : "#ff7a5c", 24, 140);
+    const bc = BOSS_COLORS[bossThemeKey(boss)];
+    addExplosion(boss.x, boss.y, bc.main, 36, 160);
+    addExplosion(boss.x - 34, boss.y, bc.blast, 24, 140);
     addExplosion(boss.x + 34, boss.y, "#fff4c4", 24, 140);
+    if (boss.eclipse) {
+      addExplosion(boss.x, boss.y - 18, "#ffe0f0", 20, 130);
+      addExplosion(boss.x - 20, boss.y + 18, "#d48aff", 16, 120);
+      addExplosion(boss.x + 20, boss.y + 18, "#ff7ab8", 16, 120);
+    }
     addFloater(boss.x, boss.y - 34, `${boss.name} DOWN +${clearBonus}`, "#ffe27a");
     shake = Math.max(shake, 0.55);
-    for (const p of projectiles) addExplosion(p.x, p.y, p.frost ? "#9fffe6" : "#9ff2ff", 4, 40);
+    for (const p of projectiles) {
+      addExplosion(p.x, p.y, THEME_COLORS[projectileTheme(p)].main, 4, 40);
+    }
     projectiles = [];
     bombers = [];
+    lattices = [];
     beginClear();
   };
 
@@ -1379,6 +2036,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const weakpoints = boss.weakpoints;
     const coreDmg = b.surge ? 5 : 4;
     const bodyDmg = b.surge ? 2 : 1;
+    const bc = BOSS_COLORS[bossThemeKey(boss)];
     for (let i = 0; i < weakpoints.length; i++) {
       const wp = weakpoints[i];
       const wx = boss.x + wp.ox;
@@ -1389,18 +2047,32 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         boss.hitFlash = 0.14;
         boss.weakFlash[i] = 0.24;
         const pts = addScore(80);
-        addExplosion(wx, wy, "#ffe27a", 12, 100);
+        addExplosion(wx, wy, bc.core, 12, 100);
         addFloater(wx, wy - 16, `CORE +${pts}`, "#fff0a8");
         shake = Math.max(shake, 0.16);
         if (boss.hp <= 0) defeatBoss();
         return;
       }
     }
-    const halfW = boss.variant === "vesper" ? 26 : 50;
+    let halfW = 50;
+    let halfH = 18;
+    if (boss.variant === "vesper") {
+      halfW = 26;
+      halfH = 13;
+    } else if (boss.variant === "vane" || boss.variant === "vane2") {
+      halfW = boss.variant === "vane2" ? 42 : 36;
+      halfH = 14;
+    } else if (boss.variant === "maelstrom") {
+      halfW = 58;
+      halfH = 18;
+    } else if (boss.variant === "eclipse") {
+      halfW = 64;
+      halfH = 20;
+    }
     const left = boss.x - halfW;
     const right = boss.x + halfW;
-    const top = boss.y - (boss.variant === "vesper" ? 14 : 18);
-    const bottom = boss.y + (boss.variant === "vesper" ? 12 : 18);
+    const top = boss.y - halfH;
+    const bottom = boss.y + halfH;
     const nx = clamp(b.x, left, right);
     const ny = clamp(b.y, top, bottom);
     if (dist2(b.x, b.y, nx, ny) <= rad * rad) {
@@ -1408,7 +2080,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       boss.hp -= bodyDmg;
       boss.hitFlash = 0.1;
       const pts = addScore(20);
-      addExplosion(b.x, b.y, boss.frost ? "#9fffe6" : "#ffb35c", 5, 50);
+      addExplosion(b.x, b.y, bc.body, 5, 50);
       addFloater(b.x, b.y - 10, `+${pts}`, "#ffcf6a");
       shake = Math.max(shake, 0.1);
       if (boss.hp <= 0) defeatBoss();
@@ -1430,36 +2102,79 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!boss || boss.dead) return;
     if (!boss.entered) return;
     boss.moveT += edt;
-    const phase2 = boss.hp <= boss.maxHp * 0.5;
-    boss.x = W / 2 + Math.sin(boss.moveT * boss.speed) * boss.amp;
+    const ratio = boss.hp / boss.maxHp;
+    let phase;
+    if (boss.phases >= 3) {
+      phase = ratio <= 1 / 3 ? 3 : ratio <= 2 / 3 ? 2 : 1;
+    } else {
+      phase = ratio <= 0.5 ? 2 : 1;
+    }
+    if (phase !== boss.phase) {
+      const prev = boss.phase;
+      boss.phase = phase;
+      if (phase > prev) {
+        addFloater(
+          boss.x,
+          boss.y - 36,
+          phase >= 3 ? `${boss.name}: FINAL PHASE` : `${boss.name}: PHASE ${phase}`,
+          phase >= 3 ? "#ff6f9a" : "#ffe27a"
+        );
+        addExplosion(boss.x, boss.y, phase >= 3 ? "#ff6f9a" : "#ffe27a", 18, 110);
+        shake = Math.max(shake, 0.3);
+      }
+    }
+    const phase2 = phase >= 2;
+    const phase3 = phase >= 3;
+    const moveBoost = boss.phases >= 3 && phase2 ? (phase3 ? 1.18 : 1.08) : 1;
+    boss.x = W / 2 + Math.sin(boss.moveT * boss.speed * moveBoost) * boss.amp * moveBoost;
     boss.y = boss.baseY + Math.sin(boss.moveT * boss.ySpeed) * 5;
     boss.hitFlash = Math.max(0, boss.hitFlash - edt);
-    boss.weakFlash[0] = Math.max(0, boss.weakFlash[0] - edt);
-    boss.weakFlash[1] = Math.max(0, boss.weakFlash[1] - edt);
+    for (let i = 0; i < boss.weakFlash.length; i++) {
+      if (boss.weakFlash[i] > 0) boss.weakFlash[i] = Math.max(0, boss.weakFlash[i] - edt);
+    }
 
-    const rate = phase2 ? 0.74 : 1;
+    const rate = phase3 ? 0.68 : phase2 ? 0.74 : 1;
     const pressure = Math.max(1, tuning.pressureMul);
-    const frost = boss.frost;
     const variant = boss.variant;
 
     boss.fireTimer -= edt;
     if (boss.fireTimer <= 0) {
       if (variant === "vesper") {
-        spawnAimedFrom(boss.x - 12, boss.y + 10, phase2 ? 96 : 86, frost);
-        if (phase2) spawnAimedFrom(boss.x + 12, boss.y + 10, 96, frost);
+        spawnAimedFrom(boss.x - 12, boss.y + 10, phase2 ? 96 : 86);
+        if (phase2) spawnAimedFrom(boss.x + 12, boss.y + 10, 96);
+      } else if (variant === "vane") {
+        spawnAimedFrom(boss.x - 14, boss.y + 10, phase2 ? 94 : 84);
+        if (phase2) spawnAimedFrom(boss.x + 14, boss.y + 10, 94);
+      } else if (variant === "vane2") {
+        spawnAimedFrom(boss.x - 26, boss.y + 10, phase2 ? 96 : 86);
+        spawnAimedFrom(boss.x + 26, boss.y + 10, phase2 ? 96 : 86);
+        if (phase2) spawnAimedFrom(boss.x, boss.y + 12, 92);
+      } else if (variant === "maelstrom") {
+        spawnAimedFrom(boss.x - 36, boss.y + 12, phase2 ? 92 : 82);
+        spawnAimedFrom(boss.x + 36, boss.y + 12, phase2 ? 92 : 82);
+        if (phase2) spawnAimedFrom(boss.x, boss.y + 14, 90);
+      } else if (variant === "eclipse") {
+        spawnAimedFrom(boss.x - 42, boss.y + 12, phase2 ? 94 : 84);
+        spawnAimedFrom(boss.x + 42, boss.y + 12, phase2 ? 94 : 84);
+        if (phase2) spawnAimedFrom(boss.x, boss.y + 14, 90);
+        if (phase3) {
+          spawnAimedFrom(boss.x - 20, boss.y + 14, 90);
+          spawnAimedFrom(boss.x + 20, boss.y + 14, 90);
+        }
       } else {
-        spawnAimedFrom(boss.x - 32, boss.y + 12, phase2 ? 94 : 84, frost);
-        if (phase2) spawnAimedFrom(boss.x + 32, boss.y + 12, 94, frost);
+        spawnAimedFrom(boss.x - 32, boss.y + 12, phase2 ? 94 : 84);
+        if (phase2) spawnAimedFrom(boss.x + 32, boss.y + 12, 94);
         if (variant === "colossus" && phase2) {
-          spawnAimedFrom(boss.x, boss.y + 14, 90, frost);
+          spawnAimedFrom(boss.x, boss.y + 14, 90);
         }
       }
       boss.fireTimer = (boss.fireBase * rate + rng.next() * 0.22) / pressure;
     }
     boss.boltTimer -= edt;
     if (boss.boltTimer <= 0) {
-      spawnSplitter(frost);
-      if (phase2 && rng.chance(0.35)) spawnSplitter(frost);
+      spawnSplitter();
+      if (phase2 && rng.chance(0.35)) spawnSplitter();
+      if (phase3 && rng.chance(0.3)) spawnSplitter();
       boss.boltTimer = (boss.boltBase * rate + rng.next() * 0.3) / pressure;
     }
     boss.missileTimer -= edt;
@@ -1467,6 +2182,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const side = rng.chance(0.5) ? 1 : -1;
       spawnHomingFromBoss(side);
       if (phase2 && rng.chance(0.35)) spawnHomingFromBoss(-side);
+      if (phase3 && rng.chance(0.25)) spawnHomingFromBoss(side);
       boss.missileTimer = (boss.missileBase * rate + rng.next() * 0.4) / pressure;
     }
   };
@@ -1477,13 +2193,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state !== "playing") return;
     if (phase !== "combat" && phase !== "intro") return;
     const finalStage = level >= TOTAL_LEVELS - 1;
-    for (const p of projectiles) addExplosion(p.x, p.y, p.frost ? "#9fffe6" : "#ffcf6a", 4, 40);
+    const curLv = LEVELS[level];
+    const worldFinal = curLv.stage === 3;
+    for (const p of projectiles) {
+      addExplosion(p.x, p.y, THEME_COLORS[projectileTheme(p)].main, 4, 40);
+    }
     projectiles = [];
     bombers = [];
     blasts = [];
+    lattices = [];
     tokens = [];
-    if (finalStage) {
-      // Aurora Core reward: restore every isle to full strength.
+    if (finalStage || (worldFinal && curLv.world >= 2)) {
+      // World reward (Aurora Core / Storm Anchor / Dawn Core): restore every isle.
       for (const isl of islands) {
         isl.alive = true;
         isl.hp = isl.maxHp;
@@ -1504,7 +2225,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       completeInfo = {
         level,
         bonus: clearBonus,
-        reward: "AURORA CORE",
+        reward: "DAWN CORE",
         score,
         elapsed,
         interceptions,
@@ -1516,21 +2237,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       message = "";
       return;
     }
-    const lv = LEVELS[level];
-    if (level === 2) {
+    const lv = curLv;
+    if (worldFinal) {
+      const next = LEVELS[level + 1];
       phase = "clear";
       phaseTimer = WORLD_CLEAR_BEAT_TIME;
       phaseAge = 0;
       clearKind = "world";
-      pendingNext = 3;
+      pendingNext = level + 1;
       clearInfo = {
         kind: "world",
         level,
         bonus: clearBonus,
-        story: WORLD_CLEAR_STORY,
-        title: "WORLD 1 CLEAR",
-        subtitle: `1-3 ${lv.name}`,
-        nextLabel: "NEXT: WORLD 2 - AURORA REACH 2-1 FROSTLIGHT GATE",
+        story: WORLD_CLEAR_STORY[lv.world] || "",
+        title: `WORLD ${lv.world} CLEAR`,
+        subtitle: `${lv.world}-${lv.stage} ${lv.name}`,
+        nextLabel: `NEXT: WORLD ${next.world} - ${next.worldName} ${next.world}-${next.stage} ${next.name}`,
         score,
         cycle,
       };
@@ -1618,12 +2340,38 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const projectileCause = (p) => {
     if (!p) return "THE BARRAGE";
     if (p.kind === "meteor") {
-      return p.solar ? "SOLAR METEOR" : p.frost ? "FROST METEOR" : "METEOR";
+      return p.eclipse
+        ? "ECLIPSE METEOR"
+        : p.storm
+          ? "MONSOON METEOR"
+          : p.solar
+            ? "SOLAR METEOR"
+            : p.frost
+              ? "FROST METEOR"
+              : "METEOR";
     }
-    if (p.kind === "bolt") return "SPLIT BOLT";
-    if (p.kind === "shard") return p.frost ? "FROST SHARD" : "STORM SHARD";
+    if (p.kind === "bolt") {
+      return p.eclipse ? "ECLIPSE BOLT" : p.storm ? "GALE BOLT" : "SPLIT BOLT";
+    }
+    if (p.kind === "shard") {
+      return p.eclipse
+        ? "ECLIPSE SHARD"
+        : p.storm
+          ? "GALE SHARD"
+          : p.frost
+            ? "FROST SHARD"
+            : "STORM SHARD";
+    }
     if (p.kind === "bomb") return "DRONE BOMB";
-    if (p.kind === "missile") return p.frost ? "FROST MISSILE" : "HOMING MISSILE";
+    if (p.kind === "missile") {
+      return p.eclipse
+        ? "ECLIPSE MISSILE"
+        : p.storm
+          ? "SQUALL MISSILE"
+          : p.frost
+            ? "FROST MISSILE"
+            : "HOMING MISSILE";
+    }
     return CAUSE_NAMES[p.kind] || "THE BARRAGE";
   };
 
@@ -1677,7 +2425,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
             vx: -p.vx * 0.08 + Math.sin(p.wobble + elapsed * 12) * 10,
             vy: -p.vy * 0.08 + 8,
             life: 0.24,
-            color: p.frost ? "#9fffe6" : "#ff9b5c",
+            color: THEME_COLORS[projectileTheme(p)].missileBright,
             size: 2,
           });
         }
@@ -1691,7 +2439,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         if (hit) {
           p.dead = true;
           if (tgt) damageIsland(tgt, p.x, p.targetY, projectileCause(p));
-          else addExplosion(p.x, p.y, p.frost ? "#9fffe6" : "#ffb35c", 6, 50);
+          else addExplosion(p.x, p.y, THEME_COLORS[projectileTheme(p)].main, 6, 50);
           if (state !== "playing" || phase !== "combat") return;
         }
         continue;
@@ -1702,20 +2450,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       p.trailTimer -= edt;
       if (p.trailTimer <= 0) {
         p.trailTimer = 0.055;
+        const tc = THEME_COLORS[projectileTheme(p)];
         const trailColor =
           p.kind === "bolt"
-            ? p.frost
-              ? "#9fffe6"
-              : "#c7a6ff"
+            ? tc.bolt
             : p.kind === "shard"
-              ? p.frost
-                ? "#bff6ff"
-                : "#9ff2ff"
+              ? tc.shard
               : p.kind === "bomb"
-                ? "#ffcf6a"
-                : p.frost
-                  ? "#9fffe6"
-                  : "#ff9b5c";
+                ? tc.bomb
+                : tc.ember;
         particles.push({
           x: p.x,
           y: p.y,
@@ -1739,7 +2482,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         if (p.target && p.target.alive) {
           damageIsland(p.target, p.x, p.targetY, projectileCause(p));
         } else {
-          addExplosion(p.x, p.targetY, p.frost ? "#9fffe6" : "#ffb35c", 6, 50);
+          addExplosion(p.x, p.targetY, THEME_COLORS[projectileTheme(p)].main, 6, 50);
         }
         if (state !== "playing" || phase !== "combat") return;
       }
@@ -1762,6 +2505,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   };
 
+  const armorColors = (p) => {
+    const theme = projectileTheme(p);
+    return {
+      main: THEME_COLORS[theme].shard,
+      flash:
+        theme === "frost"
+          ? "#bff6ff"
+          : theme === "storm"
+            ? "#b8fff4"
+            : theme === "eclipse"
+              ? "#ffb0e0"
+              : "#ffcf6a",
+    };
+  };
+
   const interceptProjectile = (p, b) => {
     let base =
       p.kind === "meteor"
@@ -1780,22 +2538,26 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (b.surge) base = Math.round(base * 1.5);
     const pts = addScore(base + (b.depth > 0 ? 10 : 0));
     interceptions += 1;
+    const theme = projectileTheme(p);
+    const tc = THEME_COLORS[theme];
     const color =
       p.kind === "bolt"
-        ? p.frost
-          ? "#9fffe6"
-          : "#c7a6ff"
+        ? tc.bolt
         : p.kind === "missile"
-          ? p.frost
+          ? theme === "frost"
             ? "#bff6ff"
-            : "#ffd0a0"
+            : tc.missileBright
           : p.kind === "bomb"
-            ? "#ffcf6a"
-            : p.solar
+            ? tc.bomb
+            : theme === "solar"
               ? "#ffe27a"
-              : p.frost
+              : theme === "frost"
                 ? "#9fffe6"
-                : "#9ff2ff";
+                : theme === "storm"
+                  ? "#7fffe8"
+                  : theme === "eclipse"
+                    ? "#ff8ac8"
+                    : "#9ff2ff";
     addExplosion(p.x, p.y, color, p.kind === "missile" ? 12 : 7, 70);
     addFloater(
       p.x,
@@ -1803,7 +2565,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       b.surge ? `SURGE +${pts}` : `+${pts}`,
       b.surge ? "#ffe27a" : b.depth > 0 ? "#ffe27a" : "#bff6ff"
     );
-    if (b.depth < MAX_CHAIN_DEPTH && !b.surge) {
+    if (b.depth < MAX_CHAIN_DEPTH && !b.surge && !b.lattice) {
       addBlast(p.x, p.y, CHAIN_RADIUS, CHAIN_LIFE, b.depth + 1);
     }
   };
@@ -1839,12 +2601,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           if (bm.hp <= 0) {
             bm.dead = true;
             const pts = addScore(Math.round(150 * tuning.bonusMul));
-            addExplosion(bm.x, bm.y, bm.frost ? "#9fffe6" : "#ffb35c", 16, 110);
+            addExplosion(bm.x, bm.y, THEME_COLORS[projectileTheme(bm)].main, 16, 110);
             addFloater(bm.x, bm.y - 14, `DRONE DOWN +${pts}`, "#ffe27a");
             shake = Math.max(shake, 0.2);
           } else {
             const pts = addScore(20);
-            addExplosion(bm.x, bm.y, "#9ff2ff", 4, 40);
+            addExplosion(bm.x, bm.y, THEME_COLORS[projectileTheme(bm)].shard, 4, 40);
             addFloater(bm.x, bm.y - 12, `+${pts}`, "#bff6ff");
           }
         }
@@ -1859,8 +2621,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           if ((p.layers || 1) > 1) {
             p.layers -= 1;
             const pts = addScore(5);
-            addExplosion(p.x, p.y, p.frost ? "#bff6ff" : "#ffcf6a", 4, 45);
-            addFloater(p.x, p.y - 8, `ARMOR +${pts}`, p.frost ? "#9fffe6" : "#ffcf6a");
+            const ac = armorColors(p);
+            addExplosion(p.x, p.y, ac.main, 4, 45);
+            addFloater(p.x, p.y - 8, `ARMOR +${pts}`, ac.flash);
             shake = Math.max(shake, 0.08);
           } else {
             p.dead = true;
@@ -1907,6 +2670,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (shake > 0) shake = Math.max(0, shake - dt);
     if (cooldown > 0) cooldown = Math.max(0, cooldown - dt);
     if (surgeCooldown > 0) surgeCooldown = Math.max(0, surgeCooldown - dt);
+    if (latticeCooldown > 0) latticeCooldown = Math.max(0, latticeCooldown - dt);
     updateVisuals(dt);
 
     if (phase === "loss") {
@@ -1981,8 +2745,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     // Combat phase.
     if (boss) updateBossEntry(dt);
     if ((isHit(input, A) || isDown(input, A)) && cooldown <= 0) triggerBlast();
-    if (LEVELS[level].world === 2 && (isHit(input, B) || isDown(input, B))) {
+    if (LEVELS[level].world >= 2 && (isHit(input, B) || isDown(input, B))) {
       triggerSurge();
+    }
+    if (LEVELS[level].world >= 3 && (isHit(input, X) || isDown(input, X))) {
+      triggerLattice();
     }
 
     levelTime += dt;
@@ -1992,6 +2759,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     updateTokens(dt);
+    updateLattices(dt);
 
     const edt = dt * (effects.slow > 0 ? SLOW_MULT : 1);
     updateBoss(edt);
@@ -2106,16 +2874,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 0, 220, W, 20, pal.horizon);
 
     // Stars (twinkle deterministically).
+    const wthr = pal.weather;
     const starCount =
-      pal.weather === "storm"
+      wthr === "storm"
         ? 20
-        : pal.weather === "solar"
+        : wthr === "solar"
           ? 14
-          : pal.weather === "aurora" || pal.weather === "void"
+          : wthr === "aurora" || wthr === "void"
             ? 32
-            : pal.weather === "frost"
+            : wthr === "frost"
               ? 26
-              : 40;
+              : wthr === "monsoon" || wthr === "gale" || wthr === "stormwall"
+                ? 16
+                : wthr === "maelstrom" || wthr === "eclipse" || wthr === "citadel"
+                  ? 12
+                  : 40;
     for (let i = 0; i < starCount; i++) {
       const sx = (i * 73 + 17) % W;
       const sy = HUD_H + 2 + ((i * 37 + 11) % 140);
@@ -2155,6 +2928,96 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ringCircle(ctx, 262, 52, 10 + pulse * 2, "rgba(255,226,122,0.55)", 2);
       rect(ctx, 258, 48, 8, 8, "#f4ecff");
       rect(ctx, 260, 50, 4, 4, "#ffe27a");
+    } else if (pal.weather === "monsoon") {
+      // Moon smothered behind rain bands.
+      glowCircle(ctx, 262, 50, 28, "rgba(140,230,220,0.12)");
+      rect(ctx, 248, 32, 22, 22, "#2b4a56");
+      rect(ctx, 252, 32, 14, 2, "#4f808a");
+      rect(ctx, 250, 36, 18, 12, "#3a6470");
+      rect(ctx, 254, 38, 5, 5, "#1c3540");
+      rect(ctx, 244, 42, 32, 3, "rgba(140,225,215,0.25)");
+      rect(ctx, 252, 54, 26, 2, "rgba(140,225,215,0.18)");
+    } else if (pal.weather === "gale") {
+      // Wind-torn moon with streaks.
+      rect(ctx, 250, 32, 20, 20, "#35506c");
+      rect(ctx, 254, 32, 12, 2, "#6a94b6");
+      rect(ctx, 252, 36, 16, 12, "#476c8c");
+      rect(ctx, 256, 38, 4, 4, "#20364c");
+      for (let i = 0; i < 5; i++) {
+        const ly = 30 + i * 6;
+        const lx = 226 + ((animT * (34 + i * 6) + i * 19) % 64);
+        rect(ctx, Math.round(lx), ly, 26, 1, "rgba(190,235,255,0.30)");
+      }
+    } else if (pal.weather === "maelstrom") {
+      // The storm's eye: concentric rotating vortex rings.
+      const pulse = 0.5 + 0.5 * Math.sin(animT * 2.6);
+      glowCircle(ctx, 258, 54, 36 + pulse * 4, "rgba(70,220,210,0.14)");
+      ringCircle(ctx, 258, 54, 24 + pulse * 2, "rgba(127,255,232,0.34)", 3);
+      ringCircle(ctx, 258, 54, 15 + pulse, "rgba(190,255,245,0.42)", 2);
+      ringCircle(ctx, 258, 54, 8, "rgba(6,20,30,0.85)", 6);
+      for (let i = 0; i < 6; i++) {
+        const ang = animT * 0.9 + (i / 6) * Math.PI * 2;
+        const rx = Math.round(258 + Math.cos(ang) * 20);
+        const ry = Math.round(54 + Math.sin(ang) * 14);
+        rect(ctx, rx - 3, ry - 1, 6, 2, i % 2 ? "#7fffe8" : "#4fd8c8");
+      }
+    } else if (pal.weather === "eclipse") {
+      // Black sun with a burning eclipse corona.
+      const pulse = 0.5 + 0.5 * Math.sin(animT * 3.1);
+      glowCircle(ctx, 262, 52, 34 + pulse * 5, "rgba(200,90,220,0.18)");
+      glowCircle(ctx, 262, 52, 23 + pulse * 2, "rgba(255,110,170,0.22)");
+      ctx.save();
+      ctx.fillStyle = "#08040f";
+      ctx.beginPath();
+      ctx.arc(262, 52, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ringCircle(ctx, 262, 52, 15 + pulse, "rgba(255,150,200,0.75)", 2);
+      ringCircle(ctx, 262, 52, 19 + pulse * 2, "rgba(200,120,255,0.35)", 1);
+      rect(ctx, 254, 44, 4, 2, "#ffcf6a");
+    } else if (pal.weather === "stormwall") {
+      // Lightning crown over the Citadel's outer wall.
+      const pulse = 0.5 + 0.5 * Math.sin(animT * 2.4);
+      rect(ctx, 232, 34, 58, 34, "rgba(30,42,64,0.72)");
+      rect(ctx, 238, 28, 46, 10, "rgba(44,60,88,0.72)");
+      for (let i = 0; i < 5; i++) {
+        const tx = 238 + i * 11;
+        rect(ctx, tx, 22 + (i % 2) * 6, 6, 14, "rgba(18,26,42,0.85)");
+        rect(ctx, tx + 2, 22 + (i % 2) * 6 + 2, 2, 2, i % 2 ? "#ff6a6a" : "#ffcf6a");
+      }
+      if (pulse > 0.65) {
+        rect(ctx, 252, 44, 2, 16, "#e8ecff");
+        rect(ctx, 254, 60, 7, 2, "#e8ecff");
+        rect(ctx, 260, 62, 2, 12, "#e8ecff");
+      }
+    } else if (pal.weather === "citadel") {
+      // Eclipsed stronghold: crimson corona above obsidian spires.
+      const pulse = 0.5 + 0.5 * Math.sin(animT * 3.4);
+      glowCircle(ctx, 260, 48, 36 + pulse * 5, "rgba(220,80,170,0.2)");
+      ringCircle(ctx, 260, 48, 20 + pulse * 2, "rgba(255,120,180,0.55)", 2);
+      ringCircle(ctx, 260, 48, 26 + pulse * 3, "rgba(255,207,106,0.22)", 1);
+      ctx.save();
+      ctx.fillStyle = "#07040e";
+      ctx.beginPath();
+      ctx.arc(260, 48, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      rect(ctx, 255, 40, 4, 2, "#ffcf6a");
+      // Citadel spire silhouettes on the far horizon.
+      for (let i = 0; i < 4; i++) {
+        const sx = 8 + i * 13;
+        const hgt = 26 + (i % 2) * 12;
+        rect(ctx, sx, 220 - hgt, 9, hgt, "rgba(14,8,24,0.82)");
+        rect(ctx, sx + 2, 214 - hgt, 5, 8, "rgba(38,22,56,0.86)");
+        rect(ctx, sx + 3, 218 - hgt, 2, 3, i % 2 ? "#ff7ab8" : "#ffcf6a");
+      }
+      for (let i = 0; i < 4; i++) {
+        const sx = 268 + i * 13;
+        const hgt = 22 + ((i + 1) % 2) * 14;
+        rect(ctx, sx, 220 - hgt, 9, hgt, "rgba(14,8,24,0.82)");
+        rect(ctx, sx + 2, 214 - hgt, 5, 8, "rgba(38,22,56,0.86)");
+        rect(ctx, sx + 3, 218 - hgt, 2, 3, i % 2 ? "#ffcf6a" : "#ff7ab8");
+      }
     } else {
       const pulse = 0.5 + 0.5 * Math.sin(animT * 2.4);
       glowCircle(ctx, 264, 52, 34 + pulse * 4, "rgba(255,170,70,0.18)");
@@ -2183,9 +3046,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     // Drifting clouds / storm banks / ember haze.
-    const cloudCount = pal.weather === "storm" ? 7 : 5;
+    const cloudCount =
+      pal.weather === "storm" || pal.weather === "gale"
+        ? 7
+        : pal.weather === "monsoon"
+          ? 8
+          : pal.weather === "maelstrom" || pal.weather === "eclipse" || pal.weather === "stormwall" || pal.weather === "citadel"
+            ? 6
+            : 5;
     for (let i = 0; i < cloudCount; i++) {
-      const speed = pal.weather === "storm" ? 8 + i * 2 : 3 + i;
+      const speed =
+        pal.weather === "storm"
+          ? 8 + i * 2
+          : pal.weather === "gale"
+            ? 13 + i * 3
+            : pal.weather === "monsoon"
+              ? 9 + i * 2
+              : 3 + i;
       const cx = ((i * 82 + animT * speed) % (W + 90)) - 50;
       const cy = 66 + ((i * 41) % 124);
       rect(ctx, Math.round(cx), cy, 58, 6, pal.cloud);
@@ -2243,6 +3120,103 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const ey = H - ((i * 29 + animT * (20 + (i % 5) * 5)) % 220);
         rect(ctx, Math.round(ex), Math.round(ey), i % 3 === 0 ? 2 : 1, 2, i % 2 ? "#ffb35c" : "#ffe27a");
       }
+    } else if (pal.weather === "monsoon") {
+      // Slanting monsoon downpour and distant sheet lightning.
+      for (let i = 0; i < 46; i++) {
+        const rx = (i * 43 + animT * 72) % (W + 30) - 15;
+        const ry = HUD_H + ((i * 31 + animT * 230) % 224);
+        rect(ctx, Math.round(rx), Math.round(ry), 1, i % 3 === 0 ? 8 : 5, "rgba(150,235,225,0.26)");
+      }
+      for (let i = 0; i < 8; i++) {
+        const rx = (i * 39 + animT * 16 + W) % W;
+        rect(ctx, Math.round(rx), 224, 8, 1, "rgba(180,255,245,0.20)");
+      }
+      const cyc = animT % 5.0;
+      if (cyc < 0.08 || (cyc > 0.18 && cyc < 0.24)) {
+        rect(ctx, 0, HUD_H, W, H - HUD_H, "rgba(170,255,240,0.08)");
+        rect(ctx, 284, 48, 2, 22, "#dcfff8");
+        rect(ctx, 286, 70, 8, 2, "#dcfff8");
+        rect(ctx, 294, 72, 2, 16, "#dcfff8");
+      }
+    } else if (pal.weather === "gale") {
+      // Horizontal wind streaks and torn debris.
+      for (let i = 0; i < 24; i++) {
+        const gx = (i * 67 + animT * (120 + (i % 4) * 22)) % (W + 60) - 30;
+        const gy = HUD_H + ((i * 29 + 7) % 200);
+        const len = 8 + (i % 5) * 4;
+        rect(ctx, Math.round(gx), Math.round(gy), len, 1, "rgba(190,230,255,0.24)");
+      }
+      for (let i = 0; i < 10; i++) {
+        const dx = (i * 83 + animT * (54 + i * 3)) % (W + 20) - 10;
+        const dy = HUD_H + 30 + ((i * 47 + Math.sin(animT * 3 + i) * 12 + 200) % 190);
+        rect(ctx, Math.round(dx), Math.round(dy), 3, 2, i % 2 ? "#8fd8e8" : "#d8f4ff");
+      }
+    } else if (pal.weather === "maelstrom") {
+      // Circling rain bands and storm-eye arcs.
+      for (let i = 0; i < 32; i++) {
+        const ang = animT * (0.9 + (i % 3) * 0.15) + (i / 32) * Math.PI * 2;
+        const rad = 44 + (i % 5) * 24 + Math.sin(animT * 2 + i) * 5;
+        const rx = 160 + Math.cos(ang) * rad * 1.35;
+        const ry = 126 + Math.sin(ang) * rad * 0.72;
+        rect(ctx, Math.round(rx), Math.round(ry), 3, 1, i % 2 ? "rgba(127,255,232,0.24)" : "rgba(190,255,245,0.16)");
+      }
+      const cyc = animT % 3.6;
+      if (cyc < 0.07) {
+        rect(ctx, 0, HUD_H, W, H - HUD_H, "rgba(120,255,235,0.08)");
+        rect(ctx, 40, 70, 2, 26, "#c8fff8");
+        rect(ctx, 42, 96, 10, 2, "#c8fff8");
+        rect(ctx, 52, 98, 2, 18, "#c8fff8");
+      }
+    } else if (pal.weather === "eclipse") {
+      // Ash and crimson storm motes falling through the eclipse.
+      for (let i = 0; i < 30; i++) {
+        const ax = (i * 59 + Math.sin(animT * 0.7 + i * 1.3) * 16 + animT * 12 + W) % W;
+        const ay = HUD_H + ((i * 41 + animT * (16 + (i % 4) * 6)) % 210);
+        rect(ctx, Math.round(ax), Math.round(ay), i % 5 === 0 ? 2 : 1, i % 5 === 0 ? 2 : 1, i % 3 === 0 ? "rgba(255,138,200,0.42)" : "rgba(190,150,230,0.28)");
+      }
+      const cyc = animT % 4.6;
+      if (cyc < 0.09 || (cyc > 0.22 && cyc < 0.28)) {
+        rect(ctx, 0, HUD_H, W, H - HUD_H, "rgba(255,120,190,0.08)");
+        rect(ctx, 30, 58, 2, 24, "#ffb0d8");
+        rect(ctx, 32, 82, 9, 2, "#ffb0d8");
+        rect(ctx, 41, 84, 2, 18, "#ffb0d8");
+      }
+    } else if (pal.weather === "stormwall") {
+      // Curtain of rain and red wall-lights behind the Citadel approach.
+      for (let i = 0; i < 44; i++) {
+        const rx = (i * 41 + animT * 54) % (W + 24) - 12;
+        const ry = HUD_H + ((i * 33 + animT * 210) % 224);
+        rect(ctx, Math.round(rx), Math.round(ry), 1, i % 2 === 0 ? 7 : 5, "rgba(180,200,240,0.22)");
+      }
+      for (let i = 0; i < 7; i++) {
+        const lx = 24 + i * 44;
+        const on = Math.floor(animT * 3 + i) % 3 !== 0;
+        rect(ctx, lx, 186 + (i % 2) * 10, 4, 4, on ? "#ff6a6a" : "#6a2a2a");
+      }
+      const cyc = animT % 3.8;
+      if (cyc < 0.08) {
+        rect(ctx, 0, HUD_H, W, H - HUD_H, "rgba(255,170,170,0.07)");
+        rect(ctx, 70, 40, 2, 28, "#ffe0e0");
+        rect(ctx, 72, 68, 9, 2, "#ffe0e0");
+        rect(ctx, 81, 70, 2, 16, "#ffe0e0");
+      }
+    } else if (pal.weather === "citadel") {
+      // Black storm sheet lightning around the Citadel keep.
+      for (let i = 0; i < 28; i++) {
+        const ax = (i * 67 + Math.sin(animT * 0.9 + i) * 20 + animT * 14 + W) % W;
+        const ay = HUD_H + ((i * 43 + animT * (20 + (i % 4) * 8)) % 210);
+        rect(ctx, Math.round(ax), Math.round(ay), i % 4 === 0 ? 2 : 1, 2, i % 3 === 0 ? "rgba(255,150,200,0.5)" : "rgba(200,120,255,0.3)");
+      }
+      const cyc = animT % 3.2;
+      if (cyc < 0.1 || (cyc > 0.24 && cyc < 0.3)) {
+        rect(ctx, 0, HUD_H, W, H - HUD_H, "rgba(240,110,190,0.09)");
+        rect(ctx, 24, 44, 2, 30, "#ffe0f0");
+        rect(ctx, 26, 74, 10, 2, "#ffe0f0");
+        rect(ctx, 36, 76, 2, 20, "#ffe0f0");
+        rect(ctx, 272, 52, 2, 26, "#ffe0f0");
+        rect(ctx, 264, 78, 10, 2, "#ffe0f0");
+        rect(ctx, 262, 80, 2, 16, "#ffe0f0");
+      }
     }
 
     // Bottom fog.
@@ -2274,56 +3248,55 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const drawProjectile = (ctx, p) => {
     const px = Math.round(p.x);
     const py = Math.round(p.y);
-    const isFrost = !!p.frost;
+    const tc = THEME_COLORS[projectileTheme(p)];
     if (p.kind === "meteor") {
-      const col = isFrost ? "#8fe8ff" : p.solar ? "#ffe27a" : "#ff7a4a";
-      const bright = isFrost ? "#f0ffff" : p.solar ? "#fff4c8" : "#ffcf6a";
-      rect(ctx, px - 1, py - 9, 2, 5, isFrost ? "rgba(140,230,255,0.35)" : "rgba(255,140,80,0.35)");
-      glowCircle(ctx, px, py, 8, isFrost ? "rgba(140,230,255,0.25)" : p.solar ? "rgba(255,210,110,0.25)" : "rgba(255,120,60,0.22)");
-      rect(ctx, px - 3, py - 4, 6, 8, col);
-      rect(ctx, px - 2, py - 5, 4, 9, bright);
+      rect(ctx, px - 1, py - 9, 2, 5, tc.trail);
+      glowCircle(ctx, px, py, 8, tc.glow);
+      rect(ctx, px - 3, py - 4, 6, 8, tc.main);
+      rect(ctx, px - 2, py - 5, 4, 9, tc.bright);
       rect(ctx, px - 1, py - 4, 2, 4, "#fff4c8");
-      rect(ctx, px - 2, py + 4, 4, 2, isFrost ? "#3a8ab0" : p.solar ? "#c97a2a" : "#c94a32");
-      rect(ctx, px - 4, py - 1, 1, 4, bright);
-      rect(ctx, px + 3, py - 1, 1, 4, bright);
+      rect(ctx, px - 2, py + 4, 4, 2, tc.dark);
+      rect(ctx, px - 4, py - 1, 1, 4, tc.bright);
+      rect(ctx, px + 3, py - 1, 1, 4, tc.bright);
     } else if (p.kind === "bolt") {
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 16 + p.wobble);
-      glowCircle(ctx, px, py, 9, isFrost ? `rgba(140,255,230,${0.18 + pulse * 0.1})` : `rgba(190,150,255,${0.18 + pulse * 0.1})`);
-      rect(ctx, px - 4, py - 3, 8, 6, isFrost ? "#3a9a9a" : "#7c55d6");
-      rect(ctx, px - 3, py - 6, 6, 12, isFrost ? "#7fe8d8" : "#b58cff");
-      rect(ctx, px - 2, py - 7, 4, 14, isFrost ? "#d8fff8" : "#e0cfff");
+      glowCircle(ctx, px, py, 9, tc.glow);
+      rect(ctx, px - 4, py - 3, 8, 6, tc.boltDark);
+      rect(ctx, px - 3, py - 6, 6, 12, tc.bolt);
+      rect(ctx, px - 2, py - 7, 4, 14, tc.bright);
       rect(ctx, px - 1, py - 4, 2, 7, "#ffffff");
-      rect(ctx, px - 6, py - 1, 2, 3, isFrost ? "#9fffe6" : "#c7a6ff");
-      rect(ctx, px + 4, py - 1, 2, 3, isFrost ? "#9fffe6" : "#c7a6ff");
+      rect(ctx, px - 6, py - 1, 2, 3, tc.bolt);
+      rect(ctx, px + 4, py - 1, 2, 3, tc.bolt);
+      if (pulse > 0.5) rect(ctx, px - 1, py - 10, 2, 2, tc.bright);
     } else if (p.kind === "shard") {
-      glowCircle(ctx, px, py, 6, isFrost ? "rgba(160,255,235,0.20)" : "rgba(160,220,255,0.18)");
-      rect(ctx, px - 2, py - 4, 4, 8, isFrost ? "#5fc8c8" : "#6fb6e8");
-      rect(ctx, px - 1, py - 5, 2, 10, isFrost ? "#e0fff8" : "#c7f2ff");
-      rect(ctx, px - 3, py - 1, 1, 3, isFrost ? "#9fffe6" : "#9ff2ff");
-      rect(ctx, px + 2, py - 1, 1, 3, isFrost ? "#9fffe6" : "#9ff2ff");
+      glowCircle(ctx, px, py, 6, tc.glow);
+      rect(ctx, px - 2, py - 4, 4, 8, tc.shardDark);
+      rect(ctx, px - 1, py - 5, 2, 10, tc.bright);
+      rect(ctx, px - 3, py - 1, 1, 3, tc.shard);
+      rect(ctx, px + 2, py - 1, 1, 3, tc.shard);
     } else if (p.kind === "missile") {
-      glowCircle(ctx, px, py, 8, isFrost ? "rgba(140,230,255,0.20)" : "rgba(255,120,80,0.20)");
-      rect(ctx, px - 3, py - 5, 6, 10, isFrost ? "#3a7ab0" : "#d94f3a");
-      rect(ctx, px - 2, py - 6, 4, 11, isFrost ? "#7fd8ff" : "#ff9b6a");
+      glowCircle(ctx, px, py, 8, tc.glow);
+      rect(ctx, px - 3, py - 5, 6, 10, tc.missile);
+      rect(ctx, px - 2, py - 6, 4, 11, tc.missileBright);
       rect(ctx, px - 1, py - 5, 2, 4, "#fff0c8");
-      rect(ctx, px - 5, py + 1, 2, 5, isFrost ? "#9fffe6" : "#ffb35c");
-      rect(ctx, px + 3, py + 1, 2, 5, isFrost ? "#9fffe6" : "#ffb35c");
-      rect(ctx, px - 2, py + 5, 4, 3, isFrost ? "#c8fffa" : "#ffe27a");
+      rect(ctx, px - 5, py + 1, 2, 5, tc.ember);
+      rect(ctx, px + 3, py + 1, 2, 5, tc.ember);
+      rect(ctx, px - 2, py + 5, 4, 3, tc.bright);
       const side = p.vx < 0 ? -1 : 1;
-      rect(ctx, px + side * 4, py - 2, 2, 4, isFrost ? "#bff6ff" : "#ffcf6a");
+      rect(ctx, px + side * 4, py - 2, 2, 4, tc.missileBright);
     } else if (p.kind === "bomb") {
-      glowCircle(ctx, px, py, 7, isFrost ? "rgba(140,230,255,0.18)" : "rgba(255,200,100,0.18)");
-      rect(ctx, px - 3, py - 4, 6, 8, isFrost ? "#2a4a66" : "#3a3550");
-      rect(ctx, px - 2, py - 5, 4, 10, isFrost ? "#4f7f9a" : "#5d5878");
-      rect(ctx, px - 1, py - 6, 2, 3, isFrost ? "#9fffe6" : "#ffcf6a");
+      glowCircle(ctx, px, py, 7, tc.glow);
+      rect(ctx, px - 3, py - 4, 6, 8, tc.bombDark);
+      rect(ctx, px - 2, py - 5, 4, 10, tc.dark);
+      rect(ctx, px - 1, py - 6, 2, 3, tc.bomb);
       rect(ctx, px - 1, py - 8, 2, 2, "#fff4c4");
-      rect(ctx, px - 5, py - 2, 2, 4, isFrost ? "#5fc8d8" : "#ff7a4a");
-      rect(ctx, px + 3, py - 2, 2, 4, isFrost ? "#5fc8d8" : "#ff7a4a");
+      rect(ctx, px - 5, py - 2, 2, 4, tc.bomb);
+      rect(ctx, px + 3, py - 2, 2, 4, tc.bomb);
     }
     if ((p.layers || 1) > 1) {
       const n = p.layers;
       for (let i = 0; i < n; i++) {
-        rect(ctx, px - n * 2 + i * 4, py - 13, 3, 2, i === 0 ? "#ffffff" : isFrost ? "#9fffe6" : "#ffcf6a");
+        rect(ctx, px - n * 2 + i * 4, py - 13, 3, 2, i === 0 ? "#ffffff" : tc.main);
       }
     }
   };
@@ -2333,7 +3306,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const x = Math.round(b.x);
     const y = Math.round(b.y + Math.sin(b.age * 4 + b.bobPhase) * 2);
     const rotor = Math.floor(elapsed * 16 + b.id) % 2;
-    glowCircle(ctx, x, y, 18, "rgba(255,120,90,0.12)");
+    const btheme = projectileTheme(b);
+    const btc = THEME_COLORS[btheme];
+    const hull = btheme === "eclipse" ? "#40304e" : btheme === "storm" ? "#2f3e50" : btheme === "frost" ? "#303a5c" : "#3d3a5c";
+    const hullHi = btheme === "eclipse" ? "#6a4a80" : btheme === "storm" ? "#4f6a86" : btheme === "frost" ? "#505a8c" : "#5a5682";
+    glowCircle(ctx, x, y, 18, btc.glow);
     // Rotor mast and blades.
     rect(ctx, x - 2, y - 11, 4, 4, "#4a4664");
     rect(ctx, x - (rotor ? 15 : 7), y - 12, rotor ? 30 : 14, 2, "#a9b8d8");
@@ -2343,16 +3320,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, x - 16, y - 3, 6, 4, "#443f66");
     rect(ctx, x + 10, y - 3, 6, 4, "#443f66");
     // Hull.
-    rect(ctx, x - 8, y - 5, 16, 10, "#3d3a5c");
-    rect(ctx, x - 6, y - 7, 12, 4, "#5a5682");
+    rect(ctx, x - 8, y - 5, 16, 10, hull);
+    rect(ctx, x - 6, y - 7, 12, 4, hullHi);
     rect(ctx, x - 5, y + 3, 10, 4, "#28263f");
-    rect(ctx, x - 2, y - 6, 4, 4, "#9ff2ff");
+    rect(ctx, x - 2, y - 6, 4, 4, btheme === "eclipse" ? "#ffb0e0" : btheme === "storm" ? "#b8fff4" : "#9ff2ff");
     // Red sensor eye.
     const blink = Math.floor(elapsed * 6 + b.id) % 2 === 0;
     rect(ctx, x - 1, y + 1, 3, 2, blink ? "#ff5c4a" : "#8a2c2c");
     // Engine glow.
-    rect(ctx, x - 3, y + 7, 3, 2, "#ffb35c");
-    rect(ctx, x + 1, y + 7, 3, 2, "#ffb35c");
+    rect(ctx, x - 3, y + 7, 3, 2, btc.main);
+    rect(ctx, x + 1, y + 7, 3, 2, btc.main);
     // Bomb bay hatch.
     rect(ctx, x - 2, y + 7, 4, 2, "#12111e");
     if (b.flash > 0) {
@@ -2360,7 +3337,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     // HP pips.
     rect(ctx, x - 6, y - 17, 12, 3, "#0c142c");
-    rect(ctx, x - 5, y - 16, Math.round(10 * (b.hp / b.maxHp)), 1, "#ffcf6a");
+    rect(ctx, x - 5, y - 16, Math.round(10 * (b.hp / b.maxHp)), 1, btc.main);
   };
 
   const drawBoss = (ctx) => {
@@ -2370,7 +3347,196 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const y = Math.round(boss.y);
     const bob = Math.round(Math.sin(boss.moveT * 2.4) * 1);
     const yy = y + bob;
-    const phase2 = boss.hp <= boss.maxHp * 0.5;
+    const phase2 = boss.phase >= 2;
+    const phase3 = boss.phase >= 3;
+
+    if (boss.variant === "vane" || boss.variant === "vane2") {
+      // Squallfang: rival Sable Vane's swept-wing storm kite.
+      const rematch = boss.variant === "vane2";
+      const main = rematch ? "#3a2a52" : "#1c3a50";
+      const mid = rematch ? "#5a3e7c" : "#2f6a86";
+      const light = rematch ? "#9a6ad0" : "#5ab8c8";
+      const glowA = rematch ? "rgba(255,120,190,0.22)" : "rgba(120,240,225,0.20)";
+      const accent = rematch
+        ? phase2
+          ? "#ff8ab8"
+          : "#ff7ab8"
+        : phase2
+          ? "#ffe27a"
+          : "#7fffe8";
+      const coreCol = rematch
+        ? phase2
+          ? "#ff8ab8"
+          : "#ff7ab8"
+        : phase2
+          ? "#ffe27a"
+          : "#7fffe8";
+      const flame = 4 + (Math.floor(elapsed * 15) % 2) * 3;
+      glowCircle(ctx, x, yy + 4, rematch ? 42 : 36, glowA);
+      // Swept wind-blade wings.
+      rect(ctx, x - 42, yy - 6, 84, 4, main);
+      rect(ctx, x - 52, yy - 10, 18, 10, mid);
+      rect(ctx, x + 34, yy - 10, 18, 10, mid);
+      rect(ctx, x - 56, yy - 8, 6, 6, light);
+      rect(ctx, x + 50, yy - 8, 6, 6, light);
+      // Twin tail fins.
+      rect(ctx, x - 24, yy - 18, 8, 14, mid);
+      rect(ctx, x + 16, yy - 18, 8, 14, mid);
+      rect(ctx, x - 22, yy - 22, 4, 6, light);
+      rect(ctx, x + 18, yy - 22, 4, 6, light);
+      // Twin engines.
+      rect(ctx, x - 20, yy + 10, 5, flame, accent);
+      rect(ctx, x + 15, yy + 10, 5, flame, accent);
+      // Fuselage and prow.
+      rect(ctx, x - 28, yy - 12, 56, 20, main);
+      rect(ctx, x - 22, yy - 16, 44, 7, mid);
+      rect(ctx, x - 14, yy - 20, 28, 6, light);
+      rect(ctx, x - 8, yy - 24, 16, 5, mid);
+      rect(ctx, x - 30, yy - 4, 60, 3, light);
+      rect(ctx, x - 12, yy + 8, 24, 4, main);
+      // Crackling wind arcs.
+      const arcPh = Math.floor(elapsed * 9 + boss.id) % 3;
+      rect(ctx, x - 48 + arcPh * 3, yy - 1, 8, 2, accent);
+      rect(ctx, x + 40 - arcPh * 3, yy - 1, 8, 2, accent);
+      for (let i = 0; i < boss.weakpoints.length; i++) {
+        const wp = boss.weakpoints[i];
+        const wx = Math.round(boss.x + wp.ox);
+        const wy = Math.round(boss.y + wp.oy + bob);
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * 8 + i * 2);
+        const flash = boss.weakFlash[i] > 0;
+        glowCircle(ctx, wx, wy, 13 + pulse * 2, flash ? "rgba(255,255,255,0.6)" : glowA);
+        rect(ctx, wx - 9, wy - 9, 18, 18, "#0c1c26");
+        rect(ctx, wx - 7, wy - 7, 14, 14, flash ? "#ffffff" : coreCol);
+        rect(ctx, wx - 4, wy - 4, 8, 8, flash ? "#ffffff" : "#fffbe0");
+        rect(ctx, wx - 2, wy - 2, 4, 4, flash ? "#fffbe0" : accent);
+        ringCircle(ctx, wx, wy, 11, flash ? "#ffffff" : accent, 1);
+      }
+      if (boss.hitFlash > 0) {
+        rect(ctx, x - 56, yy - 30, 112, 48, `rgba(220,240,255,${Math.min(0.42, boss.hitFlash * 2.6)})`);
+      }
+      return;
+    }
+
+    if (boss.variant === "maelstrom") {
+      // Maelstrom Titan: a vortex-ring leviathan with twin cores.
+      glowCircle(ctx, x, yy + 6, 60, "rgba(90,230,210,0.14)");
+      const spin = elapsed * 0.9;
+      ringCircle(ctx, x, yy, 47 + Math.floor(Math.sin(elapsed * 2) * 2), "rgba(127,255,232,0.20)", 3);
+      for (let i = 0; i < 8; i++) {
+        const ang = spin + (i / 8) * Math.PI * 2;
+        const bx = Math.round(x + Math.cos(ang) * 44);
+        const by = Math.round(yy + Math.sin(ang) * 28);
+        rect(ctx, bx - 3, by - 2, 6, 4, i % 2 === 0 ? "#7fffe8" : "#3fa8a8");
+      }
+      const flame = 6 + (Math.floor(elapsed * 12) % 2) * 4;
+      for (const ex of [-42, -18, 18, 42]) {
+        rect(ctx, x + ex - 3, yy + 16, 6, flame, "#2a8a8a");
+        rect(ctx, x + ex - 1, yy + 16, 2, flame + 2, "#7fffe8");
+      }
+      // Leviathan hull and fins.
+      rect(ctx, x - 58, yy - 6, 116, 12, "#163a4e");
+      rect(ctx, x - 58, yy - 6, 116, 3, "#2a6a7a");
+      rect(ctx, x - 66, yy - 2, 8, 7, "#3a8a9a");
+      rect(ctx, x + 58, yy - 2, 8, 7, "#3a8a9a");
+      rect(ctx, x - 52, yy + 6, 16, 8, "#0e2634");
+      rect(ctx, x + 36, yy + 6, 16, 8, "#0e2634");
+      rect(ctx, x - 48, yy - 16, 96, 30, "#1e4a5e");
+      rect(ctx, x - 40, yy - 22, 80, 7, "#2f6e80");
+      rect(ctx, x - 30, yy - 28, 60, 7, "#4a9aa8");
+      rect(ctx, x - 18, yy - 34, 36, 7, "#7fd0d0");
+      rect(ctx, x - 48, yy - 16, 96, 3, "#3a8a9a");
+      rect(ctx, x - 44, yy + 12, 88, 4, "#0e2634");
+      // Central storm spire and eye.
+      rect(ctx, x - 10, yy - 42, 20, 8, "#2a6a7a");
+      rect(ctx, x - 5, yy - 48, 10, 7, "#ffe27a");
+      rect(ctx, x - 2, yy - 46, 4, 3, "#fffbe0");
+      // Wave ribs.
+      for (let i = -4; i <= 4; i++) {
+        rect(ctx, x + i * 10, yy - 12, 2, 22, i % 2 === 0 ? "#123240" : "#286074");
+      }
+      for (let i = 0; i < boss.weakpoints.length; i++) {
+        const wp = boss.weakpoints[i];
+        const wx = Math.round(boss.x + wp.ox);
+        const wy = Math.round(boss.y + wp.oy + bob);
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * 7 + i * 2);
+        const flash = boss.weakFlash[i] > 0;
+        glowCircle(ctx, wx, wy, 13 + pulse * 2, flash ? "rgba(255,255,255,0.6)" : "rgba(127,255,232,0.30)");
+        rect(ctx, wx - 9, wy - 9, 18, 18, "#0c2634");
+        rect(ctx, wx - 7, wy - 7, 14, 14, flash ? "#ffffff" : phase2 ? "#ffcf6a" : "#7fffe8");
+        rect(ctx, wx - 4, wy - 4, 8, 8, flash ? "#ffffff" : "#f4fffc");
+        rect(ctx, wx - 2, wy - 2, 4, 4, flash ? "#fffbe0" : phase2 ? "#ffb35c" : "#2f9a9a");
+        ringCircle(ctx, wx, wy, 11, flash ? "#ffffff" : "#ffe27a", 1);
+      }
+      if (boss.hitFlash > 0) {
+        rect(ctx, x - 58, yy - 46, 116, 64, `rgba(200,255,245,${Math.min(0.42, boss.hitFlash * 2.6)})`);
+      }
+      return;
+    }
+
+    if (boss.variant === "eclipse") {
+      // Eclipse Stormwarden: obsidian citadel dreadnought with three cores.
+      const aura = phase3 ? "rgba(255,90,150,0.20)" : phase2 ? "rgba(255,120,190,0.16)" : "rgba(200,120,255,0.14)";
+      glowCircle(ctx, x, yy + 4, 74, aura);
+      ringCircle(ctx, x, yy, 62 + Math.floor(Math.sin(elapsed * 2.2) * 2), phase3 ? "rgba(255,120,180,0.35)" : "rgba(212,138,255,0.26)", 2);
+      const flame = 7 + (Math.floor(elapsed * 13) % 2) * 4;
+      for (const ex of [-50, -24, 24, 50]) {
+        rect(ctx, x + ex - 3, yy + 18, 6, flame, phase3 ? "#ff6f9a" : "#d48aff");
+        rect(ctx, x + ex - 1, yy + 18, 2, flame + 2, "#ffe0f0");
+      }
+      // Citadel wings and outer spikes.
+      rect(ctx, x - 66, yy - 6, 132, 12, "#1a1226");
+      rect(ctx, x - 66, yy - 6, 132, 3, "#3e2a58");
+      rect(ctx, x - 76, yy - 2, 12, 8, "#2a1a3c");
+      rect(ctx, x + 64, yy - 2, 12, 8, "#2a1a3c");
+      for (let i = 0; i < 5; i++) {
+        rect(ctx, x - 62 + i * 26, yy - 12, 5, 10, i % 2 === 0 ? "#3e2a58" : "#4a326a");
+      }
+      // Cathedral hull.
+      rect(ctx, x - 52, yy - 18, 104, 34, "#241a38");
+      rect(ctx, x - 44, yy - 24, 88, 8, "#3a2a58");
+      rect(ctx, x - 32, yy - 30, 64, 7, "#4e3874");
+      rect(ctx, x - 20, yy - 36, 40, 7, "#6a4a96");
+      rect(ctx, x - 10, yy - 46, 20, 11, "#8a5ab0");
+      rect(ctx, x - 52, yy - 18, 104, 3, "#5a3e7c");
+      rect(ctx, x - 50, yy + 12, 100, 4, "#120c1e");
+      // Crown spires.
+      for (let i = -2; i <= 2; i++) {
+        const sh = i === 0 ? 12 : Math.abs(i) === 1 ? 8 : 5;
+        rect(ctx, x + i * 12 - 3, yy - 36 - sh, 6, sh + 6, i === 0 ? "#a06ad0" : "#6a4a96");
+        rect(ctx, x + i * 12 - 1, yy - 38 - sh, 2, 4, phase3 ? "#ff8ab8" : "#ffcf6a");
+      }
+      // Storm fissures glow brighter by phase.
+      if (phase2) {
+        rect(ctx, x - 34, yy - 6, 4, 16, phase3 ? "#ff6f9a" : "#ff9ad0");
+        rect(ctx, x + 30, yy - 8, 4, 18, phase3 ? "#ff6f9a" : "#ff9ad0");
+        rect(ctx, x - 16, yy + 6, 10, 3, phase3 ? "#ffe27a" : "#d48aff");
+      }
+      // Three exposed cores.
+      for (let i = 0; i < boss.weakpoints.length; i++) {
+        const wp = boss.weakpoints[i];
+        const wx = Math.round(boss.x + wp.ox);
+        const wy = Math.round(boss.y + wp.oy + bob);
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * 7 + i * 2);
+        const flash = boss.weakFlash[i] > 0;
+        glowCircle(ctx, wx, wy, 13 + pulse * 2, flash ? "rgba(255,255,255,0.6)" : "rgba(255,140,200,0.32)");
+        rect(ctx, wx - 9, wy - 9, 18, 18, "#140b20");
+        rect(
+          ctx,
+          wx - 7,
+          wy - 7,
+          14,
+          14,
+          flash ? "#ffffff" : phase3 ? "#ff6f9a" : phase2 ? "#ff9ad0" : "#d48aff"
+        );
+        rect(ctx, wx - 4, wy - 4, 8, 8, flash ? "#ffffff" : "#fff0f8");
+        rect(ctx, wx - 2, wy - 2, 4, 4, flash ? "#fff0f8" : phase3 ? "#ffe27a" : "#ff7ab8");
+        ringCircle(ctx, wx, wy, 11, flash ? "#ffffff" : "#ffcf6a", 1);
+      }
+      if (boss.hitFlash > 0) {
+        rect(ctx, x - 66, yy - 50, 132, 74, `rgba(255,210,235,${Math.min(0.42, boss.hitFlash * 2.6)})`);
+      }
+      return;
+    }
 
     if (boss.variant === "vesper") {
       // Rival airship: sleeker Rime Harrier with a single core.
@@ -2530,7 +3696,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const ringR = b.maxR * (0.35 + 0.65 * Math.min(1, b.age / (b.surge ? 0.3 : 0.24)));
       const alpha = Math.max(0, 1 - t);
       ctx.save();
-      if (b.surge) {
+      if (b.lattice) {
+        ctx.fillStyle = `rgba(127,255,232,${0.14 * alpha + 0.04})`;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.maxR * grow, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(255,226,122,${0.85 * alpha})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(127,255,232,${0.8 * alpha})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, ringR * 0.55, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (b.surge) {
         ctx.fillStyle = `rgba(190,250,255,${0.12 * alpha + 0.05})`;
         ctx.beginPath();
         ctx.arc(b.x, b.y, b.maxR * grow, 0, Math.PI * 2);
@@ -2580,6 +3761,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   };
 
+  const drawLattices = (ctx) => {
+    for (const lat of lattices) {
+      const x = Math.round(lat.x);
+      const y = Math.round(lat.y);
+      const pulse = 0.5 + 0.5 * Math.sin(lat.age * 8);
+      const damp = clamp(lat.life / 0.6, 0, 1);
+      glowCircle(ctx, x, y, 26 + pulse * 4, `rgba(127,255,232,${(0.12 * damp).toFixed(2)})`);
+      ringCircle(ctx, x, y, 18 + pulse * 2, `rgba(127,255,232,${(0.55 * damp).toFixed(2)})`, 2);
+      ringCircle(ctx, x, y, 7, `rgba(255,226,122,${(0.8 * damp).toFixed(2)})`, 1);
+      rect(ctx, x - 2, y - 24, 4, 8, `rgba(255,226,122,${(0.85 * damp).toFixed(2)})`);
+      rect(ctx, x - 24, y - 2, 8, 4, `rgba(127,255,232,${(0.85 * damp).toFixed(2)})`);
+      rect(ctx, x + 16, y - 2, 8, 4, `rgba(127,255,232,${(0.85 * damp).toFixed(2)})`);
+      rect(ctx, x - 3, y - 3, 6, 6, `rgba(232,255,250,${(0.9 * damp).toFixed(2)})`);
+      const remainFrac = clamp(lat.life / LATTICE_LIFE, 0, 1);
+      rect(ctx, x - 14, y + 22, 28, 2, "rgba(10,24,36,0.8)");
+      rect(ctx, x - 14, y + 22, Math.round(28 * remainFrac), 2, "#7fffe8");
+    }
+  };
+
   const drawReticle = (ctx) => {
     const rx = Math.round(reticle.x);
     const ry = Math.round(reticle.y);
@@ -2588,13 +3788,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const rcol = effects.rapid > 0 ? (ready ? "#ffe27a" : "#a8894a") : ready ? "#9ff2ff" : "#6b8aa8";
     const half = 11 + extended;
     const pulse = ready ? Math.floor(elapsed * 6) % 2 : 0;
+    const lvWorld = LEVELS[level].world;
 
     if (effects.extend > 0) {
       ringCircle(ctx, rx, ry, BLAST_RADIUS * EXTEND_MULT * 0.86, "rgba(127,233,255,0.16)", 1);
     }
-    if (LEVELS[level].world === 2 && surgeCooldown <= 0) {
+    if (lvWorld >= 2 && surgeCooldown <= 0) {
       const sp = Math.floor(elapsed * 5) % 2;
       ringCircle(ctx, rx, ry, 15 + sp * 2, "rgba(255,226,122,0.28)", 1);
+    }
+    if (lvWorld >= 3 && latticeCooldown <= 0) {
+      const sp2 = Math.floor(elapsed * 4) % 2;
+      ringCircle(ctx, rx, ry, 17 + sp2 * 3, "rgba(127,255,232,0.24)", 1);
     }
 
     rect(ctx, rx - half, ry - half, 8, 2, rcol);
@@ -2628,21 +3833,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const hudMid = `W${lv.world}-${lv.stage} ISLES ${aliveIslands}/${islands.length || 0}${
       cycle > 1 ? ` CYCLE ${cycle}` : ""
     }`;
-    text(ctx, hudMid, W / 2 - 8, 5, {
+    text(ctx, hudMid, W / 2 - 12, 5, {
       color: aliveIslands <= 1 && state === "playing" ? "#ff9b8a" : "#9fe1ff",
       size: 7,
       align: "center",
     });
     const readyFrac = cooldownMax > 0 ? clamp(1 - cooldown / cooldownMax, 0, 1) : 1;
-    const world2 = lv.world === 2;
+    const bAvail = lv.world >= 2;
+    const xAvail = lv.world >= 3;
     const surgeFrac = clamp(1 - surgeCooldown / SURGE_COOLDOWN, 0, 1);
-    text(ctx, "A", 226, 6, { color: "#9fe1ff", size: 6, align: "left" });
-    rect(ctx, 234, 4, 22, 10, "#12203a");
-    rect(ctx, 235, 5, Math.round(20 * readyFrac), 8, readyFrac >= 1 ? "#7fe3ff" : "#ffb35c");
-    text(ctx, "B", 260, 6, { color: world2 ? "#ffe27a" : "#4a5a78", size: 6, align: "left" });
-    rect(ctx, 268, 4, 46, 10, "#12203a");
-    if (world2) {
-      rect(ctx, 269, 5, Math.round(44 * surgeFrac), 8, surgeFrac >= 1 ? "#ffe27a" : "#9a7a3a");
+    const latticeFrac = clamp(1 - latticeCooldown / LATTICE_COOLDOWN, 0, 1);
+    text(ctx, "A", 214, 6, { color: "#9fe1ff", size: 6, align: "left" });
+    rect(ctx, 221, 4, 16, 10, "#12203a");
+    rect(ctx, 222, 5, Math.round(14 * readyFrac), 8, readyFrac >= 1 ? "#7fe3ff" : "#ffb35c");
+    text(ctx, "B", 241, 6, { color: bAvail ? "#ffe27a" : "#4a5a78", size: 6, align: "left" });
+    rect(ctx, 248, 4, 26, 10, "#12203a");
+    if (bAvail) {
+      rect(ctx, 249, 5, Math.round(24 * surgeFrac), 8, surgeFrac >= 1 ? "#ffe27a" : "#9a7a3a");
+    }
+    text(ctx, "X", 278, 6, { color: xAvail ? "#7fffe8" : "#4a5a78", size: 6, align: "left" });
+    rect(ctx, 285, 4, 32, 10, "#12203a");
+    if (xAvail) {
+      rect(ctx, 286, 5, Math.round(30 * latticeFrac), 8, latticeFrac >= 1 ? "#7fffe8" : "#3a8a8a");
     }
 
     // Effect chips along the bottom.
@@ -2665,22 +3877,24 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     if (boss && !boss.dead) {
-      text(ctx, boss.name, W / 2, 22, {
-        color: boss.hp <= boss.maxHp * 0.5 ? "#ff9b9a" : "#ffd27a",
+      const bc = BOSS_COLORS[bossThemeKey(boss)];
+      const hot = boss.phase >= 2;
+      const bossLabel =
+        boss.phases >= 3 ? `${boss.name}  PHASE ${boss.phase}/3` : boss.name;
+      text(ctx, bossLabel, W / 2, 22, {
+        color: hot ? "#ff9b9a" : "#ffd27a",
         size: 7,
         align: "center",
       });
       rect(ctx, 69, 32, 182, 8, "#160b14");
       const frac = clamp(boss.hp / boss.maxHp, 0, 1);
-      const barCol = boss.frost
-        ? boss.hp <= boss.maxHp * 0.5
-          ? "#ff7aa8"
-          : "#9fffe6"
-        : boss.hp <= boss.maxHp * 0.5
-          ? "#ff7a4a"
-          : "#ffcf6a";
+      const barCol = hot ? bc.hot : bc.main;
       rect(ctx, 70, 33, Math.round(180 * frac), 6, barCol);
       rect(ctx, 70, 33, Math.round(180 * frac), 2, "#fff0c8");
+      if (boss.phases >= 3) {
+        rect(ctx, 130, 32, 1, 8, "#fff4c8");
+        rect(ctx, 190, 32, 1, 8, "#fff4c8");
+      }
     }
   };
 
@@ -2712,14 +3926,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           color: "#ffcf6a",
         });
       } else if (!lv.tip) {
-        stats.push({ text: "D-PAD AIM  A INTERCEPT  (B SURGE IN WORLD 2)", color: "#9fb8d0" });
+        const ctl =
+          lv.world >= 3
+            ? "D-PAD AIM  A INTERCEPT  B SURGE  X LATTICE"
+            : lv.world === 2
+              ? "D-PAD AIM  A INTERCEPT  B SURGE"
+              : "D-PAD AIM  A INTERCEPT";
+        stats.push({ text: ctl, color: "#9fb8d0" });
       }
       const h = stats.length ? 84 : 72;
       const y = 70;
       rect(ctx, 36, y, 248, h, "rgba(6,11,28,0.88)");
       rect(ctx, 36, y, 248, 1, pal.accent);
       rect(ctx, 36, y + h - 1, 248, 1, pal.accent);
-      text(ctx, `WORLD ${lv.world} · STAGE ${lv.worldName}`, W / 2, y + 6, {
+      text(ctx, `WORLD ${lv.world} ${lv.worldName} · STAGE ${lv.stage}`, W / 2, y + 6, {
         color: pal.banner,
         size: 7,
         align: "center",
@@ -2744,10 +3964,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else if (phase === "clear" && clearInfo) {
       if (phaseAge < CLEAR_PRE_DELAY) return;
       const info = clearInfo;
-      const x = 36;
-      const y = 60;
-      const w = 248;
-      const h = 118;
+      const x = 30;
+      const y = 52;
+      const w = 260;
+      const h = 132;
       rect(ctx, x, y, w, h, "rgba(6,11,28,0.90)");
       rect(ctx, x, y, w, 2, pal.accent);
       rect(ctx, x, y + h - 2, w, 2, pal.accent);
@@ -2756,37 +3976,37 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         size: info.kind === "world" ? 15 : 13,
         align: "center",
       });
-      text(ctx, info.subtitle, W / 2, y + 27, {
+      text(ctx, info.subtitle, W / 2, y + 25, {
         color: "#f4edcf",
         size: 8,
         align: "center",
       });
       const bonusLine = `${info.cycle > 1 ? `CYCLE ${info.cycle}  ` : ""}+${info.bonus} BONUS  SCORE ${info.score}`;
-      text(ctx, bonusLine, W / 2, y + 40, {
+      text(ctx, bonusLine, W / 2, y + 38, {
         color: "#ffe27a",
         size: 8,
         align: "center",
       });
-      rect(ctx, 72, y + 51, 176, 1, "#2c4a7a");
+      rect(ctx, 72, y + 49, 176, 1, "#2c4a7a");
       const storyLines = wrapLines(info.story, 54);
-      for (let i = 0; i < Math.min(2, storyLines.length); i++) {
-        text(ctx, storyLines[i], W / 2, y + 56 + i * 10, {
+      for (let i = 0; i < Math.min(3, storyLines.length); i++) {
+        text(ctx, storyLines[i], W / 2, y + 54 + i * 9, {
           color: "#d8ecff",
           size: 7,
           align: "center",
         });
       }
-      text(ctx, info.nextLabel, W / 2, y + 79, {
+      text(ctx, info.nextLabel, W / 2, y + 84, {
         color: pal.accent,
         size: 7,
         align: "center",
       });
       const duration = info.kind === "world" ? WORLD_CLEAR_BEAT_TIME : CLEAR_BEAT_TIME;
       const progress = clamp(phaseTimer / duration, 0, 1);
-      rect(ctx, 86, y + 93, 148, 5, "#12233c");
-      rect(ctx, 86, y + 93, Math.round(148 * progress), 5, pal.accent);
+      rect(ctx, 86, y + 97, 148, 5, "#12233c");
+      rect(ctx, 86, y + 97, Math.round(148 * progress), 5, pal.accent);
       const canSkip = phaseAge >= CLEAR_SKIP_DELAY;
-      text(ctx, canSkip ? "A / B SKIP" : "STAGE DISTANCE CLOSING...", W / 2, y + 102, {
+      text(ctx, canSkip ? "A / B SKIP" : info.kind === "world" ? "CROSSING TO NEXT WORLD..." : "STAGE DISTANCE CLOSING...", W / 2, y + 106, {
         color: canSkip ? "#ffe27a" : "#9fb8d0",
         size: 6,
         align: "center",
@@ -2829,10 +4049,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     });
     text(
       ctx,
-      info.maxCycle ? "AURORA REACH RESTORED - CYCLE 99 MASTERED" : "WORLD 2 CLEAR - AURORA REACH RESTORED",
+      info.maxCycle
+        ? "ALL FOUR WORLDS SECURED - CYCLE 99 MASTERED"
+        : "ALL 4 WORLDS CLEAR - ECLIPSE CITADEL SECURED",
       W / 2,
       y + 26,
-      { color: "#9fffe6", size: 7, align: "center" }
+      { color: "#ff9ad0", size: 7, align: "center" }
     );
     const cycleLine = info.maxCycle
       ? "DRIFT ISLES ETERNAL - THE SKY HOLDS"
@@ -2841,17 +4063,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, W / 2 - 100, y + 49, 200, 1, "#2c4a7a");
     const epi = info.maxCycle
       ? [
-          "The Northlight Colossus breaks apart. The aurora core",
-          "restores every isle; Wren's shield holds the Reach forever.",
+          "The Eclipse Stormwarden falls; dawn returns to all four skies.",
+          "Wren's shield endures through Cycle 99; every isle stands.",
         ]
       : [
-          "The Northlight Colossus breaks apart. The aurora core",
-          "restores every isle; Wren's shield holds the Reach.",
+          "The Eclipse Stormwarden shatters; dawn breaks over all four",
+          "skies. Wren's shield holds every isle from Drift to Citadel.",
         ];
     text(ctx, epi[0], W / 2, y + 55, { color: "#e8f4ff", size: 7, align: "center" });
     text(ctx, epi[1], W / 2, y + 66, { color: "#e8f4ff", size: 7, align: "center" });
     rect(ctx, W / 2 - 100, y + 78, 200, 1, "#2c4a7a");
-    text(ctx, `CAMPAIGN ${TOTAL_LEVELS}/${TOTAL_LEVELS} STAGES  |  SCORE ${info.score}`, W / 2, y + 83, {
+    text(ctx, `CAMPAIGN ${TOTAL_LEVELS}/${TOTAL_LEVELS} STAGES | 4 WORLDS | SCORE ${info.score}`, W / 2, y + 83, {
       color: "#bff6ff",
       size: 7,
       align: "center",
@@ -2863,21 +4085,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       y + 94,
       { color: "#bff6ff", size: 7, align: "center" }
     );
-    text(ctx, `AURORA CORE +${info.bonus} BONUS - ALL ISLES RESTORED`, W / 2, y + 106, {
+    text(ctx, `${info.reward} +${info.bonus} BONUS - ALL ISLES RESTORED`, W / 2, y + 106, {
       color: "#ffe27a",
       size: 7,
       align: "center",
     });
     const nextT = cycleTuning(info.nextCycle);
     const tuneLine = info.maxCycle
-      ? "MAX CYCLE REACHED - THE DRIFT ISLES STAND ETERNAL"
+      ? "MAX CYCLE REACHED - ALL FOUR WORLDS STAND ETERNAL"
       : `NEXT CYCLE ${info.nextCycle}: HP x${fmtMul(nextT.enemyHpMul)}  PRESSURE x${fmtMul(nextT.pressureMul)}  SCORE x${fmtMul(nextT.scoreMul)}`;
     text(ctx, tuneLine, W / 2, y + 119, { color: "#ffd8a8", size: 6, align: "center" });
     const prog = clamp(phaseTimer / COMPLETE_BEAT_TIME, 0, 1);
     rect(ctx, W / 2 - 100, y + 133, 200, 5, "#12233c");
     rect(ctx, W / 2 - 100, y + 133, Math.round(200 * prog), 5, "#ffe27a");
     const canSkip = phaseAge >= COMPLETE_SKIP_DELAY;
-    text(ctx, canSkip ? "A / B SKIP" : "AURORA LIGHT RISING...", W / 2, y + 145, {
+    text(ctx, canSkip ? "A / B SKIP" : "DAWN RISING OVER THE CITADEL...", W / 2, y + 145, {
       color: canSkip ? "#ffe27a" : "#9fb8d0",
       size: 7,
       align: "center",
@@ -3025,7 +4247,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     });
 
     // Story beat.
-    text(ctx, "The sky breaks over the Drift Isles, then the Aurora Reach.", W / 2, 101, {
+    text(ctx, "The sky breaks over Drift, Aurora, Typhoon Ridge, then the Citadel.", W / 2, 101, {
       color: "#d8ecff",
       size: 7,
       align: "center",
@@ -3040,17 +4262,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 56, 121, 208, 37, "rgba(6,12,28,0.72)");
     rect(ctx, 56, 121, 208, 1, "#3c6a9a");
     rect(ctx, 56, 157, 208, 1, "#3c6a9a");
-    text(ctx, "D-PAD AIM   A INTERCEPT   B SURGE (W2)", W / 2, 125, {
+    text(ctx, "D-PAD AIM  A INTERCEPT  B SURGE  X LATTICE", W / 2, 125, {
       color: "#9fe1ff",
       size: 7,
       align: "center",
     });
-    text(ctx, "B: WIDE SURGE PULSE - OPTIONAL MASTERY VERB", W / 2, 136, {
+    text(ctx, "B SURGE (W2+)  ·  X AEGIS LATTICE (W3+) - OPTIONAL", W / 2, 136, {
       color: "#ffe27a",
       size: 6,
       align: "center",
     });
-    text(ctx, "6 STAGES · 2 WORLDS · 1 CAMPAIGN · CYCLES", W / 2, 147, {
+    text(ctx, "12 STAGES · 4 WORLDS · 1 CAMPAIGN · CYCLES", W / 2, 147, {
       color: "#7fa8cc",
       size: 6,
       align: "center",
@@ -3067,7 +4289,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         { color: "#ffe27a", size: 6, align: "center" }
       );
     } else {
-      text(ctx, "WORLD 1 DRIFT ISLES  >  WORLD 2 AURORA REACH", W / 2, 163, {
+      text(ctx, "4 WORLDS: DRIFT, AURORA, TYPHOON RIDGE, ECLIPSE CITADEL", W / 2, 163, {
         color: "#7fa8cc",
         size: 6,
         align: "center",
@@ -3183,29 +4405,34 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const heading = cycle > 1 ? `CYCLE ${cycle} CLEARED` : "SKY SECURED";
     text(ctx, heading, W / 2, 34, { color: "#fff4c8", size: cycle > 1 ? 18 : 22, align: "center" });
     rect(ctx, 92, 62, 136, 2, "#ffcf6a");
-    text(ctx, "The Aurora Reach glows; the Drift Isles drift on.", W / 2, 76, {
+    text(ctx, "The Eclipse Stormwarden falls; dawn returns to all four skies.", W / 2, 76, {
       color: "#e8f6ff",
-      size: 8,
+      size: 7,
       align: "center",
     });
-    text(ctx, "Wren's shield holds over every isle.", W / 2, 91, {
+    text(ctx, "Wren's shield holds over every isle from Drift to Citadel.", W / 2, 90, {
       color: "#c8e6f4",
-      size: 8,
+      size: 7,
       align: "center",
     });
-    text(ctx, "FINAL SCORE", W / 2, 118, { color: "#ffe27a", size: 8, align: "center" });
-    text(ctx, String(score), W / 2, 129, { color: "#ffffff", size: 20, align: "center" });
-    text(ctx, `INTERCEPTIONS ${interceptions}`, W / 2, 156, {
+    text(ctx, "FINAL SCORE", W / 2, 112, { color: "#ffe27a", size: 8, align: "center" });
+    text(ctx, String(score), W / 2, 123, { color: "#ffffff", size: 20, align: "center" });
+    text(ctx, `INTERCEPTIONS ${interceptions}  TIME ${Math.floor(elapsed)}s`, W / 2, 150, {
       color: "#bff6ff",
-      size: 8,
+      size: 7,
+      align: "center",
+    });
+    text(ctx, `4 WORLDS · ${TOTAL_LEVELS} STAGES CLEARED`, W / 2, 163, {
+      color: "#c8e6f4",
+      size: 7,
       align: "center",
     });
     const nextC = nextCycle(cycle);
     text(
       ctx,
-      cycle > 1 ? `CYCLE ${cycle} COMPLETE - NEXT: CYCLE ${nextC}` : `6 STAGES CLEARED - NEXT: CYCLE ${nextC}`,
+      cycle > 1 ? `CYCLE ${cycle} COMPLETE - NEXT: CYCLE ${nextC}` : `${TOTAL_LEVELS} STAGES CLEARED - NEXT: CYCLE ${nextC}`,
       W / 2,
-      172,
+      178,
       { color: "#ffe27a", size: 7, align: "center" }
     );
   };
@@ -3227,6 +4454,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     drawBoss(ctx);
     for (const p of projectiles) if (!p.dead) drawProjectile(ctx, p);
     drawBlasts(ctx);
+    drawLattices(ctx);
 
     for (const p of particles) {
       rect(ctx, Math.round(p.x), Math.round(p.y), p.size, p.size, p.color);
@@ -3301,7 +4529,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (displayCycle > 1) label += ` CYCLE ${displayCycle}`;
       if (phase === "loss") label = `ISLAND DOWN ${aliveIslands}/${islands.length || 0}`;
       if (phase === "defeat") label = "SIGNAL LOST";
-      if (phase === "clear") label = clearKind === "world" ? "WORLD 1 CLEAR" : "STAGE CLEAR";
+      if (phase === "clear") label = clearKind === "world" ? `WORLD ${cfg.world} CLEAR` : "STAGE CLEAR";
       if (phase === "complete") label = "CAMPAIGN COMPLETE";
     }
     return {
@@ -3325,7 +4553,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state === "title") {
       return titleCheckpoint ? { ...titleCheckpoint } : null;
     }
-    if (state === "won") {
+    if (state === "won" || (state === "playing" && phase === "complete")) {
       return {
         v: CHECKPOINT_VERSION,
         seed: currentSeed,

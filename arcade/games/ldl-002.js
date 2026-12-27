@@ -1,10 +1,11 @@
-// LDL-002 Crystal Cascade - Lumina Caverns and Aurora Abyss.
+// LDL-002 Crystal Cascade - four crystal worlds across twelve stages:
+// Lumina Caverns (W1), Aurora Abyss (W2), Cinder Geode (W3), Eclipse Sanctum (W4).
 // D-pad Left/Right moves the lamplighter paddle, A launches or boosts the ball,
-// B raises a Prism Ward that catches one falling ball and shatters icicle shards.
-// Two-world campaign slice (6 stages): classic Lumina Caverns in World 1 and
-// the Aurora Abyss in World 2, with cycles, checkpoints, and story beats.
+// B raises a Prism Ward that catches one falling ball and shatters icicle shards,
+// X is an optional mastery Surge that chips the lowest crystals and clears shards.
 // Original crystal-breaker cartridge with a title screen, crystal bonus pickups,
-// armored clusters, icicle hazards, rival and boss cores, and cycle scaling.
+// armored clusters, icicle hazards, rival/elite/final cores, cycles, checkpoints,
+// multi-phase final boss, and campaign story beats.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import {
@@ -28,13 +29,19 @@ const BALL_R = 4;
 const BOOST_MULT = 1.55;
 const BOOST_TIME = 0.45;
 const BOOST_COOLDOWN = 1.25;
-const LEVEL_COUNT = 6;
+const LEVEL_COUNT = 12;
 const MAX_LIVES = 5;
 const CHECKPOINT_VERSION = 1;
 
 // Prism Ward (B): optional mastery/defense verb introduced safely in 2-1.
 const WARD_TIME = 1.0;
 const WARD_COOLDOWN = 4.5;
+
+// Prism Surge (X): optional mastery verb introduced safely in 3-1.
+// Chips the lowest crystals and clears the nearest falling shards; never required.
+const SURGE_COOLDOWN = 7.0;
+const SURGE_CHIP_LIMIT = 2;
+const SURGE_SHARD_CLEAR = 2;
 
 // Transition / story beat timings (seconds). Gameplay freezes during beats.
 const BALL_LOST_BEAT = 0.95;
@@ -54,8 +61,10 @@ const BRICK_GAP_Y = 4;
 const BRICK_X0 = 34;
 const BRICK_Y0 = 42;
 
-const ENDING_MESSAGE = "THE DAWN LANTERN BURNS - LUMINA AND THE ABYSS RESTORED";
+const ENDING_MESSAGE = "THE ECLIPSE ARCHON FALLS - FOUR WORLDS SHINE; THE DAWN LANTERN BURNS";
 const WORLD1_CLEAR_MESSAGE = "LUMINA CAVERNS RESTORED - THE AURORA ABYSS AWAITS";
+const WORLD2_CLEAR_MESSAGE = "AURORA ABYSS RESTORED - THE CINDER GEODE AWAKENS BELOW";
+const WORLD3_CLEAR_MESSAGE = "CINDER GEODE COOLED - THE ECLIPSE SANCTUM DESCENDS";
 const OVER_MESSAGE = "THE LAST LANTERN FADES - TRY AGAIN";
 
 const PICKUP_TYPES = ["wide", "multi", "laser", "slow", "mult", "life"];
@@ -327,6 +336,274 @@ const LEVELS = [
     },
     dropChance: 0.17,
   },
+  {
+    name: "CINDER THRESHOLD",
+    world: 3,
+    stage: 1,
+    worldName: "CINDER GEODE",
+    stageName: "CINDER THRESHOLD",
+    subtitle: "Ember-lit ledges above the sleeping caldera.",
+    hazardHint: "NEW: X PRISM SURGE - CHIPS LOW CRYSTALS (OPTIONAL)",
+    clearLine: "Cinder Threshold cools; the surge hums in your lantern.",
+    tutorialX: true,
+    grid: [
+      "1S1221S1",
+      "12A22A21",
+      "2S1331S2",
+      ".221122.",
+    ],
+    palette: [
+      { main: "#e86a3a", light: "#ffd2b8", dark: "#8c2f14" },
+      { main: "#f2b84b", light: "#fff0c2", dark: "#8f5e10" },
+      { main: "#c94a5e", light: "#ffc9d2", dark: "#7a1f31" },
+      { main: "#8a7a9c", light: "#e8e0f2", dark: "#483c5c" },
+    ],
+    armorPal: { main: "#b08a72", light: "#ffeadb", dark: "#5e3c2a" },
+    specialPal: { main: "#ffd166", light: "#fff8d6", dark: "#8f5e00" },
+    corePal: { main: "#ff7b3c", light: "#ffe6d1", dark: "#8a3410" },
+    theme: {
+      bg: "#140604", bg2: "#240b08", bg3: "#3a140c",
+      speck1: "#7a2c1a", speck2: "#571c12",
+      wall: "#8f3a22", wallDark: "#5c2214", topLine: "#c15a34",
+      accent: "#ff8a4c", accent2: "#ffd166", hud: "#ffe8d6", hudDim: "#c99178",
+      paddleLight: "#ffd9b8", hudBg: "#140604",
+    },
+    baseSpeed: 190,
+    maxSpeed: 302,
+    icicles: false,
+    deflector: true,
+    core: null,
+    dropChance: 0.14,
+  },
+  {
+    name: "OBSIDIAN FORGE",
+    world: 3,
+    stage: 2,
+    worldName: "CINDER GEODE",
+    stageName: "OBSIDIAN FORGE",
+    subtitle: "Pyra the Slagwright hammers the geode's molten seams.",
+    hazardHint: "ELITE: PYRA THE SLAGWRIGHT + SHARDS + DEFLECTOR",
+    clearLine: "Pyra's forge dims; her hammer sinks into the slag.",
+    grid: [
+      "1AA22AA1",
+      "12A..A21",
+      "S2A..2AS",
+      "123AA321",
+      "11.22.11",
+    ],
+    palette: [
+      { main: "#7a5aa8", light: "#e0d0ff", dark: "#3b2860" },
+      { main: "#ff7a4a", light: "#ffd6c2", dark: "#8f3214" },
+      { main: "#9aa8c4", light: "#eef5ff", dark: "#4a5874" },
+      { main: "#d94f8a", light: "#ffcce2", dark: "#84204c" },
+    ],
+    armorPal: { main: "#8f8aa8", light: "#f2eeff", dark: "#45405e" },
+    specialPal: { main: "#ffd166", light: "#fff8d6", dark: "#8f5e00" },
+    corePal: { main: "#ff5c6c", light: "#ffe0e4", dark: "#8a2030" },
+    theme: {
+      bg: "#0c0608", bg2: "#180b10", bg3: "#281018",
+      speck1: "#5a2130", speck2: "#3e1622",
+      wall: "#6e2a3e", wallDark: "#471a29", topLine: "#99405c",
+      accent: "#ff6f91", accent2: "#ffb347", hud: "#ffe3e8", hudDim: "#c48a99",
+      paddleLight: "#ffd0da", hudBg: "#0c0608",
+    },
+    baseSpeed: 202,
+    maxSpeed: 318,
+    icicles: true,
+    deflector: true,
+    core: {
+      x: BRICK_X0 + 3 * (BRICK_W + BRICK_GAP_X),
+      y: BRICK_Y0 + 1 * (BRICK_H + BRICK_GAP_Y),
+      w: BRICK_W * 2 + BRICK_GAP_X,
+      h: BRICK_H * 2 + BRICK_GAP_Y,
+      hp: 7,
+      kind: "elite",
+      name: "PYRA THE SLAGWRIGHT",
+    },
+    dropChance: 0.15,
+  },
+  {
+    name: "MOLTEN HEART",
+    world: 3,
+    stage: 3,
+    worldName: "CINDER GEODE",
+    stageName: "MOLTEN HEART",
+    subtitle: "The Cinder Colossus guards the geode's molten core.",
+    hazardHint: "BOSS: CINDER COLOSSUS + SHARD STORM + DEFLECTOR",
+    clearLine: "The Cinder Colossus crumbles; embers reveal a deeper eclipse.",
+    grid: [
+      "2AA11AA2",
+      "12A..A21",
+      "SA2..2AS",
+      "123AA321",
+      "11.22.11",
+    ],
+    palette: [
+      { main: "#ffb347", light: "#fff0cf", dark: "#966214" },
+      { main: "#ff5c5c", light: "#ffd0d0", dark: "#8f2222" },
+      { main: "#d97a4a", light: "#ffe0c9", dark: "#7e3518" },
+      { main: "#f2c14e", light: "#fff3c4", dark: "#8a6214" },
+    ],
+    armorPal: { main: "#b58a6e", light: "#ffe8d6", dark: "#613c2a" },
+    specialPal: { main: "#ffd166", light: "#fff8d6", dark: "#8f5e00" },
+    corePal: { main: "#ff8a3c", light: "#fff0d6", dark: "#8f3a10" },
+    theme: {
+      bg: "#180706", bg2: "#2a0d09", bg3: "#42150d",
+      speck1: "#8a3220", speck2: "#642216",
+      wall: "#a8432b", wallDark: "#6f2919", topLine: "#d96b41",
+      accent: "#ffb347", accent2: "#ff5c5c", hud: "#fff0e0", hudDim: "#d4a38d",
+      paddleLight: "#ffe1c2", hudBg: "#180706",
+    },
+    baseSpeed: 208,
+    maxSpeed: 328,
+    icicles: true,
+    deflector: true,
+    core: {
+      x: BRICK_X0 + 3 * (BRICK_W + BRICK_GAP_X),
+      y: BRICK_Y0 + 1 * (BRICK_H + BRICK_GAP_Y),
+      w: BRICK_W * 2 + BRICK_GAP_X,
+      h: BRICK_H * 2 + BRICK_GAP_Y,
+      hp: 12,
+      kind: "boss",
+      name: "CINDER COLOSSUS",
+    },
+    dropChance: 0.17,
+  },
+  {
+    name: "UMBRAL GATE",
+    world: 4,
+    stage: 1,
+    worldName: "ECLIPSE SANCTUM",
+    stageName: "UMBRAL GATE",
+    subtitle: "The final sanctum opens on a gauntlet of starless crystal.",
+    hazardHint: "GAUNTLET: DENSE ARMOR + DEFLECTOR - X SURGE READY",
+    clearLine: "Umbral Gate yields; the sanctum's inner hall echoes.",
+    tutorialX: true,
+    grid: [
+      "1AA22AA1",
+      "2SA22AS2",
+      "12A33A21",
+      "2SA22AS2",
+      "11.22.11",
+    ],
+    palette: [
+      { main: "#7f6cff", light: "#ded8ff", dark: "#3b2f99" },
+      { main: "#b8bedc", light: "#f4f6ff", dark: "#5c6284" },
+      { main: "#4fd8ff", light: "#d0f7ff", dark: "#1c6f85" },
+      { main: "#e8c15c", light: "#fff2c4", dark: "#8a6414" },
+    ],
+    armorPal: { main: "#8f92b8", light: "#f0f1ff", dark: "#484b70" },
+    specialPal: { main: "#ffe08a", light: "#fff6d6", dark: "#8f6a00" },
+    corePal: { main: "#8f7cff", light: "#ebe4ff", dark: "#44348f" },
+    theme: {
+      bg: "#050510", bg2: "#09091c", bg3: "#12102e",
+      speck1: "#2c2660", speck2: "#1d1846",
+      wall: "#3d3580", wallDark: "#27215a", topLine: "#5c50b0",
+      accent: "#9d8cff", accent2: "#ffe08a", hud: "#ece8ff", hudDim: "#9a92c9",
+      paddleLight: "#e0d8ff", hudBg: "#050510",
+    },
+    baseSpeed: 212,
+    maxSpeed: 330,
+    icicles: false,
+    deflector: true,
+    core: null,
+    dropChance: 0.16,
+  },
+  {
+    name: "HALL OF ECHOES",
+    world: 4,
+    stage: 2,
+    worldName: "ECLIPSE SANCTUM",
+    stageName: "HALL OF ECHOES",
+    subtitle: "Vesper returns, remade in the sanctum's mirrored dark.",
+    hazardHint: "REMATCH: VESPER ASCENDANT + SHARDS + DEFLECTOR",
+    clearLine: "Vesper's echo fades; a stolen shard drifts toward the apex.",
+    grid: [
+      "A112211A",
+      "12A..A21",
+      "S2A..2AS",
+      "123AA321",
+      "11.22.11",
+    ],
+    palette: [
+      { main: "#5fd8e8", light: "#d6fbff", dark: "#1f6f7a" },
+      { main: "#c07aff", light: "#f0dcff", dark: "#5e2c94" },
+      { main: "#b0b8d4", light: "#f2f5ff", dark: "#565d7a" },
+      { main: "#ff7a8a", light: "#ffd6dc", dark: "#8f2c3c" },
+    ],
+    armorPal: { main: "#9fa8c8", light: "#f0f4ff", dark: "#4c5476" },
+    specialPal: { main: "#ffd166", light: "#fff8d6", dark: "#8f5e00" },
+    corePal: { main: "#ff8fd0", light: "#ffe4f4", dark: "#8f2c6c" },
+    theme: {
+      bg: "#06060f", bg2: "#0d0c22", bg3: "#1a163c",
+      speck1: "#40367a", speck2: "#2c245e",
+      wall: "#5a4a9f", wallDark: "#392f6e", topLine: "#7f6cc8",
+      accent: "#7de8ff", accent2: "#ff9bd2", hud: "#eef2ff", hudDim: "#a3a3cc",
+      paddleLight: "#d9f6ff", hudBg: "#06060f",
+    },
+    baseSpeed: 216,
+    maxSpeed: 334,
+    icicles: true,
+    deflector: true,
+    core: {
+      x: BRICK_X0 + 3 * (BRICK_W + BRICK_GAP_X),
+      y: BRICK_Y0 + 1 * (BRICK_H + BRICK_GAP_Y),
+      w: BRICK_W * 2 + BRICK_GAP_X,
+      h: BRICK_H * 2 + BRICK_GAP_Y,
+      hp: 9,
+      kind: "elite",
+      name: "VESPER ASCENDANT",
+    },
+    dropChance: 0.16,
+  },
+  {
+    name: "ECLIPSE APEX",
+    world: 4,
+    stage: 3,
+    worldName: "ECLIPSE SANCTUM",
+    stageName: "ECLIPSE APEX",
+    subtitle: "The Eclipse Archon guards the last light of the cascade.",
+    hazardHint: "FINAL BOSS: ECLIPSE ARCHON - THREE PHASES",
+    clearLine: "The Eclipse Archon shatters; the Dawn Lantern flares across four worlds.",
+    finalBoss: true,
+    grid: [
+      "1SA22AS1",
+      "12A..A21",
+      "SA2..2AS",
+      "123AA321",
+      "11.22.11",
+    ],
+    palette: [
+      { main: "#e8c15c", light: "#fff2c4", dark: "#8a6414" },
+      { main: "#6f5ad9", light: "#dcd4ff", dark: "#35288f" },
+      { main: "#5fd8e8", light: "#d6fbff", dark: "#1f6f7a" },
+      { main: "#d95a7a", light: "#ffd0da", dark: "#8a2038" },
+    ],
+    armorPal: { main: "#8f8ab0", light: "#f0edff", dark: "#48426a" },
+    specialPal: { main: "#ffe08a", light: "#fff6d6", dark: "#8f6a00" },
+    corePal: { main: "#c9a7ff", light: "#f4e8ff", dark: "#5a3c9c" },
+    theme: {
+      bg: "#03040c", bg2: "#070917", bg3: "#10122c",
+      speck1: "#2a2860", speck2: "#191842",
+      wall: "#4a3f8f", wallDark: "#2e2860", topLine: "#6c5fc0",
+      accent: "#ffe08a", accent2: "#7de8ff", hud: "#fff4d6", hudDim: "#b0a9cc",
+      paddleLight: "#fff0c9", hudBg: "#03040c",
+    },
+    baseSpeed: 222,
+    maxSpeed: 342,
+    icicles: true,
+    deflector: true,
+    core: {
+      x: BRICK_X0 + 3 * (BRICK_W + BRICK_GAP_X),
+      y: BRICK_Y0 + 1 * (BRICK_H + BRICK_GAP_Y),
+      w: BRICK_W * 2 + BRICK_GAP_X,
+      h: BRICK_H * 2 + BRICK_GAP_Y,
+      hp: 16,
+      kind: "final",
+      name: "ECLIPSE ARCHON",
+    },
+    dropChance: 0.18,
+  },
 ];
 
 const CCD_CYCLE_OVERRIDES = Object.freeze({});
@@ -564,6 +841,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let wardTimer = 0;
   let wardCooldown = 0;
   let wardFlash = 0;
+  let surgeCooldown = 0;
+  let surgeFlash = 0;
+  let finalPhase = 1;
 
   let introTimer = 0;
   let clearTimer = 0;
@@ -604,6 +884,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function scaledHp(baseHp) {
     return Math.max(1, Math.ceil(baseHp * tuning.enemyHpMul));
+  }
+
+  function effectivePressure(cfg) {
+    const phaseBoost = cfg && cfg.finalBoss ? 1 + 0.2 * Math.max(0, finalPhase - 1) : 1;
+    return tuning.pressureMul * phaseBoost;
   }
 
   function writeStageSnapshot() {
@@ -769,6 +1054,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     wardTimer = 0;
     wardCooldown = 0;
     wardFlash = 0;
+    surgeCooldown = 0;
+    surgeFlash = 0;
+    finalPhase = 1;
     clearTimer = 0;
     clearTotal = 0;
     clearBonus = 0;
@@ -777,7 +1065,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     defeatTimer = 0;
     completeTimer = 0;
     introTimer = showIntro ? INTRO_TIME : 0;
-    tutorialTimer = cfg.tutorialB ? 5.0 : 0;
+    tutorialTimer = (cfg.tutorialB || cfg.tutorialX) ? 5.0 : 0;
 
     if (cfg.icicles) {
       icicles = [];
@@ -788,7 +1076,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           phase: i * 0.7,
         });
       }
-      shardTimer = Math.max(0.4, 2.2 / tuning.pressureMul);
+      shardTimer = Math.max(0.4, 2.2 / effectivePressure(cfg));
     } else {
       icicles = [];
       shardTimer = 0;
@@ -837,6 +1125,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     wardTimer = 0;
     wardCooldown = 0;
     wardFlash = 0;
+    surgeCooldown = 0;
+    surgeFlash = 0;
+    finalPhase = 1;
     introTimer = 0;
     clearTimer = 0;
     clearTotal = 0;
@@ -1002,10 +1293,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       spawnPickup(br.x + br.w * 0.7, br.y + br.h * 0.5);
       return;
     }
-    if (br.kind === "boss") {
+    if (br.kind === "elite") {
+      spawnPickup(br.x + br.w * 0.25, br.y + br.h * 0.5, "life");
+      spawnPickup(br.x + br.w * 0.5, br.y + br.h * 0.5);
+      spawnPickup(br.x + br.w * 0.75, br.y + br.h * 0.5);
+      return;
+    }
+    if (br.kind === "boss" || br.kind === "final") {
       spawnPickup(br.x + br.w * 0.25, br.y + br.h * 0.5, "life");
       spawnPickup(br.x + br.w * 0.5, br.y + br.h * 0.5, "dawn");
       spawnPickup(br.x + br.w * 0.75, br.y + br.h * 0.5);
+      if (br.kind === "final") {
+        spawnPickup(br.x + br.w * 0.4, br.y + br.h * 0.5);
+      }
       return;
     }
     if (br.kind === "special" || br.drop) {
@@ -1023,7 +1323,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function brickPalette(br, cfg) {
     if (br.kind === "armored") return cfg.armorPal;
     if (br.kind === "special") return cfg.specialPal;
-    if (br.kind === "core" || br.kind === "rival" || br.kind === "boss") return cfg.corePal;
+    if (
+      br.kind === "core" ||
+      br.kind === "rival" ||
+      br.kind === "elite" ||
+      br.kind === "boss" ||
+      br.kind === "final"
+    ) return cfg.corePal;
     return cfg.palette[br.palIndex % cfg.palette.length];
   }
 
@@ -1065,6 +1371,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       clearTotal = WORLD_CLEAR_BEAT;
       clearTimer = clearTotal;
       message = WORLD1_CLEAR_MESSAGE;
+    } else if (cfg.stage === 3) {
+      clearKind = "world";
+      clearTotal = WORLD_CLEAR_BEAT;
+      clearTimer = clearTotal;
+      message =
+        cfg.world === 2
+          ? WORLD2_CLEAR_MESSAGE
+          : cfg.world === 3
+            ? WORLD3_CLEAR_MESSAGE
+            : WORLD1_CLEAR_MESSAGE;
     } else {
       clearKind = "stage";
       clearTotal = STAGE_CLEAR_BEAT;
@@ -1077,7 +1393,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!br.alive) return false;
     const cfg = currentCfg();
     const pal = brickPalette(br, cfg);
-    const bigCore = br.kind === "core" || br.kind === "rival" || br.kind === "boss";
+    const bigCore =
+      br.kind === "core" ||
+      br.kind === "rival" ||
+      br.kind === "elite" ||
+      br.kind === "boss" ||
+      br.kind === "final";
     br.hp--;
     br.flash = 0.14;
     if (br.hp > 0) {
@@ -1088,7 +1409,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     br.alive = false;
     remaining = Math.max(0, remaining - 1);
     const base =
-      br.kind === "boss" ? 250 : br.kind === "rival" ? 200 : br.kind === "core" ? 150 :
+      br.kind === "final" ? 400 : br.kind === "boss" ? 250 : br.kind === "elite" ? 220 :
+      br.kind === "rival" ? 200 : br.kind === "core" ? 150 :
       br.kind === "armored" ? 30 : br.kind === "special" ? 20 : 10;
     const mult = (multTimer > 0 ? 2 : 1) * (boostTimer > 0 ? 2 : 1);
     score += Math.round(base * level * mult * tuning.scoreMul);
@@ -1103,8 +1425,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       effectToast = { text: "PRISM CORE SHATTERED!", color: cfg.theme.accent2, timer: 1.3 };
     } else if (br.kind === "rival") {
       effectToast = { text: "VESPER YIELDS THE SEAM!", color: cfg.theme.accent2, timer: 1.4 };
+    } else if (br.kind === "elite") {
+      const eliteText =
+        br.name === "PYRA THE SLAGWRIGHT"
+          ? "PYRA YIELDS THE FORGE!"
+          : br.name === "VESPER ASCENDANT"
+            ? "VESPER ASCENDANT SHATTERED!"
+            : `${br.name} SHATTERED!`;
+      effectToast = { text: eliteText, color: cfg.theme.accent2, timer: 1.5 };
     } else if (br.kind === "boss") {
-      effectToast = { text: "AURORA SOVEREIGN SHATTERED!", color: cfg.theme.accent2, timer: 1.5 };
+      const bossText =
+        br.name === "AURORA SOVEREIGN"
+          ? "AURORA SOVEREIGN SHATTERED!"
+          : `${br.name || "BOSS"} SHATTERED!`;
+      effectToast = { text: bossText, color: cfg.theme.accent2, timer: 1.5 };
+    } else if (br.kind === "final") {
+      effectToast = { text: "THE ECLIPSE ARCHON FALLS!", color: cfg.theme.accent2, timer: 1.7 };
     }
     maybeDrop(br);
     if (remaining <= 0) {
@@ -1313,7 +1649,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function updateDeflector(step) {
     if (!deflector) return;
     deflector.flash = Math.max(0, deflector.flash - step);
-    const deflectorSpeed = Math.min(260, deflector.speed * tuning.pressureMul);
+    const deflectorSpeed = Math.min(260, deflector.speed * effectivePressure(currentCfg()));
     deflector.x += deflector.dir * deflectorSpeed * step;
     const minX = SIDE + 4;
     const maxX = W - SIDE - 4 - deflector.w;
@@ -1328,7 +1664,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function updateIcicles(step, cfg) {
     if (!cfg.icicles) return;
-    const pressure = Math.max(1, tuning.pressureMul);
+    const pressure = Math.max(1, effectivePressure(cfg));
     shardTimer -= step;
     if (shardTimer <= 0 && !shardWarn && shards.length < 3 && icicles.length > 0) {
       const pick = icicles[rng.int(0, icicles.length - 1)];
@@ -1421,6 +1757,50 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   }
 
+  function performSurge() {
+    const cfg = currentCfg();
+    const pw = currentPaddleW();
+    surgeCooldown = SURGE_COOLDOWN;
+    surgeFlash = 0.32;
+    spawnParticles(
+      paddleX + pw / 2,
+      PADDLE_Y - 8,
+      { main: cfg.theme.accent, light: cfg.theme.paddleLight },
+      10,
+      1.2,
+    );
+    let cleared = 0;
+    while (cleared < SURGE_SHARD_CLEAR && shards.length > 0) {
+      let idx = 0;
+      for (let i = 1; i < shards.length; i++) {
+        if (shards[i].y > shards[idx].y) idx = i;
+      }
+      const s = shards[idx];
+      spawnParticles(s.x, s.y, { main: "#9fe8ff", light: "#ffffff" }, 5, 0.8);
+      shards.splice(idx, 1);
+      cleared++;
+    }
+    const targets = bricks
+      .filter((br) => br.alive)
+      .sort((a, b) => (b.y - a.y) || (a.x - b.x))
+      .slice(0, SURGE_CHIP_LIMIT);
+    let hits = 0;
+    for (let i = 0; i < targets.length; i++) {
+      const br = targets[i];
+      if (!br.alive) continue;
+      damageBrick(br, "surge", br.x + br.w / 2, br.y + br.h / 2);
+      hits++;
+      if (clearTimer > 0 || completeTimer > 0) break;
+    }
+    if (clearTimer <= 0 && completeTimer <= 0) {
+      effectToast = {
+        text: hits > 0 || cleared > 0 ? "PRISM SURGE!" : "PRISM SURGE READY",
+        color: "#ffe08a",
+        timer: 1.1,
+      };
+    }
+  }
+
   function updateGame(input, dt) {
     const step = Math.min(Math.max(Number(dt) || 0, 0), 0.05);
     if (step <= 0) return;
@@ -1432,7 +1812,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           input.hit(BUTTON_BITS.UP) ||
           input.hit(BUTTON_BITS.DOWN) ||
           input.hit(BUTTON_BITS.LEFT) ||
-          input.hit(BUTTON_BITS.RIGHT);
+          input.hit(BUTTON_BITS.RIGHT) ||
+          input.hit(BUTTON_BITS.X) ||
+          input.hit(BUTTON_BITS.Y);
         if (toggle) {
           titleChoice = titleChoice === "continue" ? "new" : "continue";
         }
@@ -1541,6 +1923,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     wardTimer = Math.max(0, wardTimer - step);
     wardCooldown = Math.max(0, wardCooldown - step);
     wardFlash = Math.max(0, wardFlash - step);
+    surgeCooldown = Math.max(0, surgeCooldown - step);
+    surgeFlash = Math.max(0, surgeFlash - step);
     tutorialTimer = Math.max(0, tutorialTimer - step);
     if (effectToast) {
       effectToast.timer -= step;
@@ -1548,6 +1932,38 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     for (let i = 0; i < bricks.length; i++) {
       if (bricks[i].flash > 0) bricks[i].flash = Math.max(0, bricks[i].flash - step);
+    }
+
+    // Final boss escalation: three deterministic phases with visible transitions.
+    if (cfg.finalBoss) {
+      let finalCore = null;
+      for (let i = 0; i < bricks.length; i++) {
+        const br = bricks[i];
+        if (br.alive && br.kind === "final") {
+          finalCore = br;
+          break;
+        }
+      }
+      if (finalCore) {
+        const ratio = finalCore.hp / finalCore.maxHp;
+        const phase = ratio > 0.66 ? 1 : ratio > 0.33 ? 2 : 3;
+        if (phase > finalPhase) {
+          finalPhase = phase;
+          shardTimer = Math.min(shardTimer, phase === 2 ? 0.65 : 0.45);
+          spawnParticles(
+            finalCore.x + finalCore.w / 2,
+            finalCore.y + finalCore.h / 2,
+            { main: cfg.theme.accent2, light: "#ffffff" },
+            14,
+            1.4,
+          );
+          effectToast = {
+            text: phase === 2 ? "ARCHON PHASE 2 - ECLIPSE WINGS!" : "ARCHON PHASE 3 - TOTAL ECLIPSE!",
+            color: "#ffe08a",
+            timer: 1.5,
+          };
+        }
+      }
     }
 
     // Paddle movement.
@@ -1563,6 +1979,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       wardFlash = 0.28;
       effectToast = { text: "PRISM WARD RAISED", color: "#d6fff8", timer: 1.0 };
       spawnParticles(paddleX + pw / 2, WARD_Y, { main: cfg.theme.accent, light: cfg.theme.paddleLight }, 6, 0.9);
+    }
+
+    // Prism Surge (X): optional mastery tool introduced safely in World 3-1.
+    if (input.hit(BUTTON_BITS.X) && surgeCooldown <= 0) {
+      performSurge();
+      if (clearTimer > 0 || completeTimer > 0) return;
     }
 
     // Launch or boost.
@@ -1719,17 +2141,88 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       r(ctx, x + 8, y + 14, w - 16, 3, "#ffffff");
     }
     if (br.kind === "boss") {
-      // Radiant crown spikes above the sovereign core.
-      r(ctx, x + 14, y - 5, 4, 6, "#fff3c4");
-      r(ctx, x + w / 2 - 2, y - 8, 4, 9, "#ffe08a");
-      r(ctx, x + w - 18, y - 5, 4, 6, "#fff3c4");
-      r(ctx, x + 12, y - 1, w - 24, 2, "#ffd166");
+      if (br.name === "CINDER COLOSSUS") {
+        // Molten slab shoulders and ember eyes.
+        r(ctx, x - 4, y + 8, 8, 12, "#7e2e12");
+        r(ctx, x + w - 4, y + 8, 8, 12, "#7e2e12");
+        r(ctx, x - 6, y + 18, 12, 5, "#a8432b");
+        r(ctx, x + w - 6, y + 18, 12, 5, "#a8432b");
+        r(ctx, x + 8, y - 4, w - 16, 5, "#ffb347");
+        r(ctx, x + 14, y - 7, 6, 4, "#fff0c2");
+        r(ctx, x + w - 20, y - 7, 6, 4, "#fff0c2");
+        r(ctx, x + 16, y + 12, 6, 4, "#ffd166");
+        r(ctx, x + w - 22, y + 12, 6, 4, "#ffd166");
+        r(ctx, x + 18, y + 13, 2, 2, "#401000");
+        r(ctx, x + w - 20, y + 13, 2, 2, "#401000");
+      } else {
+        // Radiant crown spikes above the Aurora Sovereign core.
+        r(ctx, x + 14, y - 5, 4, 6, "#fff3c4");
+        r(ctx, x + w / 2 - 2, y - 8, 4, 9, "#ffe08a");
+        r(ctx, x + w - 18, y - 5, 4, 6, "#fff3c4");
+        r(ctx, x + 12, y - 1, w - 24, 2, "#ffd166");
+      }
     } else if (br.kind === "rival") {
       // Vesper's mirrored mask glints across the core.
       r(ctx, x + 18, y + 12, 6, 3, "#fff0ff");
       r(ctx, x + w - 24, y + 12, 6, 3, "#fff0ff");
       r(ctx, x + 20, y + 13, 2, 2, "#2a1440");
       r(ctx, x + w - 22, y + 13, 2, 2, "#2a1440");
+    } else if (br.kind === "elite") {
+      if (br.name === "PYRA THE SLAGWRIGHT") {
+        // Slagwright's horned forge mask and hammer vents.
+        r(ctx, x + 10, y - 6, 5, 8, "#ffb347");
+        r(ctx, x + w - 15, y - 6, 5, 8, "#ffb347");
+        r(ctx, x + 8, y - 2, w - 16, 3, "#ff7a4a");
+        r(ctx, x + 16, y + 11, 7, 4, "#ffe0c9");
+        r(ctx, x + w - 23, y + 11, 7, 4, "#ffe0c9");
+        r(ctx, x + 18, y + 12, 3, 2, "#5c1a08");
+        r(ctx, x + w - 21, y + 12, 3, 2, "#5c1a08");
+        r(ctx, x + w / 2 - 5, y + 19, 10, 3, "#ffd166");
+      } else if (br.name === "VESPER ASCENDANT") {
+        // Mirrored masks with ascended wing glints.
+        r(ctx, x + 18, y + 12, 6, 3, "#fff0ff");
+        r(ctx, x + w - 24, y + 12, 6, 3, "#fff0ff");
+        r(ctx, x + 20, y + 13, 2, 2, "#2a1440");
+        r(ctx, x + w - 22, y + 13, 2, 2, "#2a1440");
+        r(ctx, x - 5, y + 6, 7, 12, "#c07aff");
+        r(ctx, x + w - 2, y + 6, 7, 12, "#c07aff");
+        r(ctx, x - 7, y + 10, 4, 8, "#5fd8e8");
+        r(ctx, x + w + 3, y + 10, 4, 8, "#5fd8e8");
+        r(ctx, x + w / 2 - 3, y - 6, 6, 5, "#ffd6f4");
+      } else {
+        r(ctx, x + 14, y - 4, 5, 6, "#ffe08a");
+        r(ctx, x + w - 19, y - 4, 5, 6, "#ffe08a");
+        r(ctx, x + 18, y + 12, 5, 3, "#fff0ff");
+        r(ctx, x + w - 23, y + 12, 5, 3, "#fff0ff");
+      }
+    } else if (br.kind === "final") {
+      const phase = br.hp > br.maxHp * 0.66 ? 1 : br.hp > br.maxHp * 0.33 ? 2 : 3;
+      // Eclipse Archon: dark sun ring, crown, phase wings and blazing eyes.
+      r(ctx, x + w / 2 - 12, y - 12, 24, 3, "#ffe08a");
+      r(ctx, x + w / 2 - 17, y - 9, 34, 3, "#c9a7ff");
+      r(ctx, x + w / 2 - 20, y - 6, 40, 2, "#5a3c9c");
+      r(ctx, x + 10, y - 3, 6, 6, "#ffe08a");
+      r(ctx, x + w - 16, y - 3, 6, 6, "#ffe08a");
+      r(ctx, x + w / 2 - 4, y - 8, 8, 9, "#fff0c9");
+      if (phase >= 2) {
+        r(ctx, x - 12, y + 4, 12, 16, "#6f5ad9");
+        r(ctx, x - 16, y + 9, 6, 13, "#5fd8e8");
+        r(ctx, x + w, y + 4, 12, 16, "#6f5ad9");
+        r(ctx, x + w + 10, y + 9, 6, 13, "#5fd8e8");
+        r(ctx, x + 12, y + 9, 8, 4, "#7de8ff");
+        r(ctx, x + w - 20, y + 9, 8, 4, "#7de8ff");
+      }
+      if (phase >= 3) {
+        r(ctx, x + 6, y + 16, 8, 6, "#ffe08a");
+        r(ctx, x + w - 14, y + 16, 8, 6, "#ffe08a");
+        r(ctx, x + w / 2 - 8, y + 10, 16, 3, "#ffffff");
+        r(ctx, x + 14, y + 3, 1, 6, "#40102a");
+        r(ctx, x + w - 15, y + 3, 1, 6, "#40102a");
+      }
+      r(ctx, x + 16, y + 12, 6, 3, phase >= 3 ? "#ffffff" : "#ffe08a");
+      r(ctx, x + w - 22, y + 12, 6, 3, phase >= 3 ? "#ffffff" : "#ffe08a");
+      r(ctx, x + 18, y + 13, 2, 2, "#2a1440");
+      r(ctx, x + w - 20, y + 13, 2, 2, "#2a1440");
     }
   }
 
@@ -1810,18 +2303,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     txt(ctx, "CASCADE", 159, 37, "#ffe08a", 27, "center");
 
     // Subtitle with flanking gems.
-    drawDiamond(ctx, 92, 76, 4, "#5fe6ff", "#e0fcff", "#17617f");
-    drawDiamond(ctx, 228, 76, 4, "#ff8fcf", "#ffe0f2", "#842b68");
-    txt(ctx, "LUMINA CAVERNS + AURORA ABYSS", W / 2, 69, "#ffd6f0", 10, "center");
+    drawDiamond(ctx, 34, 76, 4, "#5fe6ff", "#e0fcff", "#17617f");
+    drawDiamond(ctx, 286, 76, 4, "#ff8fcf", "#ffe0f2", "#842b68");
+    txt(ctx, "LUMINA + AURORA + CINDER + ECLIPSE", W / 2, 69, "#ffd6f0", 10, "center");
 
     // Tagline and story.
     txt(ctx, "KEEP THE LANTERNS BURNING", W / 2, 145, "#e8fbff", 10, "center");
-    txt(ctx, "The guild's lanterns fade beneath two crystal worlds.", W / 2, 158, "#9fc2d8", 8, "center");
-    txt(ctx, "Shatter six caverns, best rivals, and relight the dawn.", W / 2, 169, "#9fc2d8", 8, "center");
+    txt(ctx, "The guild's lanterns fade beneath four crystal worlds.", W / 2, 158, "#9fc2d8", 8, "center");
+    txt(ctx, "Shatter twelve stages, best rivals, and relight the dawn.", W / 2, 169, "#9fc2d8", 8, "center");
 
     // Controls and feature line.
-    txt(ctx, "LEFT/RIGHT move - A launch/boost - B Prism Ward", W / 2, 182, "#ffd166", 8, "center");
-    txt(ctx, "6 STAGES  /  6 BONUS TYPES  /  3 LANTERNS", W / 2, 194, "#6f9ab5", 8, "center");
+    txt(ctx, "LEFT/RIGHT move - A launch/boost - B Ward - X Surge", W / 2, 182, "#ffd166", 8, "center");
+    txt(ctx, "12 STAGES  /  4 WORLDS  /  6 BONUS TYPES", W / 2, 194, "#6f9ab5", 8, "center");
 
     const blink = Math.floor(animTime * 2.4) % 2 === 0;
     if (pendingCheckpoint) {
@@ -1873,7 +2366,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       txt(ctx, "PRESS A / START", W / 2, 211, promptColor, 11, "center");
       txt(
         ctx,
-        tc > 1 ? `CYCLE ${tc} - LUMINA + AURORA ABYSS` : "LUMINA MINERS GUILD",
+        tc > 1 ? `CYCLE ${tc} - FOUR CRYSTAL WORLDS` : "LUMINA MINERS GUILD",
         W / 2,
         232,
         tc > 1 ? "#9ff3e4" : "#3f607c",
@@ -1966,6 +2459,112 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const sy = 32 + ((i * 39 + 21) % 176);
         const gl = Math.sin(animTime * 3 + i) > 0.45;
         r(ctx, sx, sy, 2, 2, gl ? "#ffffff" : th.speck2);
+      }
+    } else if (cfg.world === 3 && cfg.stage === 1) {
+      // Cinder Threshold: slow lava seams and drifting ember motes.
+      r(ctx, 0, 104, W, 2, th.bg3);
+      r(ctx, 0, 168, W, 2, th.bg3);
+      for (let i = 0; i < 7; i++) {
+        const y = TOP + 14 + i * 27;
+        const sway = Math.round(Math.sin(animTime * 1.4 + i * 0.8) * 8);
+        r(ctx, 18 + sway, y, W - 36, 1, i % 2 === 0 ? th.speck2 : th.bg3);
+      }
+      for (let i = 0; i < 28; i++) {
+        const sx = 12 + ((i * 67 + 29) % 296);
+        const sy = 34 + ((i * 43 + 17) % 176);
+        const rise = (animTime * (10 + (i % 4) * 3) + i * 11) % 22;
+        const gl = Math.sin(animTime * 2.8 + i * 1.1) > 0.05;
+        r(ctx, sx, sy - rise * 0.4, i % 5 === 0 ? 2 : 1, i % 5 === 0 ? 2 : 1, gl ? th.speck1 : th.speck2);
+      }
+    } else if (cfg.world === 3 && cfg.stage === 2) {
+      // Obsidian Forge: furnace ribs and hammer-sparks.
+      for (let i = 0; i < 6; i++) {
+        const x = 14 + i * 58;
+        r(ctx, x, TOP + 4, 6, H - TOP - 16, th.bg3);
+        r(ctx, x + 2, TOP + 14, 2, H - TOP - 36, i % 2 === 0 ? th.speck1 : th.speck2);
+        r(ctx, x - 4, TOP + 28, 14, 3, th.bg3);
+      }
+      for (let i = 0; i < 24; i++) {
+        const sx = 12 + ((i * 71 + 13) % 296);
+        const sy = 34 + ((i * 47 + 31) % 172);
+        const spark = Math.sin(animTime * 4 + i * 1.7) > 0.35;
+        r(ctx, sx, sy, 2, 2, spark ? th.accent2 : th.speck2);
+      }
+    } else if (cfg.world === 3 && cfg.stage === 3) {
+      // Molten Heart: caldera rings and rising heat spokes.
+      r(ctx, 88, 44, 144, 76, th.bg3);
+      r(ctx, 104, 48, 112, 68, th.speck2);
+      r(ctx, 120, 52, 80, 60, th.speck1);
+      r(ctx, 136, 56, 48, 52, th.bg3);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 - animTime * 0.3;
+        const x = Math.round(W / 2 + Math.cos(a) * 66);
+        const y = Math.round(82 + Math.sin(a) * 44);
+        r(ctx, x - 2, y - 2, 4, 4, i % 2 === 0 ? th.accent : th.accent2);
+      }
+      for (let i = 0; i < 24; i++) {
+        const sx = 12 + ((i * 73 + 19) % 296);
+        const sy = 32 + ((i * 41 + 11) % 176);
+        const gl = Math.sin(animTime * 3 + i) > 0.2;
+        r(ctx, sx, sy, 2, 2, gl ? th.speck1 : th.speck2);
+      }
+    } else if (cfg.world === 4 && cfg.stage === 1) {
+      // Umbral Gate: tall starless arch and gate bars.
+      r(ctx, SIDE + 2, TOP + 2, 14, H - TOP - 4, th.bg3);
+      r(ctx, W - SIDE - 16, TOP + 2, 14, H - TOP - 4, th.bg3);
+      r(ctx, SIDE + 2, TOP + 2, 38, 4, th.speck2);
+      r(ctx, W - SIDE - 40, TOP + 2, 38, 4, th.speck2);
+      for (let i = 0; i < 8; i++) {
+        const y = 42 + i * 22;
+        r(ctx, SIDE + 18, y, 10, 2, i % 2 === 0 ? th.speck1 : th.speck2);
+        r(ctx, W - SIDE - 28, y, 10, 2, i % 2 === 0 ? th.speck1 : th.speck2);
+      }
+      for (let i = 0; i < 26; i++) {
+        const sx = 12 + ((i * 67 + 41) % 296);
+        const sy = 32 + ((i * 39 + 13) % 178);
+        const gl = Math.sin(animTime * 2.1 + i * 0.9) > 0.25;
+        r(ctx, sx, sy, i % 5 === 0 ? 2 : 1, i % 5 === 0 ? 2 : 1, gl ? th.speck1 : th.speck2);
+      }
+    } else if (cfg.world === 4 && cfg.stage === 2) {
+      // Hall of Echoes: mirrored arch echoes and glints on both walls.
+      for (let i = 0; i < 6; i++) {
+        const x = 18 + i * 54;
+        const shimmer = Math.sin(animTime * 2.2 + i * 1.2) > 0.2;
+        r(ctx, x, TOP + 8, 3, H - TOP - 24, th.bg3);
+        r(ctx, x + 1, TOP + 18, 1, H - TOP - 42, shimmer ? th.speck1 : th.speck2);
+        const mirrorX = W - x - 4;
+        r(ctx, mirrorX, TOP + 8, 3, H - TOP - 24, th.bg3);
+        r(ctx, mirrorX + 1, TOP + 18, 1, H - TOP - 42, shimmer ? th.speck1 : th.speck2);
+      }
+      for (let i = 0; i < 6; i++) {
+        const y = TOP + 22 + i * 30;
+        r(ctx, W / 2 - 26 + i * 3, y, 52 - i * 6, 1, i % 2 === 0 ? th.speck1 : th.bg3);
+      }
+      for (let i = 0; i < 22; i++) {
+        const sx = 12 + ((i * 73 + 23) % 296);
+        const sy = 32 + ((i * 47 + 19) % 176);
+        const gl = Math.sin(animTime * 3 + i) > 0.4;
+        r(ctx, sx, sy, 2, 2, gl ? "#ffffff" : th.speck2);
+      }
+    } else if (cfg.world === 4 && cfg.stage === 3) {
+      // Eclipse Apex: a black sun with a pulsing pale corona.
+      r(ctx, 92, 42, 136, 80, th.bg3);
+      r(ctx, 108, 46, 104, 72, th.speck2);
+      r(ctx, 124, 52, 72, 60, th.speck1);
+      r(ctx, 140, 58, 40, 48, "#02030a");
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 + animTime * 0.22;
+        const x1 = Math.round(W / 2 + Math.cos(a) * 40);
+        const y1 = Math.round(82 + Math.sin(a) * 28);
+        const x2 = Math.round(W / 2 + Math.cos(a) * 62);
+        const y2 = Math.round(82 + Math.sin(a) * 44);
+        r(ctx, x1, y1, Math.max(2, x2 - x1), 2, i % 3 === 0 ? th.accent : th.accent2);
+      }
+      for (let i = 0; i < 28; i++) {
+        const sx = 12 + ((i * 71 + 37) % 296);
+        const sy = 32 + ((i * 43 + 11) % 176);
+        const gl = Math.sin(animTime * 3.2 + i * 1.1) > 0.2;
+        r(ctx, sx, sy, 2, 2, gl ? "#fff3c4" : th.speck2);
       }
     } else {
       // Radiant Throne: dawn rays and a warm halo behind the sovereign.
@@ -2131,6 +2730,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     txt(ctx, "WARD", 163, 17, wardTimer > 0 ? "#d6fff8" : th.hudDim, 6, "left");
 
+    const xX = 196;
+    txt(ctx, "X", 192, 17, surgeFlash > 0 ? "#ffe08a" : th.hudDim, 7, "right");
+    r(ctx, xX - 1, 16, barW + 2, 7, "#0a1020");
+    if (surgeFlash > 0) {
+      r(ctx, xX, 17, barW, 5, "#ffe08a");
+    } else if (surgeCooldown > 0) {
+      r(ctx, xX, 17, barW * (1 - surgeCooldown / SURGE_COOLDOWN), 5, th.wall);
+    } else {
+      r(ctx, xX, 17, barW, 5, th.accent2);
+    }
+    txt(ctx, "SURGE", 227, 17, surgeFlash > 0 ? "#ffe08a" : th.hudDim, 6, "left");
+
     // Active effect chips along the bottom.
     const potency = Math.max(1, tuning.bonusMul);
     const chips = [];
@@ -2195,6 +2806,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const w = Math.max(8, Math.round((W - SIDE * 2 - 8) * clamp(wardFlash / 0.32, 0, 1)));
       r(ctx, W / 2 - w / 2, WARD_Y - 1, w, 2, th.paddleLight);
     }
+  }
+
+  function drawSurge(ctx, cfg) {
+    if (surgeFlash <= 0) return;
+    const prog = clamp(1 - surgeFlash / 0.32, 0, 1);
+    const cx = Math.round(paddleX + currentPaddleW() / 2);
+    const cy = Math.round(PADDLE_Y - 8 - prog * 30);
+    const half = Math.round(14 + prog * 52);
+    r(ctx, cx - half, cy, half * 2, 2, cfg.theme.accent2);
+    r(ctx, cx - Math.max(2, half - 8), cy - 2, Math.max(4, (half - 8) * 2), 1, "#ffffff");
+    r(ctx, cx - 2, cy - 6, 4, 2, cfg.theme.accent);
   }
 
   function drawBalls(ctx) {
@@ -2345,18 +2967,39 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     drawCardPanel(ctx, cfg, x, y, w, h, frame);
     const kicker =
       clearKind === "world"
-        ? cycle > 1 ? `CYCLE ${cycle} - WORLD 1 CLEAR` : "WORLD 1 CLEAR"
+        ? cycle > 1 ? `CYCLE ${cycle} - WORLD ${cfg.world} CLEAR` : `WORLD ${cfg.world} CLEAR`
         : cycle > 1 ? `CYCLE ${cycle} - STAGE CLEAR` : "STAGE CLEAR";
     txt(ctx, kicker, W / 2, y + 7, "#ffd166", 8, "center");
     if (clearKind === "world") {
-      txt(ctx, "LUMINA SHINES AGAIN!", W / 2, y + 26, frame, 13, "center");
-      txt(ctx, `${cfg.name} cleared - the guild's lanterns blaze.`, W / 2, y + 48, th.hud, 8, "center");
-      txt(ctx, "World 1 restored; a new abyss calls from below.", W / 2, y + 61, th.hudDim, 8, "center");
+      let headline = "LUMINA SHINES AGAIN!";
+      let line1 = `${cfg.name} cleared - the guild's lanterns blaze.`;
+      let line2 = "World 1 restored; a new abyss calls from below.";
+      let nextWorld = "WORLD 2: AURORA ABYSS";
+      let nextLine = "NEXT: 2-1 TIDAL GALLERY - LEARN THE PRISM WARD";
+      let nextColor = "#c9a7ff";
+      if (cfg.world === 2) {
+        headline = "AURORA BURNS BRIGHT!";
+        line1 = `${cfg.name} cleared - the sovereign's dawn breaks below.`;
+        line2 = "World 2 restored; embers glow beneath the abyss.";
+        nextWorld = "WORLD 3: CINDER GEODE";
+        nextLine = "NEXT: 3-1 CINDER THRESHOLD - PRISM SURGE (X)";
+        nextColor = "#ffb347";
+      } else if (cfg.world === 3) {
+        headline = "CINDER GEODE COOLS!";
+        line1 = `${cfg.name} cleared - the colossus crumbles to embers.`;
+        line2 = "World 3 restored; an eclipse swallows the last light.";
+        nextWorld = "WORLD 4: ECLIPSE SANCTUM";
+        nextLine = "NEXT: 4-1 UMBRAL GATE - THE FINAL GAUNTLET";
+        nextColor = "#9d8cff";
+      }
+      txt(ctx, headline, W / 2, y + 26, frame, 13, "center");
+      txt(ctx, line1, W / 2, y + 48, th.hud, 8, "center");
+      txt(ctx, line2, W / 2, y + 61, th.hudDim, 8, "center");
       txt(ctx, `SCORE ${score}  +${clearBonus} BONUS  LIVES ${lives}`, W / 2, y + 80, th.accent2, 9, "center");
-      txt(ctx, "WORLD 2: AURORA ABYSS", W / 2, y + 98, "#c9a7ff", 10, "center");
-      txt(ctx, "NEXT: 2-1 TIDAL GALLERY - LEARN THE PRISM WARD", W / 2, y + 113, th.accent, 7, "center");
+      txt(ctx, nextWorld, W / 2, y + 98, nextColor, 10, "center");
+      txt(ctx, nextLine, W / 2, y + 113, th.accent, 7, "center");
       if (cycle > 1) {
-        txt(ctx, `CYCLE ${cycle} CONTINUES INTO WORLD 2`, W / 2, y + 127, "#ffe08a", 8, "center");
+        txt(ctx, `CYCLE ${cycle} CONTINUES INTO WORLD ${cfg.world + 1}`, W / 2, y + 127, "#ffe08a", 8, "center");
       }
     } else {
       txt(ctx, `${cfg.world}-${cfg.stage} ${cfg.stageName}`, W / 2, y + 26, frame, 13, "center");
@@ -2393,9 +3036,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const h = 188;
     drawCardPanel(ctx, cfg, x, y, w, h, th.accent2);
     txt(ctx, cycle > 1 ? `CYCLE ${cycle} COMPLETE` : "CAMPAIGN COMPLETE", W / 2, y + 7, "#ffd166", 9, "center");
-    txt(ctx, "LUMINA + ABYSS RESTORED", W / 2, y + 25, th.accent2, 14, "center");
-    txt(ctx, "The Aurora Sovereign shatters and the Dawn Lantern", W / 2, y + 51, th.hud, 8, "center");
-    txt(ctx, "burns through both caverns. The cascade is free.", W / 2, y + 64, th.hud, 8, "center");
+    txt(ctx, "FOUR WORLDS RESTORED", W / 2, y + 25, th.accent2, 14, "center");
+    txt(ctx, "The Eclipse Archon shatters; Vesper's stolen shard returns", W / 2, y + 51, th.hud, 8, "center");
+    txt(ctx, "to the Dawn Lantern. Lumina, Aurora, Cinder and Eclipse shine.", W / 2, y + 64, th.hud, 8, "center");
     txt(ctx, `DAWN LANTERN REWARD +${completeReward}`, W / 2, y + 82, "#ffe08a", 9, "center");
     txt(
       ctx,
@@ -2441,7 +3084,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const introTitle =
         cycle > 1
           ? `CYCLE ${cycle} - W${cfg.world}-${cfg.stage}`
-          : `WORLD ${cfg.world}-${cfg.stage} / 6`;
+          : `WORLD ${cfg.world}-${cfg.stage} / ${LEVEL_COUNT}`;
       drawBanner(ctx, cfg, introTitle, "#ffffff", [
         { text: cfg.name, y: 30, color: cfg.theme.accent2, size: 12 },
         { text: cfg.subtitle, y: 47, color: cfg.theme.hudDim, size: 8 },
@@ -2457,20 +3100,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       drawCompleteBeat(ctx, cfg);
     } else if (state === "playing" && tutorialTimer > 0 && introTimer <= 0) {
       const x = 28;
-      const y = 116;
+      const y = cfg.tutorialX ? 112 : 116;
       const w = 264;
-      const h = 30;
+      const h = cfg.tutorialX ? 34 : 30;
       ctx.fillStyle = "rgba(4,8,16,0.86)";
       ctx.fillRect(x, y, w, h);
       r(ctx, x, y, w, 2, cfg.theme.accent);
       r(ctx, x, y + h - 2, w, 2, cfg.theme.accent);
-      txt(ctx, "PRESS B: PRISM WARD", W / 2, y + 4, "#d6fff8", 9, "center");
-      txt(ctx, "CATCHES ONE FALLING BALL OR SHARD (OPTIONAL)", W / 2, y + 17, cfg.theme.hudDim, 7, "center");
+      if (cfg.tutorialX) {
+        txt(ctx, "PRESS X: PRISM SURGE", W / 2, y + 4, "#ffe08a", 9, "center");
+        txt(ctx, "CHIPS LOW CRYSTALS + CLEARS SHARDS (OPTIONAL)", W / 2, y + 17, cfg.theme.hudDim, 7, "center");
+      } else {
+        txt(ctx, "PRESS B: PRISM WARD", W / 2, y + 4, "#d6fff8", 9, "center");
+        txt(ctx, "CATCHES ONE FALLING BALL OR SHARD (OPTIONAL)", W / 2, y + 17, cfg.theme.hudDim, 7, "center");
+      }
     } else if (state === "won") {
       const nextC = nextCycle(cycle);
-      drawBanner(ctx, cfg, "LUMINA SHINES AGAIN!", cfg.theme.accent2, [
-        { text: "The Dawn Lantern burns through both caverns.", y: 34, color: cfg.theme.hud, size: 8 },
-        { text: cycle > 1 ? `Cycle ${cycle} cleared - Cycle ${nextC} awaits.` : "Both worlds restored - the cascade is yours.", y: 47, color: cfg.theme.hud, size: 8 },
+      drawBanner(ctx, cfg, "FOUR WORLDS SHINE AGAIN!", cfg.theme.accent2, [
+        { text: "The Dawn Lantern burns through all four crystal worlds.", y: 34, color: cfg.theme.hud, size: 8 },
+        { text: cycle > 1 ? `Cycle ${cycle} cleared - Cycle ${nextC} awaits.` : "All four worlds restored - the cascade is yours.", y: 47, color: cfg.theme.hud, size: 8 },
         { text: `FINAL SCORE ${score}  -  CYCLE ${cycle}`, y: 63, color: cfg.theme.accent, size: 9 },
       ]);
     } else if (state === "over") {
@@ -2532,6 +3180,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     drawPaddle(ctx, cfg);
     drawWard(ctx, cfg);
+    drawSurge(ctx, cfg);
     drawBalls(ctx);
 
     // HUD is drawn last so crystals never cover it.
@@ -2553,7 +3202,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (completeTimer > 0) return `${cyclePrefix}CAMPAIGN COMPLETE`;
     if (clearTimer > 0) {
       return clearKind === "world"
-        ? `${cyclePrefix}WORLD 1 CLEAR`
+        ? `${cyclePrefix}WORLD ${cf.world} CLEAR`
         : `${cyclePrefix}W${cf.world}-${cf.stage} CLEAR`;
     }
     return `${cyclePrefix}W${cf.world}-${cf.stage} ${cf.stageName}`;

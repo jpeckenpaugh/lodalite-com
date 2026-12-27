@@ -1,8 +1,10 @@
 // LDL-001 Pulse Court — zero-gravity energy rally.
 // D-pad Up/Down moves the paddle, A triggers a Pulse, B shifts the nearest
-// small floating barrier, X builds a Charge shot. Two worlds: Orbital Pulse
-// League (1-1..1-3) and the Prism Circuit (2-1..2-3), with drifting energy-cell
-// bonuses, bumpers, drones, rival phases, and a stage-start campaign checkpoint.
+// small floating barrier, X builds a Charge shot, Y focuses a brief lane lock.
+// Four worlds: Orbital Pulse League (1-1..1-3), Prism Circuit (2-1..2-3),
+// Glass Meridian (3-1..3-3), and Obsidian Vault (4-1..4-3), with drifting
+// energy-cell bonuses, bumpers, drones, sweepers, gravity wells, rival phases,
+// cycle scaling, and a stage-start campaign checkpoint.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import {
@@ -31,20 +33,22 @@ const PLAYER_SPEED = 212;
 const GATE_W = 4;
 const GATE_LANES = [56, 99, 142, 185];
 const EXTRA_GATE_XS = [124, 196, 72, 248];
-const LEVELS_COUNT = 6;
+const LEVELS_COUNT = 12;
 const CHARGE_FILL_TIME = 1.1;
 const CHARGE_MIN = 0.35;
 const CROWN_BONUS = 2000;
+const FOCUS_DURATION = 2.2;
+const FOCUS_COOLDOWN = 10;
 // Dramatic beat timings (seconds). Point beats sit in the 0.8-1.2s readable
-// window, stage/world clear cards in 2.0-3.0s, the final defeat beat in
-// 1.4-2.0s, and the campaign completion card in 2.8-4.0s.
+// window, stage/world clear cards in ~2.4-3.4s, the final defeat beat in
+// 1.4-2.0s, and the campaign completion card in ~3.4-4.0s.
 const POINT_WON_BEAT_TIME = 0.85;
 const POINT_LOST_BEAT_TIME = 1.0;
 const DUEL_LOST_BEAT_TIME = 1.05;
 const DEFEAT_BEAT_TIME = 1.65;
-const CLEAR_STAGE_TIME = 2.35;
-const CLEAR_WORLD_TIME = 2.8;
-const COMPLETE_BEAT_TIME = 3.3;
+const CLEAR_STAGE_TIME = 2.6;
+const CLEAR_WORLD_TIME = 3.1;
+const COMPLETE_BEAT_TIME = 3.6;
 const CLEAR_SKIP_DELAY = 0.4;
 const COMPLETE_SKIP_DELAY = 0.8;
 const IMPACT_TIME = 0.55;
@@ -61,11 +65,41 @@ const PULSE_CYCLE_OVERRIDES = Object.freeze({
   extraBarrierCap: 3,
 });
 
-const WORLD1_CLEAR_MESSAGE =
-  "World 1 clear! ACE yields the Solar Crown. The Prism Circuit opens in World 2.";
+const WORLD_CLEAR_INFO = {
+  1: {
+    color: "#ffd166",
+    title: "SOLAR CROWN",
+    kicker: "WORLD 1 CLEAR - ORBITAL PULSE LEAGUE",
+    line1: "ACE powers down and yields the Solar Crown.",
+    line2: "The Orbital Pulse League has a new champion!",
+    flavor: "A new league waits beyond the solar gate...",
+    message:
+      "World 1 clear! ACE yields the Solar Crown. The Prism Circuit opens in World 2.",
+  },
+  2: {
+    color: "#e879f9",
+    title: "PRISM CROWN",
+    kicker: "WORLD 2 CLEAR - PRISM CIRCUIT",
+    line1: "AURORA yields the Prism Crown. The Prism Circuit",
+    line2: "salutes its champion as a signal hums past the Meridian.",
+    flavor: "Follow the beacon into the crystalline relay.",
+    message:
+      "World 2 clear! AURORA yields the Prism Crown. The signal leads beyond the Glass Meridian into World 3.",
+  },
+  3: {
+    color: "#7ef0e2",
+    title: "GLASS CROWN",
+    kicker: "WORLD 3 CLEAR - GLASS MERIDIAN",
+    line1: "ORACLE yields the Glass Crown and decodes the signal.",
+    line2: "It calls from the Obsidian Vault: a final warden waits.",
+    flavor: "Enter the stronghold. End the circuit.",
+    message:
+      "World 3 clear! ORACLE yields the Glass Crown. The signal came from the Obsidian Vault in World 4.",
+  },
+};
 
 const ENDING_MESSAGE =
-  "Prism Crown claimed! AURORA yields the crown and the Prism Circuit salutes its new champion. A strange signal calls from beyond the Glass Meridian...";
+  "Obsidian Crown claimed! VANTA yields the final crown, all four courts unite, and the Meridian signal opens the way to new Cycles.";
 
 const PICKUP_STYLES = {
   WIDE: { color: "#3df2c8", dark: "#0c5a4f", label: "WIDE" },
@@ -543,6 +577,543 @@ const LEVELS = [
       hudLine: "#421d5c",
     },
   },
+  {
+    world: 3,
+    stage: 1,
+    worldName: "GLASS MERIDIAN",
+    stageName: "SIGNAL SHOAL",
+    name: "SIGNAL SHOAL",
+    short: "SHOAL",
+    cpuName: "LYRA",
+    cpuShort: "LYRA",
+    introStory: "Beyond the Meridian, LYRA tunes the first beacon.",
+    clearStory: "LYRA's beacon steadies. The Glass Meridian opens.",
+    target: 7,
+    clearBonus: 3000,
+    cpuSpeed: 154,
+    cpuAngle: 0.88,
+    cpuPredict: 0.55,
+    cpuReact: 0.18,
+    cpuError: 11,
+    cpuInc: 1.04,
+    cpuAdd: 5,
+    cpuMaxBall: 352,
+    ballSpeed: 200,
+    maxBallSpeed: 352,
+    playerInc: 1.046,
+    playerAdd: 6,
+    pulseBoost: 25,
+    smash: false,
+    focusTutorial: true,
+    gates: [{ x: 160, half: 9, speed: 34, lanes: GATE_LANES }],
+    bumpers: [
+      { x: 120, y: 80, r: 8 },
+      { x: 196, y: 176, r: 8 },
+    ],
+    drones: [],
+    sweeps: [{ x: 148, y: 130, w: 46, h: 6, speed: 34, axis: "y", min: 72, max: 190 }],
+    vortices: [],
+    pickupDelay: 2.4,
+    pickupInterval: 7.4,
+    pickupMax: 2,
+    pickupPool: ["WIDE", "TWIN", "STASIS", "SHIELD", "SURGE", "CORE", "PRISM"],
+    palette: {
+      bg: "#041419",
+      bgBand: "#08242b",
+      star: "#2a6673",
+      grid: "#0c3038",
+      wall: "#1a6270",
+      wallEdge: "#6fe6e0",
+      mark: "#103c45",
+      markBright: "#1f6a78",
+      gate: "#7ef0e2",
+      gateDark: "#1d6b68",
+      gateCap: "#e6fffb",
+      player: "#5ffbe0",
+      playerDark: "#168a7c",
+      playerLight: "#eafffb",
+      cpu: "#ff7ad9",
+      cpuDark: "#8a2674",
+      cpuLight: "#ffd6f5",
+      ball: "#ffcb6b",
+      ballDark: "#a06b15",
+      ballCore: "#fff0b8",
+      ballWhite: "#ffffff",
+      bumper: "#6cc8ff",
+      bumperDark: "#1b4a78",
+      drone: "#ff6f91",
+      droneDark: "#6e1c34",
+      accent: "#9ef3e8",
+      hudBg: "#031014",
+      hudLine: "#0f3c47",
+    },
+  },
+  {
+    world: 3,
+    stage: 2,
+    worldName: "GLASS MERIDIAN",
+    stageName: "ECHO RIVAL",
+    name: "ECHO RIVAL",
+    short: "ECHO",
+    cpuName: "ECHO",
+    cpuShort: "ECHO",
+    introStory: "Rival ECHO mirrors every return across the glass.",
+    clearStory: "ECHO's reflections scatter. The rival duel is won.",
+    target: 8,
+    clearBonus: 4200,
+    cpuSpeed: 168,
+    cpuAngle: 0.9,
+    cpuPredict: 0.8,
+    cpuReact: 0.14,
+    cpuError: 8,
+    cpuInc: 1.05,
+    cpuAdd: 6,
+    cpuMaxBall: 366,
+    ballSpeed: 208,
+    maxBallSpeed: 368,
+    playerInc: 1.048,
+    playerAdd: 6,
+    pulseBoost: 26,
+    smash: true,
+    smashChance: 0.3,
+    smashCooldown: 1.7,
+    smashSpeedBonus: 44,
+    gates: [
+      { x: 94, half: 8, speed: 46, lanes: GATE_LANES },
+      { x: 160, half: 7, speed: 54, lanes: GATE_LANES },
+      { x: 226, half: 8, speed: 48, lanes: GATE_LANES },
+    ],
+    bumpers: [
+      { x: 138, y: 72, r: 8 },
+      { x: 184, y: 186, r: 8 },
+    ],
+    drones: [{ x: 246, y: 84, w: 8, h: 24, speed: 54 }],
+    sweeps: [{ x: 116, y: 150, w: 52, h: 6, speed: 42, axis: "y", min: 70, max: 196 }],
+    vortices: [{ x: 160, y: 128, r: 34, strength: 105 }],
+    pickupDelay: 2.5,
+    pickupInterval: 6.8,
+    pickupMax: 2,
+    pickupPool: ["WIDE", "TWIN", "STASIS", "SHIELD", "SURGE", "CORE", "PRISM"],
+    phases: [
+      {
+        at: 5,
+        toast: "ECHO PHASE 2 - REFRACTION!",
+        cpuSpeedMul: 1.13,
+        gateSpeedMul: 1.26,
+        smashChanceMul: 1.45,
+        spawnDrone: { x: 66, y: 104, w: 8, h: 24, speed: 60 },
+      },
+    ],
+    palette: {
+      bg: "#0a0820",
+      bgBand: "#161238",
+      star: "#5550a0",
+      grid: "#1a1646",
+      wall: "#4a3a9a",
+      wallEdge: "#b48cff",
+      mark: "#241b5c",
+      markBright: "#5b45b8",
+      gate: "#9be7ff",
+      gateDark: "#2b5b88",
+      gateCap: "#eefaff",
+      player: "#6fffe8",
+      playerDark: "#168a80",
+      playerLight: "#e8fffd",
+      cpu: "#ff9de2",
+      cpuDark: "#8e2b70",
+      cpuLight: "#ffe0f6",
+      ball: "#ffd37a",
+      ballDark: "#a06b15",
+      ballCore: "#fff3c8",
+      ballWhite: "#ffffff",
+      bumper: "#b388ff",
+      bumperDark: "#3b2a72",
+      drone: "#ff7ad9",
+      droneDark: "#6e1c5a",
+      accent: "#c9b8ff",
+      hudBg: "#05041a",
+      hudLine: "#251c5e",
+    },
+  },
+  {
+    world: 3,
+    stage: 3,
+    worldName: "GLASS MERIDIAN",
+    stageName: "GLASS CROWN",
+    name: "GLASS CROWN",
+    short: "GLASS",
+    cpuName: "ORACLE",
+    cpuShort: "ORACLE",
+    introStory: "Champion ORACLE guards the Glass Crown and the signal.",
+    clearStory: "ORACLE yields the Glass Crown. The signal points to the Vault.",
+    target: 9,
+    clearBonus: 6500,
+    cpuSpeed: 180,
+    cpuAngle: 0.92,
+    cpuPredict: 1,
+    cpuReact: 0.09,
+    cpuError: 4.8,
+    cpuInc: 1.055,
+    cpuAdd: 7,
+    cpuMaxBall: 390,
+    ballSpeed: 220,
+    maxBallSpeed: 388,
+    playerInc: 1.05,
+    playerAdd: 7,
+    pulseBoost: 28,
+    smash: true,
+    smashChance: 0.4,
+    smashCooldown: 1.4,
+    smashSpeedBonus: 56,
+    gates: [
+      { x: 88, half: 8, speed: 54, lanes: GATE_LANES },
+      { x: 160, half: 9, speed: 62, lanes: GATE_LANES },
+      { x: 232, half: 8, speed: 56, lanes: GATE_LANES },
+    ],
+    bumpers: [
+      { x: 130, y: 64, r: 8 },
+      { x: 190, y: 194, r: 8 },
+      { x: 160, y: 128, r: 7 },
+    ],
+    drones: [
+      { x: 252, y: 72, w: 8, h: 24, speed: 58 },
+      { x: 68, y: 168, w: 8, h: 24, speed: 62 },
+    ],
+    sweeps: [
+      { x: 116, y: 96, w: 58, h: 6, speed: 48, axis: "y", min: 64, max: 196 },
+      { x: 204, y: 162, w: 58, h: 6, speed: 52, axis: "y", min: 64, max: 196 },
+    ],
+    vortices: [{ x: 160, y: 128, r: 36, strength: 110 }],
+    pickupDelay: 2.4,
+    pickupInterval: 6,
+    pickupMax: 2,
+    pickupPool: ["WIDE", "TWIN", "STASIS", "SHIELD", "SURGE", "CORE", "PRISM"],
+    phases: [
+      {
+        at: 4,
+        toast: "ORACLE SHIELD I",
+        cpuSpeedMul: 1.08,
+        gateSpeedMul: 1.2,
+        smashChanceMul: 1.15,
+        spawnDrone: { x: 196, y: 100, w: 8, h: 24, speed: 64 },
+      },
+      {
+        at: 7,
+        toast: "ORACLE OVERDRIVE!",
+        cpuSpeedMul: 1.12,
+        gateSpeedMul: 1.3,
+        smashChanceMul: 1.35,
+      },
+    ],
+    palette: {
+      bg: "#0d0822",
+      bgBand: "#1e1145",
+      star: "#7e63c8",
+      grid: "#241652",
+      wall: "#6a3cc0",
+      wallEdge: "#ffd166",
+      mark: "#321d68",
+      markBright: "#7b5be0",
+      gate: "#ffd166",
+      gateDark: "#8a5a10",
+      gateCap: "#fff4c9",
+      player: "#62fff0",
+      playerDark: "#158a80",
+      playerLight: "#e8fffd",
+      cpu: "#ff5fb0",
+      cpuDark: "#8a1650",
+      cpuLight: "#ffd0e8",
+      ball: "#ffe066",
+      ballDark: "#a06b12",
+      ballCore: "#fff7c2",
+      ballWhite: "#ffffff",
+      bumper: "#9be7ff",
+      bumperDark: "#2b5b88",
+      drone: "#ff6f91",
+      droneDark: "#6e1c34",
+      accent: "#ffd166",
+      hudBg: "#080416",
+      hudLine: "#3a2268",
+    },
+  },
+  {
+    world: 4,
+    stage: 1,
+    worldName: "OBSIDIAN VAULT",
+    stageName: "VAULT BREACH",
+    name: "VAULT BREACH",
+    short: "BREACH",
+    cpuName: "RIFT",
+    cpuShort: "RIFT",
+    introStory: "The Vault's outer gauntlet wakes. RIFT guards the breach.",
+    clearStory: "RIFT's gate falls. The Obsidian Vault lies open.",
+    target: 8,
+    clearBonus: 7500,
+    cpuSpeed: 164,
+    cpuAngle: 0.89,
+    cpuPredict: 0.6,
+    cpuReact: 0.16,
+    cpuError: 10,
+    cpuInc: 1.04,
+    cpuAdd: 5,
+    cpuMaxBall: 360,
+    ballSpeed: 204,
+    maxBallSpeed: 360,
+    playerInc: 1.046,
+    playerAdd: 6,
+    pulseBoost: 26,
+    smash: false,
+    gates: [
+      { x: 112, half: 7, speed: 46, lanes: GATE_LANES },
+      { x: 208, half: 8, speed: 52, lanes: GATE_LANES },
+    ],
+    bumpers: [
+      { x: 150, y: 76, r: 8 },
+      { x: 176, y: 184, r: 8 },
+    ],
+    drones: [{ x: 244, y: 130, w: 8, h: 24, speed: 56 }],
+    sweeps: [{ x: 150, y: 130, w: 50, h: 6, speed: 44, axis: "y", min: 68, max: 194 }],
+    vortices: [{ x: 108, y: 128, r: 30, strength: 100 }],
+    pickupDelay: 2.3,
+    pickupInterval: 7,
+    pickupMax: 2,
+    pickupPool: ["WIDE", "TWIN", "STASIS", "SHIELD", "SURGE", "CORE", "PRISM"],
+    palette: {
+      bg: "#120a0a",
+      bgBand: "#241312",
+      star: "#6a3a34",
+      grid: "#2a1514",
+      wall: "#6b2e22",
+      wallEdge: "#ff8a4c",
+      mark: "#3a1c18",
+      markBright: "#7a3a2a",
+      gate: "#ff7b54",
+      gateDark: "#7a2c1a",
+      gateCap: "#ffe0d0",
+      player: "#5ffbe0",
+      playerDark: "#168a7c",
+      playerLight: "#eafffb",
+      cpu: "#ff6b6b",
+      cpuDark: "#8e1f2a",
+      cpuLight: "#ffd0d0",
+      ball: "#ffb703",
+      ballDark: "#8a5a00",
+      ballCore: "#ffe6a0",
+      ballWhite: "#ffffff",
+      bumper: "#ffb703",
+      bumperDark: "#7a4a00",
+      drone: "#ff5d3d",
+      droneDark: "#6e1c14",
+      accent: "#ffb37a",
+      hudBg: "#0b0505",
+      hudLine: "#3f1d18",
+    },
+  },
+  {
+    world: 4,
+    stage: 2,
+    worldName: "OBSIDIAN VAULT",
+    stageName: "MIRROR REMATCH",
+    name: "MIRROR REMATCH",
+    short: "DUO",
+    cpuName: "VESPER + ECHO",
+    cpuShort: "V+E",
+    introStory: "Rivals VESPER and ECHO return as one mirror guard.",
+    clearStory: "The rival pair yields. Only the throne remains.",
+    target: 9,
+    clearBonus: 9000,
+    cpuSpeed: 176,
+    cpuAngle: 0.91,
+    cpuPredict: 0.82,
+    cpuReact: 0.12,
+    cpuError: 7,
+    cpuInc: 1.05,
+    cpuAdd: 6,
+    cpuMaxBall: 374,
+    ballSpeed: 212,
+    maxBallSpeed: 376,
+    playerInc: 1.048,
+    playerAdd: 6,
+    pulseBoost: 27,
+    smash: true,
+    smashChance: 0.32,
+    smashCooldown: 1.5,
+    smashSpeedBonus: 48,
+    gates: [
+      { x: 92, half: 8, speed: 48, lanes: GATE_LANES },
+      { x: 160, half: 8, speed: 56, lanes: GATE_LANES },
+      { x: 228, half: 8, speed: 50, lanes: GATE_LANES },
+    ],
+    bumpers: [
+      { x: 132, y: 68, r: 8 },
+      { x: 188, y: 190, r: 8 },
+    ],
+    drones: [
+      { x: 250, y: 78, w: 8, h: 24, speed: 58 },
+      { x: 66, y: 162, w: 8, h: 24, speed: 60 },
+    ],
+    sweeps: [
+      { x: 116, y: 112, w: 54, h: 6, speed: 46, axis: "y", min: 64, max: 198 },
+      { x: 204, y: 146, w: 54, h: 6, speed: 50, axis: "y", min: 64, max: 198 },
+    ],
+    vortices: [{ x: 160, y: 128, r: 34, strength: 108 }],
+    pickupDelay: 2.4,
+    pickupInterval: 6.5,
+    pickupMax: 2,
+    pickupPool: ["WIDE", "TWIN", "STASIS", "SHIELD", "SURGE", "CORE", "PRISM"],
+    phases: [
+      {
+        at: 5,
+        toast: "RIVAL PAIR - MIRROR SYNC!",
+        cpuSpeedMul: 1.12,
+        gateSpeedMul: 1.25,
+        smashChanceMul: 1.4,
+        spawnDrone: { x: 194, y: 102, w: 8, h: 24, speed: 64 },
+      },
+    ],
+    palette: {
+      bg: "#0d0818",
+      bgBand: "#1c1030",
+      star: "#5f3f8a",
+      grid: "#21133a",
+      wall: "#5b2a92",
+      wallEdge: "#e07dff",
+      mark: "#2e1850",
+      markBright: "#6b3bb5",
+      gate: "#e07dff",
+      gateDark: "#6b2b8a",
+      gateCap: "#f8e4ff",
+      player: "#64ffe0",
+      playerDark: "#178a7c",
+      playerLight: "#e8fffb",
+      cpu: "#ff5fa2",
+      cpuDark: "#8e1f58",
+      cpuLight: "#ffd0e4",
+      ball: "#7cf7ff",
+      ballDark: "#1b7a8a",
+      ballCore: "#d9ffff",
+      ballWhite: "#ffffff",
+      bumper: "#ffb347",
+      bumperDark: "#7a4a10",
+      drone: "#ff6b6b",
+      droneDark: "#6e1c1c",
+      accent: "#f0a6ff",
+      hudBg: "#070312",
+      hudLine: "#35174f",
+    },
+  },
+  {
+    world: 4,
+    stage: 3,
+    worldName: "OBSIDIAN VAULT",
+    stageName: "OBSIDIAN THRONE",
+    name: "OBSIDIAN THRONE",
+    short: "THRONE",
+    cpuName: "VANTA",
+    cpuShort: "VANTA",
+    introStory: "Warden VANTA guards the final throne and the Vault signal.",
+    clearStory: "VANTA yields the Obsidian Crown. All four courts unite.",
+    target: 10,
+    clearBonus: 12000,
+    cpuSpeed: 186,
+    cpuAngle: 0.93,
+    cpuPredict: 1,
+    cpuReact: 0.085,
+    cpuError: 4.2,
+    cpuInc: 1.056,
+    cpuAdd: 7,
+    cpuMaxBall: 396,
+    ballSpeed: 224,
+    maxBallSpeed: 394,
+    playerInc: 1.052,
+    playerAdd: 7,
+    pulseBoost: 29,
+    smash: true,
+    smashChance: 0.42,
+    smashCooldown: 1.3,
+    smashSpeedBonus: 58,
+    gates: [
+      { x: 84, half: 8, speed: 56, lanes: GATE_LANES },
+      { x: 160, half: 9, speed: 64, lanes: GATE_LANES },
+      { x: 236, half: 8, speed: 58, lanes: GATE_LANES },
+    ],
+    bumpers: [
+      { x: 126, y: 62, r: 8 },
+      { x: 194, y: 196, r: 8 },
+      { x: 160, y: 128, r: 7 },
+    ],
+    drones: [
+      { x: 254, y: 68, w: 8, h: 24, speed: 60 },
+      { x: 66, y: 172, w: 8, h: 24, speed: 64 },
+    ],
+    sweeps: [
+      { x: 112, y: 92, w: 58, h: 6, speed: 52, axis: "y", min: 62, max: 200 },
+      { x: 208, y: 164, w: 58, h: 6, speed: 56, axis: "y", min: 62, max: 200 },
+    ],
+    vortices: [
+      { x: 160, y: 128, r: 38, strength: 116 },
+      { x: 96, y: 200, r: 24, strength: 80 },
+    ],
+    pickupDelay: 2.3,
+    pickupInterval: 5.8,
+    pickupMax: 2,
+    pickupPool: ["WIDE", "TWIN", "STASIS", "SHIELD", "SURGE", "CORE", "PRISM"],
+    phases: [
+      {
+        at: 3,
+        toast: "VANTA - VAULT SHELL I",
+        cpuSpeedMul: 1.08,
+        gateSpeedMul: 1.2,
+        smashChanceMul: 1.15,
+        spawnDrone: { x: 196, y: 100, w: 8, h: 24, speed: 64 },
+      },
+      {
+        at: 6,
+        toast: "VANTA - VAULT SHELL II",
+        cpuSpeedMul: 1.1,
+        gateSpeedMul: 1.28,
+        smashChanceMul: 1.3,
+        spawnDrone: { x: 70, y: 88, w: 8, h: 24, speed: 66 },
+      },
+      {
+        at: 8,
+        toast: "VANTA - OBSIDIAN OVERDRIVE!",
+        cpuSpeedMul: 1.14,
+        gateSpeedMul: 1.34,
+        smashChanceMul: 1.4,
+      },
+    ],
+    palette: {
+      bg: "#0c0406",
+      bgBand: "#1e0a0e",
+      star: "#6b2d3a",
+      grid: "#26101a",
+      wall: "#7a2418",
+      wallEdge: "#ff5d3d",
+      mark: "#3c1620",
+      markBright: "#7d2e2e",
+      gate: "#ffb703",
+      gateDark: "#8a4b00",
+      gateCap: "#fff3c4",
+      player: "#7df9ff",
+      playerDark: "#127e8f",
+      playerLight: "#e8ffff",
+      cpu: "#ff3d6e",
+      cpuDark: "#8f1236",
+      cpuLight: "#ffd0dc",
+      ball: "#fff0b0",
+      ballDark: "#a86a0c",
+      ballCore: "#fff8d8",
+      ballWhite: "#ffffff",
+      bumper: "#ff7b00",
+      bumperDark: "#7a3500",
+      drone: "#ff4d6d",
+      droneDark: "#73142b",
+      accent: "#ffcf5c",
+      hudBg: "#10050a",
+      hudLine: "#431b25",
+    },
+  },
 ];
 
 // 5x7 pixel font used for the title logo and big banners.
@@ -867,6 +1438,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let gates = [];
   let bumpers = [];
   let drones = [];
+  let sweeps = [];
+  let vortices = [];
+  let focusTimer = 0;
+  let focusCooldown = 0;
   let pickups = [];
   let pickupSpawnTimer = 0;
 
@@ -1117,13 +1692,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     shieldTimer = 0;
     shieldCharges = 0;
     shieldFlash = 0;
+    focusTimer = 0;
+    focusCooldown = 0;
     charge = 0;
     chargeFlash = 0;
     phaseIndex = 0;
     cpuSpeedMul = 1;
     gateSpeedMul = 1;
     smashChanceMul = 1;
-    safeServe = Boolean(cf.tutorial);
+    safeServe = Boolean(cf.tutorial || cf.focusTutorial);
     firstPickupPending = Boolean(cf.firstPickup);
     serveTimer = 0;
     serveDir = 1;
@@ -1180,6 +1757,36 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       flash: 0,
       cool: 0,
     }));
+    sweeps = (cf.sweeps || []).map((s) => {
+      const axis = s.axis === "x" ? "x" : "y";
+      const w = s.w || 48;
+      const h = s.h || 6;
+      const min = s.min !== undefined ? s.min : axis === "y" ? TOP + h / 2 + 4 : 64;
+      const max =
+        s.max !== undefined ? s.max : axis === "y" ? BOTTOM - h / 2 - 4 : W - 64 - w / 2;
+      const x = axis === "y" ? s.x : clamp(s.x, min, max);
+      const y = axis === "y" ? clamp(s.y, min, max) : s.y;
+      return {
+        x,
+        y,
+        w,
+        h,
+        axis,
+        speed: s.speed * barrierSpeed,
+        min,
+        max,
+        dir: rng.chance(0.5) ? 1 : -1,
+        flash: 0,
+        cool: 0,
+      };
+    });
+    vortices = (cf.vortices || []).map((v) => ({
+      x: v.x,
+      y: v.y,
+      r: v.r || 32,
+      strength: v.strength || 100,
+      dir: rng.chance(0.5) ? 1 : -1,
+    }));
     pickups = [];
     pickupSpawnTimer = cf.pickupDelay + rng.next() * 0.8;
     toastText = "";
@@ -1206,9 +1813,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         : `WORLD ${cf.world} - STAGE ${cf.stage}  (${cf.worldName})`;
       bannerTitle = cf.name;
       bannerSub = cf.introStory;
-      bannerSub2 = cf.tutorial
-        ? "B SHIFTS BARRIERS - HOLD X TO CHARGE (OPTIONAL)"
-        : `FIRST TO ${cf.target} - 3 RETRY CORES`;
+      bannerSub2 = cf.focusTutorial
+        ? "B GATE  X CHARGE  Y FOCUS (OPTIONAL)"
+        : cf.tutorial
+          ? "B SHIFTS BARRIERS - HOLD X TO CHARGE (OPTIONAL)"
+          : `FIRST TO ${cf.target} - 3 RETRY CORES`;
     }
     writeStageSnapshot();
   }
@@ -1304,6 +1913,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     shieldTimer = 0;
     shieldCharges = 0;
     shieldFlash = 0;
+    focusTimer = 0;
+    focusCooldown = 0;
     charge = 0;
     chargeFlash = 0;
     pointTimer = 0;
@@ -1338,7 +1949,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       gates = [];
       bumpers = [];
       drones = [];
+      sweeps = [];
+      vortices = [];
       pickups = [];
+      focusTimer = 0;
+      focusCooldown = 0;
       introTimer = 0;
       clearTimer = 0;
       clearTotal = 0;
@@ -1401,23 +2016,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return;
     }
     phase = "clear";
-    if (level === 3) {
+    if (level % 3 === 0) {
+      const wc = WORLD_CLEAR_INFO[cf.world] || WORLD_CLEAR_INFO[1];
       clearKind = "world";
       clearTotal = CLEAR_WORLD_TIME;
       clearTimer = clearTotal;
-      bannerKicker = cycle > 1 ? `CYCLE ${cycle} - WORLD 1 CLEAR` : "WORLD 1 CLEAR";
-      bannerTitle = "SOLAR CROWN";
-      bannerSub = `ACE YIELDED ${playerScore}-${cpuScore} - +${bonus} BONUS`;
-      bannerSub2 = "WORLD 2: PRISM CIRCUIT AWAITS";
+      bannerKicker =
+        cycle > 1
+          ? `CYCLE ${cycle} - WORLD ${cf.world} CLEAR`
+          : `WORLD ${cf.world} CLEAR - ${cf.worldName}`;
+      bannerTitle = wc.title;
+      bannerSub = `${cf.cpuName} YIELDED ${playerScore}-${cpuScore} - +${bonus} BONUS`;
+      bannerSub2 = `WORLD ${cf.world + 1} AWAITS`;
       bannerPrompt = "PRESS A / B TO CONTINUE";
-      bannerColor = "#ffd166";
-      message = WORLD1_CLEAR_MESSAGE;
+      bannerColor = wc.color;
+      message = wc.message;
       return;
     }
     clearKind = "stage";
     clearTotal = CLEAR_STAGE_TIME;
     clearTimer = clearTotal;
-    bannerKicker = "STAGE CLEAR - DUEL WON";
+    bannerKicker =
+      cycle > 1 ? `CYCLE ${cycle} - STAGE CLEAR` : "STAGE CLEAR - DUEL WON";
     bannerTitle = cf.name;
     bannerSub = `VS ${cf.cpuName}: ${playerScore}-${cpuScore} - +${bonus} BONUS`;
     bannerSub2 = cf.clearStory || `NEXT - ${LEVELS[level].short} ${LEVELS[level].stageName}`;
@@ -1725,6 +2345,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     shieldTimer = Math.max(0, shieldTimer - step);
     if (shieldTimer <= 0) shieldCharges = 0;
     shieldFlash = Math.max(0, shieldFlash - step);
+    focusTimer = Math.max(0, focusTimer - step);
+    focusCooldown = Math.max(0, focusCooldown - step);
     chargeFlash = Math.max(0, chargeFlash - step);
     toastTimer = Math.max(0, toastTimer - step);
     for (const b of bumpers) {
@@ -1735,6 +2357,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       d.flash = Math.max(0, d.flash - step);
       d.cool = Math.max(0, d.cool - step);
     }
+    for (const sw of sweeps) {
+      sw.flash = Math.max(0, sw.flash - step);
+      sw.cool = Math.max(0, sw.cool - step);
+    }
 
     // Player paddle movement.
     const ay = readAxisY(input);
@@ -1744,6 +2370,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     // X builds a Charge shot (optional mastery/economy verb).
     if (downBit(input, BUTTON_BITS.X) && charge < 1) {
       charge = Math.min(1, charge + (step * tuning.bonusMul) / CHARGE_FILL_TIME);
+    }
+
+    // Y focuses a short lane lock: barriers, drones, sweeps and vortex pull
+    // pause while the ball slows slightly. Optional defense, never required.
+    if (hitBit(input, BUTTON_BITS.Y) && focusCooldown <= 0) {
+      focusTimer = FOCUS_DURATION;
+      focusCooldown = FOCUS_COOLDOWN;
+      showToast("FOCUS LOCK - LANE HELD", "#9ff3e4", 1.25);
     }
 
     // B cycles the nearest small barrier to the next lane.
@@ -1787,6 +2421,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     // Moving small barriers ping-pong between their lane bounds.
     for (const g of gates) {
+      if (focusTimer > 0) break;
       g.y += g.dir * g.speed * gateSpeedMul * step;
       const minY = g.lanes[0];
       const maxY = g.lanes[g.lanes.length - 1];
@@ -1801,6 +2436,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     // Blocking drones patrol vertically in later circuits.
     for (const d of drones) {
+      if (focusTimer > 0) break;
       d.y += d.dir * d.speed * step;
       const minY = TOP + d.h / 2 + 4;
       const maxY = BOTTOM - d.h / 2 - 4;
@@ -1810,6 +2446,31 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       } else if (d.y >= maxY) {
         d.y = maxY;
         d.dir = -1;
+      }
+    }
+
+    // Refraction sweepers: wide energy bars guarding the Glass Meridian and
+    // Obsidian Vault (paused while Focus lock is active).
+    for (const sw of sweeps) {
+      if (focusTimer > 0) break;
+      if (sw.axis === "x") {
+        sw.x += sw.dir * sw.speed * step;
+        if (sw.x <= sw.min) {
+          sw.x = sw.min;
+          sw.dir = 1;
+        } else if (sw.x >= sw.max) {
+          sw.x = sw.max;
+          sw.dir = -1;
+        }
+      } else {
+        sw.y += sw.dir * sw.speed * step;
+        if (sw.y <= sw.min) {
+          sw.y = sw.min;
+          sw.dir = 1;
+        } else if (sw.y >= sw.max) {
+          sw.y = sw.max;
+          sw.dir = -1;
+        }
       }
     }
 
@@ -1859,7 +2520,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     const prevX = ball.x;
     const prevY = ball.y;
-    const moveScale = slowTimer > 0 ? 0.62 : 1;
+    // Gravity wells tug the ball toward their center unless Focus is active.
+    if (focusTimer <= 0 && vortices.length > 0) {
+      for (const v of vortices) {
+        const dx = v.x - ball.x;
+        const dy = v.y - ball.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1 && dist < v.r) {
+          const pull =
+            (1 - dist / v.r) * v.strength * enemyScale.barrierSpeed * step;
+          ball.vx += (dx / dist) * pull;
+          ball.vy += (dy / dist) * pull;
+          const sp = Math.hypot(ball.vx, ball.vy);
+          const cap = cf.maxBallSpeed + 28;
+          if (sp > cap) {
+            ball.vx = (ball.vx / sp) * cap;
+            ball.vy = (ball.vy / sp) * cap;
+          }
+        }
+      }
+    }
+    const moveScale = (slowTimer > 0 ? 0.62 : 1) * (focusTimer > 0 ? 0.88 : 1);
     ball.x += ball.vx * step * moveScale;
     ball.y += ball.vy * step * moveScale;
 
@@ -2006,6 +2687,47 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
 
+    // Refraction sweepers bounce the ball with a clean side response.
+    for (const sw of sweeps) {
+      if (sw.cool > 0) continue;
+      const left = sw.x - sw.w / 2;
+      const right = sw.x + sw.w / 2;
+      const top = sw.y - sw.h / 2;
+      const bottom = sw.y + sw.h / 2;
+      const cx = clamp(ball.x, left, right);
+      const cy = clamp(ball.y, top, bottom);
+      const dx = ball.x - cx;
+      const dy = ball.y - cy;
+      if (dx * dx + dy * dy < BALL_R * BALL_R) {
+        const fromSide = prevX + BALL_R <= left || prevX - BALL_R >= right;
+        if (fromSide) {
+          if (ball.vx >= 0) {
+            ball.x = left - BALL_R;
+            ball.vx = -Math.abs(ball.vx);
+          } else {
+            ball.x = right + BALL_R;
+            ball.vx = Math.abs(ball.vx);
+          }
+        } else {
+          if (prevY < sw.y) {
+            ball.y = top - BALL_R;
+            ball.vy = -Math.abs(ball.vy);
+          } else {
+            ball.y = bottom + BALL_R;
+            ball.vy = Math.abs(ball.vy);
+          }
+        }
+        const curSpeed = Math.hypot(ball.vx, ball.vy) || 1;
+        const nextSpeed = Math.min(cf.maxBallSpeed, curSpeed * 1.02 + 2);
+        ball.vx = (ball.vx / curSpeed) * nextSpeed;
+        ball.vy = (ball.vy / curSpeed) * nextSpeed;
+        ball.speed = nextSpeed;
+        sw.flash = 0.22;
+        sw.cool = 0.12;
+        score += Math.round(2 * level * tuning.scoreMul);
+      }
+    }
+
     // Player paddle (right side).
     if (ball.vx > 0 && ball.x + BALL_R >= PLAYER_X && ball.x - BALL_R <= PLAYER_X + PADDLE_W) {
       half = playerPaddleHeight() / 2;
@@ -2114,7 +2836,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         introTimer = 0;
         phase = "play";
         prepareServe(1);
-        if (currentConfig().tutorial) {
+        if (currentConfig().focusTutorial) {
+          showToast("PRESS Y TO FOCUS - OPTIONAL", "#9ff3e4", 2.8);
+        } else if (currentConfig().tutorial) {
           showToast("HOLD X TO CHARGE - OPTIONAL", "#ffe66d", 2.4);
         }
       }
@@ -2266,8 +2990,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     r(ctx, 158, 106, 4, 4, "#3df2c8");
 
     // Story beat.
-    txt(ctx, "The Orbital Pulse League finals ignite across six", W / 2, 113, "#c4d4f0", 8, "center");
-    txt(ctx, "zero-gravity circuits. Slip past barriers, claim the crown.", W / 2, 123, "#c4d4f0", 8, "center");
+    txt(ctx, "Four worlds, twelve zero-gravity circuits. Rally from the", W / 2, 113, "#c4d4f0", 8, "center");
+    txt(ctx, "Orbital League to the Obsidian Vault's final crown.", W / 2, 123, "#c4d4f0", 8, "center");
 
     // Controls panel.
     r(ctx, 24, 134, 272, 50, "#070e20");
@@ -2276,9 +3000,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     r(ctx, 24, 134, 1, 50, "#22426e");
     r(ctx, 295, 134, 1, 50, "#22426e");
     txt(ctx, "UP/DOWN move paddle   A Pulse", W / 2, 139, "#d7e3ff", 8, "center");
-    txt(ctx, "B Barrier shift   X Charge shot", W / 2, 149, "#d7e3ff", 8, "center");
+    txt(ctx, "B Barrier  X Charge  Y Focus (opt)", W / 2, 149, "#d7e3ff", 8, "center");
     txt(ctx, "Cells: WIDE TWIN SLOW SHLD x2 PRISM", W / 2, 159, "#ffd166", 8, "center");
-    txt(ctx, "6 stages: Orbital League + Prism Circuit", W / 2, 169, "#7ce9ff", 8, "center");
+    txt(ctx, "12 stages: Orbit League to Obsidian Vault", W / 2, 169, "#7ce9ff", 8, "center");
 
     // Blinking start prompt (with optional Continue / New Run choice).
     const blink = Math.floor(animTime * 2.2) % 2 === 0;
@@ -2329,18 +3053,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     // Circuit chips + footer.
-    txt(ctx, "ROOKIE", 48, 219, "#3df2c8", 8, "center");
-    txt(ctx, "ION", 118, 219, "#63f7a6", 8, "center");
-    txt(ctx, "SOLAR", 188, 219, "#ffb703", 8, "center");
-    txt(ctx, "PRISM", 258, 219, "#e879f9", 8, "center");
-    r(ctx, 80, 222, 8, 1, "#1e3a5c");
-    r(ctx, 150, 222, 8, 1, "#1e3a5c");
-    r(ctx, 220, 222, 8, 1, "#1e3a5c");
+    txt(ctx, "ORBITAL", 42, 219, "#3df2c8", 8, "center");
+    txt(ctx, "PRISM", 122, 219, "#e879f9", 8, "center");
+    txt(ctx, "MERIDIAN", 202, 219, "#7ef0e2", 8, "center");
+    txt(ctx, "VAULT", 276, 219, "#ff8a4c", 8, "center");
+    r(ctx, 82, 222, 8, 1, "#1e3a5c");
+    r(ctx, 162, 222, 8, 1, "#1e3a5c");
+    r(ctx, 236, 222, 8, 1, "#1e3a5c");
     txt(
       ctx,
       cycle > 1
-        ? `CYCLE ${cycle} - ORBITAL PULSE LEAGUE + PRISM CIRCUIT`
-        : "ORBITAL PULSE LEAGUE + PRISM CIRCUIT",
+        ? `CYCLE ${cycle} - ORBITAL LEAGUE TO OBSIDIAN VAULT`
+        : "ORBITAL PULSE LEAGUE TO OBSIDIAN VAULT",
       W / 2,
       228,
       cycle > 1 ? "#9ff3e4" : "#4e6a94",
@@ -2442,7 +3166,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         r(ctx, 160 + off, y, 2, 2, p.star);
         r(ctx, 160 - off, y, 2, 2, p.star);
       }
-    } else {
+    } else if (level === 6) {
       // Prism Crown: royal coronal rays and crown rings.
       for (let y = TOP; y < BOTTOM; y += 18) {
         r(ctx, 10, y, W - 20, 1, p.bgBand);
@@ -2476,6 +3200,112 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const x = 22 + i * 38;
         r(ctx, x, TOP + 3, 2, 16, p.markBright);
         r(ctx, x - 2, TOP + 3, 6, 2, p.markBright);
+      }
+    } else if (level === 7) {
+      // Signal Shoal: sonar rings and drifting glass shards.
+      for (let i = 0; i < 5; i += 1) {
+        const rad = ((Math.floor(animTime * 10) + i * 26) % 130) + 12;
+        for (let k = 0; k < 36; k += 1) {
+          const a = (k / 36) * Math.PI * 2;
+          r(ctx, Math.round(160 + Math.cos(a) * rad), Math.round(129 + Math.sin(a) * rad * 0.75), 1, 1, p.grid);
+        }
+      }
+      for (let i = 0; i < 26; i += 1) {
+        const x = (i * 67 + 21) % W;
+        const y = TOP + 6 + ((i * 41 + 13) % (BOTTOM - TOP - 14));
+        const tw = (Math.sin(animTime * 1.9 + i * 1.4) + 1) / 2;
+        if (tw > 0.45) {
+          r(ctx, x, y, 2, 5, p.star);
+          r(ctx, x - 2, y + 1, 6, 1, p.star);
+        }
+      }
+    } else if (level === 8) {
+      // Echo Rival: mirrored diamond lattice with reflection pulses.
+      for (let i = 0; i < 9; i += 1) {
+        const off = i * 22;
+        r(ctx, 160 - off, TOP + 4, 1, BOTTOM - TOP - 8, p.grid);
+        r(ctx, 160 + off, TOP + 4, 1, BOTTOM - TOP - 8, p.grid);
+      }
+      for (let i = 0; i < 26; i += 1) {
+        const y = TOP + 4 + ((i * 43 + 17) % (BOTTOM - TOP - 8));
+        const off = 14 + Math.floor(Math.abs(Math.sin(animTime * 1.3 + i)) * 128);
+        r(ctx, 160 - off, y, 2, 2, p.star);
+        r(ctx, 160 + off, y, 2, 2, p.star);
+      }
+      const pulse = Math.floor((animTime * 18) % 44);
+      r(ctx, 26, TOP + pulse, W - 52, 1, p.bgBand);
+    } else if (level === 9) {
+      // Glass Crown: faceted crystal rays and orbiting crown shards.
+      for (let y = TOP; y < BOTTOM; y += 20) {
+        r(ctx, 10, y, W - 20, 1, p.bgBand);
+      }
+      for (let i = 0; i < 36; i += 1) {
+        const a = (i / 36) * Math.PI * 2 - animTime * 0.12;
+        const rad = 54 + (i % 4) * 18;
+        r(ctx, Math.round(160 + Math.cos(a) * rad), Math.round(129 + Math.sin(a) * rad * 0.78), 2, 2, p.star);
+      }
+      for (const rad of [38, 66, 94]) {
+        for (let i = 0; i < 16; i += 1) {
+          const a = (i / 16) * Math.PI * 2;
+          r(ctx, Math.round(160 + Math.cos(a) * rad), Math.round(129 + Math.sin(a) * rad * 0.7), 2, 2, p.grid);
+        }
+      }
+    } else if (level === 10) {
+      // Vault Breach: basalt battlements and ember columns.
+      for (let i = 0; i < 7; i += 1) {
+        const x = 20 + i * 44;
+        r(ctx, x, TOP + 4, 10, 18, p.bgBand);
+        r(ctx, x, TOP + 4, 2, 18, p.markBright);
+      }
+      for (let y = TOP + 28; y < BOTTOM; y += 24) {
+        r(ctx, 12, y, W - 24, 2, p.bgBand);
+        r(ctx, 12, y + 2, W - 24, 1, p.grid);
+      }
+      for (let i = 0; i < 20; i += 1) {
+        const x = (i * 79 + 13) % W;
+        const y = BOTTOM - ((Math.floor(animTime * 16) + i * 17) % (BOTTOM - TOP - 8));
+        if (y > TOP + 4) r(ctx, x, y, 1, 2, p.accent);
+      }
+    } else if (level === 11) {
+      // Mirror Rematch: split mirrored grid with twin sweep pulses.
+      for (let gx = 160; gx < W; gx += 28) {
+        const off = gx - 160;
+        r(ctx, 160 - off, TOP, 1, BOTTOM - TOP, p.grid);
+        r(ctx, gx, TOP, 1, BOTTOM - TOP, p.grid);
+      }
+      const sweepY = TOP + Math.floor((animTime * 26) % (BOTTOM - TOP));
+      r(ctx, 14, sweepY, W - 28, 1, p.bgBand);
+      r(ctx, 14, BOTTOM - (sweepY - TOP), W - 28, 1, p.bgBand);
+      for (let i = 0; i < 22; i += 1) {
+        const y = TOP + 5 + ((i * 47 + 11) % (BOTTOM - TOP - 10));
+        const off = Math.floor(Math.sin(animTime * 1.6 + i) * 6) + 20 + ((i * 11) % 110);
+        r(ctx, 160 - off, y, 2, 2, p.star);
+        r(ctx, 160 + off, y, 2, 2, p.star);
+      }
+    } else {
+      // Obsidian Throne: volcanic arches, ember core and crown pillars.
+      for (let y = TOP; y < BOTTOM; y += 16) {
+        r(ctx, 10, y, W - 20, 1, p.bgBand);
+      }
+      for (const cx of [62, 258]) {
+        r(ctx, cx, TOP + 4, 8, BOTTOM - TOP - 8, p.mark);
+        r(ctx, cx + 2, TOP + 10, 4, BOTTOM - TOP - 20, p.markBright);
+      }
+      for (let i = 0; i < 34; i += 1) {
+        const a = (i / 34) * Math.PI * 2 + animTime * 0.1;
+        const rad = 50 + (i % 3) * 20;
+        r(ctx, Math.round(160 + Math.cos(a) * rad), Math.round(129 + Math.sin(a) * rad * 0.8), 2, 2, p.star);
+      }
+      for (const rad of [42, 72]) {
+        for (let i = 0; i < 24; i += 1) {
+          const a = (i / 24) * Math.PI * 2;
+          r(ctx, Math.round(160 + Math.cos(a) * rad), Math.round(129 + Math.sin(a) * rad * 0.65), 1, 1, p.grid);
+        }
+      }
+      for (let i = 0; i < 14; i += 1) {
+        const x = (i * 83 + 9) % W;
+        const y = BOTTOM - ((Math.floor(animTime * 20) + i * 19) % (BOTTOM - TOP - 8));
+        if (y > TOP + 4) r(ctx, x, y, 2, 2, p.accent);
       }
     }
 
@@ -2538,7 +3368,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       r(ctx, 158, BOTTOM - 16, 4, 4, p.gateCap);
       r(ctx, 152, 54, 16, 2, p.mark);
       r(ctx, 152, 184, 16, 2, p.mark);
-    } else {
+    } else if (level === 6) {
       for (const cx of [26, 266]) {
         r(ctx, cx, TOP + 10, 28, 2, p.markBright);
         r(ctx, cx, TOP + 10, 2, 26, p.markBright);
@@ -2551,6 +3381,54 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       r(ctx, 158, 112, 4, 4, p.gateCap);
       r(ctx, 152, 120, 16, 2, p.markBright);
+    } else if (level === 7) {
+      for (let y = TOP + 12; y < BOTTOM - 8; y += 26) {
+        r(ctx, 40, y, 10, 1, p.markBright);
+        r(ctx, W - 50, y, 10, 1, p.markBright);
+      }
+      r(ctx, 158, TOP + 10, 4, 4, p.gateCap);
+      r(ctx, 158, BOTTOM - 14, 4, 4, p.gateCap);
+    } else if (level === 8) {
+      for (let i = 0; i < 5; i += 1) {
+        const y = TOP + 16 + i * 38;
+        r(ctx, 34, y, 2, 12, p.markBright);
+        r(ctx, W - 36, y, 2, 12, p.markBright);
+      }
+      r(ctx, 156, TOP + 12, 8, 2, p.mark);
+      r(ctx, 156, BOTTOM - 14, 8, 2, p.mark);
+    } else if (level === 9) {
+      for (const cy of [58, 198]) {
+        r(ctx, 28, cy, 12, 2, p.markBright);
+        r(ctx, W - 40, cy, 12, 2, p.markBright);
+      }
+      r(ctx, 158, 108, 4, 4, p.gateCap);
+      r(ctx, 152, 116, 16, 2, p.markBright);
+      r(ctx, 152, 140, 16, 2, p.markBright);
+    } else if (level === 10) {
+      for (let y = TOP + 14; y < BOTTOM - 10; y += 30) {
+        r(ctx, 24, y, 6, 2, p.markBright);
+        r(ctx, W - 30, y, 6, 2, p.markBright);
+      }
+      r(ctx, 158, TOP + 10, 4, 4, p.gateCap);
+      r(ctx, 154, BOTTOM - 16, 12, 2, p.markBright);
+    } else if (level === 11) {
+      for (let y = TOP + 10; y < BOTTOM - 8; y += 20) {
+        r(ctx, 160 - 34, y, 12, 2, p.markBright);
+        r(ctx, 160 + 22, y, 12, 2, p.markBright);
+      }
+      r(ctx, 158, TOP + 12, 4, 4, p.gateCap);
+      r(ctx, 158, BOTTOM - 16, 4, 4, p.gateCap);
+    } else {
+      for (const cx of [26, 266]) {
+        r(ctx, cx, TOP + 10, 28, 2, p.markBright);
+        r(ctx, cx, TOP + 10, 2, 30, p.markBright);
+        r(ctx, cx, BOTTOM - 12, 28, 2, p.markBright);
+        r(ctx, cx, BOTTOM - 40, 2, 30, p.markBright);
+      }
+      r(ctx, 156, TOP + 16, 8, 2, p.gateCap);
+      r(ctx, 156, BOTTOM - 18, 8, 2, p.gateCap);
+      r(ctx, 152, 108, 16, 2, p.mark);
+      r(ctx, 152, 146, 16, 2, p.mark);
     }
   }
 
@@ -2590,6 +3468,42 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         r(ctx, b.x - 1, b.y - 9, 2, 1, p.bumper);
         r(ctx, b.x - 1, b.y + 8, 2, 1, p.bumper);
       }
+    }
+
+    // Gravity wells in the Glass Meridian / Obsidian Vault.
+    for (const v of vortices) {
+      for (let i = 0; i < 3; i += 1) {
+        const rad = v.r - i * 8;
+        if (rad <= 2) continue;
+        for (let k = 0; k < 16; k += 1) {
+          const a = (k / 16) * Math.PI * 2 + animTime * (v.dir * 0.9) + i * 0.4;
+          r(
+            ctx,
+            Math.round(v.x + Math.cos(a) * rad),
+            Math.round(v.y + Math.sin(a) * rad * 0.8),
+            1,
+            1,
+            i === 0 ? p.accent : p.gateDark
+          );
+        }
+      }
+      r(ctx, v.x - 2, v.y - 2, 4, 4, focusTimer > 0 ? p.hudLine : p.gateCap);
+    }
+
+    // Refraction sweepers: wide energy bars with emitter tips.
+    for (const sw of sweeps) {
+      const left = sw.x - sw.w / 2;
+      const top = sw.y - sw.h / 2;
+      const body = sw.flash > 0 ? "#ffffff" : focusTimer > 0 ? p.gateDark : p.gate;
+      r(ctx, left - 1, top - 1, sw.w + 2, sw.h + 2, p.gateDark);
+      r(ctx, left, top, sw.w, sw.h, body);
+      const segs = Math.max(2, Math.floor(sw.w / 10));
+      for (let i = 0; i < segs; i += 1) {
+        const sx = left + Math.round((i * sw.w) / segs);
+        r(ctx, sx, top + 1, Math.max(2, Math.floor(sw.w / segs) - 2), Math.max(1, sw.h - 2), p.gateCap);
+      }
+      r(ctx, left - 3, sw.y - 1, 3, 2, p.gateCap);
+      r(ctx, left + sw.w, sw.y - 1, 3, 2, p.gateCap);
     }
 
     // Drifting energy-cell pickups.
@@ -2710,6 +3624,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       r(ctx, PLAYER_X + 3, pTop + 5, 2, pHeight - 10, p.playerLight);
     }
 
+    // Focus lock ring around the player paddle.
+    if (focusTimer > 0) {
+      const fr = 22 + Math.round(Math.sin(animTime * 16) * 2);
+      for (let k = 0; k < 18; k += 1) {
+        const a = (k / 18) * Math.PI * 2 + animTime * 2;
+        r(
+          ctx,
+          Math.round(PLAYER_X + Math.cos(a) * fr),
+          Math.round(playerY + Math.sin(a) * fr * 1.35),
+          2,
+          2,
+          k % 2 === 0 ? "#9ff3e4" : p.playerLight
+        );
+      }
+    }
+
     // CPU paddle (left), glowing on ACE smash.
     const cTop = cpuY - PADDLE_H / 2;
     const smashing = cpuSmashTimer > 0;
@@ -2761,6 +3691,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (slowTimer > 0) list.push({ text: `SLOW ${Math.ceil(slowTimer)}`, color: "#6cc8ff" });
     if (surgeTimer > 0) list.push({ text: `x2 ${Math.ceil(surgeTimer)}`, color: "#ff5d8f" });
     if (shieldCharges > 0) list.push({ text: `SHLD ${shieldCharges}`, color: "#ffd166" });
+    if (focusTimer > 0) list.push({ text: `LOCK ${Math.ceil(focusTimer)}`, color: "#9ff3e4" });
     return list;
   }
 
@@ -2850,35 +3781,42 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   function renderWorldClearCard(ctx) {
-    const next = LEVELS[3] || LEVELS[0];
-    r(ctx, 0, 0, W, H, "#04070f");
-    r(ctx, 0, 0, W, 2, "#5a3a10");
-    r(ctx, 0, H - 2, W, 2, "#5a3a10");
-    r(ctx, 0, 0, 2, H, "#5a3a10");
-    r(ctx, W - 2, 0, 2, H, "#5a3a10");
-    r(ctx, 20, 32, 280, 176, "#060a14");
-    r(ctx, 20, 32, 280, 2, "#ffd166");
-    r(ctx, 20, 206, 280, 2, "#ffd166");
-    r(ctx, 20, 32, 2, 176, "#ffd166");
-    r(ctx, 298, 32, 2, 176, "#ffd166");
-    txt(ctx, "WORLD 1 CLEAR - ORBITAL PULSE LEAGUE", W / 2, 42, "#7ce9ff", 8, "center");
-    pixelText(ctx, "SOLAR CROWN", W / 2, 58, 2, ["#ffd166"], "#02050a");
-    txt(ctx, "ACE powers down and yields the Solar Crown.", W / 2, 88, "#d7e3ff", 8, "center");
-    txt(ctx, "The Orbital Pulse League has a new champion!", W / 2, 100, "#7ce9ff", 8, "center");
-    txt(ctx, bannerSub, W / 2, 118, "#ffe66d", 8, "center");
-    txt(ctx, `WORLD 2: PRISM CIRCUIT - NEXT: ${next.stageName} (VS ${next.cpuName})`, W / 2, 136, "#e879f9", 8, "center");
-    txt(ctx, "A new league waits beyond the solar gate...", W / 2, 152, "#9fb7d9", 8, "center");
+    const cf = currentConfig();
+    const wc = WORLD_CLEAR_INFO[cf.world] || WORLD_CLEAR_INFO[1];
+    const next = LEVELS[level] || LEVELS[0];
+    const accent = wc.color || "#ffd166";
+    const kicker =
+      cycle > 1 ? `CYCLE ${cycle} - WORLD ${cf.world} CLEAR` : wc.kicker;
+    // Keep the playfield visible behind a dimmed backdrop + framed card.
+    ctx.fillStyle = "rgba(4,7,15,0.78)";
+    ctx.fillRect(0, 0, W, H);
+    r(ctx, 20, 30, 280, 180, "#060a14");
+    r(ctx, 20, 30, 280, 2, accent);
+    r(ctx, 20, 208, 280, 2, accent);
+    r(ctx, 20, 30, 2, 180, accent);
+    r(ctx, 298, 30, 2, 180, accent);
+    txt(ctx, kicker, W / 2, 40, "#7ce9ff", 8, "center");
+    pixelText(ctx, wc.title, W / 2, 56, 2, [accent], "#02050a");
+    txt(ctx, wc.line1, W / 2, 86, "#d7e3ff", 8, "center");
+    txt(ctx, wc.line2, W / 2, 98, "#7ce9ff", 8, "center");
+    txt(ctx, bannerSub, W / 2, 116, "#ffe66d", 8, "center");
+    if (cycle > 1) {
+      txt(ctx, `CYCLE ${cycle} - WORLD ${cf.world} CLEARED`, W / 2, 130, "#9ff3e4", 7, "center");
+    }
+    const nextLine = `WORLD ${next.world}: ${next.worldName} - NEXT: ${next.stageName} (VS ${next.cpuName})`;
+    txt(ctx, nextLine, W / 2, 146, accent, nextLine.length > 54 ? 7 : 8, "center");
+    txt(ctx, wc.flavor, W / 2, 162, "#9fb7d9", 8, "center");
     const blink = Math.floor(animTime * 2.4) % 2 === 0;
     txt(
       ctx,
       "PRESS A / B TO CONTINUE",
       W / 2,
-      176,
+      182,
       blink ? "#ffe66d" : "#9ff3e4",
       8,
       "center"
     );
-    txt(ctx, "PULSE COURT", W / 2, 194, "#4e6a94", 8, "center");
+    txt(ctx, `PULSE COURT - W${cf.world}-${cf.stage}`, W / 2, 198, "#4e6a94", 8, "center");
   }
 
   function renderEndPanel(ctx) {
@@ -2900,7 +3838,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     txt(
       ctx,
-      won ? "PRISM CIRCUIT CHAMPION" : "RUN OVER",
+      won ? "PULSE COURT GRAND CHAMPION" : "RUN OVER",
       W / 2,
       48,
       won ? "#ffd166" : "#ff8a9a",
@@ -2909,7 +3847,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     );
     pixelText(
       ctx,
-      won ? "PRISM CROWN" : "CORES OUT",
+      won ? "OBSIDIAN CROWN" : "CORES OUT",
       W / 2,
       64,
       2,
@@ -2918,8 +3856,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     );
     if (won) {
       const crownAward = Math.round(CROWN_BONUS * tuning.scoreMul);
-      txt(ctx, "AURORA yields the Prism Crown. A new champion rises!", W / 2, 96, "#d7e3ff", 8, "center");
-      txt(ctx, `CROWN REWARD +${crownAward} - GOLD SEAL EARNED`, W / 2, 108, "#e879f9", 8, "center");
+      txt(ctx, "VANTA yields the Obsidian Crown. Four courts unite!", W / 2, 96, "#d7e3ff", 8, "center");
+      txt(ctx, `CROWN REWARD +${crownAward} - OBSIDIAN SEAL EARNED`, W / 2, 108, "#e879f9", 8, "center");
       txt(ctx, `FINAL SCORE ${Math.floor(score)}`, W / 2, 126, "#ffe66d", 12, "center");
       txt(ctx, `${stagesCleared} STAGES CLEARED - ${bonusPoints} BONUS PTS`, W / 2, 146, "#9fb7d9", 8, "center");
       txt(
@@ -3053,46 +3991,54 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const p = cf.palette;
     const elapsed = completeTotal - completeTimer;
     const nextC = nextCycle(cycle);
-    r(ctx, 0, 0, W, H, "#04070f");
-    r(ctx, 0, 0, W, 2, "#5a3a10");
-    r(ctx, 0, H - 2, W, 2, "#5a3a10");
-    r(ctx, 0, 0, 2, H, "#5a3a10");
-    r(ctx, W - 2, 0, 2, H, "#5a3a10");
+    // Keep the Obsidian Throne playfield visible behind the ending card.
+    ctx.fillStyle = "rgba(4,7,15,0.74)";
+    ctx.fillRect(0, 0, W, H);
     // Deterministic victory cascade.
     for (let i = 0; i < 48; i += 1) {
       const spd = 22 + (i % 6) * 13;
       const cx = (i * 53 + 17) % W;
       const cy = Math.floor((elapsed * spd + i * 31) % (H + 12)) - 6;
       const col =
-        i % 4 === 0 ? "#ffd166" : i % 4 === 1 ? "#e879f9" : i % 4 === 2 ? "#3df2c8" : "#7ce9ff";
+        i % 4 === 0 ? "#ffd166" : i % 4 === 1 ? "#ff5d8f" : i % 4 === 2 ? "#3df2c8" : "#ff8a4c";
       const sz = i % 7 === 0 ? 3 : 2;
       r(ctx, cx, cy, sz, sz, col);
     }
-    r(ctx, 14, 24, 292, 192, "#060a14");
-    r(ctx, 14, 24, 292, 2, "#ffd166");
-    r(ctx, 14, 214, 292, 2, "#e879f9");
-    r(ctx, 14, 24, 2, 192, "#ffd166");
-    r(ctx, 304, 24, 2, 192, "#e879f9");
-    txt(ctx, "WORLD 2 CLEAR - PRISM CROWN CLAIMED", W / 2, 31, "#7ce9ff", 8, "center");
+    r(ctx, 14, 22, 292, 196, "#060a14");
+    r(ctx, 14, 22, 292, 2, "#ffd166");
+    r(ctx, 14, 216, 292, 2, "#ff5d8f");
+    r(ctx, 14, 22, 2, 196, "#ffd166");
+    r(ctx, 304, 22, 2, 196, "#ff5d8f");
+    txt(
+      ctx,
+      cycle > 1
+        ? `CYCLE ${cycle} COMPLETE - OBSIDIAN VAULT`
+        : "CAMPAIGN COMPLETE - OBSIDIAN VAULT",
+      W / 2,
+      29,
+      "#7ce9ff",
+      8,
+      "center"
+    );
     pixelText(
       ctx,
-      "PRISM CROWN",
+      "GRAND CHAMPION",
       W / 2,
-      47,
+      45,
       2,
-      ["#ffd166", "#ffe66d", "#ffd166", "#e879f9", "#e879f9", "#b388ff", "#b388ff"],
+      ["#ffd166", "#ffe66d", "#ffd166", "#ff8a4c", "#ff5d8f", "#e879f9", "#b388ff"],
       "#02050a"
     );
-    txt(ctx, "AURORA yields the Prism Crown. The Prism Circuit", W / 2, 79, "#d7e3ff", 8, "center");
-    txt(ctx, "salutes its champion. A signal calls past the Meridian...", W / 2, 91, "#9fb7d9", 8, "center");
-    r(ctx, 28, 107, 264, 54, "#0a1020");
-    r(ctx, 28, 107, 264, 1, p.hudLine);
-    r(ctx, 28, 160, 264, 1, p.hudLine);
+    txt(ctx, "VANTA yields the Obsidian Crown. All four courts unite,", W / 2, 77, "#d7e3ff", 8, "center");
+    txt(ctx, "and the Meridian signal opens the path to new Cycles.", W / 2, 89, "#9fb7d9", 8, "center");
+    r(ctx, 28, 105, 264, 54, "#0a1020");
+    r(ctx, 28, 105, 264, 1, p.hudLine);
+    r(ctx, 28, 158, 264, 1, p.hudLine);
     txt(
       ctx,
       `SCORE ${Math.floor(score)} - STAGES ${stagesCleared}/${levels}`,
       W / 2,
-      113,
+      111,
       "#ffe66d",
       8,
       "center"
@@ -3101,28 +4047,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ctx,
       `PICKUPS ${pickupsCollected} - BONUS ${bonusPoints}`,
       W / 2,
-      127,
+      125,
       "#d7e3ff",
       8,
       "center"
     );
-    txt(ctx, `CROWN REWARD +${completeCrownAward}`, W / 2, 141, "#e879f9", 8, "center");
+    txt(ctx, `OBSIDIAN CROWN REWARD +${completeCrownAward}`, W / 2, 139, "#e879f9", 8, "center");
     txt(
       ctx,
       `CYCLE ${cycle} CLEAR - NEXT: CYCLE ${nextC}`,
       W / 2,
-      170,
+      168,
       "#3df2c8",
       10,
       "center"
     );
     if (elapsed >= COMPLETE_SKIP_DELAY) {
       const blink = Math.floor(animTime * 2.4) % 2 === 0;
-      txt(ctx, "PRESS A / B TO CONTINUE", W / 2, 189, blink ? "#ffe66d" : "#9ff3e4", 8, "center");
+      txt(ctx, "PRESS A / B TO CONTINUE", W / 2, 187, blink ? "#ffe66d" : "#9ff3e4", 8, "center");
     } else {
-      txt(ctx, "CROWN SECURED - EPILOGUE", W / 2, 189, "#4e6a94", 8, "center");
+      txt(ctx, "CROWN SECURED - EPILOGUE", W / 2, 187, "#4e6a94", 8, "center");
     }
-    txt(ctx, "PULSE COURT", W / 2, 203, "#4e6a94", 8, "center");
+    txt(ctx, "PULSE COURT - CAMPAIGN ENDING", W / 2, 203, "#4e6a94", 8, "center");
     if (elapsed < HITSTOP_TIME) {
       const a = (1 - elapsed / HITSTOP_TIME) * 0.45;
       ctx.fillStyle = `rgba(255,230,109,${a.toFixed(3)})`;
@@ -3186,14 +4132,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state === "title") {
       return cycle > 1 ? `CYCLE ${cycle} - ORBITAL PULSE LEAGUE` : "ORBITAL PULSE LEAGUE";
     }
-    if (state === "won") return `${cyclePrefix}PRISM CROWN`;
+    if (state === "won") return `${cyclePrefix}GRAND CHAMPION`;
     if (state === "over") return `${cyclePrefix}CORES DEPLETED`;
     const cf = currentConfig();
     if (phase === "intro") return `${cyclePrefix}W${cf.world}-${cf.stage} ${cf.short} READY`;
     if (phase === "point") return `${cyclePrefix}${pointTitle}`;
     if (phase === "clear") return `${cyclePrefix}W${cf.world}-${cf.stage} ${cf.short} CLEAR`;
     if (phase === "defeat") return `${cyclePrefix}MATCH LOST`;
-    if (phase === "complete") return `${cyclePrefix}PRISM CROWN`;
+    if (phase === "complete") return `${cyclePrefix}OBSIDIAN CROWN`;
     return `${cyclePrefix}W${cf.world}-${cf.stage} ${cf.short} ${playerScore}-${cpuScore}`;
   }
 

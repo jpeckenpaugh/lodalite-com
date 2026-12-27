@@ -1,7 +1,11 @@
 // LDL-003 Orbital Defense — Helios Mandate.
-// D-pad strafes/nudges the interceptor, A fires, B wards (World 2).
-// Wave 3 campaign slice: World 1 Helios Perimeter (Dock Ring, Relay Belt,
-// Core Reactor) and World 2 Kestrel Corridor (Kestrel Drift, Tender Run, Lockjaw).
+// D-pad strafes/nudges the interceptor, A fires, B wards (World 2+),
+// X focuses a piercing lance (World 3+) and Y releases Surge overdrive
+// (World 4). Full campaign: 4 worlds x 3 stages (12 stages).
+// W1 Helios Perimeter (Dock Ring, Relay Belt, Core Reactor),
+// W2 Kestrel Corridor (Kestrel Drift, Tender Run, Lockjaw),
+// W3 Halcyon Yard / RECLAIM (Drydock, Foundry Line, Harvest Works),
+// W4 Cinder Forge / DETER (Slag Veil, Marshal's Gate, Forge Heart).
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import {
@@ -15,10 +19,12 @@ const W = 320;
 const H = 240;
 const TOP_HUD = 24;
 const BASE_LINE = 196;
-const LEVEL_COUNT = 6;
+const LEVEL_COUNT = 12;
 const WORLD_NAMES = {
   1: "HELIOS PERIMETER",
   2: "KESTREL CORRIDOR",
+  3: "HALCYON YARD",
+  4: "CINDER FORGE",
 };
 
 const SHIP_MIN_X = 16;
@@ -37,6 +43,10 @@ const SHIELD_TIME = 8;
 const RAPID_TIME = 8;
 const TWIN_TIME = 9;
 const X2_TIME = 10;
+const FOCUS_FIRE_CD = 0.48;
+const FOCUS_PIERCE = 2;
+const SURGE_TIME = 6;
+const SURGE_MAX = 100;
 const CLEAR_TIME = 2.6;
 const CLEAR_SKIP_DELAY = 0.4;
 const WORLD_CLEAR_TIME = 4.0;
@@ -55,6 +65,12 @@ const CLEAR_STORIES = {
   "2-1": "Kestrel Drift swept. Evacuation tenders slip clear.",
   "2-2": "Assayer driven off. The tenders pass the gate.",
   "2-3": "Cinder Breaker falls. Lockjaw gate secured.",
+  "3-1": "Drydock Ring secured. Gantry crews reopen the yard.",
+  "3-2": "Assayer Mk II broken. The Foundry Line runs again.",
+  "3-3": "Cinder Harvester scrapped. Harvest Works reclaimed.",
+  "4-1": "Slag Veil crossed. The forge perimeter is in sight.",
+  "4-2": "Marshal's Gate taken. The Cinder Marshal is broken.",
+  "4-3": "Forge Heart silenced. The Cinder Forge goes dark.",
 };
 
 const OVER_COPY = {
@@ -396,6 +412,273 @@ const STAGE_DEFS = [
     breakerHp: 120,
     clampHp: 4,
   },
+  {
+    id: "3-1",
+    world: 3,
+    stage: 1,
+    worldName: "HALCYON YARD",
+    name: "DRYDOCK",
+    tagline: "RECLAIM THE DRYDOCK RING",
+    clearBonus: 300,
+    mode: "yard-sweep",
+    bg: "#05101a",
+    bgMid: "#0a1c2a",
+    bgLow: "#102a38",
+    starDim: "#1b3a4a",
+    starBright: "#8fe8ff",
+    accent: "#7fe8d8",
+    accent2: "#ffd166",
+    line: "#2a7a86",
+    ring: "#144958",
+    base: "#061018",
+    baseTop: "#1a4552",
+    tower: "#123640",
+    towerMid: "#205564",
+    towerLight: "#358292",
+    towerDark: "#0b222b",
+    window: "#ffd166",
+    windowDim: "#6b5a1c",
+    styles: [
+      { main: "#7fe8d8", dark: "#2a6f75", eye: "#f2ffff" },
+      { main: "#ffd166", dark: "#8a6a1c", eye: "#fff6c8" },
+      { main: "#8fb8ff", dark: "#3b5a99", eye: "#eaf2ff" },
+      { main: "#ff9f6b", dark: "#8f4a22", eye: "#ffe6d2" },
+    ],
+    sweepDuration: 46,
+    dropChance: 0.2,
+    supplyInterval: 10,
+    foeDroneHp: 2,
+    foeCruiserHp: 4,
+    foeHaulerHp: 7,
+    foeShotSpeed: 88,
+    foeMix: ["drone", "drone", "cruiser", "drone", "hauler", "cruiser"],
+  },
+  {
+    id: "3-2",
+    world: 3,
+    stage: 2,
+    worldName: "HALCYON YARD",
+    name: "FOUNDRY LINE",
+    tagline: "BREAK THE ASSAYER MK II",
+    clearBonus: 360,
+    mode: "yard-rival",
+    bg: "#0b1014",
+    bgMid: "#142028",
+    bgLow: "#1c2c30",
+    starDim: "#33484a",
+    starBright: "#ffd166",
+    accent: "#ffd166",
+    accent2: "#7fe8d8",
+    line: "#6b5a2a",
+    ring: "#3a3418",
+    base: "#10100c",
+    baseTop: "#3a3018",
+    tower: "#2a2416",
+    towerMid: "#4a3c22",
+    towerLight: "#75602f",
+    towerDark: "#1a150c",
+    window: "#ffd166",
+    windowDim: "#6b4a1c",
+    styles: [
+      { main: "#ffd166", dark: "#8a6a1c", eye: "#fff6c8" },
+      { main: "#7fe8d8", dark: "#2a6f75", eye: "#f2ffff" },
+      { main: "#ff9f6b", dark: "#8f4a22", eye: "#ffe6d2" },
+      { main: "#d7e2ec", dark: "#66788a", eye: "#8fe8ff" },
+    ],
+    dropChance: 0.22,
+    supplyInterval: 10.5,
+    rivalHp: 72,
+    rivalPlate: 4,
+    foeDroneHp: 2,
+    foeCruiserHp: 4,
+    foeHaulerHp: 7,
+    foeShotSpeed: 92,
+    foeMix: ["drone", "cruiser", "drone", "hauler", "drone", "cruiser"],
+  },
+  {
+    id: "3-3",
+    world: 3,
+    stage: 3,
+    worldName: "HALCYON YARD",
+    name: "HARVEST WORKS",
+    tagline: "SCRAP THE CINDER HARVESTER",
+    clearBonus: 480,
+    mode: "yard-boss",
+    bg: "#071018",
+    bgMid: "#0d2028",
+    bgLow: "#143038",
+    starDim: "#24444a",
+    starBright: "#7fe8d8",
+    accent: "#7fe8d8",
+    accent2: "#ffd166",
+    line: "#2a7a86",
+    ring: "#144958",
+    base: "#061018",
+    baseTop: "#1a4552",
+    tower: "#123640",
+    towerMid: "#205564",
+    towerLight: "#358292",
+    towerDark: "#0b222b",
+    window: "#ffd166",
+    windowDim: "#6b5a1c",
+    styles: [
+      { main: "#7fe8d8", dark: "#2a6f75", eye: "#f2ffff" },
+      { main: "#ffd166", dark: "#8a6a1c", eye: "#fff6c8" },
+      { main: "#ff9f6b", dark: "#8f4a22", eye: "#ffe6d2" },
+      { main: "#d7e2ec", dark: "#66788a", eye: "#8fe8ff" },
+    ],
+    harvesterHp: 82,
+    harvesterPlate: 4,
+    dropChance: 0.22,
+    supplyInterval: 10,
+    foeDroneHp: 2,
+    foeCruiserHp: 4,
+    foeHaulerHp: 6,
+    foeShotSpeed: 92,
+    foeMix: ["drone", "drone", "cruiser", "hauler", "drone", "cruiser"],
+  },
+  {
+    id: "4-1",
+    world: 4,
+    stage: 1,
+    worldName: "CINDER FORGE",
+    name: "SLAG VEIL",
+    tagline: "CROSS THE SLAG VEIL",
+    clearBonus: 400,
+    mode: "forge-sweep",
+    bg: "#140607",
+    bgMid: "#240a0b",
+    bgLow: "#341010",
+    starDim: "#4a2020",
+    starBright: "#ffd6a0",
+    accent: "#ffb347",
+    accent2: "#fff3b0",
+    line: "#8a3a22",
+    ring: "#4a1a12",
+    base: "#120708",
+    baseTop: "#3a1410",
+    tower: "#2e1114",
+    towerMid: "#4a1c1c",
+    towerLight: "#6e2b25",
+    towerDark: "#1a080a",
+    window: "#fff3b0",
+    windowDim: "#7a4a1c",
+    styles: [
+      { main: "#ff8a4a", dark: "#8f3a1c", eye: "#fff3b0" },
+      { main: "#ffd166", dark: "#8a6a1c", eye: "#fff6c8" },
+      { main: "#fff3b0", dark: "#998f66", eye: "#ffffff" },
+      { main: "#ff4d6d", dark: "#8f1d33", eye: "#ffd6de" },
+    ],
+    sweepDuration: 52,
+    forgeSlag: true,
+    asteroidInterval: 3.2,
+    asteroidHp: 3,
+    asteroidVyMin: 62,
+    asteroidVyMax: 96,
+    dropChance: 0.22,
+    supplyInterval: 10,
+    foeDroneHp: 2,
+    foeCruiserHp: 4,
+    foeHaulerHp: 8,
+    foeShotSpeed: 98,
+    foeMix: ["drone", "cruiser", "drone", "hauler", "drone", "cruiser"],
+  },
+  {
+    id: "4-2",
+    world: 4,
+    stage: 2,
+    worldName: "CINDER FORGE",
+    name: "MARSHAL'S GATE",
+    tagline: "GAUNTLET - REMATCH AND MARSHAL",
+    clearBonus: 500,
+    mode: "forge-gauntlet",
+    bg: "#12070a",
+    bgMid: "#200b10",
+    bgLow: "#2e1016",
+    starDim: "#4a2028",
+    starBright: "#ffd166",
+    accent: "#ff7a5c",
+    accent2: "#ffd166",
+    line: "#7a2a2a",
+    ring: "#3e1218",
+    base: "#120709",
+    baseTop: "#3a1418",
+    tower: "#2e1116",
+    towerMid: "#4a1c22",
+    towerLight: "#6e2b30",
+    towerDark: "#1a080c",
+    window: "#ffd166",
+    windowDim: "#7a3b20",
+    styles: [
+      { main: "#ff7a5c", dark: "#8f2a1c", eye: "#ffe0d0" },
+      { main: "#ffd166", dark: "#8a6a1c", eye: "#fff6c8" },
+      { main: "#fff3b0", dark: "#998f66", eye: "#ffffff" },
+      { main: "#c9d4ff", dark: "#4f5d8f", eye: "#f2f5ff" },
+    ],
+    forgeSlag: true,
+    asteroidInterval: 3.6,
+    asteroidHp: 3,
+    asteroidVyMin: 64,
+    asteroidVyMax: 98,
+    dropChance: 0.24,
+    supplyInterval: 9.5,
+    rivalHp: 56,
+    rivalPlate: 3,
+    gauntletRivalHp: 44,
+    marshalHp: 68,
+    marshalArmor: 4,
+    foeDroneHp: 2,
+    foeCruiserHp: 4,
+    foeHaulerHp: 8,
+    foeShotSpeed: 96,
+    foeMix: ["drone", "cruiser", "hauler", "drone", "cruiser", "drone"],
+  },
+  {
+    id: "4-3",
+    world: 4,
+    stage: 3,
+    worldName: "CINDER FORGE",
+    name: "FORGE HEART",
+    tagline: "SILENCE THE FORGE HEART",
+    clearBonus: 700,
+    mode: "forge-boss",
+    bg: "#1a0506",
+    bgMid: "#2c0808",
+    bgLow: "#3e0c0c",
+    starDim: "#5a1e1e",
+    starBright: "#fff3b0",
+    accent: "#ff7a3d",
+    accent2: "#fff3b0",
+    line: "#a33a22",
+    ring: "#5a1a10",
+    base: "#140506",
+    baseTop: "#4a1410",
+    tower: "#351014",
+    towerMid: "#551a1a",
+    towerLight: "#7a2a22",
+    towerDark: "#1e080a",
+    window: "#fff3b0",
+    windowDim: "#8a4a1c",
+    styles: [
+      { main: "#ff7a3d", dark: "#8f2a1c", eye: "#fff3b0" },
+      { main: "#fff3b0", dark: "#998f66", eye: "#ffffff" },
+      { main: "#ff4d6d", dark: "#8f1d33", eye: "#ffd6de" },
+      { main: "#ffd166", dark: "#8a6a1c", eye: "#fff6c8" },
+    ],
+    forgeHp: 120,
+    forgeSlag: true,
+    asteroidInterval: 3.8,
+    asteroidHp: 3,
+    asteroidVyMin: 66,
+    asteroidVyMax: 100,
+    dropChance: 0.24,
+    supplyInterval: 9,
+    foeDroneHp: 2,
+    foeCruiserHp: 4,
+    foeHaulerHp: 8,
+    foeShotSpeed: 100,
+    foeMix: ["drone", "cruiser", "drone", "hauler", "cruiser", "drone"],
+  },
 ];
 
 function clamp(v, lo, hi) {
@@ -426,6 +709,7 @@ function makePlayer() {
     wardTimer: 0,
     wardCooldown: 0,
     wardBuffer: 0,
+    focusing: false,
   };
 }
 
@@ -468,6 +752,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let breaker = null;
   let w2ExitPending = false;
   let w2ExitTimer = 0;
+
+  // World 3-4 (Halcyon Yard / Cinder Forge) state.
+  let yardTime = 0;
+  let yardEvents = [];
+  let foes = [];
+  let rival = null;
+  let rivalQueue = [];
+  let gauntletDelay = 0;
+  let harvester = null;
+  let forge = null;
+  let surge = 0;
+  let surgeTimer = 0;
+  let masteryPromptTimer = 0;
+  let masteryPromptText = "";
+  let masteryPromptColor = "#8fe8ff";
 
   let player = makePlayer();
   let formation = null;
@@ -591,6 +890,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     breaker = null;
     w2ExitPending = false;
     w2ExitTimer = 0;
+    yardTime = 0;
+    yardEvents = [];
+    foes = [];
+    rival = null;
+    rivalQueue = [];
+    gauntletDelay = 0;
+    harvester = null;
+    forge = null;
+    surge = 0;
+    surgeTimer = 0;
+    masteryPromptTimer = 0;
+    masteryPromptText = "";
+    masteryPromptColor = "#8fe8ff";
 
     player = makePlayer();
     formation = null;
@@ -649,6 +961,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       raw.cycle <= 99
         ? normalizeCycle(raw.cycle)
         : 1;
+    let surgeN = Number(raw.surge == null ? 0 : raw.surge);
+    if (!Number.isFinite(surgeN) || surgeN < 0) surgeN = 0;
+    surgeN = Math.min(SURGE_MAX, Math.floor(surgeN));
     return {
       v: 1,
       seed: seedN,
@@ -659,6 +974,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       score: Math.floor(scoreN),
       lives: livesN,
       evacueesSaved: evacN,
+      surge: surgeN,
     };
   }
 
@@ -755,6 +1071,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     tutorialWardDone = false;
     wardPromptTimer = 0;
     w2BonusGiven = false;
+    yardTime = 0;
+    yardEvents = [];
+    foes = [];
+    rival = null;
+    rivalQueue = [];
+    gauntletDelay = 0;
+    harvester = null;
+    forge = null;
+    surgeTimer = 0;
+    masteryPromptTimer = 0;
+    masteryPromptText = "";
+    masteryPromptColor = "#8fe8ff";
     boss = null;
     laser = null;
     formation = null;
@@ -771,34 +1099,39 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     player.wardTimer = 0;
     player.wardCooldown = 0;
     player.wardBuffer = 0;
+    player.focusing = false;
 
     supplyTimer = Math.min(7, cfg.supplyInterval * 0.65);
 
-    if (cfg.mode === "formation") {
-      startFormationWave(0);
-    } else if (cfg.mode === "boss") {
-      const bossHp = enemyHp(cfg.bossHp);
-      boss = {
-        x: W / 2,
-        y: 64,
-        hp: bossHp,
-        maxHp: bossHp,
-        dir: 1,
-        fireTimer: pt(1.4),
-        turretSide: -1,
-        flash: 0,
-        phase: 1,
-      };
-      bossSpawnTimer = pt(1.8);
-      asteroidTimer = pt(2.2);
-      laser = {
-        state: "idle",
-        x: W / 2,
-        timer: pt(cfg.laserInterval * 0.7),
-        hit: false,
-      };
-    } else {
+    if (cfg.world === 1) {
+      if (cfg.mode === "formation") {
+        startFormationWave(0);
+      } else if (cfg.mode === "boss") {
+        const bossHp = enemyHp(cfg.bossHp);
+        boss = {
+          x: W / 2,
+          y: 64,
+          hp: bossHp,
+          maxHp: bossHp,
+          dir: 1,
+          fireTimer: pt(1.4),
+          turretSide: -1,
+          flash: 0,
+          phase: 1,
+        };
+        bossSpawnTimer = pt(1.8);
+        asteroidTimer = pt(2.2);
+        laser = {
+          state: "idle",
+          x: W / 2,
+          timer: pt(cfg.laserInterval * 0.7),
+          hit: false,
+        };
+      }
+    } else if (cfg.world === 2) {
       setupWorld2();
+    } else {
+      setupYardForge();
     }
 
     if (cycle > 1 && level === 1) {
@@ -828,6 +1161,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       score,
       lives,
       evacueesSaved,
+      surge: Math.floor(surge),
     };
   }
 
@@ -838,6 +1172,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     score = cp.score;
     lives = cp.lives;
     evacueesSaved = cp.evacueesSaved || 0;
+    surge = clamp(Math.floor(Number(cp.surge) || 0), 0, SURGE_MAX);
     state = "playing";
     restoredCheckpoint = null;
     pendingNextCheckpoint = null;
@@ -928,9 +1263,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
     const gained = award(25);
+    addSurge(6);
     addFlash(p.x, p.y, def.color, 8);
     addFloater(p.x, p.y - 8, `+${gained}`, def.color);
     setNotice(`${def.name}${extra}`, def.color);
+  }
+
+  function addSurge(amount) {
+    if (cfg.world < 3) return;
+    surge = clamp(surge + amount, 0, SURGE_MAX);
   }
 
   function makeShipShards(x, y) {
@@ -954,10 +1295,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function getOverCopy(reason) {
     const base = OVER_COPY[reason] || OVER_COPY["INTERCEPTOR LOST"];
-    const msg =
-      reason === "INTERCEPTOR LOST" && world === 1 && base.heliosMessage
-        ? base.heliosMessage
-        : base.message;
+    let msg = base.message;
+    if (reason === "INTERCEPTOR LOST") {
+      if (world === 1 && base.heliosMessage) msg = base.heliosMessage;
+      else if (world === 3) msg = "Interceptor lost - Cinder Swarm overran Halcyon Yard.";
+      else if (world === 4) msg = "Interceptor lost - the Cinder Forge broke the last line.";
+    }
     return { title: base.title, message: msg, sub: base.sub };
   }
 
@@ -1100,6 +1443,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       raiders = [];
       siphons = [];
       if (breaker) breaker.clamp = null;
+    } else if (cfg.world >= 3) {
+      foes = [];
+      rival = null;
+      rivalQueue = [];
+      gauntletDelay = 0;
+      harvester = null;
+      forge = null;
+      yardEvents = [];
+      asteroids = [];
     }
   }
 
@@ -1114,6 +1466,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     w2Lanes = [];
     shotQueue = [];
     bullets = [];
+    foes = [];
+    rival = null;
+    harvester = null;
+    forge = null;
     const baseWin = 500 * tuning.scoreMul;
     score += Math.round(baseWin);
     stageCheckpoint = null;
@@ -1128,9 +1484,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       score: 0,
       lives: START_LIVES,
       evacueesSaved: 0,
+      surge: 0,
     };
     const nextTune = cycleTuning(next);
-    message = `CYCLE ${cycle} CLEAR - Kestrel Corridor open, ${evacueesSaved} evacuees saved. Next: CYCLE ${next} (enemy x${fmtMul(nextTune.enemyHpMul)}, bonus x${fmtMul(nextTune.bonusMul)}).`;
+    message = `CYCLE ${cycle} COMPLETE - Forge Heart silenced, Halcyon Yard reclaimed, ${evacueesSaved} evacuees saved. Next: CYCLE ${next} (enemy x${fmtMul(nextTune.enemyHpMul)}, bonus x${fmtMul(nextTune.bonusMul)}).`;
   }
 
   function finishCampaign() {
@@ -1143,7 +1500,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function advanceLevel() {
     if (level < LEVEL_COUNT) {
-      if (level === 3) {
+      if (level % 3 === 0) {
         phase = "worldclear";
         phaseTimer = WORLD_CLEAR_TIME;
         enemyShots = [];
@@ -1458,7 +1815,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function updateAsteroids(step) {
     const p = pressure();
     asteroidTimer -= step;
-    if (asteroidTimer <= 0 && boss) {
+    if (asteroidTimer <= 0 && (boss || cfg.forgeSlag)) {
       asteroidTimer = pt(cfg.asteroidInterval);
       const hp = enemyHp(cfg.asteroidHp || 3);
       asteroids.push({
@@ -2446,6 +2803,869 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // World 3-4 — Halcyon Yard (RECLAIM) and Cinder Forge (DETER)
+  // X Focus lance, Y Surge overdrive, named rivals, gauntlet and final boss.
+  // ---------------------------------------------------------------------------
+
+  function setupYardForge() {
+    yardTime = 0;
+    foes = [];
+    rival = null;
+    rivalQueue = [];
+    gauntletDelay = 0;
+    harvester = null;
+    forge = null;
+    yardEvents = [];
+    masteryPromptTimer = 0;
+    const t = (sec) => pt(sec);
+    if (cfg.id === "3-1") {
+      yardEvents = [
+        { t: t(3.0), type: "tutorialX", done: false },
+        { t: t(6.0), type: "foeBurst", count: 2, done: false },
+        { t: t(12.0), type: "foeBurst", count: 2, done: false },
+        { t: t(18.0), type: "foeBurst", count: 3, done: false },
+        { t: t(24.0), type: "foeBurst", count: 3, done: false },
+        { t: t(28.0), type: "supply", kind: "repair", done: false },
+        { t: t(30.5), type: "foeBurst", count: 3, done: false },
+        { t: t(36.5), type: "foeBurst", count: 3, done: false },
+        { t: t(41.5), type: "foeBurst", count: 4, done: false },
+      ];
+    } else if (cfg.id === "3-2") {
+      yardEvents = [
+        { t: t(2.2), type: "rival", kind: "assayer2", done: false },
+        { t: t(10.0), type: "foeBurst", count: 2, done: false },
+        { t: t(19.0), type: "foeBurst", count: 2, done: false },
+        { t: t(22.0), type: "supply", kind: "repair", done: false },
+        { t: t(28.0), type: "foeBurst", count: 2, done: false },
+        { t: t(37.0), type: "foeBurst", count: 2, done: false },
+        { t: t(46.0), type: "foeBurst", count: 2, done: false },
+      ];
+    } else if (cfg.id === "3-3") {
+      yardEvents = [
+        { t: t(1.8), type: "harvester", done: false },
+        { t: t(14.0), type: "supply", kind: "repair", done: false },
+        { t: t(18.0), type: "foeBurst", count: 2, done: false },
+        { t: t(31.0), type: "foeBurst", count: 2, done: false },
+        { t: t(34.0), type: "supply", kind: "repair", done: false },
+        { t: t(46.0), type: "foeBurst", count: 2, done: false },
+      ];
+    } else if (cfg.id === "4-1") {
+      yardEvents = [
+        { t: t(3.0), type: "tutorialY", done: false },
+        { t: t(6.0), type: "foeBurst", count: 2, done: false },
+        { t: t(12.0), type: "foeBurst", count: 3, done: false },
+        { t: t(18.0), type: "foeBurst", count: 3, done: false },
+        { t: t(24.0), type: "foeBurst", count: 3, done: false },
+        { t: t(28.0), type: "supply", kind: "repair", done: false },
+        { t: t(30.5), type: "foeBurst", count: 4, done: false },
+        { t: t(36.5), type: "foeBurst", count: 4, done: false },
+        { t: t(42.5), type: "foeBurst", count: 4, done: false },
+        { t: t(48.0), type: "foeBurst", count: 4, done: false },
+      ];
+    } else if (cfg.id === "4-2") {
+      rivalQueue = ["assayer2", "marshal"];
+      yardEvents = [
+        { t: t(2.2), type: "gauntletStart", done: false },
+        { t: t(15.0), type: "foeBurst", count: 2, done: false },
+        { t: t(20.0), type: "supply", kind: "repair", done: false },
+        { t: t(29.0), type: "foeBurst", count: 2, done: false },
+        { t: t(36.0), type: "supply", kind: "repair", done: false },
+        { t: t(43.0), type: "foeBurst", count: 2, done: false },
+      ];
+    } else {
+      yardEvents = [
+        { t: t(1.8), type: "forge", done: false },
+        { t: t(18.0), type: "foeBurst", count: 2, done: false },
+        { t: t(22.0), type: "supply", kind: "repair", done: false },
+        { t: t(34.0), type: "foeBurst", count: 2, done: false },
+        { t: t(38.0), type: "supply", kind: "repair", done: false },
+        { t: t(52.0), type: "foeBurst", count: 2, done: false },
+      ];
+    }
+    if (cfg.forgeSlag) asteroidTimer = pt((cfg.asteroidInterval || 3.4) * 0.75);
+  }
+
+  function rivalName(kind) {
+    return kind === "marshal" ? "CINDER MARSHAL" : "ASSAYER MK II";
+  }
+
+  function spawnFoe(kind, x) {
+    const baseHp =
+      kind === "hauler"
+        ? cfg.foeHaulerHp || 7
+        : kind === "cruiser"
+          ? cfg.foeCruiserHp || 4
+          : cfg.foeDroneHp || 2;
+    const hp = enemyHp(baseHp);
+    const p = pressure();
+    const px = x == null ? rng.int(26, W - 26) : clamp(x, 18, W - 18);
+    foes.push({
+      kind,
+      x: px,
+      baseX: px,
+      y: TOP_HUD - 8,
+      vx: (rng.next() * 22 - 11) * p,
+      vy:
+        ((kind === "hauler" ? 30 : kind === "cruiser" ? 38 : 48) +
+          rng.next() * 10) *
+        p,
+      amp: 8 + rng.next() * 10,
+      phase: rng.next() * Math.PI * 2,
+      age: rng.next() * 2,
+      shotTimer: pt(2.4 + rng.next() * 1.8),
+      styleIdx: rng.int(0, cfg.styles.length - 1),
+      hp,
+      maxHp: hp,
+    });
+  }
+
+  function spawnFoeBurst(count) {
+    const n = Math.max(1, count | 0);
+    const mix = cfg.foeMix || ["drone", "cruiser"];
+    const maxFoes = 10 + (pressure() >= 1.25 ? 2 : 0);
+    for (let i = 0; i < n; i += 1) {
+      if (foes.length >= maxFoes) break;
+      const kind = mix[rng.int(0, mix.length - 1)];
+      const x = 26 + rng.next() * (W - 52);
+      spawnFoe(kind, x);
+    }
+  }
+
+  function setMasteryPrompt(text, color, time = 4.2) {
+    masteryPromptText = text;
+    masteryPromptColor = color;
+    masteryPromptTimer = time;
+  }
+
+  function spawnRival(kind) {
+    const isMarshal = kind === "marshal";
+    const baseHp = isMarshal
+      ? cfg.marshalHp || 110
+      : cfg.id === "4-2"
+        ? cfg.gauntletRivalHp || 44
+        : cfg.rivalHp || 80;
+    const hp = enemyHp(baseHp);
+    const plate = isMarshal ? 0 : cfg.rivalPlate || 4;
+    rival = {
+      kind,
+      x: W / 2,
+      y: -24,
+      targetY: 64,
+      dir: 1,
+      hp,
+      maxHp: hp,
+      flash: 0,
+      phase: 1,
+      age: 0,
+      entering: true,
+      enterTimer: pt(1.0),
+      burstTimer: pt(2.4),
+      laneTimer: pt(5.0),
+      addTimer: pt(10.5),
+      pause: 0,
+      plate,
+      plateMax: plate,
+      armor: isMarshal ? cfg.marshalArmor || 8 : 0,
+      armorMax: isMarshal ? cfg.marshalArmor || 8 : 0,
+    };
+    const nm = rivalName(kind);
+    if (cfg.id === "4-2") {
+      setBanner(
+        `GAUNTLET: ${nm}`,
+        isMarshal ? "FINAL RIVAL - BREAK THE ARCS" : "REMATCH - ASSAYER MK II",
+        1.6,
+        cfg.accent,
+        true,
+      );
+    } else {
+      setBanner(nm, "PLATING BLOCKS SHOTS - FOCUS PIERCES", 1.6, cfg.accent, true);
+    }
+    addFlash(W / 2, 44, cfg.accent, 10);
+  }
+
+  function spawnHarvester() {
+    const hp = enemyHp(cfg.harvesterHp || 125);
+    const plate = cfg.harvesterPlate || 6;
+    harvester = {
+      x: W / 2,
+      y: -30,
+      targetY: 60,
+      dir: 1,
+      hp,
+      maxHp: hp,
+      flash: 0,
+      phase: 1,
+      age: 0,
+      entering: true,
+      enterTimer: pt(1.4),
+      pause: pt(1.0),
+      plate,
+      plateMax: plate,
+      burstTimer: pt(2.6),
+      laneTimer: pt(5.2),
+      addTimer: pt(11.0),
+      spiralTimer: pt(1.4),
+      spiralStep: 0,
+    };
+    setBanner("CINDER HARVESTER", "BREAK THE FRONT PLATE - FOCUS PIERCES", 1.6, cfg.accent);
+  }
+
+  function spawnForge() {
+    const hp = enemyHp(cfg.forgeHp || 150);
+    forge = {
+      x: W / 2,
+      y: -34,
+      targetY: 60,
+      dir: 1,
+      hp,
+      maxHp: hp,
+      flash: 0,
+      phase: 1,
+      age: 0,
+      entering: true,
+      enterTimer: pt(1.6),
+      pause: pt(0.8),
+      burstTimer: pt(2.5),
+      laneTimer: pt(3.8),
+      addTimer: pt(10.5),
+      spiralTimer: pt(1.45),
+      spiralStep: 0,
+      lanceTimer: pt(3.4),
+    };
+    setBanner("FORGE HEART", "FINAL STRONGHOLD - ALL VERBS ONLINE", 1.8, cfg.accent);
+  }
+
+  function handleYardEvent(e) {
+    if (e.type === "tutorialX") {
+      setMasteryPrompt("HOLD X + A - FOCUS LANCE", "#8fe8ff");
+      setNotice("HOLD X + A - FOCUS LANCE", "#8fe8ff");
+      addFlash(player.x, player.y - 10, "#8fe8ff", 6);
+    } else if (e.type === "tutorialY") {
+      surge = Math.max(surge, SURGE_MAX);
+      setMasteryPrompt("TAP Y - SURGE OVERDRIVE", "#ffd166");
+      setNotice("SURGE READY - TAP Y FOR OVERDRIVE", "#ffd166");
+      addFlash(player.x, player.y - 10, "#ffd166", 8);
+    } else if (e.type === "foeBurst") {
+      spawnFoeBurst(e.count || 2);
+    } else if (e.type === "supply") {
+      spawnPickup(160, TOP_HUD + 2, e.kind || nextSupplyType());
+    } else if (e.type === "rival") {
+      spawnRival(e.kind || "assayer2");
+    } else if (e.type === "gauntletStart") {
+      if (rivalQueue.length > 0 && !rival) spawnRival(rivalQueue.shift());
+    } else if (e.type === "harvester") {
+      spawnHarvester();
+    } else if (e.type === "forge") {
+      spawnForge();
+    }
+  }
+
+  function updateFoes(step) {
+    const p = pressure();
+    for (let i = foes.length - 1; i >= 0; i -= 1) {
+      const f = foes[i];
+      f.age += step;
+      f.baseX = clamp(f.baseX + f.vx * step, 16, W - 16);
+      f.y += f.vy * step;
+      f.x = clamp(f.baseX + Math.sin(f.age * 2.0 + f.phase) * f.amp, 14, W - 14);
+      if (f.y > H + 14) {
+        foes.splice(i, 1);
+        continue;
+      }
+      const hw = f.kind === "hauler" ? 15 : f.kind === "cruiser" ? 11 : 9;
+      const hh = f.kind === "hauler" ? 11 : f.kind === "cruiser" ? 8 : 6;
+      f.shotTimer -= step;
+      if (f.shotTimer <= 0 && f.y > TOP_HUD + 12 && f.y < BASE_LINE - 38) {
+        f.shotTimer = pt(
+          f.kind === "hauler" ? 3.3 : f.kind === "cruiser" ? 3.5 : 4.0,
+        );
+        const sy = f.y + 6;
+        const spd = (cfg.foeShotSpeed || 90) * 0.8 * p;
+        if (f.kind === "hauler") {
+          const base = Math.atan2(player.y - sy, player.x - f.x);
+          const offs = [-0.26, 0, 0.26];
+          for (let k = 0; k < offs.length; k += 1) {
+            enemyShots.push({
+              x: f.x,
+              y: sy,
+              vx: Math.cos(base + offs[k]) * spd,
+              vy: Math.sin(base + offs[k]) * spd,
+              kind: "forge",
+            });
+          }
+        } else {
+          const dx = player.x - f.x;
+          const dy = player.y - sy;
+          const len = Math.hypot(dx, dy) || 1;
+          enemyShots.push({
+            x: f.x,
+            y: sy,
+            vx: (dx / len) * spd,
+            vy: (dy / len) * spd,
+            kind: "forge",
+          });
+        }
+        addFlash(f.x, sy, "#ffb347", 2);
+      }
+      if (
+        Math.abs(f.x - player.x) <= hw + 5 &&
+        Math.abs(f.y - player.y) <= hh + 5
+      ) {
+        addFlash(f.x, f.y, "#ffb347", 6);
+        foes.splice(i, 1);
+        if (player.invuln <= 0) {
+          damagePlayer("foe");
+          if (state !== "playing" || phase !== "play") return;
+        }
+        continue;
+      }
+      if (f.y + hh >= BASE_LINE) {
+        addFlash(f.x, BASE_LINE, "#ff7a6b", 6);
+        addFloater(f.x, BASE_LINE - 8, "ESCAPED", "#ffb347");
+        foes.splice(i, 1);
+      }
+    }
+  }
+
+  function foeScore(kind) {
+    const base = kind === "hauler" ? 70 : kind === "cruiser" ? 40 : 20;
+    return base + level * 4;
+  }
+
+  function hitFoe(f, dmg, x, y) {
+    const amount = Math.max(1, dmg || 1);
+    f.hp -= amount;
+    if (f.hp > 0) {
+      addFlash(x, y, "#ffd166", 4);
+      return false;
+    }
+    const style = cfg.styles[f.styleIdx % cfg.styles.length];
+    addFlash(f.x, f.y, style.main, 7);
+    const gained = award(foeScore(f.kind));
+    addFloater(f.x, f.y - 8, `+${gained}`, cfg.accent2);
+    maybeDrop(f.x, f.y);
+    addSurge(2);
+    return true;
+  }
+
+  function updateRival(step) {
+    const r = rival;
+    if (!r) return;
+    r.age += step;
+    if (r.flash > 0) r.flash = Math.max(0, r.flash - step);
+    if (r.entering) {
+      r.enterTimer -= step;
+      const k = clamp(1 - r.enterTimer / pt(1.0), 0, 1);
+      r.y = -24 + (r.targetY + 24) * k;
+      if (r.enterTimer <= 0) {
+        r.entering = false;
+        r.y = r.targetY;
+      }
+      return;
+    }
+    if (r.pause > 0) {
+      r.pause = Math.max(0, r.pause - step);
+      return;
+    }
+    const p = pressure();
+    const isMarshal = r.kind === "marshal";
+    const speed = isMarshal ? 24 : 34;
+    r.x += speed * p * r.dir * step;
+    const edge = isMarshal ? 84 : 70;
+    if (r.x < edge) {
+      r.x = edge;
+      r.dir = 1;
+    } else if (r.x > W - edge) {
+      r.x = W - edge;
+      r.dir = -1;
+    }
+    r.y = r.targetY + Math.sin(r.age * 1.8) * 4;
+    const frac = Math.max(0, r.hp) / r.maxHp;
+    const np = frac > 0.5 ? 1 : 2;
+    if (np !== r.phase) {
+      r.phase = np;
+      r.pause = pt(0.8);
+      r.laneTimer = pt(1.8);
+      enemyShots = [];
+      shotQueue = [];
+      w2Lanes = [];
+      setBanner(
+        `${rivalName(r.kind)} PHASE 2`,
+        isMarshal ? "ARC BARRAGE - KEEP MOVING" : "SWEEP LOCK - MIND THE LANES",
+        1.2,
+        "#ffd166",
+        true,
+      );
+      return;
+    }
+    r.burstTimer -= step;
+    if (r.burstTimer <= 0) {
+      r.burstTimer = pt(isMarshal ? 2.15 : 2.45);
+      const sy = r.y + 14;
+      const spd = (isMarshal ? 90 : 88) * p;
+      queueAimedShot(0, r.x, sy, 0, spd, "boss");
+      queueAimedShot(0.16, r.x, sy, 0.18, spd, "boss");
+      if (r.phase >= 2) queueAimedShot(0.32, r.x, sy, -0.18, spd, "boss");
+      addFlash(r.x, sy, "#ffb347", 3);
+    }
+    r.laneTimer -= step;
+    if (r.laneTimer <= 0) {
+      r.laneTimer = pt(isMarshal ? 4.4 : 5.2);
+      const lanes = [48, 104, 160, 216, 272];
+      const avoid = rng.int(0, lanes.length - 1);
+      const count = isMarshal ? 2 : 1;
+      let fired = 0;
+      for (let i = 0; i < lanes.length && fired < count; i += 1) {
+        if (i === avoid || i === (avoid + 2) % 5) continue;
+        spawnW2Lane(lanes[i], pt(1.3), (isMarshal ? 66 : 60) * p, "crossfire");
+        fired += 1;
+      }
+    }
+    r.addTimer -= step;
+    if (r.addTimer <= 0) {
+      r.addTimer = pt(isMarshal ? 10.0 : 11.0);
+      if (foes.length < 2) spawnFoe(rng.next() < 0.5 ? "drone" : "cruiser");
+    }
+  }
+
+  function damageRival(dmg, x, y, b) {
+    const r = rival;
+    if (!r || r.entering) return;
+    const amount = Math.max(1, dmg || 1);
+    const isFocus = Boolean(b && b.focus);
+    r.flash = 0.12;
+    if (r.kind === "assayer2" && r.plate > 0 && !isFocus) {
+      r.plate = Math.max(0, r.plate - amount);
+      addFlash(x, y, "#ffd166", 4);
+      if (r.plate <= 0) {
+        addFloater(r.x, r.y - 22, "PLATE BROKEN", "#8fe8ff");
+        setNotice("ASSAYER PLATING BROKEN", "#8fe8ff");
+        addFlash(r.x, r.y, "#8fe8ff", 10);
+      }
+      return;
+    }
+    if (r.kind === "marshal" && r.armor > 0) {
+      if (isFocus) {
+        r.armor = Math.max(0, r.armor - amount * 2);
+        r.hp -= amount;
+        addFlash(x, y, "#8fe8ff", 5);
+      } else {
+        r.armor = Math.max(0, r.armor - amount);
+        addFlash(x, y, "#ffd166", 4);
+      }
+      if (r.armor <= 0) {
+        setNotice("MARSHAL ARCS DOWN", "#8fe8ff");
+        addFlash(r.x, r.y, "#8fe8ff", 10);
+      }
+    } else {
+      r.hp -= amount;
+      addFlash(x, y, isFocus ? "#8fe8ff" : "#ffd166", 4);
+    }
+    if (r.hp <= 0) {
+      r.hp = 0;
+      defeatRival();
+    }
+  }
+
+  function defeatRival() {
+    const r = rival;
+    if (!r) return;
+    const isMarshal = r.kind === "marshal";
+    const gained = award(isMarshal ? 700 : 450);
+    addFloater(r.x, r.y - 22, `+${gained}`, "#ffd166");
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * Math.PI * 2;
+      addFlash(
+        r.x + Math.cos(a) * 28,
+        r.y + Math.sin(a) * 16,
+        i % 2 === 0 ? "#ffd166" : "#ff6b4a",
+        6,
+      );
+    }
+    spawnPickup(
+      clamp(r.x, 24, W - 24),
+      r.y,
+      rivalQueue.length > 0 ? "repair" : nextSupplyType(),
+    );
+    rival = null;
+    enemyShots = [];
+    shotQueue = [];
+    w2Lanes = [];
+    if (rivalQueue.length > 0) {
+      gauntletDelay = pt(2.0);
+      setBanner(
+        `${rivalName(r.kind)} DOWN`,
+        `NEXT: ${rivalName(rivalQueue[0])} INBOUND`,
+        1.8,
+        "#ffd166",
+      );
+    } else if (cfg.mode === "yard-rival" || cfg.mode === "forge-gauntlet") {
+      foes = [];
+      clearLevel();
+    }
+  }
+
+  function updateHarvester(step) {
+    const h = harvester;
+    if (!h) return;
+    h.age += step;
+    if (h.flash > 0) h.flash = Math.max(0, h.flash - step);
+    if (h.entering) {
+      h.enterTimer -= step;
+      const k = clamp(1 - h.enterTimer / pt(1.4), 0, 1);
+      h.y = -30 + (h.targetY + 30) * k;
+      if (h.enterTimer <= 0) {
+        h.entering = false;
+        h.y = h.targetY;
+        h.pause = pt(0.8);
+      }
+      return;
+    }
+    if (h.pause > 0) {
+      h.pause = Math.max(0, h.pause - step);
+      return;
+    }
+    const p = pressure();
+    const frac = Math.max(0, h.hp) / h.maxHp;
+    const np = frac > 0.66 ? 1 : frac > 0.33 ? 2 : 3;
+    if (np !== h.phase) {
+      h.phase = np;
+      h.pause = pt(0.8);
+      enemyShots = [];
+      shotQueue = [];
+      w2Lanes = [];
+      if (np === 2) {
+        h.laneTimer = pt(2.2);
+        setBanner("HARVESTER PHASE 2", "SHRED RUN - WATCH THE LANES", 1.2, "#ffd166", true);
+      } else {
+        h.spiralTimer = pt(1.2);
+        setBanner("HARVESTER OVERLOAD", "CORE EXPOSED - KEEP FIRING", 1.2, "#ffb347", true);
+      }
+      return;
+    }
+    if (h.phase === 1) {
+      h.x += 30 * p * h.dir * step;
+      if (h.x < 76) {
+        h.x = 76;
+        h.dir = 1;
+      } else if (h.x > W - 76) {
+        h.x = W - 76;
+        h.dir = -1;
+      }
+      h.y = h.targetY + Math.sin(h.age * 1.5) * 3;
+    } else if (h.phase === 2) {
+      h.x += 68 * p * h.dir * step;
+      if (h.x < 50) {
+        h.x = 50;
+        h.dir = 1;
+      } else if (h.x > W - 50) {
+        h.x = W - 50;
+        h.dir = -1;
+      }
+      h.y = h.targetY + Math.sin(h.age * 3) * 2;
+    } else {
+      h.x += (160 - h.x) * Math.min(1, 3 * p * step);
+      h.y = h.targetY + Math.sin(h.age * 2.2) * 2;
+    }
+    h.burstTimer -= step;
+    if (h.burstTimer <= 0) {
+      h.burstTimer = pt(h.phase === 1 ? 2.6 : h.phase === 2 ? 2.3 : 1.9);
+      const sy = h.y + 16;
+      const spd = (h.phase === 3 ? 94 : 88) * p;
+      queueAimedShot(0, h.x, sy, 0, spd, "boss");
+      queueAimedShot(0.16, h.x, sy, 0.18, spd, "boss");
+      if (h.phase >= 2) queueAimedShot(0.32, h.x, sy, -0.18, spd, "boss");
+      addFlash(h.x, sy, "#ffb347", 3);
+    }
+    h.laneTimer -= step;
+    if (h.laneTimer <= 0) {
+      h.laneTimer = pt(h.phase === 1 ? 5.4 : 4.2);
+      const lanes = [48, 104, 160, 216, 272];
+      const avoid = rng.int(0, lanes.length - 1);
+      const count = h.phase === 3 ? 1 : 2;
+      let fired = 0;
+      for (let i = 0; i < lanes.length && fired < count; i += 1) {
+        if (i === avoid || i === (avoid + 2) % 5) continue;
+        spawnW2Lane(lanes[i], pt(1.3), 66 * p, h.phase === 3 ? "fan" : "crossfire");
+        fired += 1;
+      }
+      if (h.phase === 2 && rng.next() < 0.35) {
+        spawnFoe(rng.next() < 0.5 ? "drone" : "cruiser");
+      }
+    }
+    if (h.phase === 3) {
+      h.spiralTimer -= step;
+      if (h.spiralTimer <= 0) {
+        h.spiralTimer = pt(1.45);
+        const angles = [-58, -35, -12, 11, 34, 57];
+        const gapA = h.spiralStep % 6;
+        const gapB = (gapA + 3) % 6;
+        for (let i = 0; i < 6; i += 1) {
+          if (i === gapA || i === gapB) continue;
+          const ang = (angles[i] * Math.PI) / 180;
+          enemyShots.push({
+            x: h.x,
+            y: h.y + 16,
+            vx: Math.sin(ang) * 54 * p,
+            vy: Math.cos(ang) * 54 * p,
+            kind: "spiral",
+          });
+        }
+        h.spiralStep = (h.spiralStep + 1) % 6;
+        addFlash(h.x, h.y + 16, "#ff9f6b", 3);
+      }
+    }
+    h.addTimer -= step;
+    if (h.addTimer <= 0) {
+      h.addTimer = pt(11.0);
+      if (foes.length < 2) spawnFoe(rng.next() < 0.5 ? "drone" : "cruiser");
+    }
+  }
+
+  function damageHarvester(dmg, x, y, b) {
+    const h = harvester;
+    if (!h || h.entering) return;
+    const amount = Math.max(1, dmg || 1);
+    const isFocus = Boolean(b && b.focus);
+    h.flash = 0.12;
+    if (h.plate > 0 && !isFocus) {
+      h.plate = Math.max(0, h.plate - amount);
+      addFlash(x, y, "#ffd166", 4);
+      if (h.plate <= 0) {
+        addFloater(h.x, h.y - 24, "PLATE BROKEN", "#8fe8ff");
+        setNotice("HARVESTER PLATE BROKEN", "#8fe8ff");
+        addFlash(h.x, h.y, "#8fe8ff", 10);
+      }
+      return;
+    }
+    h.hp -= amount;
+    addFlash(x, y, isFocus ? "#8fe8ff" : "#ffd166", 4);
+    if (h.hp <= 0) {
+      h.hp = 0;
+      defeatHarvester();
+    }
+  }
+
+  function defeatHarvester() {
+    const h = harvester;
+    if (!h) return;
+    const gained = award(900);
+    addFloater(h.x, h.y - 24, `+${gained}`, "#ffd166");
+    for (let i = 0; i < 12; i += 1) {
+      const a = (i / 12) * Math.PI * 2;
+      addFlash(
+        h.x + Math.cos(a) * 34,
+        h.y + Math.sin(a) * 18,
+        i % 2 === 0 ? "#ffd166" : "#7fe8d8",
+        6,
+      );
+    }
+    spawnPickup(clamp(h.x, 24, W - 24), h.y, nextSupplyType());
+    harvester = null;
+    enemyShots = [];
+    shotQueue = [];
+    w2Lanes = [];
+    foes = [];
+    clearLevel();
+  }
+
+  function updateForge(step) {
+    const f = forge;
+    if (!f) return;
+    f.age += step;
+    if (f.flash > 0) f.flash = Math.max(0, f.flash - step);
+    if (f.entering) {
+      f.enterTimer -= step;
+      const k = clamp(1 - f.enterTimer / pt(1.6), 0, 1);
+      f.y = -34 + (f.targetY + 34) * k;
+      if (f.enterTimer <= 0) {
+        f.entering = false;
+        f.y = f.targetY;
+        f.pause = pt(0.8);
+      }
+      return;
+    }
+    if (f.pause > 0) {
+      f.pause = Math.max(0, f.pause - step);
+      return;
+    }
+    const p = pressure();
+    const frac = Math.max(0, f.hp) / f.maxHp;
+    const np = frac > 0.66 ? 1 : frac > 0.33 ? 2 : 3;
+    if (np !== f.phase) {
+      f.phase = np;
+      f.pause = pt(0.8);
+      enemyShots = [];
+      shotQueue = [];
+      w2Lanes = [];
+      if (np === 2) {
+        f.laneTimer = pt(2.4);
+        setBanner("FORGE HEART - OVERBURN", "SLAG VENTS - WATCH THE LANES", 1.2, "#ffd166", true);
+      } else {
+        f.spiralTimer = pt(1.2);
+        f.lanceTimer = pt(2.8);
+        setBanner("FORGE HEART - LAST POUR", "CORE EXPOSED - BREAK THE HEART", 1.2, "#fff3b0", true);
+      }
+      return;
+    }
+    if (f.phase === 3) {
+      f.x += (160 - f.x) * Math.min(1, 3 * p * step);
+      f.y = f.targetY + Math.sin(f.age * 2.4) * 2;
+    } else {
+      const spd = f.phase === 1 ? 28 : 42;
+      f.x += spd * p * f.dir * step;
+      if (f.x < 74) {
+        f.x = 74;
+        f.dir = 1;
+      } else if (f.x > W - 74) {
+        f.x = W - 74;
+        f.dir = -1;
+      }
+      f.y = f.targetY + Math.sin(f.age * (f.phase === 1 ? 1.5 : 2.1)) * 3;
+    }
+    f.burstTimer -= step;
+    if (f.burstTimer <= 0) {
+      f.burstTimer = pt(f.phase === 1 ? 2.5 : f.phase === 2 ? 2.1 : 1.8);
+      const sy = f.y + 16;
+      const spd = (f.phase === 3 ? 96 : 88) * p;
+      queueAimedShot(0, f.x, sy, 0, spd, "boss");
+      queueAimedShot(0.16, f.x, sy, 0.18, spd, "boss");
+      if (f.phase >= 2) queueAimedShot(0.32, f.x, sy, -0.18, spd, "boss");
+      addFlash(f.x, sy, "#ffb347", 3);
+    }
+    if (f.phase === 2) {
+      f.laneTimer -= step;
+      if (f.laneTimer <= 0) {
+        f.laneTimer = pt(3.9);
+        const lanes = [48, 104, 160, 216, 272];
+        const avoid = rng.int(0, lanes.length - 1);
+        let fired = 0;
+        for (let i = 0; i < lanes.length && fired < 2; i += 1) {
+          if (i === avoid || i === (avoid + 2) % 5) continue;
+          spawnW2Lane(lanes[i], pt(1.35), 72 * p, "slag");
+          fired += 1;
+        }
+      }
+    }
+    if (f.phase === 3) {
+      f.spiralTimer -= step;
+      if (f.spiralTimer <= 0) {
+        f.spiralTimer = pt(1.45);
+        const angles = [-58, -35, -12, 11, 34, 57];
+        const gapA = f.spiralStep % 6;
+        const gapB = (gapA + 3) % 6;
+        for (let i = 0; i < 6; i += 1) {
+          if (i === gapA || i === gapB) continue;
+          const ang = (angles[i] * Math.PI) / 180;
+          enemyShots.push({
+            x: f.x,
+            y: f.y + 16,
+            vx: Math.sin(ang) * 56 * p,
+            vy: Math.cos(ang) * 56 * p,
+            kind: "spiral",
+          });
+        }
+        f.spiralStep = (f.spiralStep + 1) % 6;
+        addFlash(f.x, f.y + 16, "#ff9f6b", 3);
+      }
+      f.lanceTimer -= step;
+      if (f.lanceTimer <= 0) {
+        f.lanceTimer = pt(4.2);
+        const lx = f.x + (rng.next() < 0.5 ? -44 : 44);
+        queueAimedShot(0, lx, f.y + 16, 0, 98 * p, "boss");
+        queueAimedShot(0.25, lx, f.y + 16, 0, 98 * p, "boss");
+        addFlash(lx, f.y + 16, "#fff3b0", 4);
+      }
+    }
+    f.addTimer -= step;
+    if (f.addTimer <= 0) {
+      f.addTimer = pt(f.phase === 3 ? 11.0 : 10.0);
+      if (foes.length < 2) spawnFoe(rng.next() < 0.5 ? "drone" : "cruiser");
+    }
+  }
+
+  function damageForge(dmg, x, y) {
+    const f = forge;
+    if (!f || f.entering) return;
+    const amount = Math.max(1, dmg || 1);
+    f.hp -= amount;
+    f.flash = 0.12;
+    addFlash(x, y, f.phase === 3 ? "#fff3b0" : "#ffd166", 4);
+    if (f.hp <= 0) {
+      f.hp = 0;
+      defeatForge();
+    }
+  }
+
+  function defeatForge() {
+    const f = forge;
+    if (!f) return;
+    const gained = award(1200);
+    addFloater(f.x, f.y - 26, `+${gained}`, "#fff3b0");
+    for (let i = 0; i < 14; i += 1) {
+      const a = (i / 14) * Math.PI * 2;
+      addFlash(
+        f.x + Math.cos(a) * 40,
+        f.y + Math.sin(a) * 22,
+        i % 3 === 0 ? "#fff3b0" : i % 3 === 1 ? "#ff7a3d" : "#ffd166",
+        6,
+      );
+    }
+    forge = null;
+    enemyShots = [];
+    shotQueue = [];
+    w2Lanes = [];
+    foes = [];
+    clearLevel();
+  }
+
+  function updateYardForge(step) {
+    yardTime += step;
+    stageTime += step;
+    if (masteryPromptTimer > 0) {
+      masteryPromptTimer = Math.max(0, masteryPromptTimer - step);
+    }
+    for (let i = 0; i < yardEvents.length; i += 1) {
+      const e = yardEvents[i];
+      if (!e.done && yardTime >= e.t) {
+        e.done = true;
+        handleYardEvent(e);
+        if (state !== "playing" || phase !== "play") return;
+      }
+    }
+    if (gauntletDelay > 0) {
+      gauntletDelay -= step;
+      if (gauntletDelay <= 0 && rivalQueue.length > 0 && !rival) {
+        spawnRival(rivalQueue.shift());
+      }
+    }
+    updateFoes(step);
+    if (state !== "playing" || phase !== "play") return;
+    if (rival) {
+      updateRival(step);
+      if (state !== "playing" || phase !== "play") return;
+    }
+    if (harvester) {
+      updateHarvester(step);
+      if (state !== "playing" || phase !== "play") return;
+    }
+    if (forge) {
+      updateForge(step);
+      if (state !== "playing" || phase !== "play") return;
+    }
+    updateW2Lanes(step);
+    updateShotQueue(step);
+    if (
+      (cfg.mode === "yard-sweep" || cfg.mode === "forge-sweep") &&
+      phase === "play" &&
+      yardTime >= pt(cfg.sweepDuration)
+    ) {
+      foes = [];
+      clearLevel();
+    }
+  }
+
   function unlockWard() {
     player.wardTimer = 0.22;
     player.wardCooldown = 1.4;
@@ -2551,6 +3771,86 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
 
       let hit = false;
+      let pierceThrough = false;
+
+      if (cfg.world >= 3) {
+        const dmg = Math.max(1, b.dmg || 1);
+        const canPierce = (b.pierce || 0) > 0;
+        const registerPierce = (target) => {
+          if (bulletHitRef(b, target)) return true;
+          if (canPierce) {
+            b.pierce -= 1;
+            pierceThrough = true;
+          } else {
+            pierceThrough = false;
+          }
+          hit = true;
+          return false;
+        };
+
+        for (let j = foes.length - 1; j >= 0 && !hit; j -= 1) {
+          const f = foes[j];
+          const hw = f.kind === "hauler" ? 17 : f.kind === "cruiser" ? 13 : 10;
+          const hh = f.kind === "hauler" ? 12 : f.kind === "cruiser" ? 9 : 7;
+          if (Math.abs(b.x - f.x) <= hw && Math.abs(b.y - f.y) <= hh) {
+            if (registerPierce(f)) break;
+            const dead = hitFoe(f, dmg, b.x, b.y);
+            if (dead) {
+              const idx = foes.indexOf(f);
+              if (idx >= 0) foes.splice(idx, 1);
+            }
+          }
+        }
+
+        if (!hit && rival && rival.y > TOP_HUD) {
+          const hw = rival.kind === "marshal" ? 40 : 32;
+          const hh = rival.kind === "marshal" ? 18 : 13;
+          if (Math.abs(b.x - rival.x) <= hw && Math.abs(b.y - rival.y) <= hh) {
+            if (!registerPierce(rival)) {
+              const target = rival;
+              damageRival(dmg, b.x, b.y, b);
+              addSurge(1);
+              if (rival && rival !== target) hit = true;
+            }
+          }
+        }
+
+        if (!hit && harvester && harvester.y > TOP_HUD) {
+          if (
+            Math.abs(b.x - harvester.x) <= 54 &&
+            Math.abs(b.y - harvester.y) <= 20
+          ) {
+            if (!registerPierce(harvester)) {
+              damageHarvester(dmg, b.x, b.y, b);
+              addSurge(1);
+            }
+          }
+        }
+
+        if (!hit && forge && forge.y > TOP_HUD) {
+          if (Math.abs(b.x - forge.x) <= 48 && Math.abs(b.y - forge.y) <= 20) {
+            if (!registerPierce(forge)) {
+              damageForge(dmg, b.x, b.y);
+              addSurge(1);
+            }
+          }
+        }
+
+        if (!hit) {
+          for (let j = asteroids.length - 1; j >= 0; j -= 1) {
+            const a = asteroids[j];
+            if (Math.abs(b.x - a.x) <= a.r && Math.abs(b.y - a.y) <= a.r) {
+              if (registerPierce(a)) break;
+              const times = Math.max(1, dmg | 0);
+              for (let k = 0; k < times; k += 1) {
+                if (a.hp > 0) damageAsteroid(a);
+              }
+              if (a.hp <= 0) asteroids.splice(j, 1);
+              break;
+            }
+          }
+        }
+      }
 
       if (formation) {
         const f = formation;
@@ -2607,7 +3907,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         }
       }
 
-      if (!hit) {
+      if (!hit && cfg.world < 3) {
         for (let j = asteroids.length - 1; j >= 0; j -= 1) {
           const a = asteroids[j];
           if (Math.abs(b.x - a.x) <= a.r && Math.abs(b.y - a.y) <= a.r) {
@@ -2717,10 +4017,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
 
       if (hit) {
-        bullets.splice(i, 1);
+        if (!pierceThrough) bullets.splice(i, 1);
         if (state !== "playing" || phase !== "play") return;
       }
     }
+  }
+
+  function bulletHitRef(b, target) {
+    if (!b.hits) b.hits = [];
+    if (b.hits.indexOf(target) >= 0) return true;
+    b.hits.push(target);
+    return false;
   }
 
   function updateEnemyShots(step) {
@@ -2738,6 +4045,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         if (dx * dx + dy * dy <= 26 * 26) {
           enemyShots.splice(i, 1);
           award(10);
+          addSurge(1);
           addFlash(s.x, s.y, "#8fe8ff", 5);
           continue;
         }
@@ -2814,12 +4122,53 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function fireShot() {
     const rapid = player.rapidTimer > 0;
     const twin = player.twinTimer > 0;
-    player.fireCooldown = rapid ? RAPID_FIRE_CD : BASE_FIRE_CD;
+    const surgeOn = surgeTimer > 0 && cfg.world >= 4;
+    const focus = player.focusing && cfg.world >= 3;
+    if (focus) {
+      player.fireCooldown = FOCUS_FIRE_CD / (surgeOn ? 1.35 : 1);
+      bullets.push({
+        x: player.x,
+        y: player.y - 12,
+        vx: 0,
+        vy: -BULLET_SPEED * 1.1,
+        dmg: 2,
+        pierce: FOCUS_PIERCE,
+        focus: true,
+        rapid,
+      });
+      addFlash(player.x, player.y - 12, "#8fe8ff", 3);
+      return;
+    }
+    let cd = rapid ? RAPID_FIRE_CD : BASE_FIRE_CD;
+    if (surgeOn) cd *= 0.62;
+    player.fireCooldown = cd;
+    const boost = surgeOn ? { dmg: 1, pierce: 1, surge: true } : {};
     if (twin) {
-      bullets.push({ x: player.x - 6, y: player.y - 9, vx: 0, vy: -BULLET_SPEED, rapid });
-      bullets.push({ x: player.x + 6, y: player.y - 9, vx: 0, vy: -BULLET_SPEED, rapid });
+      bullets.push({
+        x: player.x - 6,
+        y: player.y - 9,
+        vx: 0,
+        vy: -BULLET_SPEED,
+        rapid,
+        ...boost,
+      });
+      bullets.push({
+        x: player.x + 6,
+        y: player.y - 9,
+        vx: 0,
+        vy: -BULLET_SPEED,
+        rapid,
+        ...boost,
+      });
     } else {
-      bullets.push({ x: player.x, y: player.y - 10, vx: 0, vy: -BULLET_SPEED, rapid });
+      bullets.push({
+        x: player.x,
+        y: player.y - 10,
+        vx: 0,
+        vy: -BULLET_SPEED,
+        rapid,
+        ...boost,
+      });
     }
   }
 
@@ -2916,7 +4265,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     player.invuln = Math.max(0, player.invuln - step);
     player.fireCooldown = Math.max(0, player.fireCooldown - step);
 
-    if (cfg.world === 2) {
+    if (cfg.world >= 2) {
       player.wardCooldown = Math.max(0, player.wardCooldown - step);
       player.wardTimer = Math.max(0, player.wardTimer - step);
       if (player.wardBuffer > 0) {
@@ -2939,10 +4288,42 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
 
+    if (surgeTimer > 0) surgeTimer = Math.max(0, surgeTimer - step);
+    if (
+      cfg.world >= 4 &&
+      surgeTimer <= 0 &&
+      surge >= SURGE_MAX &&
+      input &&
+      typeof input.hit === "function" &&
+      input.hit(BUTTON_BITS.Y)
+    ) {
+      surge = 0;
+      surgeTimer = SURGE_TIME;
+      player.invuln = Math.max(player.invuln, 0.5);
+      addFlash(player.x, player.y, "#ffd166", 10);
+      addFloater(player.x, player.y - 18, "SURGE!", "#fff3b0");
+      setNotice("SURGE OVERDRIVE - 6 SEC", "#ffd166");
+    }
+    player.focusing = Boolean(
+      cfg.world >= 3 &&
+        input &&
+        typeof input.down === "function" &&
+        input.down(BUTTON_BITS.X),
+    );
+
     const ax = input && typeof input.axisX === "function" ? input.axisX() : 0;
     const ay = input && typeof input.axisY === "function" ? input.axisY() : 0;
-    player.x = clamp(player.x + ax * SHIP_SPEED_X * step, SHIP_MIN_X, SHIP_MAX_X);
-    player.y = clamp(player.y + ay * SHIP_SPEED_Y * step, SHIP_MIN_Y, SHIP_MAX_Y);
+    const moveMul = (player.focusing ? 0.5 : 1) * (surgeTimer > 0 ? 1.2 : 1);
+    player.x = clamp(
+      player.x + ax * SHIP_SPEED_X * moveMul * step,
+      SHIP_MIN_X,
+      SHIP_MAX_X,
+    );
+    player.y = clamp(
+      player.y + ay * SHIP_SPEED_Y * moveMul * step,
+      SHIP_MIN_Y,
+      SHIP_MAX_Y,
+    );
     if (cfg.id === "2-2") player.x = clamp(player.x, 48, W - 48);
 
     const firing =
@@ -2950,6 +4331,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ((typeof input.down === "function" && input.down(BUTTON_BITS.A)) ||
         (typeof input.hit === "function" && input.hit(BUTTON_BITS.A)));
     if (firing && player.fireCooldown <= 0) fireShot();
+
+    if (cfg.forgeSlag) {
+      updateAsteroids(step);
+      if (state !== "playing" || phase !== "play") return;
+    }
 
     if (formation) {
       formationMove(step);
@@ -2974,6 +4360,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (cfg.world === 2) {
       updateWorld2(step);
+      if (state !== "playing" || phase !== "play") return;
+    }
+    if (cfg.world >= 3) {
+      updateYardForge(step);
       if (state !== "playing" || phase !== "play") return;
     }
 
@@ -3256,7 +4646,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       r(ctx, x + 14, y - 1, 2, 2, col);
     }
 
-    if (cfg.world === 2) {
+    if (cfg.world >= 2) {
       if (player.wardTimer > 0) {
         const col = Math.floor(animTime * 30) % 2 === 0 ? "#ffffff" : "#8fe8ff";
         for (let i = 0; i < 20; i += 1) {
@@ -3278,6 +4668,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           const by = y - 1 + Math.sin(a) * 14;
           r(ctx, bx - 1, by - 1, 2, 2, ready ? "#3d8fb0" : "#203a4a");
         }
+      }
+    }
+
+    if (cfg.world >= 3 && player.focusing) {
+      const flick = Math.floor(animTime * 24) % 2 === 0;
+      r(ctx, x - 2, y - 16, 4, 6, flick ? "#8fe8ff" : "#d8f8ff");
+      r(ctx, x - 1, y - 13, 2, 6, "#ffffff");
+      r(ctx, x - 6, y - 13, 2, 3, "#4fb8d8");
+      r(ctx, x + 4, y - 13, 2, 3, "#4fb8d8");
+    }
+    if (cfg.world >= 4 && surgeTimer > 0) {
+      const pulse = Math.floor(animTime * 18) % 2 === 0;
+      const col = pulse ? "#fff3b0" : "#ffb347";
+      for (let i = 0; i < 12; i += 1) {
+        const a = (i / 12) * Math.PI * 2 + animTime * 2.2;
+        r(ctx, x + Math.cos(a) * 18 - 1, y - 1 + Math.sin(a) * 18 - 1, 2, 2, col);
       }
     }
   }
@@ -3498,6 +4904,442 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     drawClamp(ctx, b);
   }
 
+  function drawFoes(ctx) {
+    for (let i = 0; i < foes.length; i += 1) {
+      const f = foes[i];
+      const style = cfg.styles[f.styleIdx % cfg.styles.length];
+      if (f.kind === "drone") {
+        drawDrone(ctx, f.x, f.y, style);
+      } else if (f.kind === "cruiser") {
+        drawCruiser(ctx, f.x, f.y, style, f.hp, f.maxHp, cfg.accent);
+      } else {
+        const x = Math.round(f.x);
+        const y = Math.round(f.y);
+        const flash =
+          f.hp < f.maxHp && Math.floor(animTime * 20) % 3 === 0;
+        r(ctx, x - 15, y - 8, 30, 16, style.dark);
+        r(ctx, x - 17, y - 3, 34, 6, style.main);
+        r(ctx, x - 11, y - 11, 22, 5, style.main);
+        r(ctx, x - 6, y - 4, 12, 7, style.eye);
+        r(ctx, x - 3, y - 2, 6, 4, style.dark);
+        r(ctx, x - 19, y + 2, 4, 6, style.dark);
+        r(ctx, x + 15, y + 2, 4, 6, style.dark);
+        if (flash) r(ctx, x - 13, y - 6, 26, 2, "#ffffff");
+      }
+    }
+  }
+
+  function drawRival(ctx) {
+    const rv = rival;
+    if (!rv) return;
+    const x = Math.round(rv.x);
+    const y = Math.round(rv.y);
+    const flash = rv.flash > 0 && Math.floor(animTime * 30) % 2 === 0;
+    if (rv.kind === "marshal") {
+      r(ctx, x - 46, y - 4, 16, 10, "#3a1418");
+      r(ctx, x + 30, y - 4, 16, 10, "#3a1418");
+      r(ctx, x - 42, y - 8, 84, 18, flash ? "#fff3b0" : "#5a1c22");
+      r(ctx, x - 34, y - 14, 68, 8, "#7a2a2a");
+      r(ctx, x - 26, y - 4, 52, 12, "#8f2f2f");
+      r(ctx, x - 15, y - 12, 30, 22, "#2a0c10");
+      r(
+        ctx,
+        x - 9,
+        y - 8,
+        18,
+        13,
+        Math.floor(animTime * 6) % 2 === 0 ? "#ffd166" : "#fff3b0",
+      );
+      r(ctx, x - 4, y - 4, 8, 5, "#ffffff");
+      const arcCol =
+        rv.armor > 0
+          ? Math.floor(animTime * 12) % 2 === 0
+            ? "#ffd166"
+            : "#ff7a3c"
+          : "#3a2428";
+      for (let side = -1; side <= 1; side += 2) {
+        const gx = x + side * 38;
+        r(ctx, gx - 5, y - 10, 10, 14, "#2a0c10");
+        r(ctx, gx - 3, y - 8, 6, 10, arcCol);
+      }
+      if (rv.armor > 0) {
+        for (let i = 0; i < 14; i += 1) {
+          const a = (i / 14) * Math.PI * 2 + animTime * 0.9;
+          const bx = x + Math.cos(a) * 48;
+          const by = y - 1 + Math.sin(a) * 24;
+          r(ctx, bx - 1, by - 1, 2, 2, arcCol);
+        }
+      }
+    } else {
+      r(ctx, x - 34, y - 10, 68, 14, flash ? "#fff3b0" : "#4a1a1e");
+      r(ctx, x - 30, y - 16, 60, 8, "#7a2c26");
+      r(ctx, x - 26, y - 7, 52, 16, "#9a3a2c");
+      r(ctx, x - 20, y - 12, 40, 5, "#c0503a");
+      for (let i = 0; i < 4; i += 1) {
+        const px = x - 28 + i * 14;
+        const on = i < rv.plate;
+        r(ctx, px, y + 6, 12, 8, on ? "#ffd166" : "#2a1418");
+        r(ctx, px + 2, y + 8, 8, 4, on ? "#fff3b0" : "#140a0c");
+      }
+      r(ctx, x - 26, y + 14, 20, 5, "#2a1014");
+      r(
+        ctx,
+        x - 24,
+        y + 18,
+        18,
+        7,
+        Math.floor(animTime * 8) % 2 === 0 ? "#ffb347" : "#ffd166",
+      );
+      r(ctx, x - 9, y - 10, 18, 10, "#1c0a0c");
+      r(
+        ctx,
+        x - 5,
+        y - 7,
+        10,
+        7,
+        Math.floor(animTime * 6) % 2 === 0 ? "#ffd166" : "#ff7a3d",
+      );
+      r(ctx, x + 22, y - 8, 12, 12, "#5a1818");
+      r(ctx, x + 25, y - 5, 6, 6, "#ffb347");
+    }
+    if (rv.phase >= 2) {
+      r(ctx, x - 2, y - 22, 4, 4, Math.floor(animTime * 10) % 2 === 0 ? "#fff3b0" : "#ff6b4a");
+    }
+  }
+
+  function drawHarvester(ctx) {
+    const h = harvester;
+    if (!h) return;
+    const x = Math.round(h.x);
+    const y = Math.round(h.y);
+    const flash = h.flash > 0 && Math.floor(animTime * 30) % 2 === 0;
+    r(ctx, x - 46, y + 10, 92, 12, "#1c1410");
+    for (let i = 0; i < 6; i += 1) {
+      const tx = x - 42 + ((i * 16 + Math.floor(animTime * 24)) % 86);
+      r(ctx, tx, y + 14, 6, 4, "#4a3c2c");
+    }
+    r(ctx, x - 38, y - 12, 76, 22, flash ? "#fff3b0" : "#2a2a28");
+    r(ctx, x - 34, y - 18, 68, 10, "#3e4a4a");
+    r(ctx, x - 28, y - 8, 56, 14, "#5a6a68");
+    if (h.plate > 0) {
+      r(ctx, x - 34, y + 2, 68, 10, "#ffd166");
+      for (let i = 0; i < h.plateMax; i += 1) {
+        const on = i < h.plate;
+        r(ctx, x - 32 + i * 10, y + 4, 8, 6, on ? "#fff3b0" : "#2a1418");
+      }
+    } else {
+      r(ctx, x - 30, y + 2, 60, 8, "#2a1418");
+    }
+    const coreCol =
+      h.phase === 3
+        ? Math.floor(animTime * 10) % 2 === 0
+          ? "#fff3b0"
+          : "#ff7a3d"
+        : Math.floor(animTime * 6) % 2 === 0
+          ? "#ffd166"
+          : "#ff9f6b";
+    r(ctx, x - 12, y - 6, 24, 12, "#1c0a0c");
+    r(ctx, x - 8, y - 4, 16, 8, coreCol);
+    r(ctx, x - 4, y - 2, 8, 4, "#ffffff");
+    for (let side = -1; side <= 1; side += 2) {
+      const bx = x + side * 44;
+      const spin = Math.floor(animTime * 16 + side) % 4;
+      for (let k = 0; k < 3; k += 1) {
+        const ang = spin * 0.5 + k * 2.1;
+        r(ctx, bx + Math.cos(ang) * 6 - 2, y - 2 + Math.sin(ang) * 6 - 2, 4, 4, "#d7e2ec");
+      }
+      r(ctx, bx - 4, y - 4, 8, 8, "#2a3a3a");
+    }
+    if (h.phase === 2) {
+      r(ctx, x - 50, y - 2, 10, 2, "#7fe8d8");
+      r(ctx, x + 40, y + 4, 10, 2, "#7fe8d8");
+    }
+  }
+
+  function drawForgeHeart(ctx) {
+    const f = forge;
+    if (!f) return;
+    const x = Math.round(f.x);
+    const y = Math.round(f.y);
+    const flash = f.flash > 0 && Math.floor(animTime * 30) % 2 === 0;
+    const hot = f.phase === 3;
+    r(ctx, x - 42, y - 22, 10, 18, "#2a1014");
+    r(ctx, x + 32, y - 22, 10, 18, "#2a1014");
+    r(ctx, x - 42, y - 26, 10, 5, "#ff7a3d");
+    r(ctx, x + 32, y - 26, 10, 5, "#ff7a3d");
+    r(ctx, x - 46, y - 14, 92, 30, flash ? "#fff3b0" : "#3a1214");
+    r(ctx, x - 40, y - 20, 80, 10, "#5a1a1a");
+    r(ctx, x - 34, y - 8, 68, 22, "#7a2420");
+    for (let i = -1; i <= 1; i += 1) {
+      const vx = x + i * 22;
+      r(ctx, vx - 7, y + 2, 14, 9, "#1c080a");
+      r(
+        ctx,
+        vx - 5,
+        y + 4,
+        10,
+        5,
+        hot
+          ? Math.floor(animTime * 12) % 2 === 0
+            ? "#fff3b0"
+            : "#ffb347"
+          : Math.floor(animTime * 6 + i) % 2 === 0
+            ? "#ffd166"
+            : "#ff7a3d",
+      );
+    }
+    r(ctx, x - 12, y - 12, 24, 16, "#1c080a");
+    r(
+      ctx,
+      x - 9,
+      y - 9,
+      18,
+      10,
+      hot
+        ? Math.floor(animTime * 10) % 2 === 0
+          ? "#ffffff"
+          : "#ffd166"
+        : "#ff7a3d",
+    );
+    r(ctx, x - 4, y - 6, 8, 4, "#fff3b0");
+    for (let i = 0; i < 3; i += 1) {
+      const a = animTime * 1.1 + (i * Math.PI * 2) / 3;
+      const ax = x + Math.cos(a) * 34;
+      const ay = y - 1 + Math.sin(a) * 20;
+      r(ctx, ax - 4, ay - 3, 8, 6, hot ? "#fff3b0" : "#ffb347");
+    }
+    if (f.phase === 2 || f.phase === 3) {
+      for (let i = 0; i < 4; i += 1) {
+        const sy = y - 24 - ((animTime * 10 + i * 7) % 18);
+        r(ctx, x - 30 + i * 18, sy, 3, 3, hot ? "#fff3b0" : "#ff7a3d");
+      }
+    }
+  }
+
+  function drawHalyonBg(ctx) {
+    const th = cfg;
+    if (cfg.stage === 1) {
+      for (let k = 0; k < 3; k += 1) {
+        const y = 104 + k * 28;
+        for (let s = 0; s < 5; s += 1) {
+          const x =
+            ((s * 76 + animTime * (8 + k * 5) + k * 31) % (W + 60)) - 30;
+          r(ctx, x, y, 42, 2, k % 2 ? th.ring : th.line);
+          r(ctx, x + 8, y - 3, 10, 3, th.towerMid);
+        }
+      }
+      for (let side = 0; side < 2; side += 1) {
+        const bx = side === 0 ? 0 : W - 26;
+        r(ctx, bx, 112, 26, 70, "#0a1a24");
+        r(ctx, bx + (side === 0 ? 4 : 0), 118, 22, 58, th.ring);
+        for (let k = 0; k < 4; k += 1) {
+          r(ctx, bx + (side === 0 ? 6 : 2), 126 + k * 12, 18, 3, th.line);
+        }
+      }
+      for (let i = 0; i < 3; i += 1) {
+        const cx = 64 + i * 96;
+        r(ctx, cx, TOP_HUD + 2, 2, 40, th.towerLight);
+        r(ctx, cx - 6, 42 + Math.sin(animTime * 1.5 + i) * 2, 14, 4, th.accent2);
+      }
+    } else if (cfg.stage === 2) {
+      for (let k = 0; k < 4; k += 1) {
+        const y = 108 + k * 24;
+        for (let s = 0; s < 6; s += 1) {
+          const x =
+            ((s * 62 + animTime * (14 + k * 6) + k * 19) % (W + 40)) - 20;
+          r(ctx, x, y, 12, 8, k % 2 ? th.ring : th.towerMid);
+          r(ctx, x + 2, y + 1, 8, 2, th.windowDim);
+        }
+        r(ctx, 0, y + 8, W, 1, th.line);
+      }
+      for (let i = 0; i < 3; i += 1) {
+        const px = 42 + i * 116;
+        r(ctx, px, TOP_HUD + 2, 10, 166, "#121c20");
+        r(ctx, px + 2, TOP_HUD + 8, 6, 140, th.towerMid);
+        for (let k = 0; k < 5; k += 1) {
+          r(
+            ctx,
+            px + 3,
+            44 + k * 28,
+            4,
+            4,
+            (Math.floor(animTime * 3) + k + i) % 3 === 0
+              ? th.accent2
+              : th.windowDim,
+          );
+        }
+      }
+    } else {
+      for (let side = 0; side < 2; side += 1) {
+        const cx = side === 0 ? 52 : W - 52;
+        const cy = 52;
+        disc(ctx, cx, cy, 26, th.ring);
+        disc(ctx, cx, cy, 14, th.towerMid);
+        for (let k = 0; k < 8; k += 1) {
+          const a = animTime * 1.2 + (k * Math.PI) / 4;
+          r(ctx, cx + Math.cos(a) * 20 - 2, cy + Math.sin(a) * 20 - 2, 4, 4, th.line);
+        }
+        disc(ctx, cx, cy, 5, th.accent2);
+      }
+      for (let i = 0; i < 5; i += 1) {
+        const px = 20 + i * 70;
+        r(ctx, px, 96, 6, 88, th.tower);
+        r(ctx, px + 1, 100, 4, 80, th.ring);
+        r(ctx, px - 3, 92, 12, 5, th.towerMid);
+      }
+      for (let i = 0; i < 14; i += 1) {
+        const ex = (i * 71 + 13) % W;
+        const ey = TOP_HUD + ((i * 43 + animTime * (10 + (i % 4) * 3)) % 150);
+        r(ctx, ex, ey, 2, 2, i % 3 === 0 ? th.accent : th.towerMid);
+      }
+    }
+  }
+
+  function drawForgeBg(ctx) {
+    const th = cfg;
+    if (cfg.stage === 1) {
+      for (let k = 0; k < 4; k += 1) {
+        const y = 102 + k * 24;
+        for (let s = 0; s < 4; s += 1) {
+          const x =
+            ((s * 104 + animTime * (10 + k * 4) + k * 37) % (W + 80)) - 40;
+          r(ctx, x, y, 26 - k * 3, 8, k % 2 ? th.ring : th.line);
+          r(ctx, x + 5, y - 2, 12, 3, th.towerMid);
+        }
+      }
+      disc(ctx, 160, 58, 46, th.ring);
+      disc(ctx, 160, 58, 26, "#5a1a12");
+      disc(ctx, 160, 58, 12, Math.floor(animTime * 4) % 2 === 0 ? th.accent2 : th.accent);
+    } else if (cfg.stage === 2) {
+      for (let side = 0; side < 2; side += 1) {
+        const px = side === 0 ? 0 : W - 34;
+        r(ctx, px, TOP_HUD + 2, 34, 172, "#1c0c10");
+        r(ctx, px + (side === 0 ? 5 : 0), TOP_HUD + 8, 28, 160, th.ring);
+        r(ctx, px + (side === 0 ? 11 : 0), TOP_HUD + 18, 22, 140, th.towerMid);
+        for (let k = 0; k < 5; k += 1) {
+          const lit = (Math.floor(animTime * 3) + k + side) % 3 === 0;
+          r(
+            ctx,
+            px + (side === 0 ? 4 : 24),
+            48 + k * 28,
+            5,
+            5,
+            lit ? th.accent2 : th.windowDim,
+          );
+        }
+      }
+      r(ctx, 90, TOP_HUD + 2, 140, 6, th.towerMid);
+      r(ctx, 118, TOP_HUD + 8, 84, 4, th.ring);
+      r(ctx, 154, TOP_HUD + 12, 12, 6, th.accent);
+      for (let i = 0; i < 12; i += 1) {
+        const ex = 46 + ((i * 59 + animTime * (12 + (i % 4) * 4)) % (W - 92));
+        const ey = TOP_HUD + ((i * 31 + animTime * 6) % 140);
+        r(ctx, ex, ey, 2, 2, i % 3 === 0 ? th.accent : th.windowDim);
+      }
+    } else {
+      disc(ctx, 160, 64, 58, th.ring);
+      disc(ctx, 160, 64, 42, "#5a1810");
+      disc(ctx, 160, 64, 26, "#8f2a18");
+      disc(
+        ctx,
+        160,
+        64,
+        12,
+        Math.floor(animTime * 5) % 2 === 0 ? th.accent2 : th.accent,
+      );
+      for (let side = 0; side < 2; side += 1) {
+        const px = side === 0 ? 8 : W - 24;
+        r(ctx, px, TOP_HUD + 2, 16, 168, "#1e0a0c");
+        r(ctx, px + 3, TOP_HUD + 8, 10, 156, th.towerMid);
+        for (let k = 0; k < 5; k += 1) {
+          r(ctx, px + 4, 44 + k * 28, 8, 4, th.towerLight);
+        }
+      }
+      for (let i = 0; i < 18; i += 1) {
+        const ex = (i * 67 + 11) % W;
+        const ey = H - 20 - ((i * 29 + animTime * (16 + (i % 5) * 5)) % 170);
+        if (ey > TOP_HUD + 2) {
+          r(ctx, ex, ey, 2, 2, i % 3 === 0 ? th.accent2 : th.accent);
+        }
+      }
+    }
+  }
+
+  function drawYardBaseDetail(ctx) {
+    const th = cfg;
+    if (cfg.stage === 1) {
+      for (let i = 0; i < 3; i += 1) {
+        const bx = 34 + i * 100;
+        r(ctx, bx, 200, 34, 12, th.tower);
+        r(ctx, bx + 4, 190, 26, 10, th.towerMid);
+        r(ctx, bx + 8, 184, 8, 6, th.towerLight);
+        r(ctx, bx + 22, 184, 8, 6, th.accent);
+        r(ctx, bx + (Math.floor(animTime * 3 + i) % 2 ? 4 : 26), 204, 4, 4, th.window);
+      }
+    } else if (cfg.stage === 2) {
+      for (let i = 0; i < 5; i += 1) {
+        const bx = 18 + i * 62;
+        r(ctx, bx, 204, 26, 8, th.towerMid);
+        r(ctx, bx + 6, 198, 14, 6, th.towerLight);
+        r(ctx, bx + 11, 194, 4, 4, th.window);
+      }
+      r(ctx, 138, 206, 44, 6, th.tower);
+    } else {
+      for (let i = 0; i < 4; i += 1) {
+        const bx = 26 + i * 76;
+        r(ctx, bx, 200, 22, 12, th.tower);
+        r(ctx, bx + 4, 194, 14, 6, th.towerMid);
+        r(ctx, bx + 8, 190, 6, 4, th.accent2);
+      }
+      disc(ctx, 160, 238, 28, th.towerMid);
+      disc(ctx, 160, 238, 14, th.accent);
+    }
+  }
+
+  function drawForgeBaseDetail(ctx) {
+    const th = cfg;
+    if (cfg.stage === 1) {
+      for (let i = 0; i < 4; i += 1) {
+        const bx = 22 + i * 82;
+        r(ctx, bx, 202, 24, 10, th.tower);
+        r(ctx, bx + 5, 195, 14, 7, th.towerMid);
+        r(ctx, bx + 9, 191, 6, 4, th.accent);
+      }
+      r(ctx, 140, 204, 40, 8, th.towerMid);
+    } else if (cfg.stage === 2) {
+      for (let side = 0; side < 2; side += 1) {
+        const bx = side === 0 ? 22 : W - 76;
+        r(ctx, bx, 198, 54, 14, th.tower);
+        r(ctx, bx + 6, 190, 42, 8, th.towerMid);
+        r(ctx, bx + 12, 184, 10, 6, th.towerLight);
+        r(ctx, bx + 32, 184, 10, 6, th.accent);
+        r(ctx, bx + 4, 206, 8, 3, th.window);
+        r(ctx, bx + 38, 206, 8, 3, th.windowDim);
+      }
+      r(ctx, 136, 202, 48, 10, th.tower);
+      r(ctx, 152, 194, 16, 8, Math.floor(animTime * 5) % 2 ? th.accent2 : th.accent);
+    } else {
+      for (let i = 0; i < 5; i += 1) {
+        const bx = 10 + i * 64;
+        r(ctx, bx, 204, 30, 8, th.tower);
+        r(ctx, bx + 6, 198, 18, 6, th.towerMid);
+        r(ctx, bx + 12, 194, 6, 4, th.window);
+      }
+      r(ctx, 134, 206, 52, 6, th.towerMid);
+      r(ctx, 148, 198, 24, 8, Math.floor(animTime * 4) % 2 ? th.accent2 : th.accent);
+    }
+  }
+
+  function drawMasteryPrompt(ctx) {
+    if (masteryPromptTimer <= 0) return;
+    const pulse = Math.floor(animTime * 8) % 2 === 0;
+    const col = pulse ? masteryPromptColor : "#ffffff";
+    r(ctx, 54, 130, 212, 16, "#041018");
+    r(ctx, 54, 130, 212, 1, col);
+    r(ctx, 54, 145, 212, 1, col);
+    txt(ctx, masteryPromptText, W / 2, 133, col, 8, "center");
+  }
+
   function drawW2Lanes(ctx) {
     for (let i = 0; i < w2Lanes.length; i += 1) {
       const lane = w2Lanes[i];
@@ -3708,6 +5550,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     if (cfg.world === 2) {
       drawKestrelBg(ctx);
+    } else if (cfg.world === 3) {
+      drawHalyonBg(ctx);
+    } else if (cfg.world === 4) {
+      drawForgeBg(ctx);
     } else if (stage === 1) drawDockRingBg(ctx);
     else if (stage === 2) drawRelayBeltBg(ctx);
     else drawReactorBg(ctx);
@@ -3726,6 +5572,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (cfg.world === 2) {
       drawKestrelBaseDetail(ctx);
+    } else if (cfg.world === 3) {
+      drawYardBaseDetail(ctx);
+    } else if (cfg.world === 4) {
+      drawForgeBaseDetail(ctx);
     } else if (stage === 1) {
       for (let i = 0; i < 5; i += 1) {
         const bx = 22 + i * 62;
@@ -3809,12 +5659,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       any = true;
     }
     if (!any) {
-      const hint = cfg.world === 2 ? "D-PAD MOVE  A FIRE  B WARD" : "D-PAD MOVE   A FIRE";
-      txt(ctx, hint, 6, 14, "#40558f", 8, "left");
+      const hint =
+        cfg.world === 4
+          ? "D-PAD  A FIRE  X FOCUS  Y SURGE"
+          : cfg.world === 3
+            ? "D-PAD  A FIRE  B WARD  X FOCUS"
+            : cfg.world === 2
+              ? "D-PAD MOVE  A FIRE  B WARD"
+              : "D-PAD MOVE   A FIRE";
+      txt(ctx, hint, 6, 14, "#40558f", 7, "left");
     }
     for (let i = 0; i < Math.min(lives, MAX_LIVES); i += 1) {
       r(ctx, W - 12 - i * 9, 16, 6, 3, "#8fe8ff");
       r(ctx, W - 8 - i * 9, 15, 2, 2, "#f2fdff");
+    }
+    if (cfg.world >= 4) {
+      const pulse = Math.floor(animTime * 8) % 2 === 0;
+      const active = surgeTimer > 0;
+      const pct = active ? surgeTimer / SURGE_TIME : surge / SURGE_MAX;
+      const full = surge >= SURGE_MAX;
+      const col = active ? "#8fe8ff" : full ? (pulse ? "#fff3b0" : "#ffd166") : "#ff9f6b";
+      txt(ctx, "Y", 194, 13, full || active ? col : "#7a5a2a", 8, "left");
+      r(ctx, 206, 16, 54, 5, "#1a0a0c");
+      r(ctx, 207, 17, Math.max(1, Math.round(52 * clamp(pct, 0, 1))), 3, col);
+      r(ctx, 206, 16, 54, 1, "#7a3a22");
     }
 
     if (boss && state === "playing") {
@@ -3848,6 +5716,66 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       r(ctx, bx, by, bw, 5, "#2b1a10");
       r(ctx, bx, by, fill, 5, "#ff8a5c");
       txt(ctx, "ASSAYER", bx - 6, by - 1, "#ffb347", 8, "right");
+    }
+    if (rival && state === "playing") {
+      const bw = 170;
+      const bx = W / 2 - bw / 2;
+      const by = 29;
+      const fill = Math.round((bw * Math.max(0, rival.hp)) / rival.maxHp);
+      const isMarshal = rival.kind === "marshal";
+      r(ctx, bx - 2, by - 2, bw + 4, 9, "#050912");
+      r(ctx, bx, by, bw, 5, "#2b1a10");
+      r(ctx, bx, by, fill, 5, isMarshal ? "#ffd166" : "#ff8a5c");
+      txt(ctx, rivalName(rival.kind), bx - 6, by - 1, "#ffb347", 7, "right");
+      const sub = isMarshal
+        ? rival.armor > 0
+          ? `ARCS ${rival.armor}/${rival.armorMax}`
+          : "CORE EXPOSED"
+        : rival.plate > 0
+          ? `PLATE ${rival.plate}/${rival.plateMax}`
+          : "PLATE BROKEN";
+      txt(ctx, sub, W / 2, by + 7, "#ffd6a0", 7, "center");
+    }
+    if (harvester && state === "playing") {
+      const bw = 190;
+      const bx = W / 2 - bw / 2;
+      const by = 29;
+      const fill = Math.round((bw * Math.max(0, harvester.hp)) / harvester.maxHp);
+      r(ctx, bx - 2, by - 2, bw + 4, 9, "#050912");
+      r(ctx, bx, by, bw, 5, "#102a2c");
+      r(
+        ctx,
+        bx,
+        by,
+        fill,
+        5,
+        harvester.phase === 3 ? "#ffb347" : harvester.phase === 2 ? "#ffd166" : "#7fe8d8",
+      );
+      txt(ctx, "HARVESTER", bx - 6, by - 1, "#7fe8d8", 7, "right");
+      const pname =
+        harvester.phase === 1 ? "FEED" : harvester.phase === 2 ? "SHRED" : "OVERLOAD";
+      const plateTxt = harvester.plate > 0 ? `  PLATE ${harvester.plate}` : "";
+      txt(ctx, `${pname}${plateTxt}`, W / 2, by + 7, "#d8f8ff", 7, "center");
+    }
+    if (forge && state === "playing") {
+      const bw = 200;
+      const bx = W / 2 - bw / 2;
+      const by = 29;
+      const fill = Math.round((bw * Math.max(0, forge.hp)) / forge.maxHp);
+      r(ctx, bx - 2, by - 2, bw + 4, 9, "#050912");
+      r(ctx, bx, by, bw, 5, "#2b0d0d");
+      r(
+        ctx,
+        bx,
+        by,
+        fill,
+        5,
+        forge.phase === 3 ? "#fff3b0" : forge.phase === 2 ? "#ff9f6b" : "#ff6b4a",
+      );
+      txt(ctx, "FORGE HEART", bx - 6, by - 1, "#ffb347", 7, "right");
+      const pname =
+        forge.phase === 1 ? "FOUNDRY" : forge.phase === 2 ? "OVERBURN" : "LAST POUR";
+      txt(ctx, pname, W / 2, by + 7, "#ffe6d2", 7, "center");
     }
   }
 
@@ -3968,7 +5896,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     txt(ctx, `${cfg.id} ${cfg.name}`, W / 2, 131, cfg.accent, 10, "center");
     const story = CLEAR_STORIES[cfg.id] || "The sector is secure.";
     txt(ctx, story, W / 2, 146, "#dcecff", 8, "center");
-    const evacText = cfg.world === 2 ? `  EVAC ${evacueesSaved}` : "";
+    const evacText = cfg.world >= 2 ? `  EVAC ${evacueesSaved}` : "";
     txt(
       ctx,
       `SCORE ${score}  BONUS +${clearBonusGained}${evacText}`,
@@ -4022,14 +5950,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const w = 296;
     const h = 116;
     drawCardPanel(ctx, x, y, w, h, "#ffd166");
-    txt(ctx, `CYCLE ${cycle} CLEAR`, W / 2 + 1, 101, "#2b0d08", 18, "center");
-    txt(ctx, `CYCLE ${cycle} CLEAR`, W / 2, 100, "#ffd166", 18, "center");
-    txt(ctx, "KESTREL CORRIDOR OPEN - EVACUATION COMPLETE", W / 2, 122, "#8fe8ff", 8, "center");
-    txt(ctx, "Cinder Breaker collapses; the tenders clear Lockjaw.", W / 2, 136, "#dcecff", 8, "center");
-    txt(ctx, "Helios and Kestrel crews are safe - Halcyon Yard awaits.", W / 2, 148, "#dcecff", 8, "center");
+    txt(ctx, `CYCLE ${cycle} COMPLETE`, W / 2 + 1, 101, "#2b0d08", 17, "center");
+    txt(ctx, `CYCLE ${cycle} COMPLETE`, W / 2, 100, "#ffd166", 17, "center");
+    txt(ctx, "FORGE HEART SILENCED - CINDER FORGE DARK", W / 2, 122, "#ffb347", 8, "center");
+    txt(ctx, "The Marshal's forge cools; Halcyon Yard is free.", W / 2, 136, "#dcecff", 8, "center");
+    txt(ctx, "Helios and Kestrel crews turn for home with the fleet rebuilt.", W / 2, 148, "#dcecff", 8, "center");
     txt(
       ctx,
-      `SCORE ${score}  HULL ${lives}  CYCLE ${cycle}`,
+      `SCORE ${score}  HULL ${lives}  EVAC ${evacueesSaved}  CYCLE ${cycle}`,
       W / 2,
       162,
       "#ffb347",
@@ -4096,7 +6024,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     drawBackground(ctx);
     drawBase(ctx);
 
-    if (cfg.world === 2) drawW2Lanes(ctx);
+    if (cfg.world === 2 || w2Lanes.length > 0) drawW2Lanes(ctx);
     if (laser) drawLaser(ctx);
 
     for (let i = 0; i < pickups.length; i += 1) drawPickup(ctx, pickups[i]);
@@ -4141,10 +6069,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       drawBreaker(ctx);
     }
 
+    if (cfg.world >= 3) {
+      drawFoes(ctx);
+      drawRival(ctx);
+      drawHarvester(ctx);
+      drawForgeHeart(ctx);
+    }
+
     for (let i = 0; i < bullets.length; i += 1) {
       const b = bullets[i];
-      r(ctx, b.x - 2, b.y - 2, 4, 8, b.rapid ? "#ffb347" : "#ff9f1c");
-      r(ctx, b.x - 1, b.y - 5, 2, 8, "#fff3b0");
+      if (b.focus) {
+        r(ctx, b.x - 2, b.y - 8, 4, 12, "#8fe8ff");
+        r(ctx, b.x - 1, b.y - 11, 2, 16, "#ffffff");
+      } else if (b.surge) {
+        r(ctx, b.x - 2, b.y - 3, 4, 10, "#ffb347");
+        r(ctx, b.x - 1, b.y - 6, 2, 12, "#fff3b0");
+      } else {
+        r(ctx, b.x - 2, b.y - 2, 4, 8, b.rapid ? "#ffb347" : "#ff9f1c");
+        r(ctx, b.x - 1, b.y - 5, 2, 8, "#fff3b0");
+      }
     }
 
     for (let i = 0; i < enemyShots.length; i += 1) {
@@ -4161,6 +6104,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       } else if (s.kind === "crossfire") {
         r(ctx, s.x - 2, s.y - 4, 4, 8, "#ffd166");
         r(ctx, s.x - 1, s.y - 2, 2, 4, "#ff6b4a");
+      } else if (s.kind === "slag") {
+        r(ctx, s.x - 3, s.y - 4, 6, 9, "#ff7a3d");
+        r(ctx, s.x - 1, s.y - 2, 2, 5, "#fff3b0");
+      } else if (s.kind === "forge") {
+        r(ctx, s.x - 2, s.y - 4, 4, 8, "#ffb347");
+        r(ctx, s.x - 1, s.y - 2, 2, 4, "#fff3b0");
       } else {
         r(ctx, s.x - 2, s.y - 3, 4, 7, "#ff5548");
         r(ctx, s.x - 1, s.y - 1, 2, 4, "#ffd166");
@@ -4195,7 +6144,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       txt(ctx, noticeText, W / 2, 151, noticeColor, 9, "center");
     }
 
-    if (cfg.world === 2) drawWardPrompt(ctx);
+    if (cfg.world >= 2) drawWardPrompt(ctx);
+    if (cfg.world >= 3) drawMasteryPrompt(ctx);
     if (death && (phase === "hit" || phase === "dying")) {
       drawDeathCallout(ctx, death);
     }
@@ -4288,7 +6238,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     r(ctx, 34, 162, 252, 32, "#081226");
     r(ctx, 34, 162, 252, 1, "#1d3a57");
     r(ctx, 34, 193, 252, 1, "#1d3a57");
-    txt(ctx, "D-PAD  MOVE    A  FIRE    B  WARD", W / 2, 167, "#cfe8ff", 9, "center");
+    txt(ctx, "D-PAD MOVE  A FIRE  B WARD  X FOCUS  Y SURGE", W / 2, 167, "#cfe8ff", 8, "center");
     txt(ctx, "DROPS  R RAPID  T TWIN  S SHIELD  + REPAIR  2 x2", W / 2, 180, "#7dffcf", 8, "center");
 
     // Title prompt and optional continue menu.
@@ -4408,9 +6358,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     );
   }
 
-  function renderWon(ctx) {
+  function renderWorld2Clear(ctx) {
     drawEndArt(ctx);
-
     txt(ctx, "KESTREL CORRIDOR OPEN", W / 2 + 2, 20, "#3a120c", 19, "center");
     txt(ctx, "KESTREL CORRIDOR OPEN", W / 2, 18, "#ffd166", 19, "center");
     txt(ctx, "CINDER BREAKER DESTROYED - EVACUATION COMPLETE", W / 2, 44, "#8fe8ff", 8, "center");
@@ -4418,18 +6367,129 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     txt(ctx, "Cinder Breaker collapses and the tenders clear Lockjaw.", W / 2, 66, "#dcecff", 8, "center");
     txt(ctx, "Helios crews are safe; the road to Halcyon Yard is open.", W / 2, 79, "#dcecff", 8, "center");
-    txt(ctx, "World 2 cleared - the campaign continues in RECLAIM.", W / 2, 92, "#ffd6a0", 8, "center");
+    txt(ctx, "World 2 cleared - RECLAIM begins at Halcyon Yard.", W / 2, 92, "#ffd6a0", 8, "center");
+
+    txt(ctx, `SCORE ${score}`, W / 2, 111, "#ffb347", 12, "center");
+    txt(ctx, `EVACUEES SAVED ${evacueesSaved}/280`, W / 2, 128, "#7dffcf", 9, "center");
+    txt(ctx, "WORLD 2 CLEAR - KESTREL CORRIDOR HELD", W / 2, 144, "#8fa9d6", 8, "center");
+    if (cycle > 1) {
+      txt(ctx, `CYCLE ${cycle}`, W / 2, 156, "#ffd166", 8, "center");
+    }
+    const ready = WORLD_CLEAR_TIME - phaseTimer >= WORLD_CLEAR_SKIP_DELAY;
+    const pulse = Math.floor(animTime * 2.5) % 2 === 0;
+    txt(
+      ctx,
+      ready ? "A / B  DEPLOY TO W3-1" : "EVACUATION COMPLETE...",
+      W / 2,
+      170,
+      ready ? (pulse ? "#fff3b0" : "#ffb347") : "#7f9cc4",
+      9,
+      "center",
+    );
+  }
+
+  function renderWorld3Clear(ctx) {
+    renderPlayfield(ctx);
+    const ready = WORLD_CLEAR_TIME - phaseTimer >= WORLD_CLEAR_SKIP_DELAY;
+    const pulse = Math.floor(animTime * 2.5) % 2 === 0;
+    drawCardPanel(ctx, 12, 64, 296, 132, "#ffd166");
+    txt(ctx, "HALCYON YARD RECLAIMED", W / 2 + 1, 71, "#2b0d08", 16, "center");
+    txt(ctx, "HALCYON YARD RECLAIMED", W / 2, 70, "#ffd166", 16, "center");
+    txt(ctx, "CINDER HARVESTER SCRAPPED - FLEET REBUILT", W / 2, 90, "#7fe8d8", 8, "center");
+    r(ctx, 48, 100, 224, 1, "#ff9f6b");
+    txt(ctx, "The Harvester is scrap; Drydock and Foundry Line restart.", W / 2, 106, "#dcecff", 8, "center");
+    txt(ctx, "New hulls roll off the line; Assayer Mk II is scrap.", W / 2, 118, "#dcecff", 8, "center");
+    txt(ctx, "The Cinder Marshal waits beyond the yard at Cinder Forge.", W / 2, 130, "#dcecff", 8, "center");
+    txt(ctx, `SCORE ${score}  EVAC ${evacueesSaved}`, W / 2, 146, "#ffb347", 9, "center");
+    txt(ctx, "WORLD 3 CLEAR - NEXT: CINDER FORGE (DETER)", W / 2, 160, "#7dffcf", 8, "center");
+    if (cycle > 1) {
+      txt(ctx, `CYCLE ${cycle}`, W / 2, 171, "#ffd166", 8, "center");
+    }
+    txt(
+      ctx,
+      ready ? "A / B  DEPLOY TO W4-1" : "YARD RECLAIMED...",
+      W / 2,
+      180,
+      ready ? (pulse ? "#fff3b0" : "#ffb347") : "#7f9cc4",
+      8,
+      "center",
+    );
+  }
+
+  function renderWorldClear(ctx) {
+    const cleared = Math.ceil(level / 3);
+    if (cleared <= 1) renderWorld1Clear(ctx);
+    else if (cleared === 2) renderWorld2Clear(ctx);
+    else renderWorld3Clear(ctx);
+  }
+
+  function drawFinalArt(ctx) {
+    r(ctx, 0, 0, W, H, "#070b18");
+    r(ctx, 0, 104, W, 52, "#0e1428");
+    r(ctx, 0, 156, W, 36, "#191a2c");
+    r(ctx, 0, 192, W, 48, "#2a181e");
+    for (let i = 0; i < 58; i += 1) {
+      const sx = (i * 83 + 11) % W;
+      const sy = (i * 47 + 5) % 140;
+      const tw = (i * 5 + Math.floor(animTime * 2)) % 11 === 0;
+      r(ctx, sx, sy, tw ? 2 : 1, tw ? 2 : 1, tw ? "#ffd166" : i % 4 === 0 ? "#4a66a8" : "#1b2948");
+    }
+    // Cooling forge silhouette far left.
+    r(ctx, 20, 150, 76, 46, "#1c0b10");
+    r(ctx, 34, 132, 12, 22, "#2a1014");
+    r(ctx, 68, 126, 12, 30, "#2a1014");
+    const cool = Math.floor(animTime * 3) % 2 === 0;
+    r(ctx, 42, 164, 32, 12, cool ? "#5a2018" : "#3a1410");
+    r(ctx, 50, 168, 16, 4, cool ? "#ff9f6b" : "#8f2a18");
+    // Sunrise behind Helios Outpost.
+    disc(ctx, 178, 252, 74, "#2e1214");
+    disc(ctx, 178, 252, 58, "#6e2716");
+    disc(ctx, 178, 252, 44, "#b84523");
+    disc(ctx, 178, 252, 30, "#ffb347");
+    disc(ctx, 178, 252, 16, "#fff3b0");
+    // Outpost skyline.
+    r(ctx, 0, 218, W, 22, "#080e1d");
+    r(ctx, 0, 218, W, 2, "#1d3a57");
+    for (let i = 0; i < 5; i += 1) {
+      const bx = 112 + (i % 3) * 46;
+      r(ctx, bx, 206, 20, 12, "#16243c");
+      r(ctx, bx + 7, 198, 6, 10, "#223554");
+      r(ctx, bx + 6, 194, 8, 4, "#2d486d");
+      const lit = (Math.floor(animTime * 2) + i) % 3 !== 0;
+      r(ctx, bx + 8, 201, 3, 3, lit ? "#ffd166" : "#7a3b20");
+    }
+    // Rebuilt fleet and interceptor flying home.
+    const shipX = 244 + Math.sin(animTime * 1.4) * 12;
+    const shipY = 176 + Math.sin(animTime * 2.2) * 4;
+    r(ctx, shipX - 7, shipY + 2, 5, 3, "#2aa8d8");
+    r(ctx, shipX + 2, shipY + 2, 5, 3, "#2aa8d8");
+    r(ctx, shipX - 3, shipY - 4, 6, 9, "#9eeeff");
+    r(ctx, shipX - 1, shipY - 7, 2, 4, "#ffffff");
+    r(ctx, shipX - 1, shipY + 5, 2, 4, "#ffb347");
+  }
+
+  function renderWon(ctx) {
+    drawFinalArt(ctx);
+
+    txt(ctx, "HELIOS MANDATE COMPLETE", W / 2 + 2, 20, "#3a120c", 17, "center");
+    txt(ctx, "HELIOS MANDATE COMPLETE", W / 2, 18, "#ffd166", 17, "center");
+    txt(ctx, "FORGE HEART SILENCED - CINDER MARSHAL DEFEATED", W / 2, 42, "#8fe8ff", 8, "center");
+    r(ctx, 52, 53, 216, 1, "#ff9f6b");
+
+    txt(ctx, "The Cinder Forge goes dark; its requisition fleet is scrap.", W / 2, 62, "#dcecff", 8, "center");
+    txt(ctx, "Halcyon Yard rebuilds; Helios and Kestrel crews head home.", W / 2, 74, "#dcecff", 8, "center");
+    txt(ctx, `Evacuees saved: ${evacueesSaved}. The Helios line holds.`, W / 2, 86, "#ffd6a0", 8, "center");
 
     const next = nextCycle(cycle);
     const nextTune = cycleTuning(next);
-    txt(ctx, `FINAL SCORE ${score}`, W / 2, 111, "#ffb347", 12, "center");
-    txt(ctx, `EVACUEES SAVED ${evacueesSaved}/280`, W / 2, 128, "#7dffcf", 9, "center");
-    txt(ctx, `CYCLE ${cycle} CLEAR  //  CAMPAIGN SLICE COMPLETE`, W / 2, 144, "#8fa9d6", 8, "center");
+    txt(ctx, `FINAL SCORE ${score}  HULL ${lives}`, W / 2, 103, "#ffb347", 11, "center");
+    txt(ctx, `CYCLE ${cycle} COMPLETE  //  CAMPAIGN COMPLETE`, W / 2, 120, "#7dffcf", 8, "center");
+    txt(ctx, `EVACUEES SAVED ${evacueesSaved}/280`, W / 2, 133, "#8fe8ff", 8, "center");
     txt(
       ctx,
       `NEXT CYCLE ${next}: ENEMY x${fmtMul(nextTune.enemyHpMul)}  BONUS x${fmtMul(nextTune.bonusMul)}  SCORE x${fmtMul(nextTune.scoreMul)}`,
       W / 2,
-      160,
+      150,
       "#ff9f6b",
       8,
       "center",
@@ -4439,7 +6499,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ctx,
       `A / START  BEGIN CYCLE ${next}`,
       W / 2,
-      178,
+      170,
       pulse ? "#fff3b0" : "#ffb347",
       9,
       "center",
@@ -4457,7 +6517,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return;
     }
     if (phase === "worldclear") {
-      renderWorld1Clear(ctx);
+      renderWorldClear(ctx);
       return;
     }
     if (phase === "campaignclear") {
@@ -4504,9 +6564,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         state === "title"
           ? "HELIOS OUTPOST"
           : phase === "worldclear"
-            ? "WORLD 1 CLEAR"
+            ? `WORLD ${world} CLEAR`
             : phase === "campaignclear"
-              ? `CYCLE ${cycle} CLEAR`
+              ? `CYCLE ${cycle} COMPLETE`
               : phase === "clear"
                 ? "STAGE CLEAR"
                 : phase === "hit"
@@ -4517,7 +6577,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       message: state === "won" || state === "over" ? message : "",
       phase,
       evacueesSaved,
-      verbReady: cfg.world === 2 ? "ward" : null,
+      enemyHpMul: tuning.enemyHpMul,
+      pressureMul: tuning.pressureMul,
+      bonusMul: tuning.bonusMul,
+      scoreMul: tuning.scoreMul,
+      verbReady:
+        cfg.world === 4
+          ? "surge"
+          : cfg.world === 3
+            ? "focus"
+            : cfg.world === 2
+              ? "ward"
+              : null,
+      surge: Math.floor(surge),
+      surgeActive: surgeTimer > 0,
       checkpointAvailable: Boolean(
         state === "title"
           ? restoredCheckpoint

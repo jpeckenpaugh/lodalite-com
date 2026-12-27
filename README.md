@@ -41,13 +41,13 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
   controls, and a start prompt, then runs themed levels with new enemies,
   hazards, bonus pickups/power-ups, escalating objectives, and an ending. The
   game HUD tracks score, best, world/stage (or level), and optional lives/time.
-- **Wave 3 campaign slices** now cover all 20 cartridges: every game has 6
-  stages across two themed worlds, a World 2 mastery verb (B or X), a named
-  rival/mini-boss, a World 2 climax/boss + reward, stage-start checkpoints with
-  title Continue/New Run, and a supersampled 4:3 canvas with optional 30 Hz
-  render cadence. D-pad + A (or the game's original movement baseline) remains
-  the guaranteed path; extra face buttons are progressive, optional mastery
-  tools.
+- **Wave 3 campaign slices** now cover all 20 cartridges: every game has **12
+  stages across four themed worlds** (4 worlds × 3 stages) with progressive
+  mastery verbs (B/X/Y), named rivals, a boss/climax + reward at the end of each
+  world, a full campaign ending, stage-start checkpoints with title
+  Continue/New Run, and a supersampled 4:3 canvas with optional 30 Hz render
+  cadence. D-pad + A (or the game's original movement baseline) remains the
+  guaranteed path; extra face buttons are progressive, optional mastery tools.
 - **Cycles (Wave 3.1)** apply to all campaign slices: beat the final stage to
   unlock the next Cycle from World 1-1 with enemy/objective strength ×3 and
   compounded bonus potency/score ×2 per cycle (×9/×4 on Cycle 3), with the HUD

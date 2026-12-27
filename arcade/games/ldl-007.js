@@ -6,10 +6,19 @@
 // World 2 (The Underforge):
 //   2-1 Deep Vein      - 5 clears, prism alloy (wildcard) + X swap taught safely
 //   2-2 Foreman's Duel - 7 clears, pressure seam + rival Foreman Hest quota
-//   2-3 Heart Forge    - 8 clears + 2 gold ingots, warden pressure test + reward
-// Identity: alloy smith on Foundry Station, smithing down into the Underforge.
+//   2-3 Heart Forge    - 8 clears + 2 gold ingots, Warden pressure test + reward
+// World 3 (Sky Crucible):
+//   3-1 Bellows Gate   - 7 clears, quench cells taught safely, pressure updraft
+//   3-2 Skywright's Galley - 8 clears, rival Skywright Orin quota + pressure
+//   3-3 Summit Crucible - 9 clears + 3 gold, Crucible Bellows two-phase trial + Sky Temper
+// World 4 (The First Core):
+//   4-1 Mold Threshold - 9 clears, gauntlet of heat + pressure + crusher + slag
+//   4-2 Warden's Rematch - 10 clears, First Warden rematch quota + pressure
+//   4-3 Prime Core     - 11 clears + 3 gold, The First Alloy multi-phase final boss
+// Identity: alloy smith on Foundry Station, climbing from the Underforge to
+//           the Sky Crucible and tempering the First Core.
 // Controls: D-pad move + soft drop (Down), A rotate, B hard drop,
-//           X swap current fragment with next (World 2; optional mastery verb).
+//           X swap current fragment with next (World 2+; optional mastery verb).
 //
 // Bonus cells embedded in falling fragments:
 //   $ gold ingot  - counts toward gold goals, bonus score, own alloy color
@@ -18,6 +27,7 @@
 //   r recycle     - clears and collapses the bottom row
 //   s shield      - absorbs one feed-chute jam
 //   p prism alloy - wildcard alloy cell that joins any color's cluster
+//   q quench cell - vents pressure (and heat) when locked, own alloy color
 //
 // All mechanics, art, story and names are original.
 
@@ -48,7 +58,7 @@ const ROWS = 16;
 const CELL = 12;
 const BX = 100;
 const BY = 28;
-const LEVELS_TOTAL = 6;
+const LEVELS_TOTAL = 12;
 const CHECKPOINT_VERSION = 1;
 const SOFT_DROP = 0.055;
 const DAS_DELAY = 0.16;
@@ -60,9 +70,9 @@ const FAIL_SHIELD_TIME = 0.75; // shield-save feedback beat before resuming
 const FAIL_SHAKE_TIME = 0.24; // grid shake / hit-stop window
 const CLEAR_PRE_DELAY = 0.45; // let last clear particles/callout resolve
 const CLEAR_CARD_TIME = 2.4; // stage clear card hold
-const WORLD_CLEAR_CARD_TIME = 2.8; // world 1 clear card hold
+const WORLD_CLEAR_CARD_TIME = 3.0; // world clear story card hold
 const CLEAR_SKIP_DELAY = 0.45; // A/B skip allowed after this age
-const COMPLETE_BEAT_TIME = 3.5; // Heart Forge victory beat before "won"
+const COMPLETE_BEAT_TIME = 3.8; // final campaign victory beat before "won"
 const COMPLETE_SKIP_DELAY = 0.8; // A/B skip allowed after this age
 
 function shade(hex, factor) {
@@ -100,6 +110,9 @@ const SHAPES = [
   // Underforge fragments introduced in World 2.
   { name: "spire", color: "#b9f2d0", rows: [".X.", ".X.", "oX."] },
   { name: "coil", color: "#ffa6c9", rows: ["XX.", ".X.", ".XX"] },
+  // Sky Crucible and First Core fragments introduced in Worlds 3-4.
+  { name: "wing", color: "#9fdcff", rows: [".X.", "XX.", ".X."] },
+  { name: "gate", color: "#ffe0a8", rows: ["X.X", "XoX", "X.X"] },
 ];
 
 const GOLD_CI = SHAPES.length;
@@ -116,6 +129,7 @@ const SPECIAL_PALETTES = {
   recycle: makePalette("#6ee27a"),
   shield: makePalette("#9db4ff"),
   prism: makePalette("#e8fbff"),
+  quench: makePalette("#b9ffe8"),
 };
 
 const SPECIAL_TIPS = {
@@ -149,6 +163,11 @@ const SPECIAL_TIPS = {
     text: "Wildcard! Joins a same-color group of any one color.",
     color: SPECIAL_PALETTES.prism.base,
   },
+  quench: {
+    title: "QUENCH CELL",
+    text: "Lock to vent pressure 28 and heat 28; still fuses by color.",
+    color: SPECIAL_PALETTES.quench.base,
+  },
 };
 
 const SPECIAL_CODE_TO_NAME = {
@@ -158,6 +177,7 @@ const SPECIAL_CODE_TO_NAME = {
   6: "recycle",
   7: "shield",
   8: "prism",
+  9: "quench",
 };
 
 const STAGE_SPECIAL_HINTS = {
@@ -167,6 +187,12 @@ const STAGE_SPECIAL_HINTS = {
   4: "PRISM = WILD ANY COLOR  |  ORB = 3x3 BLAST",
   5: "PRISM = WILD ANY COLOR  |  RECYCLER = ROW CLEAR",
   6: "GOLD INGOT = GOAL  |  FUSE 4+ OR FULL ROW",
+  7: "QUENCH CELL = VENT PRESSURE  |  X SWAP OPTIONAL",
+  8: "QUENCH CELL = VENT PRESSURE  |  BEAT SKYWRIGHT ORIN",
+  9: "QUENCH VENTS PRESSURE  |  CRUCIBLE BELLOWS TRIAL",
+  10: "QUENCH VENTS HAZARDS  |  HEAT + PRESSURE + CRUSHER",
+  11: "QUENCH VENTS PRESSURE  |  OUT-FORGE THE FIRST WARDEN",
+  12: "QUENCH VENTS HAZARDS  |  THE FIRST ALLOY: 4 PHASES",
 };
 
 // Short outcome/story line shown on each stage-clear card.
@@ -176,12 +202,25 @@ const CLEAR_STORY = {
   3: "Core Mold sealed; Foundry Station relights and the Underforge wakes.",
   4: "Deep Vein mapped; prism alloy answers Vera's hammer.",
   5: "Foreman Hest yields the trial; Vera's mark is set on the mold.",
-  6: "Heart Forge tempered; the Warden yields the Underforge.",
+  6: "Heart Forge tempered; the Warden yields the Underforge's heat.",
+  7: "Bellows Gate opens; quench cells cool the Sky Crucible updraft.",
+  8: "Skywright Orin yields the galley; her bellows answer Vera's mark.",
+  9: "Summit Crucible calms; Sky Temper earned and the First Core opens.",
+  10: "Mold Threshold crossed; every forge hazard answered in one gauntlet.",
+  11: "The First Warden yields the rematch; the Prime Core door unseals.",
+  12: "Prime Core tempered; the First Alloy yields to Smith Vera.",
 };
 
 const fmtMul = (value) => {
   const n = Math.round(Number(value) * 100) / 100;
   return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+};
+
+const rivalShortName = (cfg) => {
+  const name = (cfg && cfg.rivalEach) || "RIVAL";
+  if (name === "First Warden") return "WARDEN";
+  const parts = name.split(" ");
+  return (parts[parts.length - 1] || name).toUpperCase();
 };
 
 const STAGE_SEED_MIX = 0x9e3779b9;
@@ -496,6 +535,340 @@ const LEVELS = [
       prism: "#e8fbff",
     },
   },
+  {
+    name: "BELLOWS GATE",
+    subtitle: "SKY LIFT",
+    world: 3,
+    stage: 1,
+    worldName: "SKY CRUCIBLE",
+    stageName: "BELLOWS GATE",
+    target: 7,
+    goldGoal: 0,
+    gravity: 0.46,
+    pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14],
+    inject: { gold: 0.1, bomb: 0.12, mult: 0.09, recycle: 0.07, shield: 0.07, prism: 0.1, quench: 0.18 },
+    goldPity: 7,
+    garbageEveryPieces: 0,
+    garbageGaps: 2,
+    garbageHardChance: 0.2,
+    crusherEvery: 0,
+    heatRate: 0,
+    heatClear: 0,
+    allowSwap: true,
+    pressureRate: 1.7,
+    pressurePerLock: 2.0,
+    pressureVent: 24,
+    pressureClear: 3,
+    pressureBurstRows: 1,
+    objectiveText: "TARGET: 7 CLEARS  |  QUENCH CELLS VENT PRESSURE",
+    desc: "New quench cells vent pressure on lock. Clear fast to hold the sky lift.",
+    palette: {
+      bg: "#0a1626",
+      fieldBg: "#0d1e33",
+      boardBg: "#081422",
+      grid: "#14283e",
+      frame: "#5b8fc7",
+      frameDark: "#05101c",
+      field: "#10263d",
+      panel: "#0c1c2f",
+      panelEdge: "#5b8fc7",
+      panelInner: "#1a3a59",
+      hud: "#0a1727",
+      hudLine: "#5b8fc7",
+      accent: "#8fd7ff",
+      accent2: "#ffd97a",
+      gold: "#ffe27a",
+      dim: "#7da2c2",
+      girder: "#102640",
+      bolt: "#1e4569",
+      floor: "#07111d",
+      floorGlow: "#7fdcff",
+      hot: "#ffb347",
+      prism: "#e8fbff",
+    },
+  },
+  {
+    name: "SKYWRIGHT'S GALLEY",
+    subtitle: "ORIN'S TRIAL",
+    world: 3,
+    stage: 2,
+    worldName: "SKY CRUCIBLE",
+    stageName: "SKYWRIGHT'S GALLEY",
+    target: 8,
+    goldGoal: 0,
+    gravity: 0.42,
+    pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14],
+    inject: { gold: 0.08, bomb: 0.14, mult: 0.09, recycle: 0.08, shield: 0.08, prism: 0.12, quench: 0.16 },
+    goldPity: 7,
+    garbageEveryPieces: 5,
+    garbageGaps: 2,
+    garbageHardChance: 0.45,
+    crusherEvery: 0,
+    heatRate: 0,
+    heatClear: 0,
+    allowSwap: true,
+    pressureRate: 2.1,
+    pressurePerLock: 2.6,
+    pressureVent: 26,
+    pressureClear: 3,
+    pressureBurstRows: 1,
+    rivalEach: "Skywright Orin",
+    rivalQuota: 9,
+    rivalEveryLocks: 4,
+    objectiveText: "TARGET: 8 CLEARS  |  OUT-FORGE SKYWRIGHT ORIN",
+    desc: "Orin stamps the galley mold when her quota fills. Vent and clear first.",
+    palette: {
+      bg: "#241226",
+      fieldBg: "#30182f",
+      boardBg: "#1b0d1e",
+      grid: "#3d2040",
+      frame: "#b56a8a",
+      frameDark: "#150a17",
+      field: "#3a1d39",
+      panel: "#28132a",
+      panelEdge: "#b56a8a",
+      panelInner: "#542c52",
+      hud: "#211024",
+      hudLine: "#b56a8a",
+      accent: "#ffb3d1",
+      accent2: "#9fe6ff",
+      gold: "#ffe27a",
+      dim: "#c38fae",
+      girder: "#33192f",
+      bolt: "#6a355f",
+      floor: "#190b1b",
+      floorGlow: "#ff86b8",
+      hot: "#ff9cc4",
+      prism: "#e8fbff",
+    },
+  },
+  {
+    name: "SUMMIT CRUCIBLE",
+    subtitle: "SKY TEMPER TRIAL",
+    world: 3,
+    stage: 3,
+    worldName: "SKY CRUCIBLE",
+    stageName: "SUMMIT CRUCIBLE",
+    target: 9,
+    goldGoal: 3,
+    gravity: 0.38,
+    pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14],
+    inject: { gold: 0.1, bomb: 0.15, mult: 0.1, recycle: 0.09, shield: 0.08, prism: 0.1, quench: 0.16 },
+    goldPity: 5,
+    coreEvery: 7,
+    garbageEveryPieces: 0,
+    garbageGaps: 2,
+    garbageHardChance: 0.55,
+    crusherEvery: 0,
+    heatRate: 0,
+    heatClear: 0,
+    allowSwap: true,
+    pressureRate: 3.0,
+    pressurePerLock: 3.0,
+    pressureVent: 28,
+    pressureClear: 4,
+    pressureBurstRows: 1,
+    bossName: "Crucible Bellows",
+    bossPhases: [
+      { at: 0, name: "BELLOWS HIGH" },
+      { at: 4, name: "VENT STORM", surge: 22 },
+    ],
+    objectiveText: "TARGET: 9 CLEARS + 3 GOLD  |  HOLD THE SUMMIT",
+    desc: "Crucible Bellows trial: quench cells and fast clears vent the summit.",
+    palette: {
+      bg: "#100d2a",
+      fieldBg: "#161238",
+      boardBg: "#0c0920",
+      grid: "#221c50",
+      frame: "#7a6ce0",
+      frameDark: "#070516",
+      field: "#1c1744",
+      panel: "#130f30",
+      panelEdge: "#7a6ce0",
+      panelInner: "#342c6c",
+      hud: "#0e0b26",
+      hudLine: "#7a6ce0",
+      accent: "#ffe0a0",
+      accent2: "#a8e8ff",
+      gold: "#ffe27a",
+      dim: "#8f89c9",
+      girder: "#171340",
+      bolt: "#2e2768",
+      floor: "#0b081c",
+      floorGlow: "#ffd27a",
+      hot: "#ff9c5a",
+      prism: "#e8fbff",
+    },
+  },
+  {
+    name: "MOLD THRESHOLD",
+    subtitle: "FIRST CORE GAUNTLET",
+    world: 4,
+    stage: 1,
+    worldName: "THE FIRST CORE",
+    stageName: "MOLD THRESHOLD",
+    target: 9,
+    goldGoal: 0,
+    gravity: 0.44,
+    pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14],
+    inject: { gold: 0.09, bomb: 0.14, mult: 0.09, recycle: 0.08, shield: 0.08, prism: 0.1, quench: 0.18 },
+    goldPity: 7,
+    garbageEveryPieces: 5,
+    garbageGaps: 2,
+    garbageHardChance: 0.4,
+    crusherEvery: 6,
+    heatStart: 30,
+    heatRate: 5.0,
+    heatClear: 12,
+    allowSwap: true,
+    pressureRate: 1.9,
+    pressurePerLock: 2.2,
+    pressureVent: 22,
+    pressureClear: 3,
+    pressureBurstRows: 1,
+    objectiveText: "TARGET: 9 CLEARS  |  HEAT + PRESSURE + CRUSHER",
+    desc: "Gauntlet: slag rows, crusher stamps, heat and pressure at once. Quench helps.",
+    palette: {
+      bg: "#06161b",
+      fieldBg: "#082028",
+      boardBg: "#051217",
+      grid: "#0e2e37",
+      frame: "#3d8a96",
+      frameDark: "#031014",
+      field: "#0a262e",
+      panel: "#071d24",
+      panelEdge: "#3d8a96",
+      panelInner: "#15444f",
+      hud: "#06161c",
+      hudLine: "#3d8a96",
+      accent: "#7ff0e0",
+      accent2: "#bfe9ff",
+      gold: "#ffe27a",
+      dim: "#7ba7ae",
+      girder: "#0b2c34",
+      bolt: "#17505c",
+      floor: "#041217",
+      floorGlow: "#47e0d0",
+      hot: "#ff8a5a",
+      prism: "#e8fbff",
+    },
+  },
+  {
+    name: "WARDEN'S REMATCH",
+    subtitle: "FIRST WARDEN",
+    world: 4,
+    stage: 2,
+    worldName: "THE FIRST CORE",
+    stageName: "WARDEN'S REMATCH",
+    target: 10,
+    goldGoal: 0,
+    gravity: 0.4,
+    pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14],
+    inject: { gold: 0.09, bomb: 0.14, mult: 0.09, recycle: 0.08, shield: 0.09, prism: 0.11, quench: 0.17 },
+    goldPity: 7,
+    garbageEveryPieces: 0,
+    garbageGaps: 2,
+    garbageHardChance: 0.55,
+    crusherEvery: 0,
+    heatRate: 0,
+    heatClear: 0,
+    allowSwap: true,
+    pressureRate: 2.7,
+    pressurePerLock: 3.1,
+    pressureVent: 30,
+    pressureClear: 4,
+    pressureBurstRows: 2,
+    rivalEach: "First Warden",
+    rivalQuota: 11,
+    rivalEveryLocks: 4,
+    objectiveText: "TARGET: 10 CLEARS  |  OUT-FORGE THE FIRST WARDEN",
+    desc: "The First Warden returns with twin-seam surges. Out-forge the quota.",
+    palette: {
+      bg: "#1b0a10",
+      fieldBg: "#260d16",
+      boardBg: "#16070d",
+      grid: "#361421",
+      frame: "#b04562",
+      frameDark: "#100509",
+      field: "#2f101a",
+      panel: "#210b13",
+      panelEdge: "#b04562",
+      panelInner: "#521c2e",
+      hud: "#1b0810",
+      hudLine: "#b04562",
+      accent: "#ff8fa6",
+      accent2: "#ffd0dc",
+      gold: "#ffe27a",
+      dim: "#c08699",
+      girder: "#2e0e19",
+      bolt: "#5c1c31",
+      floor: "#17060c",
+      floorGlow: "#ff5f86",
+      hot: "#ff6a8c",
+      prism: "#e8fbff",
+    },
+  },
+  {
+    name: "PRIME CORE",
+    subtitle: "THE FIRST ALLOY",
+    world: 4,
+    stage: 3,
+    worldName: "THE FIRST CORE",
+    stageName: "PRIME CORE",
+    target: 11,
+    goldGoal: 3,
+    gravity: 0.34,
+    pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14],
+    inject: { gold: 0.1, bomb: 0.16, mult: 0.1, recycle: 0.09, shield: 0.09, prism: 0.1, quench: 0.18 },
+    goldPity: 5,
+    coreEvery: 6,
+    garbageEveryPieces: 6,
+    garbageGaps: 2,
+    garbageHardChance: 0.6,
+    crusherEvery: 7,
+    heatStart: 35,
+    heatRate: 6.0,
+    heatClear: 13,
+    allowSwap: true,
+    pressureRate: 3.2,
+    pressurePerLock: 3.2,
+    pressureVent: 30,
+    pressureClear: 4,
+    pressureBurstRows: 1,
+    bossName: "The First Alloy",
+    bossPhases: [
+      { at: 0, name: "TEMPERED SHELL" },
+      { at: 3, name: "MOLTEN HEART", surge: 24 },
+      { at: 6, name: "CORE COLLAPSE", surge: 28 },
+      { at: 9, name: "FINAL QUENCH", surge: 32 },
+    ],
+    objectiveText: "TARGET: 11 CLEARS + 3 GOLD  |  TEMPER THE FIRST ALLOY",
+    desc: "Final boss: four phases of pressure, heat and crusher. Quench vents all.",
+    palette: {
+      bg: "#161006",
+      fieldBg: "#20180a",
+      boardBg: "#120c04",
+      grid: "#302410",
+      frame: "#d0a442",
+      frameDark: "#0c0802",
+      field: "#2a1f0c",
+      panel: "#1e1708",
+      panelEdge: "#d0a442",
+      panelInner: "#4d3a14",
+      hud: "#181106",
+      hudLine: "#d0a442",
+      accent: "#ffe27a",
+      accent2: "#fff4c8",
+      gold: "#ffe680",
+      dim: "#c0a66e",
+      girder: "#2b210d",
+      bolt: "#5c4818",
+      floor: "#130d05",
+      floorGlow: "#ffd06a",
+      hot: "#ff9a3c",
+      prism: "#fff8dc",
+    },
+  },
 ];
 
 const ANVIL_ART = [
@@ -542,7 +915,9 @@ function parseShape(index) {
                       ? 7
                       : ch === "p"
                         ? 8
-                        : 0
+                        : ch === "q"
+                          ? 9
+                          : 0
       );
     }
     matrix.push(row);
@@ -572,6 +947,7 @@ function matrixCell(v, shapeIndex) {
   if (v === 6) return { ci: shapeIndex, slag: false, hard: false, hot: false, special: "recycle" };
   if (v === 7) return { ci: shapeIndex, slag: false, hard: false, hot: false, special: "shield" };
   if (v === 8) return { ci: shapeIndex, slag: false, hard: false, hot: false, special: "prism" };
+  if (v === 9) return { ci: shapeIndex, slag: false, hard: false, hot: false, special: "quench" };
   return { ci: shapeIndex, slag: false, hard: false, hot: false, special: null };
 }
 
@@ -679,6 +1055,8 @@ function sanitizeCheckpoint(cp) {
   const shieldNum = Number(cp.shield);
   const elapsedNum = Number(cp.elapsed);
   const cfg = LEVELS[lvl - 1];
+  if (cp.world !== undefined && cp.world !== cfg.world) return null;
+  if (cp.stage !== undefined && cp.stage !== cfg.stage) return null;
   return {
     v: CHECKPOINT_VERSION,
     seed: Math.floor(seedNum) >>> 0,
@@ -756,6 +1134,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let tutorialTip;
   let pendingTips;
   let seenSpecials;
+  let bossPhaseIndex;
 
   const emptyRow = () => new Array(COLS).fill(null);
 
@@ -1038,6 +1417,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         recycle: (inj.recycle || 0) * bonus,
         shield: (inj.shield || 0) * bonus,
         prism: (inj.prism || 0) * bonus,
+        quench: (inj.quench || 0) * bonus,
       };
       const total =
         weights.gold +
@@ -1045,7 +1425,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         weights.mult +
         weights.recycle +
         weights.shield +
-        weights.prism;
+        weights.prism +
+        weights.quench;
       const scale = total > 0.78 ? 0.78 / total : 1;
       let cursor = roll;
       if (cursor < weights.gold * scale) forcedSpecial = 3;
@@ -1054,6 +1435,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       else if ((cursor -= weights.mult * scale) < weights.recycle * scale) forcedSpecial = 6;
       else if ((cursor -= weights.recycle * scale) < weights.shield * scale) forcedSpecial = 7;
       else if ((cursor -= weights.shield * scale) < weights.prism * scale) forcedSpecial = 8;
+      else if ((cursor -= weights.prism * scale) < weights.quench * scale) forcedSpecial = 9;
     }
 
     if (forcedSpecial && setSpecialCell(matrix, forcedSpecial)) {
@@ -1127,7 +1509,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!fb) return;
     if (fb.kind === "lockout") {
       state = "over";
-      message = `Feed chute jammed on ${levelCfg.name}. ${fb.overflow} slag blocks overflowed the bay. Foundry Station goes cold... for now.`;
+      message = `Feed chute jammed on ${levelCfg.name}. ${fb.overflow} slag blocks overflowed the bay. ${levelCfg.worldName} goes cold... for now.`;
       return;
     }
     if (fb.kind === "shield") {
@@ -1180,7 +1562,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         "#ff6a5a",
         overflow
       );
-      message = `Feed chute jammed on ${levelCfg.name}. ${overflow} slag blocks overflowed the bay. Foundry Station goes cold... for now.`;
+      message = `Feed chute jammed on ${levelCfg.name}. ${overflow} slag blocks overflowed the bay. ${levelCfg.worldName} goes cold... for now.`;
       return;
     }
     startFailureBeat(
@@ -1384,6 +1766,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     pushBurst(BX + 60, BY + ROWS * CELL - 8, "#ff7a96", 20, 27);
   };
 
+  const syncBossPhase = () => {
+    const phases = levelCfg.bossPhases;
+    if (!phases || phases.length === 0) return;
+    let idx = 0;
+    for (let i = 0; i < phases.length; i++) {
+      if (clears >= phases[i].at) idx = i;
+    }
+    if (idx > bossPhaseIndex) {
+      bossPhaseIndex = idx;
+      const phase = phases[idx];
+      if (phase.surge) pressure = Math.min(100, pressure + phase.surge);
+      flash(`PHASE ${idx + 1}: ${phase.name}`, levelCfg.palette.accent, 1.8);
+      pushBurst(BX + 60, BY + 62, levelCfg.palette.accent, 20, 71 + idx * 13);
+    }
+  };
+
   const maybeHazardAfterLock = () => {
     const cfg = levelCfg;
     const garbageEvery = garbageEveryNow();
@@ -1437,11 +1835,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       shield = Math.min(2, shield + 1);
       lives = Math.min(5, lives + 1);
     }
+    if (level === 9) {
+      // Sky Crucible reward: Sky Temper (extra life, shield, big bonus).
+      clearBonus += Math.round(1500 * tuning.bonusMul);
+      shield = Math.min(2, shield + 1);
+      lives = Math.min(5, lives + 1);
+    }
+    if (level === LEVELS_TOTAL) {
+      // Final Core reward: Prime Temper bonus, then campaign epilogue beat.
+      clearBonus += Math.round(3000 * tuning.bonusMul);
+      shield = Math.min(2, shield + 1);
+    }
     addScore(clearBonus);
     const bonusAwarded = Math.round(clearBonus * tuning.scoreMul);
     if (level >= LEVELS_TOTAL) {
       const nextC = nextCycle(cycle);
-      // Victory beat: forge glow + completion card BEFORE state becomes "won".
+      // Victory beat: campaign epilogue + stats + next cycle BEFORE "won".
       completeBeat = {
         kind: "complete",
         age: 0,
@@ -1465,7 +1874,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       message = "";
       piece = null;
       pushBurst(BX + 60, BY + 42, "#ffe27a", 28, 41);
-      pushBurst(BX + 60, BY + 96, "#ff8a7a", 22, 57);
+      pushBurst(BX + 60, BY + 96, "#ffb066", 22, 57);
       pushBurst(BX + 60, BY + 140, "#ffe27a", 18, 73);
       return;
     }
@@ -1474,15 +1883,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const statLine = `CLEARS ${Math.min(clears, target)}/${target}${
       goldGoal > 0 ? `  GOLD ${Math.min(goldCollected, goldGoal)}/${goldGoal}` : ""
     }  |  +${bonusAwarded} BONUS`;
-    if (level === 3) {
+    if (nextCfg.world !== levelCfg.world) {
+      const worldTitles = {
+        1: "CORE FORGED - FOUNDRY STATION RELIT",
+        2: "HEART TEMPERED - THE UNDERFORGE YIELDS",
+        3: "SKY CRUCIBLE CALMED - FIRST CORE OPENS",
+      };
       banner = {
         kind: "clear",
-        title: "WORLD 1 CLEAR",
-        subtitle: "CORE FORGED - FOUNDRY STATION RELIT",
+        title: `WORLD ${levelCfg.world} CLEAR`,
+        subtitle: worldTitles[levelCfg.world] || `${levelCfg.worldName} CLEARED`,
         lines: [
           statLine,
-          CLEAR_STORY[3],
-          `NEXT: ${nextCfg.world}-${nextCfg.stage} ${nextCfg.name} - ${nextCfg.subtitle}`,
+          CLEAR_STORY[level],
+          `NEXT: WORLD ${nextCfg.world} - ${nextCfg.worldName}`,
+          `${nextCfg.world}-${nextCfg.stage} ${nextCfg.name} - ${nextCfg.subtitle}`,
         ],
         timer: WORLD_CLEAR_CARD_TIME,
         duration: WORLD_CLEAR_CARD_TIME,
@@ -1573,6 +1988,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const total = fullRows + clusters + bonusClears;
     const quotaGain = fullRows + clusters + quotaBonus;
     clears += quotaGain;
+    syncBossPhase();
     chain += 1;
     const mult = multPowerNow();
     let raw = 0;
@@ -1670,6 +2086,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         } else if (v === 8) {
           board[gy][gx] = { ci: shapeIndex, slag: false, hard: false, hot: false, special: "prism" };
           baseBonus += 30;
+        } else if (v === 9) {
+          board[gy][gx] = { ci: shapeIndex, slag: false, hard: false, hot: false, special: "quench" };
+          baseBonus += 90;
+          if (levelCfg.pressureRate > 0 || levelCfg.pressurePerLock > 0 || (levelCfg.rivalQuota || 0) > 0) {
+            pressure = Math.max(0, pressure - 28);
+          }
+          if (levelCfg.heatRate > 0) heat = Math.max(0, heat - 28);
+          addCellFloater(gx, gy, "QUENCH VENT", "#b9ffe8");
+          pushBurst(BX + gx * CELL + 6, BY + gy * CELL + 6, "#b9ffe8", 8, gx * 2 + gy + 13);
         } else {
           board[gy][gx] = {
             ci: shapeIndex,
@@ -1795,6 +2220,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     nextPiece = null;
     clears = 0;
     goldCollected = 0;
+    bossPhaseIndex = 0;
     chain = 0;
     heat = levelCfg.heatStart || 0;
     pressure = 0;
@@ -1941,6 +2367,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     shield = 0;
     clears = 0;
     goldCollected = 0;
+    bossPhaseIndex = 0;
     chain = 0;
     multTimer = 0;
     elapsed = 0;
@@ -2015,8 +2442,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const nextC = nextCycle(cycle);
         message =
           cb.maxCycle || cycle >= MAX_CYCLE
-            ? "Underforge Warden yields! Heart Forge tempered and Smith Vera claims the Warden's Temper. Cycle 99 mastered!"
-            : `Underforge Warden yields! Heart Forge tempered; Smith Vera claims the Warden's Temper. Cycle ${cycle} cleared - Cycle ${nextC} awaits below!`;
+            ? "The First Alloy yields! Smith Vera tempers the First Core across all four worlds. Cycle 99 mastered!"
+            : `The First Alloy yields! Smith Vera tempers the First Core across all four worlds. Cycle ${cycle} cleared - Cycle ${nextC} awaits!`;
         stageCheckpoint = null;
         pushBurst(BX + 60, BY + 96, "#ffe27a", 24, 41);
       }
@@ -2177,6 +2604,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
             hot: false,
             special: "prism",
           };
+        } else if (v === 9) {
+          temp[gy][gx] = {
+            ci: piece.shapeIndex,
+            slag: false,
+            hard: false,
+            hot: false,
+            special: "quench",
+          };
+          effectCells.set(key, "quench");
         } else {
           temp[gy][gx] = {
             ci: piece.shapeIndex,
@@ -2330,6 +2766,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, px + 2, py + Math.floor(size / 2) - 1, size - 4, 2, "#7ff0e0");
       rect(ctx, px + 3, py + 3, 2, 2, "#ffffff");
       rect(ctx, px + size - 5, py + size - 5, 2, 2, "#8ab8ff");
+    } else if (cell.special === "quench") {
+      // Quench cell: frost diamond with a cooling cross.
+      rect(ctx, px + Math.floor(size / 2) - 1, py + 2, 2, size - 4, "#ffffff");
+      rect(ctx, px + 3, py + Math.floor(size / 2) - 1, size - 6, 2, "#eafff8");
+      rect(ctx, px + 4, py + 3, 2, 2, "#5fd0c0");
+      rect(ctx, px + size - 6, py + size - 5, 2, 2, "#2f9fb0");
     } else if (size >= 12) {
       rect(ctx, px + Math.floor(size / 2) - 1, py + Math.floor(size / 2) - 1, 2, 2, p.light);
     }
@@ -2483,7 +2925,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const beat = Math.floor(elapsed * 4) % 2;
       rect(ctx, 120 + beat * 6, 232, 20, 3, p.accent);
       rect(ctx, 180 - beat * 6, 232, 20, 3, p.hot);
-    } else {
+    } else if (level === 6) {
       // Heart Forge: pulsing red core chamber with pressure pipes.
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.8);
       for (let i = 0; i < 6; i++) {
@@ -2505,6 +2947,164 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, 0, 231, W, 3, p.floorGlow);
       rect(ctx, 30, 227, 60, 2, p.hot);
       rect(ctx, 230, 227, 60, 2, p.hot);
+    } else if (level === 7) {
+      // Bellows Gate: sky lift struts, drifting cloud bands and wind chevrons.
+      for (let i = 0; i < 5; i++) {
+        const px = 14 + i * 72;
+        rect(ctx, px, 24, 4, H - 24, p.girder);
+        rect(ctx, px + 1, 24, 1, H - 24, p.bolt);
+        for (let ry = 42; ry < 214; ry += 34) rect(ctx, px - 2, ry, 8, 3, p.bolt);
+      }
+      for (let i = 0; i < 4; i++) {
+        const cy = 46 + i * 46;
+        const drift = Math.floor(elapsed * (4 + i)) % 40;
+        rect(ctx, 12 + ((i * 57 + drift) % 70), cy, 48, 3, p.panelInner);
+        rect(ctx, 250 - ((i * 39 + drift) % 64), cy + 18, 40, 3, p.panelInner);
+      }
+      for (let i = 0; i < 6; i++) {
+        const wy = 40 + ((i * 47 + Math.floor(elapsed * 16)) % 172);
+        rect(ctx, 24 + (i * 13) % 30, wy, 10, 2, p.accent);
+        rect(ctx, 276 - (i * 17) % 30, 40 + ((i * 61 + Math.floor(elapsed * 12)) % 172), 10, 2, p.accent2);
+      }
+      rect(ctx, 0, 224, W, 16, p.floor);
+      rect(ctx, 0, 230, W, 3, p.floorGlow);
+      rect(ctx, 34, 235, 70, 2, p.accent);
+      rect(ctx, 216, 235, 70, 2, p.accent);
+    } else if (level === 8) {
+      // Skywright's Galley: brass crane rails, hanging chains and rival banners.
+      for (let i = 0; i < 4; i++) {
+        const px = 20 + i * 88;
+        rect(ctx, px, 24, 5, 176, p.girder);
+        rect(ctx, px + 1, 24, 1, 176, p.bolt);
+        for (let ry = 42; ry < 200; ry += 26) {
+          rect(ctx, px - 2, ry, 9, 3, p.panelEdge);
+          rect(ctx, px + 1, ry + 1, 1, 12, p.accent);
+        }
+        rect(ctx, px - 4, 92, 13, 4, p.accent);
+      }
+      for (let i = 0; i < 3; i++) {
+        const bx = 34 + i * 100;
+        const sway = Math.floor(Math.sin(elapsed * 2 + i) * 2);
+        rect(ctx, bx + sway, 156, 26, 34, p.panel);
+        rect(ctx, bx + sway, 156, 26, 2, p.accent);
+        rect(ctx, bx + sway + 11, 162, 4, 20, p.accent2);
+        rect(ctx, bx + sway + 4, 168, 18, 3, p.accent);
+      }
+      const gleam = Math.floor(elapsed * 4) % 5;
+      for (let i = 0; i < 8; i++) {
+        const gx = 18 + ((i * 43 + gleam * 7) % 286);
+        const gy = 38 + ((i * 37) % 168);
+        rect(ctx, gx, gy, 2, 2, i % 2 === 0 ? p.accent2 : p.accent);
+      }
+      rect(ctx, 0, 224, W, 16, p.floor);
+      rect(ctx, 0, 228, W, 2, p.floorGlow);
+      rect(ctx, 24, 233, 80, 2, p.accent2);
+      rect(ctx, 216, 233, 80, 2, p.accent2);
+    } else if (level === 9) {
+      // Summit Crucible: twilight peak halo with star glints and bellows vents.
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.2);
+      for (let i = 0; i < 5; i++) {
+        const px = 12 + i * 74;
+        rect(ctx, px, 24, 3, H - 24, p.girder);
+        for (let ry = 46; ry < 214; ry += 38) rect(ctx, px - 2, ry, 7, 3, p.bolt);
+      }
+      const haloR = 28 + Math.floor(pulse * 8);
+      rect(ctx, 160 - haloR, 120 - haloR, haloR * 2, haloR * 2, "rgba(255,210,122,0.10)");
+      rect(ctx, 160 - haloR + 8, 120 - haloR + 8, haloR * 2 - 16, haloR * 2 - 16, "rgba(168,232,255,0.10)");
+      rect(ctx, 156, 116, 8, 8, p.accent);
+      rect(ctx, 158, 118, 4, 4, "#fff8dc");
+      for (let i = 0; i < 10; i++) {
+        const sx = 14 + ((i * 59) % 292);
+        const sy = 32 + ((i * 41) % 178);
+        const tw = (Math.floor(elapsed * 3) + i) % 4 === 0;
+        rect(ctx, sx, sy, tw ? 3 : 2, tw ? 3 : 2, i % 2 === 0 ? p.accent2 : p.accent);
+      }
+      for (let i = 0; i < 3; i++) {
+        const vx = 38 + i * 96;
+        rect(ctx, vx, 188, 24, 4, p.panelEdge);
+        rect(ctx, vx + 4, 180, 16, 8, p.panel);
+        const up = Math.floor((elapsed * 18 + i * 7) % 18);
+        rect(ctx, vx + 10, 178 - up, 3, 6, p.accent2);
+      }
+      rect(ctx, 0, 224, W, 16, p.floor);
+      rect(ctx, 0, 229, W, 3, p.floorGlow);
+      rect(ctx, 20, 235, 70, 2, p.accent);
+      rect(ctx, 230, 235, 70, 2, p.accent);
+    } else if (level === 10) {
+      // Mold Threshold: core gate ribs, hazard pipes and scanning beam.
+      for (let i = 0; i < 6; i++) {
+        const px = 10 + i * 60;
+        rect(ctx, px, 24, 3, H - 24, p.girder);
+        for (let ry = 36; ry < 218; ry += 28) rect(ctx, px - 2, ry, 7, 3, p.bolt);
+      }
+      const scanY = 34 + (Math.floor(elapsed * 22) % 176);
+      rect(ctx, 0, scanY, W, 2, "rgba(127,240,224,0.14)");
+      for (let i = 0; i < 4; i++) {
+        const py = 50 + i * 44;
+        rect(ctx, 4, py, 88, 3, p.panelEdge);
+        rect(ctx, 228, py, 88, 3, p.panelEdge);
+        rect(ctx, 4, py + 10, 64, 2, p.panelInner);
+        rect(ctx, 252, py + 10, 64, 2, p.panelInner);
+      }
+      for (let i = 0; i < 4; i++) {
+        const cx = 36 + i * 82;
+        rect(ctx, cx, 206, 16, 10, p.panel);
+        rect(ctx, cx + 2, 208, 12, 3, i % 2 === 0 ? p.hot : p.accent);
+      }
+      rect(ctx, 0, 224, W, 16, p.floor);
+      rect(ctx, 0, 230, W, 3, p.floorGlow);
+      rect(ctx, 26, 235, 60, 2, p.accent);
+      rect(ctx, 234, 235, 60, 2, p.accent);
+    } else if (level === 11) {
+      // Warden's Rematch: crimson arena with Warden sigil and twin seam lanes.
+      for (let i = 0; i < 4; i++) {
+        const px = 20 + i * 86;
+        rect(ctx, px, 24, 6, 176, p.girder);
+        rect(ctx, px + 1, 24, 1, 176, p.bolt);
+        rect(ctx, px - 3, 58, 12, 4, p.panelEdge);
+        rect(ctx, px - 3, 154, 12, 4, p.panelEdge);
+      }
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
+      const sigil = 18 + Math.floor(pulse * 4);
+      rect(ctx, 160 - sigil, 112 - sigil, sigil * 2, sigil * 2, "rgba(255,95,134,0.10)");
+      rect(ctx, 154, 106, 12, 12, p.panelEdge);
+      rect(ctx, 157, 109, 6, 6, p.hot);
+      const lane = Math.floor(elapsed * 8) % 2;
+      rect(ctx, 0, 222, W, 2, p.hot);
+      rect(ctx, 0, 230, W, 2, p.accent2);
+      rect(ctx, 40 + lane * 12, 232, 30, 3, p.accent);
+      rect(ctx, 250 - lane * 12, 232, 30, 3, p.accent2);
+      rect(ctx, 0, 224, W, 16, p.floor);
+    } else {
+      // Prime Core (level 12): golden multi-ring core with radial spokes and embers.
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.0);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const sx = 160 + Math.round(Math.cos(a) * 110);
+        const sy = 122 + Math.round(Math.sin(a) * 92);
+        rect(ctx, sx - 2, sy - 2, 4, 4, p.bolt);
+        rect(ctx, sx - 1, sy - 1, 2, 2, p.accent);
+      }
+      for (let i = 0; i < 6; i++) {
+        const px = 12 + i * 58;
+        rect(ctx, px, 24, 2, H - 24, p.girder);
+        for (let ry = 44; ry < 218; ry += 34) rect(ctx, px - 2, ry, 6, 3, p.bolt);
+      }
+      const ring = 34 + Math.floor(pulse * 12);
+      rect(ctx, 160 - ring, 122 - ring, ring * 2, ring * 2, "rgba(255,226,122,0.10)");
+      rect(ctx, 160 - ring + 8, 122 - ring + 8, ring * 2 - 16, ring * 2 - 16, "rgba(255,176,102,0.12)");
+      rect(ctx, 160 - ring + 18, 122 - ring + 18, ring * 2 - 36, ring * 2 - 36, "rgba(255,244,200,0.12)");
+      rect(ctx, 155, 117, 10, 10, p.hot);
+      rect(ctx, 158, 120, 4, 4, "#fffbe8");
+      for (let i = 0; i < 8; i++) {
+        const ex = 20 + ((i * 47 + Math.floor(elapsed * 10)) % 280);
+        const ey = 216 - ((i * 29 + Math.floor(elapsed * 24)) % 184);
+        rect(ctx, ex, ey, 2, 2, i % 2 === 0 ? p.accent : p.hot);
+      }
+      rect(ctx, 0, 224, W, 16, p.floor);
+      rect(ctx, 0, 230, W, 3, p.floorGlow);
+      rect(ctx, 28, 235, 70, 2, p.accent);
+      rect(ctx, 222, 235, 70, 2, p.accent);
     }
   };
 
@@ -2523,7 +3123,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 0, 22, W, 1, p.hudLine);
     text(ctx, `SCORE ${score}`, 6, 8, { color: "#f2ecd2", size: 8, align: "left" });
     if (cycle > 1) {
-      text(ctx, `STAGE ${levelCfg.world}-${levelCfg.stage}  ${level}/${LEVELS_TOTAL}`, W / 2, 4, {
+      text(ctx, `WORLD ${levelCfg.world}-${levelCfg.stage}  ${level}/${LEVELS_TOTAL}`, W / 2, 4, {
         color: p.accent2,
         size: 7,
         align: "center",
@@ -2536,7 +3136,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         { color: p.gold, size: 7, align: "center" }
       );
     } else {
-      text(ctx, `STAGE ${levelCfg.world}-${levelCfg.stage}  ${level}/${LEVELS_TOTAL}`, W / 2, 8, {
+      text(ctx, `WORLD ${levelCfg.world}-${levelCfg.stage}  ${level}/${LEVELS_TOTAL}`, W / 2, 8, {
         color: p.accent2,
         size: 8,
         align: "center",
@@ -2653,12 +3253,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         rect(ctx, 16, 199, pressW, 1, "#fff0f4");
         const rivalQuota = rivalQuotaNow();
         if (rivalQuota > 0) {
-          const rivalName = (levelCfg.rivalEach || "RIVAL").split(" ")[0].toUpperCase();
+          const rivalName = rivalShortName(levelCfg);
           text(ctx, `${rivalName} ${rival}/${rivalQuota}`, 48, 209, {
             color: "#ffc45c",
             size: 6,
             align: "center",
           });
+        } else if (levelCfg.bossPhases && levelCfg.bossPhases.length > 0) {
+          const phIdx = Math.max(0, Math.min(levelCfg.bossPhases.length - 1, bossPhaseIndex));
+          const phase = levelCfg.bossPhases[phIdx];
+          text(ctx, `P${phIdx + 1}/${levelCfg.bossPhases.length} ${phase.name}`, 48, 209, {
+            color: p.accent,
+            size: 6,
+            align: "center",
+          });
+        } else if (levelCfg.crusherEvery) {
+          text(ctx, `HEAT ${Math.floor(heat)} CR ${Math.max(0, Math.ceil(crusherTimer))}`, 48, 209, {
+            color: heat > 70 ? "#ff9a3c" : p.accent2,
+            size: 6,
+            align: "center",
+          });
+        } else if (level === 7) {
+          text(ctx, "QUENCH VENTS", 48, 209, { color: p.accent, size: 6, align: "center" });
         }
       } else {
         text(ctx, "X = SWAP", 48, 192, { color: p.accent2, size: 7, align: "center" });
@@ -2688,13 +3304,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       { color: SPECIAL_PALETTES.recycle.base, label: "RECYCLE ROW" },
       { color: SPECIAL_PALETTES.shield.base, label: "SHIELD JAM" },
       { color: SPECIAL_PALETTES.prism.base, label: "PRISM ANY" },
+      { color: SPECIAL_PALETTES.quench.base, label: "QUENCH VENT" },
     ];
     const showLegend =
       level === 1
         ? [legend[0], legend[2]]
-        : level >= 4
-          ? [legend[5], legend[0], legend[1], legend[3], legend[4]]
-          : legend.slice(0, 5);
+        : level >= 7
+          ? [legend[6], legend[5], legend[0], legend[1], legend[3]]
+          : level >= 4
+            ? [legend[5], legend[0], legend[1], legend[3], legend[4]]
+            : legend.slice(0, 5);
     for (let i = 0; i < showLegend.length; i++) {
       const row = showLegend[i];
       const ly = 124 + i * 11;
@@ -2954,6 +3573,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         "PRISM JOINS ANY COLOR  FUSE 4+ OR ROW",
         "FUSE 4+ SAME COLOR OR FILL A ROW",
         "FUSE 4+ SAME COLOR OR FILL A ROW",
+        "QUENCH CELL = VENT PRESSURE  FUSE 4+",
+        "QUENCH VENTS PRESSURE  OUT-FORGE ORIN",
+        "QUENCH VENTS PRESSURE  CLEAR FAST",
+        "QUENCH VENTS HEAT + PRESSURE  WATCH CRUSHER",
+        "QUENCH VENTS PRESSURE  BEAT THE FIRST WARDEN",
+        "QUENCH VENTS ALL HAZARDS  TEMPER THE CORE",
       ];
       text(ctx, hints[Math.max(0, Math.min(hints.length - 1, level - 1))], W / 2, 229, {
         color: p.dim,
@@ -3063,17 +3688,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const p = levelCfg.palette;
     const nextC = cb.nextCycle;
     const pulse = 0.5 + 0.5 * Math.sin(cb.age * 3.4);
-    rect(ctx, 0, 24, W, H - 24, "rgba(8,4,10,0.76)");
-    // Heart Forge glow rings.
+    rect(ctx, 0, 24, W, H - 24, "rgba(12,8,4,0.76)");
+    // Prime Core glow rings.
     const glowR = 74 + Math.floor(pulse * 24);
-    rect(ctx, 160 - glowR, 122 - glowR, glowR * 2, glowR * 2, "rgba(255,110,150,0.10)");
+    rect(ctx, 160 - glowR, 122 - glowR, glowR * 2, glowR * 2, "rgba(255,200,90,0.10)");
     rect(
       ctx,
       160 - glowR + 18,
       122 - glowR + 18,
       glowR * 2 - 36,
       glowR * 2 - 36,
-      "rgba(255,205,120,0.12)"
+      "rgba(255,226,122,0.12)"
     );
     // Rising forge embers.
     for (let i = 0; i < 24; i++) {
@@ -3081,70 +3706,65 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const ex = 26 + Math.floor((i * 53 + cb.age * 8) % 268);
       const ey = 202 - Math.floor(t * 154);
       const sz = i % 3 === 0 ? 3 : 2;
-      rect(ctx, ex, ey, sz, sz, i % 3 === 0 ? "#ffe27a" : i % 3 === 1 ? "#ff8a6a" : "#ffd0dc");
+      rect(ctx, ex, ey, sz, sz, i % 3 === 0 ? "#ffe27a" : i % 3 === 1 ? "#ffb066" : "#fff0c0");
     }
-    // Completion card with epilogue, stats, and next cycle.
+    // Completion card with campaign epilogue, stats, and next cycle.
     const x = 24;
     const y = 34;
     const w = 272;
     const h = 172;
-    rect(ctx, x, y, w, h, "rgba(12,10,18,0.95)");
+    rect(ctx, x, y, w, h, "rgba(16,12,8,0.95)");
     rect(ctx, x, y, w, 2, "#ffd06a");
     rect(ctx, x, y + h - 2, w, 2, p.hot);
-    rect(ctx, x + 2, y + 2, 2, h - 4, "#4a2a36");
-    rect(ctx, x + w - 4, y + 2, 2, h - 4, "#4a2a36");
+    rect(ctx, x + 2, y + 2, 2, h - 4, "#4a3420");
+    rect(ctx, x + w - 4, y + 2, 2, h - 4, "#4a3420");
     const heading = cb.maxCycle ? `CYCLE ${cb.cycle} MASTERED` : `CYCLE ${cb.cycle} CLEAR`;
     text(ctx, heading, W / 2, y + 7, { color: "#ffe27a", size: 16, align: "center" });
-    text(
-      ctx,
-      cb.maxCycle
-        ? "HEART FORGE TEMPERED - UNDERFORGE WARDEN YIELDS"
-        : "HEART FORGE TEMPERED - WARDEN'S TRIAL WON",
-      W / 2,
-      y + 25,
-      { color: "#ffb0c0", size: 7, align: "center" }
-    );
+    text(ctx, "THE FIRST ALLOY YIELDS - CAMPAIGN COMPLETE", W / 2, y + 25, {
+      color: "#ffd0a0",
+      size: 7,
+      align: "center",
+    });
     const cycleLine = cb.maxCycle
-      ? "CYCLE 99 MASTERED - FOUNDRY ETERNAL"
-      : `CYCLE ${cb.cycle} CLEAR - NEXT: CYCLE ${nextC}`;
-    text(ctx, cycleLine, W / 2, y + 37, { color: "#9fdfe8", size: 9, align: "center" });
-    rect(ctx, W / 2 - 96, y + 49, 192, 1, "#4a2a36");
-    const story = cb.maxCycle
-      ? [
-          "Underforge Warden yields. Heart Forge cools into a steady gold pulse.",
-          "Smith Vera claims the Warden's Temper at the deepest seam.",
-        ]
-      : [
-          "Underforge Warden yields. Heart Forge cools into a steady gold pulse.",
-          "Smith Vera claims the Warden's Temper; Hest salutes the mold.",
-        ];
-    text(ctx, story[0], W / 2, y + 55, { color: "#e8eef5", size: 7, align: "center" });
-    text(ctx, story[1], W / 2, y + 66, { color: "#e8eef5", size: 7, align: "center" });
-    rect(ctx, W / 2 - 96, y + 78, 192, 1, "#3a2a3a");
+      ? "CYCLE 99 MASTERED - ALL FOUR WORLDS TEMPERED"
+      : `CYCLE ${cb.cycle} COMPLETE - NEXT: CYCLE ${nextC}`;
+    text(ctx, cycleLine, W / 2, y + 37, { color: "#fff4c8", size: 9, align: "center" });
+    rect(ctx, W / 2 - 96, y + 49, 192, 1, "#5a4020");
+    const story = [
+      "The First Alloy yields; Smith Vera tempers the First Core.",
+      "All four worlds rest: Station, Underforge, Sky Crucible, Core.",
+      cb.maxCycle
+        ? "Hest, Orin and the First Warden salute the eternal forge mark."
+        : "Hest, Orin and the First Warden salute Vera's master mark.",
+    ];
+    text(ctx, story[0], W / 2, y + 54, { color: "#f4ecd0", size: 7, align: "center" });
+    text(ctx, story[1], W / 2, y + 65, { color: "#e8dcc0", size: 7, align: "center" });
+    text(ctx, story[2], W / 2, y + 76, { color: "#e8dcc0", size: 7, align: "center" });
+    rect(ctx, W / 2 - 96, y + 87, 192, 1, "#4a3420");
     const stat1 = `CAMPAIGN ${LEVELS_TOTAL}/${LEVELS_TOTAL} STAGES  |  SCORE ${cb.score}`;
     const stat2 = `STAGE CLEARS ${Math.min(cb.clears, cb.target)}/${cb.target}${
       cb.goldGoal > 0 ? `  GOLD ${Math.min(cb.goldCollected, cb.goldGoal)}/${cb.goldGoal}` : ""
     }  TIME ${Math.floor(cb.elapsed)}s`;
-    text(ctx, stat1, W / 2, y + 83, { color: "#c8fdff", size: 7, align: "center" });
-    text(ctx, stat2, W / 2, y + 94, { color: "#c8fdff", size: 7, align: "center" });
+    text(ctx, stat1, W / 2, y + 91, { color: "#fff0c8", size: 7, align: "center" });
+    text(ctx, stat2, W / 2, y + 102, { color: "#fff0c8", size: 7, align: "center" });
     text(
       ctx,
       `SHIFT BONUS +${cb.bonusAwarded}  LIVES ${cb.lives}  SHIELD ${cb.shield}`,
       W / 2,
-      y + 106,
+      y + 113,
       { color: "#ffe27a", size: 7, align: "center" }
     );
     const nextT = tuningFor(nextC);
     const tuneLine = cb.maxCycle
       ? "MAX CYCLE REACHED - THE FOUNDRY STANDS TEMPERED"
       : `NEXT CYCLE ${nextC}: QUOTA x${fmtMul(nextT.enemyHpMul)}  PRESSURE x${fmtMul(nextT.pressureMul)}  SCORE x${fmtMul(nextT.scoreMul)}`;
-    text(ctx, tuneLine, W / 2, y + 119, { color: "#ffd0dc", size: 6, align: "center" });
+    text(ctx, tuneLine, W / 2, y + 125, { color: "#ffd9a0", size: 6, align: "center" });
     const prog = Math.max(0, Math.min(1, cb.timer / cb.duration));
-    rect(ctx, W / 2 - 96, y + 132, 192, 5, "#1c2430");
-    rect(ctx, W / 2 - 96, y + 132, Math.round(192 * prog), 5, p.hot);
+    rect(ctx, W / 2 - 96, y + 137, 192, 5, "#1c2430");
+    rect(ctx, W / 2 - 96, y + 137, Math.round(192 * prog), 5, p.hot);
     const canSkip = cb.age >= cb.skipDelay;
-    text(ctx, canSkip ? "A / B SKIP" : "FORGE GLOW RISING...", W / 2, y + 143, {
-      color: canSkip ? "#ffe27a" : "#c08699",
+    text(ctx, canSkip ? "A / B SKIP" : "FIRST CORE GLOW RISING...", W / 2, y + 148, {
+      color: canSkip ? "#ffe27a" : "#c0a66e",
       size: 7,
       align: "center",
     });
@@ -3218,7 +3838,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       size: 7,
       align: "center",
     });
-    text(ctx, "relights the Core, then descends into the Underforge.", W / 2, 123, {
+    text(ctx, "relights the Core, climbs to Sky Crucible and the First Core.", W / 2, 123, {
       color: "#c9d5e0",
       size: 7,
       align: "center",
@@ -3234,12 +3854,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       size: 7,
       align: "center",
     });
-    text(ctx, "CLEAR ORB = 3x3 BLAST  |  RECYCLER = ROW CLEAR", W / 2, 162, {
+    text(ctx, "ORB=BLAST  RECYCLER=ROW  GOLD=GOAL  QUENCH=VENT", W / 2, 162, {
       color: "#9fdfe8",
       size: 6,
       align: "center",
     });
-    text(ctx, "PRISM ALLOY = WILD ANY COLOR  |  GOLD INGOT = GOAL", W / 2, 173, {
+    text(ctx, "PRISM = WILD ANY COLOR  |  QUENCH CELL VENTS HAZARDS", W / 2, 173, {
       color: "#9fdfe8",
       size: 6,
       align: "center",
@@ -3253,13 +3873,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         { color: "#ffe27a", size: 6, align: "center" }
       );
     } else {
-      text(ctx, "6 STAGES  |  FOUNDRY STATION > THE UNDERFORGE", W / 2, 187, {
+      text(ctx, "12 STAGES | STATION > UNDERFORGE > SKY CRUCIBLE > FIRST CORE", W / 2, 187, {
         color: "#ffd06a",
         size: 6,
         align: "center",
       });
     }
-    text(ctx, "D-PAD MOVE  A ROTATE  B DROP  X SWAP (W2)", W / 2, 198, {
+    text(ctx, "D-PAD MOVE  A ROTATE  B DROP  X SWAP (OPTIONAL)", W / 2, 198, {
       color: "#9fb0c0",
       size: 6,
       align: "center",
@@ -3299,7 +3919,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       });
     }
     text(ctx, "GRAVITY FOUNDRY", 6, 6, { color: "#5f7488", size: 7, align: "left" });
-    text(ctx, "FOUNDRY STATION", W - 6, 6, { color: "#5f7488", size: 7, align: "right" });
+    text(ctx, "12-STAGE CAMPAIGN", W - 6, 6, { color: "#5f7488", size: 7, align: "right" });
   };
 
   const drawEnding = (ctx, won) => {
@@ -3314,33 +3934,33 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const heading =
         cycle > 1
           ? `CYCLE ${cycle} CLEARED!`
-          : "UNDERFORGE CALMED!";
+          : "FIRST CORE TEMPERED!";
       text(ctx, heading, W / 2, 61, { color: p.gold, size: 14, align: "center" });
       text(
         ctx,
         cycle >= MAX_CYCLE
-          ? "CYCLE 99 MASTERED - HEART FORGE TEMPERED"
+          ? "CYCLE 99 MASTERED - FIRST CORE TEMPERED"
           : `CYCLE ${cycle} COMPLETE  |  NEXT: CYCLE ${nextC}`,
         W / 2,
         83,
         { color: p.accent2, size: 7, align: "center" }
       );
-      text(ctx, "The Warden yields and Smith Vera earns the Warden's Temper.", W / 2, 99, {
+      text(ctx, "The First Alloy yields; Smith Vera tempers the First Core.", W / 2, 99, {
         color: "#e8eef5",
         size: 7,
         align: "center",
       });
-      text(ctx, "Foreman Hest salutes the cooled Heart Forge. Deep below,", W / 2, 112, {
+      text(ctx, "Hest, Orin and the First Warden salute her master mark.", W / 2, 112, {
         color: "#c9d5e0",
         size: 7,
         align: "center",
       });
-      text(ctx, "the foundry loops hotter for the next cycle.", W / 2, 125, {
+      text(ctx, "All four worlds cool; the foundry loops hotter next cycle.", W / 2, 125, {
         color: "#c9d5e0",
         size: 7,
         align: "center",
       });
-      text(ctx, "WARDEN'S TEMPER: +1 LIFE +1 SHIELD +BONUS", W / 2, 140, {
+      text(ctx, "ALL WORLDS CLEAR: SKY TEMPER + PRIME TEMPER", W / 2, 140, {
         color: p.accent,
         size: 7,
         align: "center",
@@ -3435,7 +4055,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         label = `CLEARS ${Math.min(clears, target)}/${target}`;
       }
       if (rivalQuota > 0) {
-        label += ` HEST ${rival}/${rivalQuota}`;
+        label += ` ${rivalShortName(cfg)} ${rival}/${rivalQuota}`;
+      } else if (cfg.bossPhases && cfg.bossPhases.length > 0) {
+        label += ` PHASE ${Math.min(cfg.bossPhases.length, bossPhaseIndex + 1)}/${cfg.bossPhases.length}`;
       }
       if (cycle > 1) label += ` CYCLE ${cycle}`;
     }

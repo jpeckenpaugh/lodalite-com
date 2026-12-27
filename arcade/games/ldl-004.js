@@ -1,6 +1,8 @@
-// LDL-004 Drift Sector — salvage pilot Nova in the Kuiper scrapyard and Cinder Verge.
-// Left/Right rotate, Up thrusts, Down brakes/reverses, A fires, B fires the salvage tether (World 2).
-// Wave 3 campaign slice: 6 stages across two worlds, cycle scaling, checkpoints,
+// LDL-004 Drift Sector — salvage pilot Nova in the Kuiper scrapyard, Cinder Verge,
+// Azure Lattice and the Obsidian Spire stronghold.
+// Left/Right rotate, Up thrusts, Down brakes/reverses, A fires, B fires the salvage tether (World 2+),
+// X fires Vector Dash (World 3+, optional mastery).
+// Wave 3 full campaign: 12 stages across four worlds, cycle scaling, checkpoints,
 // and transition beats for hull loss, defeat, stage/world clears and campaign win.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
@@ -33,14 +35,16 @@ const SHIP_START_X = 160;
 const SHIP_START_Y = 126;
 const MAX_HULL = 3;
 
-const LEVEL_COUNT = 6;
+const LEVEL_COUNT = 12;
 const WORLD_NAMES = {
   1: "KUIPER SCRAPYARD",
   2: "CINDER VERGE",
+  3: "AZURE LATTICE",
+  4: "OBSIDIAN SPIRE",
 };
 const STAGE_CLEAR_TIME = 2.8;
 const WORLD_CLEAR_TIME = 3.2;
-const CAMPAIGN_CLEAR_TIME = 3.5;
+const CAMPAIGN_CLEAR_TIME = 3.6;
 const CLEAR_SKIP_DELAY = 0.4;
 const WORLD_CLEAR_SKIP_DELAY = 0.4;
 const CAMPAIGN_CLEAR_SKIP_DELAY = 0.8;
@@ -49,6 +53,11 @@ const DYING_BEAT_TIME = 1.75;
 const TETHER_COOLDOWN = 2.6;
 const TETHER_ACTIVE_TIME = 0.4;
 const TETHER_RADIUS = 92;
+const DASH_COOLDOWN = 2.8;
+const DASH_ACTIVE_TIME = 0.22;
+const DASH_BOOST = 228;
+const DASH_INVULN = 0.55;
+const DASH_SHOCK_RADIUS = 46;
 
 const LOGO_GLYPHS = {
   D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
@@ -71,6 +80,45 @@ const PICKUP_TYPES = {
   repair: { label: "HULL REPAIRED", short: "REPAIR", color: "#7dffb3", dark: "#146b5b" },
 };
 const PICKUP_KEYS = ["rapid", "shield", "magnet", "twin", "slow", "repair"];
+
+const WORLD_CLEAR = {
+  1: {
+    title: "WORLD 1 CLEAR",
+    subtitle: "FORGE SILENCED // KUIPER SCRAPYARD RECLAIMED",
+    lines: [
+      "THE FORGED CORE FALLS SILENT.",
+      "NOVA HAULS THE LAST SALVAGE HOME.",
+      "A RIVAL SIGNAL BECKONS FROM CINDER VERGE.",
+    ],
+    next: "NEXT: W2-1 ECHO SHOALS // MAGPIE-9 SIGHTED",
+    skip: "A / B  TRANSIT TO CINDER VERGE",
+    wait: "TETHER SIGNAL CALIBRATING...",
+  },
+  2: {
+    title: "WORLD 2 CLEAR",
+    subtitle: "CINDER REGENT SCRAPPED // CHARTER SECURED",
+    lines: [
+      "MAGPIE-9 BREAKS OFF AND RUNS THE VERGE.",
+      "ITS LEDGER NAMES A LATTICE SYNDICATE PATRON.",
+      "NOVA FOLLOWS THE BEACON TO THE AZURE LATTICE.",
+    ],
+    next: "NEXT: W3-1 SHARD CAUSEWAY // VECTOR DASH ONLINE",
+    skip: "A / B  TRANSIT TO AZURE LATTICE",
+    wait: "LATTICE BEACON CALIBRATING...",
+  },
+  3: {
+    title: "WORLD 3 CLEAR",
+    subtitle: "MATRIARCH SHATTERED // LATTICE LEDGER DECODED",
+    lines: [
+      "THE SYNDICATE KEY UNSEALS THE OBSIDIAN GATE.",
+      "MAGPIE-9 WAS ONLY A HIRED COURIER.",
+      "NOVA SETS COURSE FOR THE FINAL STRONGHOLD.",
+    ],
+    next: "NEXT: W4-1 ECLIPSE GATE // FINAL STRONGHOLD",
+    skip: "A / B  TRANSIT TO OBSIDIAN SPIRE",
+    wait: "OBSIDIAN GATE KEY TURNING...",
+  },
+};
 
 const LEVELS = [
   {
@@ -512,6 +560,454 @@ const LEVELS = [
       wellCore: "#120418",
     },
   },
+  {
+    key: "shard",
+    world: 3,
+    stage: 1,
+    name: "SHARD CAUSEWAY",
+    tag: "W3-1 // AZURE LATTICE",
+    subtitle: "AZURE LATTICE // SHARD CAUSEWAY",
+    quota: 14,
+    startX: SHIP_START_X,
+    startY: SHIP_START_Y,
+    rocks: { large: 3, small: 3, armored: 2, comets: 1 },
+    rockSpeed: [14, 26],
+    smallSpeed: [18, 32],
+    armorSpeed: [10, 18],
+    cometSpeed: [44, 68],
+    mines: { initial: 1, max: 2, every: 11.0 },
+    hunters: { count: 0, first: 0, every: 0 },
+    gravity: null,
+    boss: null,
+    beaconFirst: 1.7,
+    beaconEvery: 5.0,
+    maxPickups: 2,
+    pickupCycle: ["twin", "rapid", "shield", "slow", "magnet", "repair"],
+    looseSalvage: 3,
+    introLines: [
+      "THE AZURE LATTICE SPARKLES WITH TRAPPED CORES.",
+      "NEW VERB: PRESS X FOR VECTOR DASH TO BLINK CLEAR.",
+    ],
+    objectiveLine: "CLEAR ROCKS + COLLECT 14 SALVAGE",
+    clearTitle: "SHARD CAUSEWAY CLEARED",
+    clearLine: "VECTOR DASH CALIBRATED",
+    nextLine: "NEXT: VESPER'S SPIRE",
+    pal: {
+      bg: "#04101c",
+      field: "#061826",
+      starA: "#143a52",
+      starB: "#2f86a6",
+      streakA: "#0c3044",
+      streakB: "#1d607c",
+      border: "#1f6a86",
+      bracket: "#7de8ff",
+      rockDark: "#2a4a60",
+      rockMain: "#6fa8c4",
+      rockLight: "#d4f6ff",
+      rock2Dark: "#2f3f6b",
+      rock2Main: "#7d8fd6",
+      rock2Light: "#dbe6ff",
+      armorDark: "#284a4c",
+      armorMain: "#76b0a8",
+      armorLight: "#e2fff6",
+      armorGlow: "#8ff2ff",
+      cometDark: "#2a5c7a",
+      cometMain: "#8fe4ff",
+      cometLight: "#f0fdff",
+      cometTrail: "#58d6ff",
+      hudHull: "#ff9f8a",
+      hudSalvage: "#7dffb3",
+      hudScore: "#ffe66d",
+      hudDim: "#86b3c8",
+      panel: "#061a28",
+      panelEdge: "#6fd8ff",
+      accent: "#9df2ff",
+      danger: "#ff5548",
+      mineBody: "#1e3446",
+      mineLight: "#ff6f5a",
+      hunterDark: "#1f3a50",
+      hunterMain: "#5fb8e0",
+      hunterLight: "#e0fbff",
+      hunterEye: "#ff5548",
+      wellA: "#1a4a66",
+      wellB: "#6fe8ff",
+      wellCore: "#04101c",
+    },
+  },
+  {
+    key: "vesper",
+    world: 3,
+    stage: 2,
+    name: "VESPER'S SPIRE",
+    tag: "W3-2 // RIVAL ENFORCER",
+    subtitle: "AZURE LATTICE // SYNDICATE SPIRE",
+    quota: 13,
+    startX: SHIP_START_X,
+    startY: SHIP_START_Y,
+    rocks: { large: 3, small: 2, armored: 2, comets: 2 },
+    rockSpeed: [14, 26],
+    smallSpeed: [20, 34],
+    armorSpeed: [10, 18],
+    cometSpeed: [46, 70],
+    mines: { initial: 2, max: 3, every: 9.0 },
+    hunters: { count: 2, first: 3.4, every: 5.5 },
+    gravity: null,
+    boss: { kind: "rival", name: "VESPER-4", hp: 26, orbitR: 54, orbitSpeed: 0.42 },
+    beaconFirst: 1.8,
+    beaconEvery: 5.0,
+    maxPickups: 2,
+    pickupCycle: ["rapid", "twin", "shield", "magnet", "slow", "repair"],
+    looseSalvage: 2,
+    introLines: [
+      "SYNDICATE ACE VESPER-4 GUARDS THE SPIRE.",
+      "OUTFLY ITS SALVO AND CLEAR THE WRECK.",
+    ],
+    objectiveLine: "CLEAR FIELD + HAUL 13 SALVAGE + BEAT VESPER-4",
+    clearTitle: "VESPER-4 REPELLED",
+    clearLine: "SYNDICATE ACE FALLS BACK",
+    nextLine: "NEXT: PRISM CITADEL",
+    pal: {
+      bg: "#0a0a1c",
+      field: "#101028",
+      starA: "#26244e",
+      starB: "#5a55b5",
+      streakA: "#1e1e44",
+      streakB: "#3c3a80",
+      border: "#4a4890",
+      bracket: "#ffd166",
+      rockDark: "#38365e",
+      rockMain: "#8a86c0",
+      rockLight: "#e0dcf8",
+      rock2Dark: "#4a3058",
+      rock2Main: "#a878c0",
+      rock2Light: "#f0d8f8",
+      armorDark: "#4a3c2a",
+      armorMain: "#b89a58",
+      armorLight: "#fff0b8",
+      armorGlow: "#ffd166",
+      cometDark: "#2a4f7a",
+      cometMain: "#8fc8ff",
+      cometLight: "#eef8ff",
+      cometTrail: "#b39dff",
+      hudHull: "#ff9f8a",
+      hudSalvage: "#7dffb3",
+      hudScore: "#ffe66d",
+      hudDim: "#a39ed0",
+      panel: "#12102c",
+      panelEdge: "#b39dff",
+      accent: "#ffd166",
+      danger: "#ff5a55",
+      mineBody: "#282648",
+      mineLight: "#ff5548",
+      hunterDark: "#2c2250",
+      hunterMain: "#a878e0",
+      hunterLight: "#f0e0ff",
+      hunterEye: "#ff5548",
+      wellA: "#3a2a6b",
+      wellB: "#b39dff",
+      wellCore: "#0a0a1c",
+    },
+  },
+  {
+    key: "prism",
+    world: 3,
+    stage: 3,
+    name: "PRISM CITADEL",
+    tag: "W3-3 // AZURE LATTICE CORE",
+    subtitle: "AZURE LATTICE // PRISM RELAY",
+    quota: 14,
+    startX: 160,
+    startY: 198,
+    rocks: { large: 3, small: 2, armored: 3, comets: 2 },
+    rockSpeed: [14, 26],
+    smallSpeed: [18, 32],
+    armorSpeed: [10, 18],
+    cometSpeed: [50, 76],
+    mines: { initial: 2, max: 4, every: 8.5 },
+    hunters: { count: 0, first: 0, every: 0 },
+    gravity: { x: 160, y: 106, strength: 38, range: 175, coreR: 11 },
+    boss: { kind: "matriarch", name: "LATTICE MATRIARCH", hp: 40, orbitR: 48, orbitSpeed: 0.38 },
+    beaconFirst: 1.6,
+    beaconEvery: 4.6,
+    maxPickups: 3,
+    pickupCycle: ["repair", "shield", "rapid", "twin", "magnet", "slow"],
+    introLines: [
+      "THE LATTICE MATRIARCH HARVESTS THE PRISM RELAY.",
+      "SHATTER ITS SHELL AND CLAIM THE SYNDICATE KEY.",
+    ],
+    objectiveLine: "CLEAR FIELD + HAUL 14 SALVAGE + KILL MATRIARCH",
+    clearTitle: "LATTICE MATRIARCH SHATTERED",
+    clearLine: "PRISM CITADEL SECURED",
+    nextLine: "NEXT: WORLD 4 // OBSIDIAN SPIRE",
+    pal: {
+      bg: "#120a1a",
+      field: "#1c1028",
+      starA: "#3a1e52",
+      starB: "#8a44b8",
+      streakA: "#2e1444",
+      streakB: "#5a2478",
+      border: "#6b2a90",
+      bracket: "#ff9de2",
+      rockDark: "#3c2c56",
+      rockMain: "#9276bc",
+      rockLight: "#eedcff",
+      rock2Dark: "#4a2a44",
+      rock2Main: "#b06a92",
+      rock2Light: "#ffd6ec",
+      armorDark: "#3a2848",
+      armorMain: "#a07cb8",
+      armorLight: "#ffe0ff",
+      armorGlow: "#ff8ae2",
+      cometDark: "#2e3f7a",
+      cometMain: "#9db8ff",
+      cometLight: "#eef2ff",
+      cometTrail: "#ff8ae2",
+      hudHull: "#ff9f8a",
+      hudSalvage: "#7dffb3",
+      hudScore: "#ffe66d",
+      hudDim: "#b69ad0",
+      panel: "#1c0e2c",
+      panelEdge: "#ff7ad6",
+      accent: "#ff9de2",
+      danger: "#ff4a5a",
+      mineBody: "#32203e",
+      mineLight: "#ff5548",
+      hunterDark: "#32204a",
+      hunterMain: "#d06be0",
+      hunterLight: "#ffe0ff",
+      hunterEye: "#ff5548",
+      wellA: "#4a1a66",
+      wellB: "#ff8ae2",
+      wellCore: "#120a1a",
+    },
+  },
+  {
+    key: "eclipse",
+    world: 4,
+    stage: 1,
+    name: "ECLIPSE GATE",
+    tag: "W4-1 // OBSIDIAN SPIRE",
+    subtitle: "OBSIDIAN SPIRE // FINAL STRONGHOLD",
+    quota: 15,
+    startX: SHIP_START_X,
+    startY: SHIP_START_Y,
+    rocks: { large: 3, small: 3, armored: 3, comets: 2 },
+    rockSpeed: [16, 28],
+    smallSpeed: [22, 36],
+    armorSpeed: [12, 20],
+    cometSpeed: [52, 80],
+    mines: { initial: 3, max: 5, every: 7.5 },
+    hunters: { count: 4, first: 2.2, every: 4.2 },
+    gravity: null,
+    boss: null,
+    beaconFirst: 1.4,
+    beaconEvery: 4.4,
+    maxPickups: 3,
+    pickupCycle: ["twin", "shield", "rapid", "repair", "magnet", "slow"],
+    introLines: [
+      "THE OBSIDIAN GATE IS A GAUNTLET OF MINES AND HUNTERS.",
+      "PUNCH THROUGH THE PERIMETER TO THE THRONE.",
+    ],
+    objectiveLine: "CLEAR ROCKS + HAUL 15 SALVAGE + SCRAP 4 HUNTERS",
+    clearTitle: "ECLIPSE GATE BREACHED",
+    clearLine: "STRONGHOLD PERIMETER OPEN",
+    nextLine: "NEXT: MAGPIE PRIME",
+    pal: {
+      bg: "#060608",
+      field: "#0c0c12",
+      starA: "#2a2226",
+      starB: "#6a4a44",
+      streakA: "#1e181c",
+      streakB: "#3c2c2a",
+      border: "#5a2a24",
+      bracket: "#ff7a3d",
+      rockDark: "#34303a",
+      rockMain: "#847c8a",
+      rockLight: "#e4dce6",
+      rock2Dark: "#3e2a34",
+      rock2Main: "#94647a",
+      rock2Light: "#f2d0dc",
+      armorDark: "#3a2e2c",
+      armorMain: "#a0846a",
+      armorLight: "#ffe2c4",
+      armorGlow: "#ff9a3d",
+      cometDark: "#3a3a5a",
+      cometMain: "#a8a8e0",
+      cometLight: "#f4f4ff",
+      cometTrail: "#ff7a3d",
+      hudHull: "#ff9f8a",
+      hudSalvage: "#7dffb3",
+      hudScore: "#ffe66d",
+      hudDim: "#aa9a9a",
+      panel: "#100c12",
+      panelEdge: "#a33a2a",
+      accent: "#ff7a3d",
+      danger: "#ff4a3a",
+      mineBody: "#2c2630",
+      mineLight: "#ff5548",
+      hunterDark: "#3a2428",
+      hunterMain: "#d06b5a",
+      hunterLight: "#ffdcd0",
+      hunterEye: "#ff5548",
+      wellA: "#4a1a14",
+      wellB: "#ff7a3d",
+      wellCore: "#080608",
+    },
+  },
+  {
+    key: "prime",
+    world: 4,
+    stage: 2,
+    name: "MAGPIE PRIME",
+    tag: "W4-2 // REMATCH",
+    subtitle: "OBSIDIAN SPIRE // RIVAL REMATCH",
+    quota: 15,
+    startX: SHIP_START_X,
+    startY: SHIP_START_Y,
+    rocks: { large: 3, small: 3, armored: 2, comets: 2 },
+    rockSpeed: [16, 28],
+    smallSpeed: [22, 36],
+    armorSpeed: [12, 20],
+    cometSpeed: [50, 78],
+    mines: { initial: 2, max: 3, every: 9.0 },
+    hunters: { count: 2, first: 3.2, every: 5.2 },
+    gravity: null,
+    boss: { kind: "rival", name: "MAGPIE PRIME", hp: 32, orbitR: 56, orbitSpeed: 0.46 },
+    beaconFirst: 1.6,
+    beaconEvery: 4.8,
+    maxPickups: 3,
+    pickupCycle: ["repair", "twin", "rapid", "shield", "magnet", "slow"],
+    looseSalvage: 2,
+    introLines: [
+      "MAGPIE-9 RETURNS REBUILT AS MAGPIE PRIME.",
+      "WIN THE REMATCH AND TAKE ITS GATE CODES.",
+    ],
+    objectiveLine: "CLEAR FIELD + HAUL 15 SALVAGE + BEAT MAGPIE PRIME",
+    clearTitle: "MAGPIE PRIME STAND-DOWN",
+    clearLine: "REMATCH WON // GATE CODES SURRENDERED",
+    nextLine: "NEXT: OBSIDIAN THRONE",
+    pal: {
+      bg: "#100810",
+      field: "#1a0c18",
+      starA: "#3e1e30",
+      starB: "#96406a",
+      streakA: "#2c121e",
+      streakB: "#542034",
+      border: "#7a2a48",
+      bracket: "#ffb347",
+      rockDark: "#46343e",
+      rockMain: "#a28696",
+      rockLight: "#f4dce8",
+      rock2Dark: "#40304f",
+      rock2Main: "#9070b0",
+      rock2Light: "#e8d0ff",
+      armorDark: "#46322e",
+      armorMain: "#b88a6a",
+      armorLight: "#ffe8c8",
+      armorGlow: "#ff9a4a",
+      cometDark: "#2a4666",
+      cometMain: "#8fd0ff",
+      cometLight: "#eef9ff",
+      cometTrail: "#ff7ab0",
+      hudHull: "#ff9f8a",
+      hudSalvage: "#ffd166",
+      hudScore: "#ffe66d",
+      hudDim: "#c09aaa",
+      panel: "#200c18",
+      panelEdge: "#ffb347",
+      accent: "#ff5fa2",
+      danger: "#ff4a3a",
+      mineBody: "#34202a",
+      mineLight: "#ff5548",
+      hunterDark: "#44202e",
+      hunterMain: "#e06b8a",
+      hunterLight: "#ffd6e2",
+      hunterEye: "#ff5548",
+      wellA: "#4a1a30",
+      wellB: "#ff5fa2",
+      wellCore: "#100810",
+    },
+  },
+  {
+    key: "throne",
+    world: 4,
+    stage: 3,
+    name: "OBSIDIAN THRONE",
+    tag: "W4-3 // FINAL STRONGHOLD",
+    subtitle: "OBSIDIAN SPIRE // SOVEREIGN THRONE",
+    quota: 16,
+    startX: 160,
+    startY: 198,
+    rocks: { large: 3, small: 2, armored: 3, comets: 2 },
+    rockSpeed: [16, 28],
+    smallSpeed: [22, 36],
+    armorSpeed: [12, 20],
+    cometSpeed: [54, 82],
+    mines: { initial: 2, max: 4, every: 8.0 },
+    hunters: { count: 0, first: 0, every: 0 },
+    gravity: { x: 160, y: 106, strength: 42, range: 178, coreR: 12 },
+    boss: {
+      kind: "sovereign",
+      name: "OBSIDIAN SOVEREIGN",
+      hp: 48,
+      orbitR: 50,
+      orbitSpeed: 0.34,
+      phases: 3,
+    },
+    beaconFirst: 1.6,
+    beaconEvery: 4.4,
+    maxPickups: 3,
+    pickupCycle: ["repair", "shield", "rapid", "twin", "magnet", "slow"],
+    introLines: [
+      "THE OBSIDIAN SOVEREIGN RISES IN THREE PHASES.",
+      "BREAK ITS THRONE AND END THE SYNDICATE.",
+    ],
+    objectiveLine: "CLEAR FIELD + HAUL 16 SALVAGE + KILL THE SOVEREIGN",
+    clearTitle: "OBSIDIAN SOVEREIGN FALLS",
+    clearLine: "SYNDICATE STRONGHOLD LIBERATED",
+    nextLine: "CAMPAIGN COMPLETE",
+    pal: {
+      bg: "#07060c",
+      field: "#0e0b16",
+      starA: "#2a2440",
+      starB: "#6a5a9a",
+      streakA: "#1e1830",
+      streakB: "#3a2e5a",
+      border: "#5a3a70",
+      bracket: "#ffcf5a",
+      rockDark: "#363044",
+      rockMain: "#8a7fa8",
+      rockLight: "#ece4ff",
+      rock2Dark: "#44304e",
+      rock2Main: "#a078b8",
+      rock2Light: "#f4dcff",
+      armorDark: "#3c3040",
+      armorMain: "#a88c9c",
+      armorLight: "#ffe8e0",
+      armorGlow: "#ffb04a",
+      cometDark: "#2e3a66",
+      cometMain: "#98b8ff",
+      cometLight: "#eef2ff",
+      cometTrail: "#ffcf5a",
+      hudHull: "#ff9f8a",
+      hudSalvage: "#7dffb3",
+      hudScore: "#ffe66d",
+      hudDim: "#b0a2c4",
+      panel: "#120e1e",
+      panelEdge: "#ff8a4a",
+      accent: "#ffcf5a",
+      danger: "#ff4a3a",
+      mineBody: "#2c2638",
+      mineLight: "#ff5548",
+      hunterDark: "#38243e",
+      hunterMain: "#d06b9a",
+      hunterLight: "#ffd6e8",
+      hunterEye: "#ff5548",
+      wellA: "#3a1a4e",
+      wellB: "#b06bff",
+      wellCore: "#06040a",
+    },
+  },
 ];
 
 const SHIP_PARTS = [
@@ -589,6 +1085,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let tetherCooldown = 0;
   let tetherTimer = 0;
   let tetherUsed = false;
+  let dashCooldown = 0;
+  let dashTimer = 0;
+  let dashUsed = false;
 
   let ship = {
     x: SHIP_START_X,
@@ -691,6 +1190,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     shieldCharges = 0;
     tetherCooldown = 0;
     tetherTimer = 0;
+    dashCooldown = 0;
+    dashTimer = 0;
   }
 
   function makeAsteroidShape(radius) {
@@ -915,6 +1416,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       phase: rng.next() * Math.PI * 2,
       shotFlip: 0,
       patrol: 0,
+      phases: Math.max(1, Math.trunc(def.phases || 1)),
+      stagePhase: 1,
     };
     toastText = `WARNING // ${boss.name}`;
     toastTimer = 2.0;
@@ -952,6 +1455,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     pickupIndex = 0;
     resetPowerups();
     tetherUsed = false;
+    dashUsed = false;
     fireCooldown = 0;
     toastText = "";
     toastTimer = 0;
@@ -1075,6 +1579,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     pickupIndex = 0;
     resetPowerups();
     tetherUsed = false;
+    dashUsed = false;
     fireCooldown = 0;
     toastText = "";
     toastTimer = 0;
@@ -1515,6 +2020,37 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     return true;
   }
 
+  function activateDash() {
+    if (dashCooldown > 0 || dashTimer > 0) return false;
+    dashCooldown = DASH_COOLDOWN;
+    dashTimer = DASH_ACTIVE_TIME;
+    dashUsed = true;
+    const dx = Math.cos(ship.angle);
+    const dy = Math.sin(ship.angle);
+    ship.vx += dx * DASH_BOOST;
+    ship.vy += dy * DASH_BOOST;
+    ship.invuln = Math.max(ship.invuln, DASH_INVULN);
+    toastText = "VECTOR DASH";
+    toastTimer = 1.0;
+    let cleared = 0;
+    for (let i = enemyShots.length - 1; i >= 0; i -= 1) {
+      const s = enemyShots[i];
+      if (dist2(ship.x, ship.y, s.x, s.y) <= DASH_SHOCK_RADIUS * DASH_SHOCK_RADIUS) {
+        enemyShots.splice(i, 1);
+        cleared += 1;
+        spawnParticles(s.x, s.y, ["#9df2ff", "#e8fbff", "#ffffff"], 4, 70);
+      }
+    }
+    if (cleared > 0) {
+      const gained = award(5 * cleared);
+      addFloater(`+${gained}`, ship.x, ship.y - 18, pal.accent);
+    }
+    spawnExplosion(ship.x, ship.y, [pal.accent, "#e8fbff", "#ffffff"], 8, 95, 24);
+    spawnParticles(ship.x - dx * 8, ship.y - dy * 8, [pal.accent, "#ffffff", "#58d6ff"], 12, 120);
+    beep(520, 0.12, { slide: 1100, gain: 0.035, type: "triangle" });
+    return true;
+  }
+
   function collectPickup(p, index) {
     pickups.splice(index, 1);
     const def = PICKUP_TYPES[p.type];
@@ -1748,6 +2284,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   }
 
+  function pushBossShot(angle, shotSpeed, radius, life) {
+    enemyShots.push({
+      x: boss.x + Math.cos(angle) * (boss.r - 2),
+      y: boss.y + Math.sin(angle) * (boss.r - 2),
+      vx: Math.cos(angle) * shotSpeed,
+      vy: Math.sin(angle) * shotSpeed,
+      life,
+      r: radius,
+      boss: true,
+    });
+  }
+
   function updateBoss(step, f) {
     if (!boss || bossDefeated) return;
     boss.hitFlash = Math.max(0, boss.hitFlash - step);
@@ -1762,52 +2310,94 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       boss.y = clamp(104 + Math.sin(boss.patrol * 1.7 + 0.6) * 36, Y0 + 24, Y1 - 24);
     } else {
       boss.orbitA += boss.orbitSpeed * step * f;
-      boss.x = clamp(gc.x + Math.cos(boss.orbitA) * boss.orbitR, X0 + 26, X1 - 26);
-      boss.y = clamp(gc.y + Math.sin(boss.orbitA) * boss.orbitR, Y0 + 24, Y1 - 24);
+      const orbitR =
+        boss.kind === "sovereign"
+          ? boss.orbitR + (boss.stagePhase - 1) * 5
+          : boss.orbitR;
+      boss.x = clamp(gc.x + Math.cos(boss.orbitA) * orbitR, X0 + 26, X1 - 26);
+      boss.y = clamp(gc.y + Math.sin(boss.orbitA) * orbitR, Y0 + 24, Y1 - 24);
+    }
+    if (boss.phases > 1) {
+      const frac = boss.maxHp > 0 ? boss.hp / boss.maxHp : 0;
+      const targetPhase = clamp(
+        Math.floor((1 - frac) * boss.phases) + 1,
+        1,
+        boss.phases,
+      );
+      if (targetPhase > boss.stagePhase) {
+        boss.stagePhase = targetPhase;
+        boss.fireTimer = Math.max(boss.fireTimer, pt(0.85));
+        toastText = `PHASE ${boss.stagePhase}/${boss.phases} // ${boss.name}`;
+        toastTimer = 1.7;
+        spawnExplosion(boss.x, boss.y, ["#fff3b0", pal.accent, pal.wellB, "#ff8b6b"], 18, 125, 34);
+        beep(150, 0.24, { slide: 80, gain: 0.05, type: "sawtooth" });
+      }
     }
     boss.fireTimer -= step * f;
     if (boss.fireTimer <= 0) {
       const enraged = boss.hp <= boss.maxHp * 0.5;
       const base = Math.atan2(ship.y - boss.y, ship.x - boss.x);
-      const offs =
-        boss.kind === "rival"
-          ? enraged
-            ? [-0.34, 0, 0.34]
-            : [-0.16, 0.16]
-          : enraged
-            ? [-0.3, 0, 0.3]
-            : [-0.16, 0.16];
       const shotSpeed = (boss.kind === "rival" ? 104 : 96) * pressure();
-      for (let i = 0; i < offs.length; i++) {
-        const a = base + offs[i];
-        enemyShots.push({
-          x: boss.x + Math.cos(a) * (boss.r - 2),
-          y: boss.y + Math.sin(a) * (boss.r - 2),
-          vx: Math.cos(a) * shotSpeed,
-          vy: Math.sin(a) * shotSpeed,
-          life: 4.4,
-          r: boss.kind === "rival" ? 3 : 4,
-          boss: true,
-        });
-      }
+      const ringSpeed = 72 * pressure();
       boss.shotFlip ^= 1;
-      if (enraged && boss.shotFlip === 0) {
-        const count = boss.kind === "rival" ? 5 : 6;
-        for (let i = 0; i < count; i++) {
-          const a = (i / count) * Math.PI * 2 + boss.phase;
-          enemyShots.push({
-            x: boss.x + Math.cos(a) * (boss.r - 2),
-            y: boss.y + Math.sin(a) * (boss.r - 2),
-            vx: Math.cos(a) * 72 * pressure(),
-            vy: Math.sin(a) * 72 * pressure(),
-            life: 3.8,
-            r: 3,
-            boss: true,
-          });
+      if (boss.kind === "sovereign") {
+        const p = boss.stagePhase;
+        const offs = p >= 3 ? [-0.32, 0, 0.32] : p === 2 ? [-0.26, 0, 0.26] : [-0.16, 0.16];
+        for (let i = 0; i < offs.length; i++) {
+          pushBossShot(base + offs[i], shotSpeed, 4, 4.4);
         }
+        const spiralCount = p >= 3 ? 7 : p === 2 ? 5 : 3;
+        const spiralA = boss.phase + boss.patrol * 0.7 + (boss.shotFlip ? 0.35 : 0);
+        for (let i = 0; i < spiralCount; i++) {
+          const a = spiralA + (i / spiralCount) * Math.PI * 2;
+          pushBossShot(a, ringSpeed, 3, 3.9);
+        }
+        if ((p >= 3 && boss.shotFlip === 0) || (p === 2 && boss.shotFlip === 0)) {
+          const ringCount = p >= 3 ? 8 : 5;
+          for (let i = 0; i < ringCount; i++) {
+            const a = (i / ringCount) * Math.PI * 2 - boss.orbitA;
+            pushBossShot(a, 64 * pressure(), 3, 3.8);
+          }
+        }
+        const baseCd = p >= 3 ? 0.92 : p === 2 ? 1.12 : 1.45;
+        boss.fireTimer = pt(baseCd);
+        boss.patrol += 0.18;
+      } else if (boss.kind === "matriarch") {
+        const offs = enraged ? [-0.34, -0.17, 0, 0.17, 0.34] : [-0.2, 0, 0.2];
+        for (let i = 0; i < offs.length; i++) {
+          pushBossShot(base + offs[i], shotSpeed, 4, 4.4);
+        }
+        if (enraged && boss.shotFlip === 0) {
+          const count = 6;
+          for (let i = 0; i < count; i++) {
+            const a = (i / count) * Math.PI * 2 + boss.phase;
+            pushBossShot(a, ringSpeed, 3, 3.8);
+          }
+        }
+        boss.fireTimer = pt(enraged ? 1.12 : 1.55);
+      } else {
+        const offs =
+          boss.kind === "rival"
+            ? enraged
+              ? [-0.34, 0, 0.34]
+              : [-0.16, 0.16]
+            : enraged
+              ? [-0.3, 0, 0.3]
+              : [-0.16, 0.16];
+        for (let i = 0; i < offs.length; i++) {
+          const a = base + offs[i];
+          pushBossShot(a, shotSpeed, boss.kind === "rival" ? 3 : 4, 4.4);
+        }
+        if (enraged && boss.shotFlip === 0) {
+          const count = boss.kind === "rival" ? 5 : 6;
+          for (let i = 0; i < count; i++) {
+            const a = (i / count) * Math.PI * 2 + boss.phase;
+            pushBossShot(a, ringSpeed, 3, 3.8);
+          }
+        }
+        const baseCd = boss.kind === "rival" ? (enraged ? 1.0 : 1.45) : enraged ? 1.15 : 1.6;
+        boss.fireTimer = pt(baseCd);
       }
-      const baseCd = boss.kind === "rival" ? (enraged ? 1.0 : 1.45) : enraged ? 1.15 : 1.6;
-      boss.fireTimer = pt(baseCd);
       beep(130, 0.08, { slide: 90, gain: 0.026, type: "sawtooth" });
     }
   }
@@ -1910,7 +2500,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function triggerLevelClear() {
     if (state !== "playing" || phase !== "play") return;
     const final = levelIndex >= LEVELS.length - 1;
-    const worldEnd = !final && config.world === 1 && config.stage === 3;
+    const worldEnd = !final && config.stage === 3;
     bannerKind = "";
     bannerTimer = 0;
     toastTimer = 0;
@@ -1938,13 +2528,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         score: 0,
         lives: MAX_HULL,
       };
-      message = `CYCLE ${cycle} CLEAR // CINDER REGENT SCRAPPED // VERGE CHARTER SECURED`;
-      spawnExplosion(160, 104, ["#ffb347", "#fff3b0", "#ff8ad6"], 30, 135, 44);
+      message = `CYCLE ${cycle} CLEAR // OBSIDIAN SOVEREIGN FALLS // SYNDICATE STRONGHOLD LIBERATED`;
+      spawnExplosion(160, 104, [pal.wellB, "#ffcf5a", pal.accent], 30, 135, 44);
       beep(440, 0.3, { slide: 880, gain: 0.05 });
     } else if (worldEnd) {
       phase = "worldclear";
       phaseTimer = WORLD_CLEAR_TIME;
-      message = "WORLD 1 CLEAR // FORGE SILENCED // KUIPER SCRAPYARD RECLAIMED";
+      const wc = WORLD_CLEAR[config.world];
+      message = wc
+        ? `${wc.title} // ${wc.subtitle}`
+        : `WORLD ${config.world} CLEAR`;
       spawnExplosion(160, 104, [pal.wellB, pal.armorGlow, "#fff3b0"], 22, 120, 38);
     } else {
       phase = "clear";
@@ -1969,7 +2562,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     stageCheckpoint = null;
     const next = nextCycle(cycle);
     const nextTune = cycleTuning(next);
-    message = `CYCLE ${cycle} CLEAR // CINDER REGENT SCRAPPED // NEXT: CYCLE ${next} (ENEMY x${fmtMul(nextTune.enemyHpMul)}, BONUS x${fmtMul(nextTune.bonusMul)})`;
+    message = `CYCLE ${cycle} CLEAR // OBSIDIAN SOVEREIGN FALLS // NEXT: CYCLE ${next} (ENEMY x${fmtMul(nextTune.enemyHpMul)}, BONUS x${fmtMul(nextTune.bonusMul)})`;
   }
 
   function checkObjective() {
@@ -1999,6 +2592,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     slowTimer = Math.max(0, slowTimer - step);
     tetherCooldown = Math.max(0, tetherCooldown - step);
     tetherTimer = Math.max(0, tetherTimer - step);
+    dashCooldown = Math.max(0, dashCooldown - step);
+    dashTimer = Math.max(0, dashTimer - step);
     toastTimer = Math.max(0, toastTimer - step);
     if (bannerKind === "intro") {
       bannerTimer -= step;
@@ -2055,6 +2650,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         activateTether();
       } else if (toastTimer <= 0) {
         toastText = `TETHER CHARGING ${Math.ceil(tetherCooldown * 10) / 10}s`;
+        toastTimer = 0.45;
+      }
+    }
+
+    // World 3 mastery verb: X fires a short Vector Dash burst.
+    if (
+      config.world >= 3 &&
+      typeof frame.hit === "function" &&
+      frame.hit(BUTTON_BITS.X)
+    ) {
+      if (dashCooldown <= 0) {
+        activateDash();
+      } else if (toastTimer <= 0) {
+        toastText = `DASH CHARGING ${Math.ceil(dashCooldown * 10) / 10}s`;
         toastTimer = 0.45;
       }
     }
@@ -2152,7 +2761,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       boss.spawnTimer <= 0 &&
       dist2(ship.x, ship.y, boss.x, boss.y) <= (boss.r + SHIP_R) * (boss.r + SHIP_R)
     ) {
-      damageHull(boss.x, boss.y, boss.kind === "rival" ? "MAGPIE RAM" : "CORE RAM");
+      damageHull(
+        boss.x,
+        boss.y,
+        boss.name === "MAGPIE-9"
+          ? "MAGPIE RAM"
+          : `${boss.name} RAM`,
+      );
     }
     if (state !== "playing" || phase !== "play") return;
 
@@ -2432,6 +3047,52 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         r(ctx, boss.x - 8, boss.y - 10, 4, 2, pal.danger);
         r(ctx, boss.x + 5, boss.y + 8, 4, 2, pal.danger);
       }
+    } else if (boss.kind === "matriarch") {
+      // Lattice Matriarch: orbiting crystal prism shards around a faceted core.
+      for (let i = 0; i < 6; i++) {
+        const a = boss.orbitA * 1.6 + (i / 6) * Math.PI * 2;
+        const rad = 22 + (i % 2 === 0 ? 3 : -2);
+        const px = boss.x + Math.cos(a) * rad;
+        const py = boss.y + Math.sin(a) * rad;
+        r(ctx, px - 1, py - 6, 3, 12, pal.wellB);
+        r(ctx, px - 5, py - 1, 11, 3, pal.wellB);
+        r(ctx, px - 2, py - 2, 5, 5, pal.armorLight);
+      }
+      r(ctx, boss.x - 12, boss.y - 12, 24, 24, pal.armorDark);
+      r(ctx, boss.x - 9, boss.y - 9, 18, 18, pal.wellB);
+      r(ctx, boss.x - 6, boss.y - 6, 12, 12, pal.accent);
+      r(ctx, boss.x - 3, boss.y - 3, 6, 6, "#ffffff");
+      if (hpFrac < 0.5) {
+        r(ctx, boss.x - 15, boss.y - 2, 4, 2, pal.danger);
+        r(ctx, boss.x + 11, boss.y + 3, 4, 2, pal.danger);
+      }
+    } else if (boss.kind === "sovereign") {
+      // Obsidian Sovereign: stacked phase rings and a throne core.
+      const sp = boss.stagePhase || 1;
+      for (let ring = 0; ring < 3; ring++) {
+        const active = ring < sp;
+        const rad = 16 + ring * 6;
+        const dots = 8 + ring * 2;
+        const spin = boss.orbitA * (ring % 2 === 0 ? 1.8 : -2.2);
+        for (let i = 0; i < dots; i++) {
+          const a = spin + (i / dots) * Math.PI * 2;
+          const px = boss.x + Math.cos(a) * rad;
+          const py = boss.y + Math.sin(a) * rad;
+          const s = active ? 5 : 3;
+          r(ctx, px - s / 2, py - s / 2, s, s, active ? pal.wellB : pal.armorDark);
+          if (active && i % 3 === 0) r(ctx, px - 1, py - 1, 2, 2, pal.armorLight);
+        }
+      }
+      const p2 = Math.floor(t * 6) % 2 === 0 ? 1 : 0;
+      r(ctx, boss.x - 13, boss.y - 13, 26, 26, "#08060e");
+      r(ctx, boss.x - 11, boss.y - 11, 22, 22, pal.armorDark);
+      r(ctx, boss.x - 8, boss.y - 8, 16, 16, sp >= 3 ? pal.danger : pal.wellB);
+      r(ctx, boss.x - 6 - p2, boss.y - 6 - p2, 12 + p2 * 2, 12 + p2 * 2, pal.accent);
+      r(ctx, boss.x - 3, boss.y - 3, 6, 6, "#fff3b0");
+      if (sp >= 2) {
+        r(ctx, boss.x - 16, boss.y - 2, 4, 2, pal.danger);
+        r(ctx, boss.x + 12, boss.y + 3, 4, 2, pal.danger);
+      }
     } else {
       // Outer jagged forged shell.
       const count = 12;
@@ -2473,7 +3134,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     r(ctx, bx - 1, by - 1, bw + 2, 7, pal.bg);
     r(ctx, bx, by, bw, 5, "#3a1515");
     r(ctx, bx, by, Math.max(0, bw * hpFrac), 5, hpFrac > 0.5 ? pal.wellB : pal.danger);
-    txt(ctx, boss.name || "FORGED CORE", W / 2, by + 7, pal.armorLight, 7, "center");
+    const barName =
+      boss.phases > 1
+        ? `${boss.name || "FORGED CORE"}  P${boss.stagePhase || 1}/${boss.phases}`
+        : boss.name || "FORGED CORE";
+    txt(ctx, barName, W / 2, by + 7, pal.armorLight, 7, "center");
   }
 
   function drawGravityWell(ctx) {
@@ -2728,7 +3393,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const sy = Y0 + ((i * 47 + 17) % FH);
         r(ctx, sx, sy, i % 8 === 0 ? 2 : 1, i % 8 === 0 ? 2 : 1, i % 4 === 0 ? p.starB : p.starA);
       }
-    } else {
+    } else if (levelIndex === 5) {
       // Cinder Crown: violet storm bands, crown arcs and rising embers.
       for (let i = 0; i < 6; i++) {
         const y = Y0 + 18 + i * 34;
@@ -2747,6 +3412,127 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const sx = X0 + ((i * 71 + Math.floor(Math.sin(animTime * 0.8 + i) * 8) + FW) % FW);
         const sy = Y1 - ((i * 37 + animTime * (14 + (i % 4) * 10)) % FH);
         r(ctx, sx, sy, i % 7 === 0 ? 2 : 1, i % 7 === 0 ? 2 : 1, i % 3 === 0 ? p.starB : p.starA);
+      }
+    } else if (levelIndex === 6) {
+      // Shard Causeway: lattice grid and drifting glass shards.
+      for (let i = 0; i < 8; i++) {
+        const x = X0 + 14 + i * 42;
+        r(ctx, x, Y0, 1, FH, p.streakA);
+        r(ctx, x + 1, Y0, 1, FH, p.streakB);
+      }
+      for (let i = 0; i < 5; i++) {
+        const y = Y0 + 24 + i * 40;
+        r(ctx, X0, y, FW, 1, p.streakA);
+        r(ctx, X0 + 12, y + 1, FW - 24, 1, p.streakB);
+      }
+      for (let i = 0; i < 26; i++) {
+        const sx = X0 + ((i * 73 + Math.floor(Math.sin(animTime * 0.7 + i) * 9) + FW) % FW);
+        const sy = Y0 + ((i * 47 + animTime * (6 + (i % 3) * 4)) % FH);
+        const s = i % 6 === 0 ? 3 : 2;
+        r(ctx, sx, sy, s, s, i % 4 === 0 ? p.accent : p.starB);
+      }
+    } else if (levelIndex === 7) {
+      // Vesper's Spire: diagonal spire cables and sweeping gold beacons.
+      for (let i = 0; i < 6; i++) {
+        const x = X0 + 18 + i * 52;
+        for (let y = Y0; y < Y1; y += 30) {
+          r(ctx, x + Math.floor((y - Y0) * 0.18), y, 1, 16, p.streakA);
+          r(ctx, x + 4 + Math.floor((y - Y0) * 0.18), y + 12, 1, 4, p.bracket);
+        }
+      }
+      for (let i = 0; i < 4; i++) {
+        const y = Y0 + 34 + i * 46;
+        const sweep = Math.floor((animTime * (18 + i * 5)) % FW);
+        r(ctx, X0 + sweep, y, 28, 1, p.bracket);
+        r(ctx, X1 - sweep - 28, y + 3, 28, 1, p.streakB);
+      }
+      for (let i = 0; i < 30; i++) {
+        const sx = X0 + ((i * 61 + 9) % FW);
+        const sy = Y0 + ((i * 43 + 15) % FH);
+        r(ctx, sx, sy, i % 8 === 0 ? 2 : 1, i % 8 === 0 ? 2 : 1, i % 4 === 0 ? p.starB : p.starA);
+      }
+    } else if (levelIndex === 8) {
+      // Prism Citadel: refracting prism rays and relay pulses.
+      for (let i = 0; i < 5; i++) {
+        const y = Y0 + 26 + i * 38;
+        const off = Math.floor((animTime * (10 + i * 3)) % 40);
+        for (let k = 0; k < 4; k++) {
+          r(ctx, X0 + 16 + k * 76 + off, y, 24, 1, k % 2 === 0 ? p.accent : p.streakB);
+        }
+      }
+      const cy = Y0 + 92;
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 + animTime * 0.25;
+        r(ctx, 160 + Math.cos(a) * 54, cy + Math.sin(a) * 34, 2, 2, i % 2 === 0 ? p.accent : p.starB);
+      }
+      for (let i = 0; i < 28; i++) {
+        const sx = X0 + ((i * 71 + Math.floor(Math.sin(animTime * 0.9 + i) * 7) + FW) % FW);
+        const sy = Y0 + ((i * 53 + 13) % FH);
+        r(ctx, sx, sy, i % 9 === 0 ? 2 : 1, i % 9 === 0 ? 2 : 1, i % 3 === 0 ? p.starB : p.starA);
+      }
+    } else if (levelIndex === 9) {
+      // Eclipse Gate: dark gate ribs and a crimson eclipse band.
+      for (let i = 0; i < 7; i++) {
+        const x = X0 + 10 + i * 48;
+        for (let y = Y0; y < Y1; y += 36) {
+          r(ctx, x, y, 1, 22, p.streakA);
+          r(ctx, x + 2, y + 18, 1, 6, p.bracket);
+        }
+      }
+      for (let i = 0; i < 5; i++) {
+        const y = Y0 + 20 + i * 42;
+        r(ctx, X0 + 6, y, FW - 12, 1, p.streakB);
+        r(ctx, X0 + 24, y + 2, FW - 48, 1, p.streakA);
+      }
+      for (let i = 0; i < 26; i++) {
+        const sx = X0 + ((i * 67 + Math.floor(Math.sin(animTime * 0.8 + i) * 6) + FW) % FW);
+        const sy = Y1 - ((i * 41 + animTime * (10 + (i % 3) * 7)) % FH);
+        r(ctx, sx, sy, i % 7 === 0 ? 2 : 1, i % 7 === 0 ? 2 : 1, i % 3 === 0 ? p.starB : p.starA);
+      }
+    } else if (levelIndex === 10) {
+      // Magpie Prime: rebuilt rival lattice with crimson searchlights.
+      for (let i = 0; i < 8; i++) {
+        const x = X0 + 8 + i * 42;
+        for (let y = Y0; y < Y1; y += 32) {
+          r(ctx, x, y, 1, 14, p.streakA);
+          r(ctx, x + 1, y + 13, 1, 4, p.bracket);
+        }
+      }
+      for (let i = 0; i < 5; i++) {
+        const y = Y0 + 26 + i * 40;
+        const sweep = Math.floor((animTime * (16 + i * 4)) % FW);
+        r(ctx, X0 + sweep, y, 30, 1, p.accent);
+        r(ctx, X1 - sweep - 30, y + 2, 30, 1, p.streakB);
+      }
+      for (let i = 0; i < 32; i++) {
+        const sx = X0 + ((i * 59 + 17) % FW);
+        const sy = Y0 + ((i * 49 + 11) % FH);
+        r(ctx, sx, sy, i % 8 === 0 ? 2 : 1, i % 8 === 0 ? 2 : 1, i % 4 === 0 ? p.starB : p.starA);
+      }
+    } else if (levelIndex === 11) {
+      // Obsidian Throne: dark throne rings and gold-violet embers.
+      for (let i = 0; i < 4; i++) {
+        const rad = 30 + i * 16;
+        for (let k = 0; k < 12; k++) {
+          const a = Math.PI + (k / 11) * Math.PI + Math.sin(animTime * 0.6 + i) * 0.06;
+          r(ctx, 160 + Math.cos(a) * rad, Y0 + 62 + Math.sin(a) * rad * 0.55, 2, 2, i % 2 === 0 ? p.accent : p.starB);
+        }
+      }
+      for (let i = 0; i < 6; i++) {
+        const x = X0 + 20 + i * 52;
+        r(ctx, x, Y0 + 10, 1, FH - 20, p.streakA);
+        r(ctx, x, Y1 - 20, 6, 1, p.streakB);
+      }
+      for (let i = 0; i < 30; i++) {
+        const sx = X0 + ((i * 71 + Math.floor(Math.sin(animTime * 0.8 + i) * 8) + FW) % FW);
+        const sy = Y1 - ((i * 37 + animTime * (12 + (i % 4) * 8)) % FH);
+        r(ctx, sx, sy, i % 7 === 0 ? 2 : 1, i % 7 === 0 ? 2 : 1, i % 3 === 0 ? p.starB : p.starA);
+      }
+    } else {
+      for (let i = 0; i < 36; i++) {
+        const sx = X0 + ((i * 71 + 19) % FW);
+        const sy = Y0 + ((i * 47 + 23) % FH);
+        r(ctx, sx, sy, i % 8 === 0 ? 2 : 1, i % 8 === 0 ? 2 : 1, i % 4 === 0 ? p.starB : p.starA);
       }
     }
 
@@ -2768,7 +3554,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function objectiveLabel() {
     if (config.boss) {
-      const label = config.boss.kind === "rival" ? "RIVAL" : "CORE";
+      const label =
+        config.boss.kind === "rival"
+          ? "RIVAL"
+          : config.boss.kind === "sovereign"
+            ? "SOVEREIGN"
+            : config.boss.kind === "matriarch"
+              ? "MATRIARCH"
+              : "CORE";
       if (bossDefeated) return `${label} DOWN  SALVAGE ${collected}/${quota}`;
       if (boss && bossSpawned) {
         return `${label} ${Math.max(0, Math.ceil(boss.hp))}/${boss.maxHp}  SALVAGE ${collected}/${quota}`;
@@ -2812,6 +3605,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (slowTimer > 0) parts.push(`SLOW ${Math.ceil(slowTimer)}`);
     if (config.world >= 2 && parts.length < 3) {
       parts.push(tetherCooldown > 0 ? `TETHER ${Math.ceil(tetherCooldown)}` : "TETHER READY");
+    }
+    if (config.world >= 3 && parts.length < 3) {
+      parts.push(dashCooldown > 0 ? `DASH ${Math.ceil(dashCooldown)}` : "DASH READY");
     }
     if (parts.length > 0) {
       txt(ctx, parts.join("  "), W / 2, Y1 + 4, p.accent, 8, "center");
@@ -2907,6 +3703,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   }
 
+  function drawDashEffect(ctx) {
+    if (dashTimer <= 0) return;
+    const progress = clamp(1 - dashTimer / DASH_ACTIVE_TIME, 0, 1);
+    const dx = Math.cos(ship.angle);
+    const dy = Math.sin(ship.angle);
+    for (let i = 1; i <= 5; i += 1) {
+      const back = 8 + i * 7 + progress * 14;
+      const px = ship.x - dx * back;
+      const py = ship.y - dy * back;
+      const s = Math.max(1, 4 - i * 0.5);
+      r(ctx, px - s / 2, py - s / 2, s, s, i % 2 === 0 ? "#9df2ff" : "#e8fbff");
+      r(ctx, px - dy * 5 - 1, py + dx * 5 - 1, 2, 2, "#58d6ff");
+      r(ctx, px + dy * 5 - 1, py - dx * 5 - 1, 2, 2, "#58d6ff");
+    }
+    const ringR = 8 + progress * DASH_SHOCK_RADIUS;
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * Math.PI * 2;
+      r(ctx, ship.x + Math.cos(a) * ringR - 1, ship.y + Math.sin(a) * ringR - 1, 2, 2, pal.accent);
+    }
+  }
+
   function drawDeathCallout(ctx, d) {
     if (!d) return;
     const dying = d.kind === "dying";
@@ -2964,26 +3781,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function drawWorldClearCard(ctx) {
     const elapsed = WORLD_CLEAR_TIME - phaseTimer;
     const canSkip = elapsed >= WORLD_CLEAR_SKIP_DELAY;
+    const wc = WORLD_CLEAR[config.world] || WORLD_CLEAR[1];
     const x = 16;
     const y = 58;
     const w = W - 32;
     const h = 124;
     drawCardPanel(ctx, x, y, w, h, "#7de8ff");
-    txt(ctx, "WORLD 1 CLEAR", W / 2 + 2, y + 12, "#0b2c4a", 18, "center");
-    txt(ctx, "WORLD 1 CLEAR", W / 2, y + 10, "#7de8ff", 18, "center");
-    txt(ctx, "FORGE SILENCED // KUIPER SCRAPYARD RECLAIMED", W / 2, y + 33, "#ffd166", 8, "center");
+    txt(ctx, wc.title, W / 2 + 2, y + 12, "#0b2c4a", 18, "center");
+    txt(ctx, wc.title, W / 2, y + 10, "#7de8ff", 18, "center");
+    txt(ctx, wc.subtitle, W / 2, y + 33, "#ffd166", 8, "center");
     r(ctx, 64, y + 44, W - 128, 1, "#244b72");
-    txt(ctx, "THE FORGED CORE FALLS SILENT.", W / 2, y + 52, "#ffffff", 9, "center");
-    txt(ctx, "NOVA HAULS THE LAST SALVAGE HOME.", W / 2, y + 64, "#d6e8ff", 8, "center");
-    txt(ctx, "A RIVAL SIGNAL BECKONS FROM CINDER VERGE.", W / 2, y + 76, "#d6e8ff", 8, "center");
+    txt(ctx, wc.lines[0] || "", W / 2, y + 52, "#ffffff", 9, "center");
+    txt(ctx, wc.lines[1] || "", W / 2, y + 64, "#d6e8ff", 8, "center");
+    txt(ctx, wc.lines[2] || "", W / 2, y + 76, "#d6e8ff", 8, "center");
     const cyclePart = cycle > 1 ? `  CYCLE ${cycle}` : "";
     txt(ctx, `BONUS +${clearBonusGained}  SCORE ${score}  HULL ${hull}${cyclePart}`, W / 2, y + 89, "#ffb347", 8, "center");
-    txt(ctx, "NEXT: W2-1 ECHO SHOALS // MAGPIE-9 SIGHTED", W / 2, y + 101, "#7dffb3", 8, "center");
+    txt(ctx, wc.next, W / 2, y + 101, "#7dffb3", 8, "center");
     if (canSkip) {
       const pulse = Math.floor(animTime * 4) % 2 === 0;
-      txt(ctx, "A / B  TRANSIT TO CINDER VERGE", W / 2, y + 113, pulse ? "#fff3b0" : "#ffb347", 8, "center");
+      txt(ctx, wc.skip, W / 2, y + 113, pulse ? "#fff3b0" : "#ffb347", 8, "center");
     } else {
-      txt(ctx, "TETHER SIGNAL CALIBRATING...", W / 2, y + 113, pal.hudDim, 7, "center");
+      txt(ctx, wc.wait, W / 2, y + 113, pal.hudDim, 7, "center");
     }
   }
 
@@ -3000,11 +3818,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const title = cycle > 1 ? `CYCLE ${cycle} CLEAR` : "CAMPAIGN COMPLETE";
     txt(ctx, title, W / 2 + 2, y + 12, "#2b0d08", 18, "center");
     txt(ctx, title, W / 2, y + 10, "#ffd166", 18, "center");
-    txt(ctx, "CINDER REGENT SCRAPPED // VERGE CHARTER SECURED", W / 2, y + 32, "#8fe8ff", 8, "center");
+    txt(ctx, "OBSIDIAN SOVEREIGN FALLS // SYNDICATE LIBERATED", W / 2, y + 32, "#8fe8ff", 8, "center");
     r(ctx, 42, y + 43, W - 84, 1, "#7a4a20");
-    txt(ctx, "NOVA'S CREW RECLAIMS THE CROWN RELAY.", W / 2, y + 50, "#dcecff", 8, "center");
-    txt(ctx, "THE RIVAL TUG FLEES; THE OUTER LANES OPEN.", W / 2, y + 61, "#dcecff", 8, "center");
-    txt(ctx, "NOVA TOWS THE LAST SALVAGE TOWARD HOME.", W / 2, y + 72, "#dcecff", 8, "center");
+    txt(ctx, "MAGPIE PRIME SURRENDERS THE GATE CODES.", W / 2, y + 50, "#dcecff", 8, "center");
+    txt(ctx, "THE LATTICE SYNDICATE'S THRONE IS DARK.", W / 2, y + 61, "#dcecff", 8, "center");
+    txt(ctx, "NOVA OPENS ALL FOUR WORLDS TO FREE SALVAGERS.", W / 2, y + 72, "#dcecff", 8, "center");
     const rank = hull >= MAX_HULL ? "GOLD WRENCH" : hull === 2 ? "SILVER TETHER" : "BRONZE HAUL";
     txt(ctx, `CLIMAX BONUS +${clearBonusGained}  SCORE ${score}`, W / 2, y + 86, "#ffb347", 9, "center");
     txt(
@@ -3051,6 +3869,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       drawShip(ctx);
     }
     drawTetherEffect(ctx);
+    drawDashEffect(ctx);
     drawParticles(ctx);
     // Decorative fuel/energy readout strip.
     r(ctx, X0, Y1 + 4, FW, 1, pal.streakA);
@@ -3088,6 +3907,31 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           "center",
         );
         txt(ctx, "PULLS SALVAGE + REELS ENEMY SHOTS", W / 2, hy + 12, "#ffffff", 7, "center");
+      }
+      if (
+        phase === "play" &&
+        config.world === 3 &&
+        config.stage === 1 &&
+        !dashUsed &&
+        (bannerKind !== "intro" || bannerTimer <= 0)
+      ) {
+        const hx = 42;
+        const hy = Y1 - 36;
+        const hw = W - 84;
+        r(ctx, hx, hy, hw, 21, pal.panel);
+        r(ctx, hx, hy, hw, 1, pal.accent);
+        r(ctx, hx, hy + 20, hw, 1, pal.accent);
+        const ready = dashCooldown <= 0;
+        txt(
+          ctx,
+          ready ? "X: VECTOR DASH [READY]" : `X: VECTOR DASH [${Math.ceil(dashCooldown * 10) / 10}s]`,
+          W / 2,
+          hy + 3,
+          ready ? pal.accent : pal.hudDim,
+          8,
+          "center",
+        );
+        txt(ctx, "OPTIONAL BURST + BRIEF INVULNERABILITY", W / 2, hy + 12, "#ffffff", 7, "center");
       }
       if (toastTimer > 0 && toastText && phase !== "clear" && phase !== "worldclear" && phase !== "campaignclear") {
         const tw = Math.min(250, toastText.length * 6 + 22);
@@ -3257,17 +4101,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     // Tagline and story.
-    txt(ctx, "SALVAGE PILOT NOVA // TWO-WORLD CONTRACT", W / 2, 68, "#ffe66d", 9, "center");
+    txt(ctx, "SALVAGE PILOT NOVA // FOUR-WORLD CONTRACT", W / 2, 68, "#ffe66d", 9, "center");
     txt(ctx, "NOVA BREAKS THE KUIPER SCRAPYARD FORGE,", W / 2, 122, "#d6e8ff", 8, "center");
-    txt(ctx, "THEN CHASES A RIVAL CREW INTO THE", W / 2, 134, "#d6e8ff", 8, "center");
-    txt(ctx, "CINDER VERGE TO CLAIM ITS SALVAGE CHARTER.", W / 2, 146, "#d6e8ff", 8, "center");
+    txt(ctx, "CHASES MAGPIE-9 TO CINDER VERGE, THEN", W / 2, 134, "#d6e8ff", 8, "center");
+    txt(ctx, "HUNTS THE LATTICE SYNDICATE TO OBSIDIAN SPIRE.", W / 2, 146, "#d6e8ff", 8, "center");
 
     // Controls panel.
     r(ctx, 34, 162, 252, 28, "#0a1628");
     r(ctx, 34, 162, 252, 1, "#2c5a8a");
     r(ctx, 34, 189, 252, 1, "#2c5a8a");
     txt(ctx, "L/R ROTATE  UP THRUST  DOWN BRAKE", W / 2, 166, "#9ec7e8", 8, "center");
-    txt(ctx, "A: FIRE  B: TETHER (W2)  COLLECT BEACONS", W / 2, 177, "#7dffb3", 8, "center");
+    txt(ctx, "A FIRE  B TETHER (W2)  X DASH (W3)", W / 2, 177, "#7dffb3", 8, "center");
 
     const promptOn = Math.floor(t * 2) % 2 === 0;
     if (restoredCheckpoint) {
@@ -3301,7 +4145,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else {
       txt(
         ctx,
-        "W1 KUIPER SCRAPYARD / W2 CINDER VERGE // 6 STAGES",
+        "W1 KUIPER / W2 CINDER / W3 LATTICE / W4 OBSIDIAN // 12 STAGES",
         W / 2,
         194,
         "#5f86b3",
@@ -3342,10 +4186,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         r(ctx, W / 2 + Math.cos(a) * rad - 1, 204 + Math.sin(a) * rad * 0.35 - 1, 2, 2, ring === 1 ? "#ffb347" : "#5a2e28");
       }
     }
-    const title = cycle > 1 ? `CYCLE ${cycle} CLEAR` : "CHARTER SECURED";
-    txt(ctx, title, W / 2 + 2, 18, "#0b2c4a", cycle > 1 ? 21 : 19, "center");
-    txt(ctx, title, W / 2, 16, "#7de8ff", cycle > 1 ? 21 : 19, "center");
-    txt(ctx, "CINDER VERGE // SALVAGE CHARTER COMPLETE", W / 2, 44, "#ffd166", 8, "center");
+    const title = cycle > 1 ? `CYCLE ${cycle} CLEAR` : "CAMPAIGN COMPLETE";
+    txt(ctx, title, W / 2 + 2, 18, "#0b2c4a", cycle > 1 ? 21 : 17, "center");
+    txt(ctx, title, W / 2, 16, "#7de8ff", cycle > 1 ? 21 : 17, "center");
+    txt(ctx, "OBSIDIAN SPIRE // FOUR-WORLD CHARTER COMPLETE", W / 2, 44, "#ffd166", 8, "center");
     r(ctx, 58, 56, 204, 1, "#244b72");
 
     const shipY = 78 + Math.round(Math.sin(t * 2.4) * 3);
@@ -3358,9 +4202,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       r(ctx, px - 2, py - 2, 4, 4, "#7dffb3");
     }
 
-    txt(ctx, "THE CINDER REGENT IS SCRAP.", W / 2, 122, "#ffffff", 10, "center");
-    txt(ctx, "NOVA'S CREW HAULS THE LAST SALVAGE HOME", W / 2, 137, "#d6e8ff", 9, "center");
-    txt(ctx, "WHILE THE OUTER LANES OPEN FOR NEW CREWS.", W / 2, 150, "#d6e8ff", 9, "center");
+    txt(ctx, "THE OBSIDIAN SOVEREIGN IS SCRAP.", W / 2, 122, "#ffffff", 10, "center");
+    txt(ctx, "MAGPIE PRIME OPENS THE LANES FOR FREE CREWS", W / 2, 137, "#d6e8ff", 9, "center");
+    txt(ctx, "AS NOVA HAULS THE LAST SALVAGE HOME.", W / 2, 150, "#d6e8ff", 9, "center");
 
     const rank = hull >= MAX_HULL ? "GOLD WRENCH" : hull === 2 ? "SILVER TETHER" : "BRONZE HAUL";
     r(ctx, 36, 170, 248, 38, "#0a1628");
@@ -3369,7 +4213,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     txt(ctx, `FINAL SCORE ${String(score).padStart(6, "0")}`, W / 2, 176, "#ffe66d", 12, "center");
     txt(ctx, `TIME ${formatTime(elapsed)}  HULL ${hull}/${MAX_HULL}  RANK ${rank}`, W / 2, 194, "#7dffb3", 8, "center");
     const next = nextCycle(cycle);
-    txt(ctx, `CYCLE ${cycle} CLEAR // NEXT: CYCLE ${next} // SIX STAGES CLEARED`, W / 2, 218, "#59e6ff", 8, "center");
+    txt(ctx, `CYCLE ${cycle} CLEAR // NEXT: CYCLE ${next} // TWELVE STAGES CLEARED`, W / 2, 218, "#59e6ff", 8, "center");
     txt(ctx, "DRIFT SECTOR", W / 2, 232, "#4f7aa3", 7, "center");
   }
 
@@ -3453,7 +4297,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (phase === "hit") label = "HULL BREACHED";
       else if (phase === "dying") label = "NOVA ADRIFT";
       else if (phase === "clear") label = "STAGE CLEAR";
-      else if (phase === "worldclear") label = "WORLD 1 CLEAR";
+      else if (phase === "worldclear") label = `WORLD ${worldN} CLEAR`;
       else if (phase === "campaignclear") label = `CYCLE ${cycle} CLEAR`;
       else label = `W${worldN}-${stageN} ${config.name}`;
     }
@@ -3473,6 +4317,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       message: isTitle ? "" : message,
       phase,
       tetherReady: worldN >= 2 && tetherCooldown <= 0,
+      dashReady: worldN >= 3 && dashCooldown <= 0,
       checkpointAvailable: Boolean(
         state === "title"
           ? restoredCheckpoint

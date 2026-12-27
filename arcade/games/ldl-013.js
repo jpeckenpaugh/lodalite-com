@@ -3,11 +3,19 @@
 // four orthogonal neighbors through three colors. Restore each mosaic's target
 // pattern before the move budget runs out.
 //
-// Wave 3 campaign slice: World 1 (DAWN ARCHIPELAGO) preserves the three
+// Wave 3/4 full campaign: World 1 (DAWN ARCHIPELAGO) preserves the three
 // original mosaics as 1-1/1-2/1-3; World 2 (CLOUDLIT CITADEL) adds
 //   2-1 EMBER GALLERY    — safe B Pin tutorial, gentle ember mosaic.
 //   2-2 MIRROR SPIRE DUEL — rival Vesper the Mirror, a named mastery duel.
 //   2-3 CROWN GUARDIAN   — Crown Guardian trial + reward + story transition.
+// World 3 (AURORA OBSERVATORY) adds
+//   3-1 GLASS ORRERY     — safe A Trim tutorial, aurora glass mosaic.
+//   3-2 COMET ATELIER    — rival Halcyon the Comet, named elite duel.
+//   3-3 LUMEN SPHINX     — sphinx mastery trial + Aurora Lens + transition.
+// World 4 (ECLIPSE SPIRE) adds
+//   4-1 PENUMBRA GAUNTLET — hazard/pulse/blotch gauntlet.
+//   4-2 ECLIPSED REMATCH  — Vesper returns for an eclipse rematch.
+//   4-3 ECLIPSE REGENT    — multi-phase final guardian + campaign epilogue.
 //
 // D-pad hop mapping (isometric; documented here and on the canvas legend):
 //   UP    -> up-right    (c,   r-1)
@@ -17,14 +25,17 @@
 // World 2 adds the optional mastery verb B: PIN/UNPIN the tile Hue stands on
 // so future hops, pulses and lashes cannot shift its color. D-pad alone clears
 // every stage; pins are a helpful economy tool, never required.
+// World 3 adds the optional mastery verb A: TRIM cycles only Hue's current
+// tile for 1 move (no neighbors shifted). World 3-1 teaches it safely; D-pad
+// alone still clears every stage and boss.
 //
 // Bonuses: Starlight (+moves), Wildcard Hop (next hop paints target),
 // Shield (blocks a hazard or blotch), Score x2, Reveal (hints), Pin Light.
 // The scramble is built from a closed walk avoiding hazard tiles; replaying
 // that walk twice restores the target because every landing is +1 mod 3.
 //
-// Cycles: clearing the 6-stage campaign advances to the next Cycle with
-// scaled guardian HP, hazards/pressure, move budgets, bonuses and score.
+// Cycles: clearing the 12-stage campaign advances to the next Cycle with
+// scaled guardian HP/phases, hazards/pressure, move budgets, bonuses and score.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
@@ -50,7 +61,7 @@ const H = VIRTUAL_HEIGHT;
 const HUD_H = 22;
 const PANEL_Y = 186;
 const HOP_TIME = 0.13;
-const LEVELS_COUNT = 6;
+const LEVELS_COUNT = 12;
 const CHECKPOINT_VERSION = 1;
 const STAGE_SEED_MIX = 0x9e3779b1;
 
@@ -68,9 +79,9 @@ const CLEAR_SKIP_DELAY = 0.45;
 const COMPLETE_SKIP_DELAY = 0.8;
 
 const TITLE_STORY = [
-  "Star-sprite Hue glides across the floating mosaics.",
-  "Land to shift a tile and its four neighbors' colors.",
-  "Restore six mosaics across dawn skies and the Cloudlit Citadel.",
+  "Star-sprite Hue glides across twelve floating mosaics.",
+  "Dawn Archipelago and Cloudlit Citadel open onto Aurora skies.",
+  "Restore four worlds and outshine the Eclipse Spire.",
 ];
 
 const WORLD1_CLEAR_LINES = [
@@ -79,17 +90,45 @@ const WORLD1_CLEAR_LINES = [
   "A stair of cloud opens toward the Cloudlit Citadel...",
 ];
 
-const ENDING_LINES = [
+const WORLD2_CLEAR_LINES = [
   "The Crown Guardian bows and the Prism Crown blooms.",
   "Dawn, reef, star, ember, mirror and crown light as one.",
-  "Hue's glider hums home across a sky made whole.",
+  "Far above, the Aurora Observatory's lens catches their glow...",
+];
+
+const WORLD3_CLEAR_LINES = [
+  "The Lumen Sphinx bows and grants the Aurora Lens!",
+  "Orrery, comet and sphinx mosaics wheel into perfect light.",
+  "The Lens reveals the Eclipse Spire looming over the horizon...",
+];
+
+const WORLD4_CLEAR_LINES = [
+  "Nyx, the Eclipse Regent, dissolves into radiant shards.",
+  "The final Eclipse Prism ignites and all twelve mosaics shine.",
+  "Hue's glider sails home as four worlds share one dawn.",
+];
+
+const WORLD_CLEAR_LINES = [
+  WORLD1_CLEAR_LINES,
+  WORLD2_CLEAR_LINES,
+  WORLD3_CLEAR_LINES,
+  WORLD4_CLEAR_LINES,
+];
+
+const ENDING_LINES = [
+  "Nyx, the Eclipse Regent, dissolves into radiant shards.",
+  "The final Eclipse Prism ignites and all twelve mosaics shine.",
+  "Hue's glider sails home as four worlds share one dawn.",
 ];
 
 const WORLD1_CLEAR_MESSAGE =
   "The Prism Warden dissolves into dawn light! World 1 is restored, and a cloud stair rises toward the Cloudlit Citadel...";
 
 const ENDING_MESSAGE =
-  "The Crown Guardian yields the Prism Crown! Hue restores all six floating mosaics, earns the Citadel's Crown Light, and the sky's prism glow returns. A harder Cycle awaits beyond the clouds!";
+  "Nyx, the Eclipse Regent, is defeated and the Eclipse Prism blazes! Hue restores all twelve floating mosaics across four worlds, joins every sky in prism light, and earns the Eclipse Regent's final reward. A harder Cycle awaits beyond the eclipse!";
+
+const MAX_CYCLE_MESSAGE =
+  "Cycle 99 mastered! Nyx, the Eclipse Regent, yields the Eclipse Prism and all twelve mosaics across four worlds shine forever. Hue's glider sails home as the ultimate prism legend!";
 
 const LEVELS = [
   {
@@ -551,6 +590,504 @@ const LEVELS = [
       { top: "#7fd8ff", side: "#3a85b8", dark: "#22547d", light: "#d2f2ff" },
     ],
   },
+  {
+    id: "orrery",
+    world: 3,
+    stage: 1,
+    worldName: "AURORA OBSERVATORY",
+    stageName: "GLASS ORRERY",
+    name: "GLASS ORRERY",
+    short: "ORRERY",
+    sub: "MOSAIC VII · TRIM OF LIGHT",
+    theme: "aurora",
+    n: 5,
+    pattern: (c, r) => (c * 2 + r) % 3,
+    moveBudget: 42,
+    scrambleExcursions: [2, 3],
+    scrambleSteps: 2,
+    clearBonus: 360,
+    introLines: [
+      "Aurora light wheels through the Glass Orrery.",
+      "Press A to TRIM Hue's tile only, costing 1 move.",
+    ],
+    clearLines: [
+      "Glass rings align beneath a ribbon of aurora.",
+      "A comet trail arcs toward the upper atelier.",
+    ],
+    hazards: [],
+    hazardStyle: "none",
+    pulses: [],
+    pulseInterval: 7,
+    blotches: 0,
+    blotchMoveEvery: 2,
+    blotchHoming: false,
+    boss: null,
+    pickups: ["moves", "shield", "x2", "pin"],
+    drift: false,
+    pinTokens: 2,
+    maxPins: 2,
+    trimUnlock: true,
+    starCount: 50,
+    geo: { halfW: 26, halfH: 14, originY: 48, side: 7 },
+    palette: {
+      sky: ["#04121e", "#071c2c", "#0b283a", "#12384a", "#1b4a55", "#27605e"],
+      star1: "#e6fff4",
+      star2: "#b8a8ff",
+      starDim: "#5e8a92",
+      slab: "#0a2230",
+      slabShade: "#05131e",
+      slabEdge: "#236070",
+      slabUnder: "#2f8a8a",
+      panel: "#061620",
+      panelLine: "#154352",
+      panelEdge: "#2f8a98",
+      panelText: "#c9f6ef",
+      panelDim: "#82bfba",
+      hudBg: "#041018",
+      hudLine: "#123e4c",
+      hudEdge: "#4cc9b0",
+      accent: "#ffe08a",
+      hazard: "#ff7bd0",
+      blotch: "#22124a",
+      blotchLight: "#6e4fd0",
+      blotchEye: "#ff7bd0",
+      bannerBg: "#071c27",
+      bannerEdge: "#6ff0c8",
+      bannerAccent: "#ffe08a",
+      hint: "#fff3c4",
+    },
+    tiles: [
+      { top: "#5ff0c4", side: "#2a9e85", dark: "#176556", light: "#c4fff0" },
+      { top: "#a98cff", side: "#6650b8", dark: "#403085", light: "#e0d4ff" },
+      { top: "#ffd166", side: "#b8862b", dark: "#7a5515", light: "#fff0b8" },
+    ],
+  },
+  {
+    id: "comet",
+    world: 3,
+    stage: 2,
+    worldName: "AURORA OBSERVATORY",
+    stageName: "COMET ATELIER",
+    name: "COMET ATELIER",
+    short: "COMET",
+    sub: "MOSAIC VIII · RIVAL HALCYON",
+    theme: "comet",
+    n: 6,
+    pattern: (c, r) => (c * 2 + r * 2) % 3,
+    moveBudget: 70,
+    scrambleExcursions: [2, 3],
+    scrambleSteps: 2,
+    clearBonus: 460,
+    introLines: [
+      "Halcyon the Comet streaks through the Atelier.",
+      "Restore the mosaic and outshine Halcyon's tail!",
+    ],
+    clearLines: [
+      "Halcyon's comet tail scatters into bright dust.",
+      "An ancient sphinx stirs beneath the lens dome.",
+    ],
+    hazards: [
+      { c: 0, r: 2 },
+      { c: 2, r: 0 },
+      { c: 5, r: 3 },
+      { c: 3, r: 5 },
+    ],
+    hazardStyle: "comet",
+    pulses: [],
+    pulseInterval: 6.6,
+    blotches: 0,
+    blotchMoveEvery: 1.7,
+    blotchHoming: false,
+    boss: { hp: 2, moveEvery: 1.9, name: "HALCYON THE COMET", kind: "rival", wildReward: false },
+    pickups: ["moves", "shield", "x2", "hint", "pin"],
+    drift: true,
+    pinTokens: 2,
+    maxPins: 2,
+    trimUnlock: true,
+    starCount: 58,
+    geo: { halfW: 22, halfH: 12, originY: 42, side: 6 },
+    palette: {
+      sky: ["#120a24", "#1c1036", "#281748", "#38205c", "#4d2b6d", "#6b3a7a"],
+      star1: "#fff0c4",
+      star2: "#ffb86b",
+      starDim: "#8c6fa8",
+      slab: "#1b1034",
+      slabShade: "#0e0820",
+      slabEdge: "#5a3a8a",
+      slabUnder: "#8458b8",
+      panel: "#110a22",
+      panelLine: "#3a2760",
+      panelEdge: "#8a63d8",
+      panelText: "#f0e0ff",
+      panelDim: "#b79ed8",
+      hudBg: "#0d071a",
+      hudLine: "#332254",
+      hudEdge: "#c98af0",
+      accent: "#ffd166",
+      hazard: "#7ff5df",
+      blotch: "#2a1248",
+      blotchLight: "#8a5bd0",
+      blotchEye: "#ff8a70",
+      bannerBg: "#170d2a",
+      bannerEdge: "#ffd166",
+      bannerAccent: "#ffcf8a",
+      hint: "#fff2c0",
+    },
+    tiles: [
+      { top: "#7ff5df", side: "#2f9e98", dark: "#1b6568", light: "#d4fff8" },
+      { top: "#ff8a70", side: "#b44a39", dark: "#7a2c22", light: "#ffd0c0" },
+      { top: "#ffd166", side: "#b8862b", dark: "#7a5515", light: "#fff0b8" },
+    ],
+  },
+  {
+    id: "sphinx",
+    world: 3,
+    stage: 3,
+    worldName: "AURORA OBSERVATORY",
+    stageName: "LUMEN SPHINX",
+    name: "LUMEN SPHINX",
+    short: "SPHINX",
+    sub: "MOSAIC IX · THE AURORA LENS",
+    theme: "lumen",
+    n: 6,
+    pattern: (c, r, size) => (Math.abs(2 * c - (size - 1)) + r) % 3,
+    moveBudget: 58,
+    scrambleExcursions: [2, 3],
+    scrambleSteps: 2,
+    clearBonus: 640,
+    worldReward: "AURORA LENS",
+    rewardBonus: 600,
+    introLines: [
+      "The Lumen Sphinx guards the Aurora Lens.",
+      "Restore its star-wing mosaic to earn the Lens!",
+    ],
+    clearLines: [
+      "The Lumen Sphinx bows and grants the Aurora Lens!",
+      "Its light parts the veil toward the Eclipse Spire.",
+    ],
+    hazards: [
+      { c: 0, r: 0 },
+      { c: 5, r: 0 },
+      { c: 0, r: 5 },
+      { c: 5, r: 5 },
+      { c: 0, r: 3 },
+      { c: 5, r: 2 },
+    ],
+    hazardStyle: "void",
+    pulses: [
+      { c: 1, r: 2, kind: "blight" },
+      { c: 4, r: 3, kind: "blight" },
+    ],
+    pulseInterval: 5.9,
+    blotches: 1,
+    blotchMoveEvery: 1.5,
+    blotchHoming: true,
+    boss: {
+      hp: 3,
+      moveEvery: 2.0,
+      name: "LUMEN SPHINX",
+      kind: "guardian",
+      yieldOnMosaic: true,
+      wildReward: false,
+    },
+    pickups: ["moves", "shield", "x2", "hint", "pin"],
+    drift: true,
+    pinTokens: 3,
+    maxPins: 2,
+    trimUnlock: true,
+    starCount: 74,
+    geo: { halfW: 22, halfH: 12, originY: 42, side: 6 },
+    palette: {
+      sky: ["#0b1026", "#121a3a", "#1c2a58", "#28407a", "#3a5a9c", "#5778b8"],
+      star1: "#fffbe0",
+      star2: "#b8d4ff",
+      starDim: "#7182b0",
+      slab: "#131c3c",
+      slabShade: "#0a1024",
+      slabEdge: "#3f5c9c",
+      slabUnder: "#5a7cc0",
+      panel: "#0a1226",
+      panelLine: "#263a70",
+      panelEdge: "#6f8fe0",
+      panelText: "#e0ecff",
+      panelDim: "#9ab0dc",
+      hudBg: "#070d1c",
+      hudLine: "#223464",
+      hudEdge: "#9ab8ff",
+      accent: "#ffd166",
+      hazard: "#ff9f6b",
+      blotch: "#231848",
+      blotchLight: "#7a5fd0",
+      blotchEye: "#ff8ac4",
+      bannerBg: "#0f1934",
+      bannerEdge: "#ffe08a",
+      bannerAccent: "#ffd166",
+      hint: "#fff6c8",
+    },
+    tiles: [
+      { top: "#ffd166", side: "#b8862b", dark: "#7a5515", light: "#fff0b8" },
+      { top: "#8fd8ff", side: "#3f86b8", dark: "#25557d", light: "#def6ff" },
+      { top: "#ff8ac4", side: "#b04a80", dark: "#742d56", light: "#ffd2e8" },
+    ],
+  },
+  {
+    id: "gauntlet",
+    world: 4,
+    stage: 1,
+    worldName: "ECLIPSE SPIRE",
+    stageName: "PENUMBRA GAUNTLET",
+    name: "PENUMBRA GAUNTLET",
+    short: "GAUNTLET",
+    sub: "MOSAIC X · SHADOW RUN",
+    theme: "umbra",
+    n: 6,
+    pattern: (c, r) => (c * r + c + r) % 3,
+    moveBudget: 86,
+    scrambleExcursions: [2, 3],
+    scrambleSteps: 2,
+    clearBonus: 720,
+    introLines: [
+      "Penumbra shadows crowd the lower Spire gauntlet.",
+      "Dodge hazards, pulses and blotches to restore the gate.",
+    ],
+    clearLines: [
+      "The penumbra gate cracks open in a wash of stars.",
+      "A mirror glints on the next spire landing.",
+    ],
+    hazards: [
+      { c: 0, r: 0 },
+      { c: 5, r: 0 },
+      { c: 0, r: 5 },
+      { c: 5, r: 5 },
+      { c: 0, r: 3 },
+      { c: 5, r: 2 },
+      { c: 2, r: 0 },
+      { c: 3, r: 5 },
+    ],
+    hazardStyle: "void",
+    pulses: [
+      { c: 1, r: 2, kind: "blight" },
+      { c: 4, r: 3, kind: "blight" },
+      { c: 1, r: 4, kind: "tide" },
+    ],
+    pulseInterval: 5.4,
+    blotches: 2,
+    blotchMoveEvery: 1.7,
+    blotchHoming: true,
+    boss: null,
+    pickups: ["moves", "shield", "x2", "hint", "pin"],
+    drift: true,
+    pinTokens: 2,
+    maxPins: 2,
+    trimUnlock: true,
+    starCount: 80,
+    geo: { halfW: 22, halfH: 12, originY: 42, side: 6 },
+    palette: {
+      sky: ["#090814", "#120f22", "#1c1734", "#28214a", "#382d62", "#4c3b7c"],
+      star1: "#e8e4ff",
+      star2: "#8fc8ff",
+      starDim: "#645c8c",
+      slab: "#17122c",
+      slabShade: "#0b0818",
+      slabEdge: "#443678",
+      slabUnder: "#6650a8",
+      panel: "#0d0a1c",
+      panelLine: "#2f2654",
+      panelEdge: "#7462c8",
+      panelText: "#e4dcff",
+      panelDim: "#a69cd0",
+      hudBg: "#080612",
+      hudLine: "#281f48",
+      hudEdge: "#a48cff",
+      accent: "#ffd166",
+      hazard: "#ff7b6b",
+      blotch: "#261046",
+      blotchLight: "#7a4fd0",
+      blotchEye: "#ff6b9c",
+      bannerBg: "#120e24",
+      bannerEdge: "#b8a0ff",
+      bannerAccent: "#ffd98a",
+      hint: "#fff1c4",
+    },
+    tiles: [
+      { top: "#b49cff", side: "#6750b8", dark: "#413085", light: "#e6dcff" },
+      { top: "#5fe0d0", side: "#2a988c", dark: "#17635c", light: "#c8fff4" },
+      { top: "#ff7b8a", side: "#b03f52", dark: "#742636", light: "#ffc8d0" },
+    ],
+  },
+  {
+    id: "rematch",
+    world: 4,
+    stage: 2,
+    worldName: "ECLIPSE SPIRE",
+    stageName: "ECLIPSED REMATCH",
+    name: "ECLIPSED REMATCH",
+    short: "REMATCH",
+    sub: "MOSAIC XI · VESPER UNMASKED",
+    theme: "rematch",
+    n: 6,
+    pattern: (c, r) => (c + 2 * r + 1) % 3,
+    moveBudget: 140,
+    scrambleExcursions: [2, 3],
+    scrambleSteps: 2,
+    clearBonus: 820,
+    introLines: [
+      "Vesper the Mirror returns, eclipsed and twice as proud.",
+      "Break the dark reflection and claim the spire stair!",
+    ],
+    clearLines: [
+      "Vesper's eclipsed mirror shatters into silver rain.",
+      "At the summit, the Eclipse Regent waits in shadow.",
+    ],
+    hazards: [
+      { c: 0, r: 2 },
+      { c: 2, r: 0 },
+      { c: 5, r: 3 },
+      { c: 3, r: 5 },
+    ],
+    hazardStyle: "mirror",
+    pulses: [],
+    pulseInterval: 6.2,
+    blotches: 0,
+    blotchMoveEvery: 1.6,
+    blotchHoming: false,
+    boss: {
+      hp: 2,
+      moveEvery: 1.8,
+      name: "VESPER ECLIPSED",
+      kind: "rival",
+      wildReward: false,
+    },
+    pickups: ["moves", "shield", "x2", "hint", "pin"],
+    drift: true,
+    pinTokens: 3,
+    maxPins: 2,
+    trimUnlock: true,
+    starCount: 84,
+    geo: { halfW: 22, halfH: 12, originY: 42, side: 6 },
+    palette: {
+      sky: ["#071018", "#0d1c2a", "#142c40", "#1d4258", "#2a5c76", "#3b7894"],
+      star1: "#edf8ff",
+      star2: "#ffb0d0",
+      starDim: "#5f849c",
+      slab: "#0e2234",
+      slabShade: "#06121e",
+      slabEdge: "#2f6488",
+      slabUnder: "#4a8ab0",
+      panel: "#081622",
+      panelLine: "#1d425c",
+      panelEdge: "#5a9cc4",
+      panelText: "#d4efff",
+      panelDim: "#8fb8d0",
+      hudBg: "#050e16",
+      hudLine: "#193c54",
+      hudEdge: "#7fc4e8",
+      accent: "#ffd166",
+      hazard: "#ff8fc4",
+      blotch: "#1f1640",
+      blotchLight: "#6b58c0",
+      blotchEye: "#ff7bd0",
+      bannerBg: "#0b1a28",
+      bannerEdge: "#b8e4ff",
+      bannerAccent: "#ffb8d8",
+      hint: "#fff4c8",
+    },
+    tiles: [
+      { top: "#c4e8ff", side: "#5a92b8", dark: "#355c80", light: "#eefaff" },
+      { top: "#ff7fa8", side: "#b0426c", dark: "#742844", light: "#ffd0e0" },
+      { top: "#ffe08a", side: "#b89a3a", dark: "#7a6018", light: "#fff6cc" },
+    ],
+  },
+  {
+    id: "regent",
+    world: 4,
+    stage: 3,
+    worldName: "ECLIPSE SPIRE",
+    stageName: "ECLIPSE REGENT",
+    name: "ECLIPSE REGENT",
+    short: "REGENT",
+    sub: "MOSAIC XII · NYX THE ECLIPSE REGENT",
+    theme: "eclipse",
+    n: 6,
+    pattern: (c, r, size) =>
+      (Math.abs(2 * c - (size - 1)) + Math.abs(2 * r - (size - 1)) + 1) % 3,
+    moveBudget: 84,
+    scrambleExcursions: [2, 3],
+    scrambleSteps: 2,
+    clearBonus: 1000,
+    introLines: [
+      "Nyx, the Eclipse Regent, unfolds three shadow phases.",
+      "Restore the final Eclipse Prism mosaic and end the eclipse!",
+    ],
+    clearLines: [
+      "Nyx, the Eclipse Regent, dissolves into radiant shards.",
+      "The final Eclipse Prism ignites across all twelve mosaics!",
+    ],
+    hazards: [
+      { c: 0, r: 0 },
+      { c: 5, r: 0 },
+      { c: 0, r: 5 },
+      { c: 5, r: 5 },
+      { c: 0, r: 3 },
+      { c: 5, r: 2 },
+    ],
+    hazardStyle: "void",
+    pulses: [
+      { c: 1, r: 2, kind: "blight" },
+      { c: 4, r: 3, kind: "blight" },
+    ],
+    pulseInterval: 5.6,
+    blotches: 1,
+    blotchMoveEvery: 1.5,
+    blotchHoming: true,
+    boss: {
+      hp: 4,
+      moveEvery: 2.0,
+      name: "NYX THE ECLIPSE REGENT",
+      kind: "guardian",
+      phases: 3,
+      wildReward: false,
+    },
+    pickups: ["moves", "shield", "x2", "hint", "pin"],
+    drift: true,
+    pinTokens: 3,
+    maxPins: 3,
+    trimUnlock: true,
+    starCount: 92,
+    geo: { halfW: 22, halfH: 12, originY: 42, side: 6 },
+    palette: {
+      sky: ["#0c0618", "#180a26", "#281036", "#3c1648", "#5a1d54", "#7c2a5c"],
+      star1: "#fff2d6",
+      star2: "#ffb0e0",
+      starDim: "#8a5f9c",
+      slab: "#1a0d30",
+      slabShade: "#0c0618",
+      slabEdge: "#5a2a88",
+      slabUnder: "#8748b8",
+      panel: "#100820",
+      panelLine: "#3c2360",
+      panelEdge: "#9a62d8",
+      panelText: "#f2e2ff",
+      panelDim: "#bc9cd8",
+      hudBg: "#0a0514",
+      hudLine: "#351f56",
+      hudEdge: "#d48aff",
+      accent: "#ffd166",
+      hazard: "#ff6b6b",
+      blotch: "#2c1048",
+      blotchLight: "#844fd8",
+      blotchEye: "#ff6bb0",
+      bannerBg: "#160b2a",
+      bannerEdge: "#ffd166",
+      bannerAccent: "#ffb8e0",
+      hint: "#fff3c4",
+    },
+    tiles: [
+      { top: "#ffd166", side: "#b8862b", dark: "#7a5515", light: "#fff0b8" },
+      { top: "#ff6bb0", side: "#b03a76", dark: "#74234c", light: "#ffc4e4" },
+      { top: "#7fe0ff", side: "#368ab8", dark: "#1f567d", light: "#d6f6ff" },
+    ],
+  },
 ];
 
 const BOSS_NAME = "PRISM WARDEN";
@@ -621,6 +1158,18 @@ function sanitizeCheckpoint(cp) {
   const livesNum = Number(cp.lives);
   if (!Number.isFinite(livesNum) || livesNum < 1) return null;
   const stageCfg = LEVELS[lvl - 1];
+  if (
+    cp.world !== undefined &&
+    (!Number.isInteger(cp.world) || cp.world < 1 || cp.world > 4 || cp.world !== stageCfg.world)
+  ) {
+    return null;
+  }
+  if (
+    cp.stage !== undefined &&
+    (!Number.isInteger(cp.stage) || cp.stage < 1 || cp.stage > 3 || cp.stage !== stageCfg.stage)
+  ) {
+    return null;
+  }
   return {
     v: CHECKPOINT_VERSION,
     seed: Math.floor(seedNum) >>> 0,
@@ -714,6 +1263,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let clearKind = "stage";
   let clearDuration = 0;
   let clearBonusShown = 0;
+  let clearRewardBonus = 0;
   let warnedBossMosaic = false;
   let hitBeat = null;
   let completeBeat = null;
@@ -973,6 +1523,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     clearKind = "stage";
     clearDuration = 0;
     clearBonusShown = 0;
+    clearRewardBonus = 0;
     hitBeat = null;
     completeBeat = null;
     pendingImpactCause = "";
@@ -1089,6 +1640,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           timer: bossStepNow() * 0.9,
           moveEvery: bossStepNow(),
           hitFlash: 0,
+          tier: 1,
+          maxTier: Math.max(1, Math.floor(cfg.boss.phases || 1)),
           phase: rng.next() * Math.PI * 2,
         };
       }
@@ -1354,12 +1907,44 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (boss.hp <= 0) {
       boss.alive = false;
       addScore(150);
-      wildcard = true;
+      const givesWild = cfg.boss.wildReward !== false;
+      if (givesWild) wildcard = true;
       movesLeft += 3;
-      notice(`${name} DEFEATED! +3 MOVES, WILD READY`, "#ffd166");
+      notice(
+        givesWild ? `${name} DEFEATED! +3 MOVES, WILD READY` : `${name} DEFEATED! +3 MOVES`,
+        "#ffd166"
+      );
       spawnBurst(pos.x, pos.y, ["#ffd166", "#ff5da2", "#6fa8ff", "#ffffff"], 26, 90);
     } else {
-      notice(`${name} STRUCK! ${boss.hp} HP LEFT`, "#ffd166");
+      const maxTier = boss.maxTier || 1;
+      let tierNow = boss.tier || 1;
+      if (maxTier > 1) {
+        tierNow = Math.min(
+          maxTier,
+          1 +
+            Math.floor(
+              ((boss.maxHp - boss.hp) * maxTier + maxTier - 1) / Math.max(1, boss.maxHp)
+            )
+        );
+      }
+      if (tierNow > (boss.tier || 1)) {
+        boss.tier = tierNow;
+        boss.moveEvery = Math.max(0.55, bossStepNow() / (1 + 0.2 * (boss.tier - 1)));
+        boss.timer = boss.moveEvery;
+        boss.hitFlash = 0.6;
+        notice(`${name} PHASE ${boss.tier}/${maxTier}!`, cfg.palette.bannerAccent);
+        spawnBurst(
+          pos.x,
+          pos.y,
+          [cfg.palette.bannerAccent, "#ffd166", cfg.palette.blotchEye, "#ffffff"],
+          18,
+          84
+        );
+        spawnFloater(pos.x, pos.y - 26, `PHASE ${boss.tier}`, "#ffd166");
+        addScore(120 * (boss.tier - 1));
+      } else {
+        notice(`${name} STRUCK! ${boss.hp} HP LEFT`, "#ffd166");
+      }
       relocateBossFar();
     }
   };
@@ -1481,7 +2066,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const beginClear = () => {
     phase = "clear";
-    clearKind = level === 3 ? "world" : "stage";
+    clearKind = cfg.stage === 3 ? "world" : "stage";
     clearDuration = clearKind === "world" ? WORLD_CLEAR_TIME : STAGE_CLEAR_TIME;
     clearTimer = clearDuration;
     clearAge = 0;
@@ -1489,7 +2074,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     hop.active = false;
     hop.t = 0;
     pendingImpactCause = "";
-    clearBonusShown = computeClearBonus();
+    clearRewardBonus =
+      clearKind === "world" && cfg.rewardBonus
+        ? Math.round(cfg.rewardBonus * tuning.bonusMul * tuning.scoreMul)
+        : 0;
+    clearBonusShown = computeClearBonus() + clearRewardBonus;
     score += clearBonusShown;
     noticeTimer = 0;
     const mid = centerOf((n - 1) / 2, (n - 1) / 2);
@@ -1566,9 +2155,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     completeBeat = null;
     phase = "play";
     state = "won";
-    message = cb && cb.maxCycle
-      ? `Crown Guardian yielded! The Prism Crown blooms and all six mosaics shine. Cycle ${cycle} mastered!`
-      : ENDING_MESSAGE;
+    message = cb && cb.maxCycle ? MAX_CYCLE_MESSAGE : ENDING_MESSAGE;
     nextCycleCheckpoint = {
       v: CHECKPOINT_VERSION,
       seed: seedValue,
@@ -1612,6 +2199,35 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const pos = centerOf(player.c, player.r);
     spawnBurst(pos.x, pos.y, ["#ffe6a0", "#fff8d6", "#ffffff"], 10, 48);
     beep(480, 0.08, { slide: 620, gain: 0.02 });
+  };
+
+  const trimCurrentTile = () => {
+    if (state !== "playing" || phase !== "play" || hitBeat || hop.active) return;
+    if (movesLeft <= 0) return;
+    if (!cfg.trimUnlock) {
+      notice("TRIM UNLOCKS IN WORLD 3", cfg.palette.panelDim);
+      return;
+    }
+    const idx = tileIndex(player.c, player.r);
+    if (pinned.has(idx)) {
+      notice("PINNED TILE — RELEASE B BEFORE TRIMMING", "#ff9b7a");
+      return;
+    }
+    movesLeft -= 1;
+    colors[idx] = (colors[idx] + 1) % 3;
+    matched = countMatched();
+    const pos = centerOf(player.c, player.r);
+    spawnSpark(player.c, player.r, colors[idx], true);
+    spawnBurst(
+      pos.x,
+      pos.y,
+      [cfg.palette.bannerAccent, cfg.tiles[colors[idx]].light, "#ffffff"],
+      8,
+      46
+    );
+    notice("A TRIM — CURRENT TILE +1", cfg.palette.bannerAccent);
+    beep(520, 0.06, { slide: 660, gain: 0.02 });
+    resolveBoard();
   };
 
   const landHop = () => {
@@ -1917,6 +2533,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (pressedDir) queuedDir = pressedDir;
     } else {
       if (isHit(input, B)) togglePin();
+      if (isHit(input, A)) {
+        trimCurrentTile();
+        if (state !== "playing" || phase !== "play" || hitBeat) return;
+      }
       const want = pressedDir || queuedDir;
       queuedDir = null;
       if (want) {
@@ -2172,6 +2792,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, px, y - 8, 4, 3, i < bossObj.hp ? gold : "#3a2a5c");
       rect(ctx, px, y - 8, 4, 1, i < bossObj.hp ? "#fff3b8" : "#241a3c");
     }
+    if ((bossObj.maxTier || 1) > 1) {
+      text(ctx, `PHASE ${bossObj.tier || 1}/${bossObj.maxTier}`, Math.round(pos.x), y - 18, {
+        color: "#ffd166",
+        size: 6,
+        align: "center",
+      });
+    }
   };
 
   const drawSelectedOutline = (ctx, c, r) => {
@@ -2403,6 +3030,164 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         rect(ctx, jx, jy, 8, 2, "#2a9cb5");
         rect(ctx, jx + 2, jy + 2, 4, 2, "#4cc9f0");
       }
+    } else if (cfg.theme === "aurora") {
+      // aurora ribbons and glass orrery rings
+      for (let band = 0; band < 4; band++) {
+        for (let x = 0; x < W; x += 2) {
+          const y =
+            58 +
+            band * 15 +
+            Math.round(
+              Math.sin(time * 1.2 + x * 0.045 + band * 0.9) * 7 +
+                Math.sin(time * 0.7 + x * 0.02) * 4
+            );
+          rect(ctx, x, y, 2, 2, band % 2 ? "#5ff0c4" : "#a98cff");
+          if (x % 10 === 0) rect(ctx, x, y + 3, 1, 3, band % 2 ? "#2a9e85" : "#6650b8");
+        }
+      }
+      const gx0 = W / 2;
+      const gy0 = 150;
+      for (let i = 0; i < 3; i++) {
+        const rw = 34 + i * 16;
+        const rh = 9 + i * 4;
+        const bob = Math.round(Math.sin(time * 0.8 + i) * 3);
+        for (let k = -rw; k <= rw; k += 2) {
+          const yy = Math.round(Math.sqrt(Math.max(0, 1 - (k * k) / (rw * rw))) * rh);
+          rect(ctx, gx0 + k, gy0 + bob - yy, 2, 1, "#27605e");
+          rect(ctx, gx0 + k, gy0 + bob + rh, 2, 1, "#6ff0c8");
+        }
+      }
+      for (let i = 0; i < 6; i++) {
+        const gx = 22 + i * 54;
+        rect(ctx, gx, 164, 3, 18, "#12384a");
+        rect(ctx, gx + 1, 166, 1, 12, "#5ff0c4");
+      }
+    } else if (cfg.theme === "comet") {
+      // comet trails and atelier windows
+      for (let i = 0; i < 9; i++) {
+        const ph = (time * (18 + i * 4) + i * 37) % 180;
+        const sx = W - ((i * 53 + ph * 1.7) % (W + 80)) + 40;
+        const sy = 34 + ((i * 29 + ph * 0.7) % 120);
+        for (let t = 0; t < 7; t++) {
+          rect(
+            ctx,
+            Math.round(sx + t * 4),
+            Math.round(sy + t * 2),
+            2,
+            2,
+            t < 2 ? "#fff0c4" : t < 4 ? "#ffd166" : "#7ff5df"
+          );
+        }
+      }
+      for (let i = 0; i < 4; i++) {
+        const ax = 34 + i * 84;
+        rect(ctx, ax, 150, 6, 28, "#38205c");
+        rect(ctx, ax + 1, 152, 2, 22, "#ffd166");
+        rect(ctx, ax - 8, 146, 22, 4, "#5a3a8a");
+      }
+      for (let i = 0; i < 12; i++) {
+        const wx = 20 + i * 25;
+        const wy = 92 + ((i * 17) % 42);
+        rect(ctx, wx, wy, 6, 8, "#1c1036");
+        rect(ctx, wx + 1, wy + 1, 4, 6, i % 2 ? "#ffd166" : "#7ff5df");
+      }
+    } else if (cfg.theme === "lumen") {
+      // sphinx halo, wing arcs and pillars
+      const lx = W / 2;
+      const ly = 70;
+      for (let r = 26; r <= 44; r += 6) {
+        for (let a = 0; a < 16; a++) {
+          const ang = time * 0.15 + (a * Math.PI) / 8;
+          rect(
+            ctx,
+            Math.round(lx + Math.cos(ang) * r),
+            Math.round(ly + Math.sin(ang) * r * 0.72),
+            2,
+            2,
+            a % 2 ? "#ffe08a" : "#8fd8ff"
+          );
+        }
+      }
+      for (let i = 0; i < 3; i++) {
+        rect(ctx, 40 + i * 120, 150, 12, 34, "#1c2a58");
+        rect(ctx, 42 + i * 120, 152, 8, 30, "#28407a");
+        rect(ctx, 44 + i * 120, 154, 4, 26, "#ffd166");
+      }
+      for (let i = 0; i < 2; i++) {
+        const dir = i === 0 ? -1 : 1;
+        for (let k = 0; k < 5; k++) {
+          const wx = lx + dir * (40 + k * 10);
+          rect(ctx, wx, 122 - k * 3, 18, 3, "#3a5a9c");
+          rect(ctx, wx + 4, 119 - k * 3, 10, 2, "#8fd8ff");
+        }
+      }
+    } else if (cfg.theme === "umbra") {
+      // penumbra obelisks and drifting shadow shards
+      for (let i = 0; i < 7; i++) {
+        const ox = 16 + i * 46;
+        const hgt = 26 + ((i * 17) % 32);
+        rect(ctx, ox, 170 - hgt, 8, hgt, "#1c1734");
+        rect(ctx, ox + 2, 170 - hgt + 4, 2, Math.max(4, hgt - 8), "#7462c8");
+        fillDiamond(ctx, ox + 4, 170 - hgt - 4, 4, 5, "#b49cff", "#4c3b7c");
+      }
+      for (let i = 0; i < 14; i++) {
+        const sx = (i * 61 + 23) % W;
+        const sy = 36 + ((i * 37 + Math.floor(time * 12)) % 126);
+        rect(ctx, sx, sy, 2, 3, i % 3 ? "#382d62" : "#8fc8ff");
+      }
+      for (let i = 0; i < 4; i++) {
+        const cx = 30 + i * 84;
+        const cy = 50 + ((i * 19) % 28);
+        rect(ctx, cx, cy, 26, 2, "#28214a");
+        rect(ctx, cx + 6, cy - 3, 14, 2, "#4c3b7c");
+      }
+    } else if (cfg.theme === "rematch") {
+      // twin mirror pillars, shards and an eclipsed moon
+      for (let i = 0; i < 8; i++) {
+        const mx = 8 + i * 44;
+        const hgt = 24 + ((i * 17) % 32);
+        rect(ctx, mx, 176 - hgt, 5, hgt, "#1d4258");
+        rect(ctx, mx + 1, 176 - hgt + 4, 3, Math.max(4, hgt - 10), i % 2 ? "#ffb0d0" : "#c4e8ff");
+      }
+      for (let i = 0; i < 16; i++) {
+        const sx = (i * 57 + 13) % W;
+        const sy = 42 + ((i * 31 + Math.floor(time * 9)) % 112);
+        fillDiamond(ctx, sx, sy, 3, 5, i % 2 ? "#c4e8ff" : "#ff8fb0", i % 3 ? "#5a92b8" : "#1d4258");
+      }
+      const ex = W / 2;
+      const ey = 56;
+      fillDiamond(ctx, ex, ey, 16, 12, "#2a5c76", "#0d1c2a");
+      rect(ctx, ex - 10, ey - 6, 20, 2, "#ffb8d8");
+    } else if (cfg.theme === "eclipse") {
+      // eclipsed sun with a glowing corona and the final spire skyline
+      const ex = W / 2;
+      const ey = 74;
+      for (let a = 0; a < 24; a++) {
+        const ang = (a * Math.PI) / 12 + time * 0.2;
+        const r = a % 2 ? 32 : 28;
+        rect(
+          ctx,
+          Math.round(ex + Math.cos(ang) * r * 1.25),
+          Math.round(ey + Math.sin(ang) * r * 0.85),
+          2,
+          2,
+          a % 2 ? "#ffd166" : "#ff9f6b"
+        );
+      }
+      for (let dy = -18; dy <= 18; dy++) {
+        const w = Math.round(Math.sqrt(Math.max(0, 18 * 18 - dy * dy)));
+        rect(ctx, ex - w, ey + dy, w * 2, 1, dy < -6 ? "#3c1648" : "#180a26");
+      }
+      for (let i = 0; i < 4; i++) {
+        const x = 40 + i * 82;
+        const hgt = 30 + ((i * 13) % 24);
+        rect(ctx, x, 176 - hgt, 10, hgt, "#281036");
+        rect(ctx, x + 3, 176 - hgt + 4, 2, Math.max(4, hgt - 8), "#9a62d8");
+        fillDiamond(ctx, x + 5, 176 - hgt - 4, 4, 6, "#ffd166", "#ff6bb0");
+      }
+      rect(ctx, ex - 5, 112, 10, 64, "#3c1648");
+      rect(ctx, ex - 2, 118, 4, 54, "#ff6bb0");
+      fillDiamond(ctx, ex, 106, 8, 10, "#ffd166", "#ff6bb0");
     } else {
       // constellations + ringed violet planet
       const constPoints = [
@@ -2477,17 +3262,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     drawTargetPreview(ctx);
     rect(ctx, 45, PANEL_Y + 5, 1, 40, pal.panelLine);
 
-    text(
-      ctx,
-      cfg.pinTokens ? `D-PAD HOPS  B PIN (${pinTokens}/${cfg.pinTokens})` : "D-PAD: DIAGONAL HOPS",
-      52,
-      194,
-      {
-        color: pal.panelText,
-        size: cfg.pinTokens ? 7 : 8,
-        align: "left",
-      }
-    );
+    const legend = cfg.trimUnlock
+      ? `D-PAD HOPS  A TRIM  B PIN (${pinTokens}/${cfg.pinTokens})`
+      : cfg.pinTokens
+        ? `D-PAD HOPS  B PIN (${pinTokens}/${cfg.pinTokens})`
+        : "D-PAD: DIAGONAL HOPS";
+    text(ctx, legend, 52, 194, {
+      color: pal.panelText,
+      size: cfg.trimUnlock ? 6 : cfg.pinTokens ? 7 : 8,
+      align: "left",
+    });
     text(ctx, "U:NE  R:SE  D:SW  L:NW", 52, 207, {
       color: pal.panelDim,
       size: 7,
@@ -2719,12 +3503,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const cb = completeBeat;
       rect(ctx, 0, 0, W, H, "rgba(4,5,16,0.42)");
       drawCardFrame(ctx, bx, by, bw, bh, pal.bannerEdge, "rgba(10,8,24,0.92)");
-      text(ctx, cb.maxCycle ? "CYCLE 99 MASTERED!" : "SKY SHINES WHOLE!", W / 2, by + 8, {
+      text(ctx, cb.maxCycle ? "CYCLE 99 MASTERED!" : "FOUR WORLDS RESTORED!", W / 2, by + 8, {
         color: pal.bannerAccent,
         size: 13,
         align: "center",
       });
-      text(ctx, "CROWN GUARDIAN YIELDS THE PRISM CROWN", W / 2, by + 25, {
+      text(ctx, "NYX, THE ECLIPSE REGENT, YIELDS THE ECLIPSE PRISM", W / 2, by + 25, {
         color: pal.accent,
         size: 7,
         align: "center",
@@ -2736,7 +3520,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           align: "center",
         });
       }
-      text(ctx, `REWARD: +1 LIFE · SHIELD · PIN LIGHT · +${cb.bonusAwarded}`, W / 2, by + 75, {
+      text(ctx, `REWARD: +1 LIFE · SHIELD · WILD · PIN LIGHT · +${cb.bonusAwarded}`, W / 2, by + 75, {
         color: "#ffe066",
         size: 7,
         align: "center",
@@ -2747,7 +3531,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         align: "center",
       });
       const cycLine = cb.maxCycle
-        ? "CYCLE 99 COMPLETE · THE PRISM CROWN ETERNAL"
+        ? "CYCLE 99 COMPLETE · THE ECLIPSE PRISM ETERNAL"
         : `CYCLE ${cb.cycle} COMPLETE · NEXT CYCLE ${cb.nextCycle}`;
       text(ctx, cycLine, W / 2, by + 109, {
         color: pal.bannerAccent,
@@ -2756,7 +3540,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       });
       text(
         ctx,
-        cb.age >= cb.skipDelay ? "A / B: SKIP TO EPILOGUE" : "THE CROWN LIGHT GATHERS...",
+        cb.age >= cb.skipDelay ? "A / B: SKIP TO EPILOGUE" : "THE ECLIPSE PRISM GATHERS...",
         W / 2,
         by + 134,
         {
@@ -2779,7 +3563,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const bh = 140;
     rect(ctx, 0, 0, W, H, "rgba(4,5,16,0.4)");
     drawCardFrame(ctx, bx, by, bw, bh, pal.bannerEdge, "rgba(10,8,24,0.92)");
-    const title = world ? "WORLD 1 CLEAR!" : "MOSAIC RESTORED!";
+    const title = world ? `WORLD ${cfg.world} CLEAR!` : "MOSAIC RESTORED!";
     text(ctx, title, W / 2, by + 7, {
       color: pal.bannerAccent,
       size: world ? 13 : 14,
@@ -2790,7 +3574,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       size: 8,
       align: "center",
     });
-    const lines = world ? WORLD1_CLEAR_LINES : [cfg.clearLines[0] || "", cfg.clearLines[1] || ""];
+    const lines = world
+      ? WORLD_CLEAR_LINES[cfg.world - 1] || cfg.clearLines || []
+      : [cfg.clearLines[0] || "", cfg.clearLines[1] || ""];
     for (let i = 0; i < lines.length; i++) {
       text(ctx, lines[i], W / 2, by + 39 + i * 10, {
         color: pal.panelDim,
@@ -2814,9 +3600,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       size: 8,
       align: "center",
     });
+    if (world && cfg.worldReward) {
+      text(ctx, `WORLD REWARD: ${cfg.worldReward}`, W / 2, by + 100, {
+        color: "#ffe066",
+        size: 7,
+        align: "center",
+      });
+    }
     const nextCfg = LEVELS[Math.min(LEVELS_COUNT - 1, level)];
     const nextLabel = nextCfg ? `${nextCfg.world}-${nextCfg.stage} ${nextCfg.name}` : "";
-    text(ctx, world ? `NEXT WORLD: 2-1 ${nextLabel.replace(/^2-1 /, "")}` : `NEXT: ${nextLabel}`, W / 2, by + (world ? 104 : 96), {
+    text(ctx, world ? `NEXT WORLD: ${nextLabel}` : `NEXT: ${nextLabel}`, W / 2, by + (world ? 112 : 96), {
       color: pal.bannerAccent,
       size: 8,
       align: "center",
@@ -2825,7 +3618,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ctx,
       clearAge >= CLEAR_SKIP_DELAY ? "A / B: SKIP" : "CLEAR CARD...",
       W / 2,
-      by + 120,
+      by + (world ? 122 : 120),
       {
         color: pal.panelDim,
         size: 7,
@@ -2850,7 +3643,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, bx, by + bh - 2, bw, 2, pal.bannerEdge);
       rect(ctx, bx, by, 2, bh, pal.bannerEdge);
       rect(ctx, bx + bw - 2, by, 2, bh, pal.bannerEdge);
-      text(ctx, "SKY RESTORED!", W / 2, by + 10, {
+      text(ctx, "FOUR WORLDS RESTORED!", W / 2, by + 10, {
         color: pal.bannerAccent,
         size: 14,
         align: "center",
@@ -2901,9 +3694,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         size: 13,
         align: "center",
       });
-      text(ctx, `${cfg.name} — ${matched}/${total} RESTORED`, W / 2, by + 32, {
+      text(ctx, `${cfg.world}-${cfg.stage} ${cfg.name} — ${matched}/${total} RESTORED`, W / 2, by + 32, {
         color: pal.panelText,
-        size: 8,
+        size: 7,
         align: "center",
       });
       text(ctx, "The mosaic slipped out of balance.", W / 2, by + 50, {
@@ -3143,7 +3936,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 30, 178, W - 60, 14, "rgba(8,6,24,0.8)");
     rect(ctx, 30, 178, W - 60, 1, "#47539a");
     rect(ctx, 30, 191, W - 60, 1, "#47539a");
-    text(ctx, "D-PAD HOPS  B PIN  START PAUSE", W / 2, 181, {
+    text(ctx, "D-PAD HOPS  A TRIM  B PIN  START PAUSE", W / 2, 181, {
       color: "#d8e0ff",
       size: 7,
       align: "center",
@@ -3180,7 +3973,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         size: 7,
         align: "center",
       });
-      text(ctx, "SIX MOSAICS  ·  TWO WORLDS  ·  ENDLESS CYCLES", W / 2, 230, {
+      text(ctx, "TWELVE MOSAICS  ·  FOUR WORLDS  ·  ENDLESS CYCLES", W / 2, 230, {
         color: "#8f86c8",
         size: 6,
         align: "center",
@@ -3201,7 +3994,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         size: 14,
         align: "center",
       });
-      text(ctx, "SIX MOSAICS  ·  TWO WORLDS  ·  ENDLESS CYCLES", W / 2, 228, {
+      text(ctx, "TWELVE MOSAICS  ·  FOUR WORLDS  ·  ENDLESS CYCLES", W / 2, 228, {
         color: "#8f86c8",
         size: 6,
         align: "center",
@@ -3246,9 +4039,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else if (state === "over") {
       label = "SCRAMBLED";
     } else if (phase === "complete") {
-      label = "SKY SHINES WHOLE";
+      label = "CAMPAIGN COMPLETE";
     } else if (phase === "clear") {
-      label = clearKind === "world" ? "WORLD 1 CLEAR" : "STAGE CLEAR";
+      label = clearKind === "world" ? `WORLD ${cfg.world} CLEAR` : "STAGE CLEAR";
     } else if (hitBeat) {
       label = hitBeat.kind === "defeat" ? "LAST LIGHT" : "IMPACT";
     } else {
@@ -3311,6 +4104,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     matched,
     total,
     n,
+    wildcard,
+    shield,
+    multTimer,
+    hintTimer,
     colors: colors.slice(),
     target: target.slice(),
     player: { c: player.c, r: player.r },
@@ -3320,8 +4117,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     hazards: Array.from(hazardSet),
     pulses: pulseTiles.map((p) => ({ c: p.c, r: p.r, kind: p.kind, timer: p.timer, interval: p.interval })),
     blotches: blotches.map((b) => ({ c: b.c, r: b.r, moveEvery: b.moveEvery })),
+    trimUnlocked: !!cfg.trimUnlock,
     boss: boss
-      ? { c: boss.c, r: boss.r, hp: boss.hp, maxHp: boss.maxHp, alive: boss.alive, moveEvery: boss.moveEvery }
+      ? {
+          c: boss.c,
+          r: boss.r,
+          hp: boss.hp,
+          maxHp: boss.maxHp,
+          alive: boss.alive,
+          moveEvery: boss.moveEvery,
+          tier: boss.tier || 1,
+          maxTier: boss.maxTier || 1,
+          yieldOnMosaic: !!(cfg.boss && cfg.boss.yieldOnMosaic),
+        }
       : null,
     pickups: pickups.map((p) => ({ c: p.c, r: p.r, type: p.type })),
     scramblePath: scramblePath.map((p) => ({ c: p.c, r: p.r })),

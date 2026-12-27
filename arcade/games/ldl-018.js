@@ -1,11 +1,19 @@
-// LDL-018 Midnight Courier — Wave 3 campaign slice
-// Mara delivers sealed parcels across Tower Nocturne and the Lower Spine.
+// LDL-018 Midnight Courier — Wave 3 full campaign (4 worlds x 3 stages)
+// Mara delivers sealed parcels across Tower Nocturne, the Lower Spine,
+// Lantern Harbor and the Midnight Spire.
 // World 1: Tower Nocturne (1-1 Lobby & Lifts, 1-2 Records Floor,
 //          1-3 Penthouse Vault — World 1 clear story beat).
 // World 2: The Lower Spine (2-1 Service Spine — safe B Courier Dash intro,
 //          2-2 Clockwork Gallery — rival Inspector Mercer,
-//          2-3 The Midnight Engine — the Clockwarden + campaign finale).
-// Controls: D-pad move / ride lifts, A interact / deliver, B Courier Dash.
+//          2-3 The Midnight Engine — the Clockwarden, World 2 clear).
+// World 3: Lantern Harbor (3-1 Tide Gate Freight — safe Chain Dash mastery,
+//          3-2 The Halcyon Exchange — rival Auditor Wren,
+//          3-3 The Tide Regulator — Tide Warden Osric, World 3 clear).
+// World 4: The Midnight Spire (4-1 The Bell Gauntlet — gauntlet,
+//          4-2 The Crown Clock — Inspector Mercer rematch,
+//          4-3 The Midnight Crown — multi-phase Midnight Regent + finale).
+// Controls: D-pad move / ride lifts, A interact / deliver, B Courier Dash
+//           (tap B again just after a dash to Chain Dash in Worlds 3-4).
 // Cycles: 1..99, scaling enemy pressure, objective seals, bonuses and score.
 // START/Home are owned by the console shell.
 
@@ -22,7 +30,7 @@ import {
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
 const HUD_H = 22;
-const TOTAL_LEVELS = 6;
+const TOTAL_LEVELS = 12;
 const CHECKPOINT_VERSION = 1;
 const STAGE_SEED_MIX = 0x9e3779b9;
 const BASE_LIVES = 3;
@@ -37,6 +45,7 @@ const DASH_SPEED = 268;
 const DASH_TIME = 0.16;
 const DASH_CD = 2.2;
 const DASH_INVULN = 0.42;
+const CHAIN_WINDOW = 0.42;
 
 // Transition beats (Wave 3.2)
 const INTRO_TIME = 1.6;
@@ -120,13 +129,27 @@ const ENDING_LINES = [
 ];
 
 const WIN_MESSAGE =
-  "The Clockwarden halts and the Midnight Engine settles. Mara's last sealed parcel locks the Lower Spine for good, ending the lockout that bound both tower and undercity. A new sealed summons waits at the courier desk for the next cycle.";
+  "The Clockwarden halts and the Midnight Engine settles. Mara's last sealed parcel locks the Lower Spine for good, ending the lockout that bound both tower and undercity. The Midnight Key opens a tide stair to Lantern Harbor.";
 
 const WIN_LINES = [
   "The last parcel locks the Midnight Engine cold.",
   "The Clockwarden yields and the Lower Spine falls quiet.",
   "Mara claims the Midnight Key and seals the old lockout.",
   "At dawn, a fresh sealed summons waits for the next cycle.",
+];
+
+const WORLD3_CLEAR_MESSAGE =
+  "Tide Warden Osric yields and the Tide Regulator settles. Mara seals the harbor engines and takes the Tide Key, opening the drowned stair up to the Midnight Spire. Above, the Crown Clock begins to strike the final hour.";
+
+const FINAL_VICTORY_MESSAGE =
+  "The Midnight Regent falls silent. Mara's last parcel locks the Crown Engine and turns the city's clocks past midnight. The lockout that bound tower, spine, harbor, and spire is broken. A fresh sealed summons waits at the courier desk for the next cycle.";
+
+const FINAL_EPILOGUE = [
+  "The Midnight Regent falls silent.",
+  "Mara's last parcel locks the Crown Engine cold,",
+  "and the city's clocks turn past midnight at last.",
+  "Tower, spine, harbor, and spire are free.",
+  "By dawn, a fresh sealed summons waits for the next cycle.",
 ];
 
 const OVER_MESSAGE = "Midnight claims the route. The parcels stay sealed, and Tower Nocturne locks until the courier tries again.";
@@ -465,6 +488,276 @@ const THEME_ENGINE = {
   titleAccent2: "#ffe27a",
 };
 
+const THEME_HARBOR = {
+  wallA: "#12242b",
+  wallB: "#0f1f26",
+  brick: "#1b3440",
+  glass: "#08161c",
+  glassLit: "#ffcf5a",
+  glassDim: "#1e3a44",
+  slab: "#4f6a6a",
+  slabHi: "#86a6a0",
+  slabDark: "#263a3a",
+  shaft: "#061014",
+  shaftRail: "#132a30",
+  shaftEdge: "#24444a",
+  exterior: "#071218",
+  extWindow: "#ffcf5a",
+  extWindowDim: "#24444a",
+  accent: "#46d6c4",
+  accent2: "#ffb454",
+  hudBg: "#050f13",
+  hudLine: "#2a4a4e",
+  hudText: "#d8f0ea",
+  hudSub: "#8fb0a8",
+  hint: "#7f9e98",
+  doorIdle: "#1e3438",
+  doorDone: "#1f5a48",
+  doorAccent: "#ffb454",
+  doorDoneAccent: "#69f0ae",
+  guardCoat: "#3a5a6a",
+  guardCoatDark: "#263c48",
+  guardCap: "#16262e",
+  guardSkin: "#f0c69a",
+  frame: "#c98a4a",
+  frameDark: "#80552c",
+  frameInner: "#142228",
+  frameInnerMove: "#0f1a1f",
+  frameRail: "#d8b48a",
+  frameGlow: "#46d6c4",
+  frameGlowMove: "#ffdd55",
+  carStyle: "harbor",
+  bgOuter: "#071116",
+  titleSky: ["#051014", "#0a1e24", "#102c34", "#163a42"],
+  titleAccent: "#ffb454",
+  titleAccent2: "#46d6c4",
+};
+
+const THEME_EXCHANGE = {
+  wallA: "#1b2a20",
+  wallB: "#17241c",
+  brick: "#263a2c",
+  glass: "#08140e",
+  glassLit: "#ffcf5a",
+  glassDim: "#284234",
+  slab: "#6a7a5a",
+  slabHi: "#a8b890",
+  slabDark: "#34402e",
+  shaft: "#07100a",
+  shaftRail: "#162418",
+  shaftEdge: "#2c4030",
+  exterior: "#08100b",
+  extWindow: "#ffcf5a",
+  extWindowDim: "#2c4030",
+  accent: "#d9c34a",
+  accent2: "#7fe0a0",
+  hudBg: "#081009",
+  hudLine: "#364a36",
+  hudText: "#f2f0d8",
+  hudSub: "#a8b090",
+  hint: "#95a37e",
+  doorIdle: "#24342a",
+  doorDone: "#1f5a48",
+  doorAccent: "#ffcf5a",
+  doorDoneAccent: "#69f0ae",
+  guardCoat: "#3a5a48",
+  guardCoatDark: "#263e30",
+  guardCap: "#12201a",
+  guardSkin: "#e8be92",
+  frame: "#d9c34a",
+  frameDark: "#8a7a28",
+  frameInner: "#18261c",
+  frameInnerMove: "#111c14",
+  frameRail: "#f0e6a8",
+  frameGlow: "#7fe0a0",
+  frameGlowMove: "#ffdd55",
+  carStyle: "exchange",
+  bgOuter: "#08110c",
+  titleSky: ["#07100a", "#0e1c12", "#162c1e", "#20392a"],
+  titleAccent: "#d9c34a",
+  titleAccent2: "#7fe0a0",
+};
+
+const THEME_TIDEWORKS = {
+  wallA: "#0f2a30",
+  wallB: "#0c2328",
+  brick: "#1d3e46",
+  glass: "#06161a",
+  glassLit: "#7fe9ff",
+  glassDim: "#1f444e",
+  slab: "#4a7278",
+  slabHi: "#8fc0c0",
+  slabDark: "#244046",
+  shaft: "#041014",
+  shaftRail: "#0f2a30",
+  shaftEdge: "#22505a",
+  exterior: "#061216",
+  extWindow: "#7fe9ff",
+  extWindowDim: "#22505a",
+  accent: "#46d6c4",
+  accent2: "#ffb454",
+  hudBg: "#041014",
+  hudLine: "#2e5a60",
+  hudText: "#dcf6ff",
+  hudSub: "#8fb8c0",
+  hint: "#7ea6ae",
+  doorIdle: "#1a343c",
+  doorDone: "#1f5a48",
+  doorAccent: "#7fe9ff",
+  doorDoneAccent: "#69f0ae",
+  guardCoat: "#2a5a6a",
+  guardCoatDark: "#1c3e4a",
+  guardCap: "#0e2a34",
+  guardSkin: "#f0c69a",
+  frame: "#8fc0c0",
+  frameDark: "#4a7078",
+  frameInner: "#0e2228",
+  frameInnerMove: "#0a1a1e",
+  frameRail: "#c8f4f8",
+  frameGlow: "#46d6c4",
+  frameGlowMove: "#ffdd55",
+  carStyle: "tideworks",
+  bgOuter: "#041014",
+  titleSky: ["#031014", "#072026", "#0d3038", "#144049"],
+  titleAccent: "#46d6c4",
+  titleAccent2: "#ffb454",
+};
+
+const THEME_SPIRE = {
+  wallA: "#241c2e",
+  wallB: "#1e1828",
+  brick: "#342a44",
+  glass: "#0e0a18",
+  glassLit: "#ffcf5a",
+  glassDim: "#3a3050",
+  slab: "#665a7a",
+  slabHi: "#a494c0",
+  slabDark: "#322a44",
+  shaft: "#080610",
+  shaftRail: "#1c162a",
+  shaftEdge: "#3a3050",
+  exterior: "#0a0812",
+  extWindow: "#ff7a5a",
+  extWindowDim: "#3a3050",
+  accent: "#ff7a5a",
+  accent2: "#ffcf5a",
+  hudBg: "#0a0710",
+  hudLine: "#3e3450",
+  hudText: "#f0e6f8",
+  hudSub: "#a898b8",
+  hint: "#9484a4",
+  doorIdle: "#2a2038",
+  doorDone: "#1f5a48",
+  doorAccent: "#ffcf5a",
+  doorDoneAccent: "#69f0ae",
+  guardCoat: "#5a3a5a",
+  guardCoatDark: "#3c2640",
+  guardCap: "#1c1226",
+  guardSkin: "#e8be92",
+  frame: "#b08a5a",
+  frameDark: "#6a5030",
+  frameInner: "#1a1424",
+  frameInnerMove: "#130e1a",
+  frameRail: "#e0c8a8",
+  frameGlow: "#ff7a5a",
+  frameGlowMove: "#ffdd55",
+  carStyle: "spire",
+  bgOuter: "#0a0812",
+  titleSky: ["#080610", "#140f20", "#221832", "#302044"],
+  titleAccent: "#ff7a5a",
+  titleAccent2: "#ffcf5a",
+};
+
+const THEME_CROWN = {
+  wallA: "#151e3a",
+  wallB: "#111830",
+  brick: "#1e2a4c",
+  glass: "#080c1c",
+  glassLit: "#ffcf5a",
+  glassDim: "#26345a",
+  slab: "#56648a",
+  slabHi: "#94a4cc",
+  slabDark: "#2a365c",
+  shaft: "#050812",
+  shaftRail: "#121c36",
+  shaftEdge: "#28365e",
+  exterior: "#070b18",
+  extWindow: "#ffcf5a",
+  extWindowDim: "#28365e",
+  accent: "#ffcf5a",
+  accent2: "#ff7a8a",
+  hudBg: "#060a18",
+  hudLine: "#32406a",
+  hudText: "#e8ecff",
+  hudSub: "#9aa8c8",
+  hint: "#8694b4",
+  doorIdle: "#20284a",
+  doorDone: "#1f5a48",
+  doorAccent: "#ffcf5a",
+  doorDoneAccent: "#69f0ae",
+  guardCoat: "#2a3a6a",
+  guardCoatDark: "#1c2850",
+  guardCap: "#0e1630",
+  guardSkin: "#f0c69a",
+  frame: "#ffcf5a",
+  frameDark: "#a87a2c",
+  frameInner: "#121a36",
+  frameInnerMove: "#0c1226",
+  frameRail: "#ffe8a8",
+  frameGlow: "#ff7a5a",
+  frameGlowMove: "#ffdd55",
+  carStyle: "crown",
+  bgOuter: "#070b18",
+  titleSky: ["#05081a", "#0c1436", "#16245a", "#21357a"],
+  titleAccent: "#ffcf5a",
+  titleAccent2: "#ff7a8a",
+};
+
+const THEME_REGENT = {
+  wallA: "#2a1420",
+  wallB: "#22101a",
+  brick: "#3e1e2c",
+  glass: "#12060c",
+  glassLit: "#ffe27a",
+  glassDim: "#4a2434",
+  slab: "#7a4a58",
+  slabHi: "#c08a98",
+  slabDark: "#3e222e",
+  shaft: "#0c0408",
+  shaftRail: "#24101a",
+  shaftEdge: "#4a2434",
+  exterior: "#0e050a",
+  extWindow: "#ffe27a",
+  extWindowDim: "#4a2434",
+  accent: "#ff5a6a",
+  accent2: "#ffe27a",
+  hudBg: "#0c0509",
+  hudLine: "#4e2834",
+  hudText: "#ffe8ec",
+  hudSub: "#c0909c",
+  hint: "#a87884",
+  doorIdle: "#361a26",
+  doorDone: "#1f5a48",
+  doorAccent: "#ffe27a",
+  doorDoneAccent: "#69f0ae",
+  guardCoat: "#7a2a3a",
+  guardCoatDark: "#521c28",
+  guardCap: "#26101a",
+  guardSkin: "#f0c69a",
+  frame: "#ffb06a",
+  frameDark: "#a05a2c",
+  frameInner: "#2a121a",
+  frameInnerMove: "#1e0c12",
+  frameRail: "#ffd8b8",
+  frameGlow: "#ff5a6a",
+  frameGlowMove: "#ffe27a",
+  carStyle: "regent",
+  bgOuter: "#0e050a",
+  titleSky: ["#0c0408", "#1e0a12", "#32101c", "#461826"],
+  titleAccent: "#ff5a6a",
+  titleAccent2: "#ffe27a",
+};
+
 const LEVELS = [
   {
     id: "1-1",
@@ -770,6 +1063,7 @@ const LEVELS = [
     name: "THE MIDNIGHT ENGINE",
     sub: "Climax — the Clockwarden guards the engine core",
     clearLine: WIN_MESSAGE,
+    reward: { name: "MIDNIGHT KEY", score: 2500, life: true },
     time: 128,
     floors: 3,
     bottomY: 210,
@@ -834,6 +1128,419 @@ const LEVELS = [
     ],
     theme: THEME_ENGINE,
     fail: "ENGINE LOCKED AT MIDNIGHT",
+  },
+  {
+    id: "3-1",
+    world: 3,
+    stage: 1,
+    worldName: "LANTERN HARBOR",
+    stageName: "TIDE GATE FREIGHT",
+    name: "TIDE GATE FREIGHT",
+    sub: "Lantern Harbor — NEW MASTERY: CHAIN DASH",
+    clearLine: "Tide Gate freight cleared. Mara chains her dash between the harbor lifts.",
+    tutorial: true,
+    chainDash: true,
+    time: 100,
+    floors: 3,
+    bottomY: 208,
+    floorGap: 56,
+    start: { floor: 0, x: 30 },
+    shafts: [
+      { x: 64, w: 24 },
+      { x: 232, w: 24 },
+    ],
+    cars: [
+      { shaft: 0, floor: 0 },
+      { shaft: 1, floor: 1 },
+    ],
+    doors: [
+      { floor: 0, x: 118 },
+      { floor: 1, x: 282 },
+      { floor: 2, x: 146 },
+    ],
+    guards: [
+      { floor: 0, lo: 150, hi: 206, x: 176, dir: 1, speed: 24 },
+      { floor: 1, lo: 120, hi: 192, x: 154, dir: 1, speed: 26 },
+    ],
+    dogs: [],
+    cameras: [],
+    lasers: [],
+    gridBars: [],
+    boss: null,
+    pickups: [
+      { floor: 0, x: 32, type: "double", respawn: 16 },
+      { floor: 0, x: 286, type: "speed", respawn: 16 },
+      { floor: 1, x: 32, type: "extra", respawn: 16 },
+      { floor: 1, x: 286, type: "shield", respawn: 18 },
+      { floor: 2, x: 32, type: "cloak", respawn: 18 },
+      { floor: 2, x: 286, type: "repair", respawn: 18 },
+    ],
+    theme: THEME_HARBOR,
+    fail: "TIDE GATE SEALED AT MIDNIGHT",
+  },
+  {
+    id: "3-2",
+    world: 3,
+    stage: 2,
+    worldName: "LANTERN HARBOR",
+    stageName: "THE HALCYON EXCHANGE",
+    name: "THE HALCYON EXCHANGE",
+    sub: "Rival Auditor Wren audits the exchange floor",
+    clearLine: "Auditor Wren's ledger is stamped shut. The Harbor vault lifts open toward the Tide Regulator.",
+    chainDash: true,
+    time: 116,
+    floors: 3,
+    bottomY: 210,
+    floorGap: 54,
+    start: { floor: 0, x: 28 },
+    shafts: [
+      { x: 56, w: 24 },
+      { x: 232, w: 24 },
+    ],
+    cars: [
+      { shaft: 0, floor: 0 },
+      { shaft: 1, floor: 2 },
+    ],
+    doors: [
+      { floor: 0, x: 96 },
+      { floor: 1, x: 186 },
+      { floor: 2, x: 156 },
+    ],
+    guards: [
+      { floor: 0, lo: 112, hi: 152, x: 126, dir: 1, speed: 48, elite: true },
+      { floor: 1, lo: 112, hi: 212, x: 160, dir: -1, speed: 52 },
+    ],
+    dogs: [{ floor: 0, lo: 170, hi: 220, x: 196, dir: -1, speed: 64, phase: 0.4 }],
+    cameras: [{ floor: 2, x: 186, range: 26, speed: 1.9, phase: 0.5 }],
+    lasers: [{ floor: 1, min: 104, max: 212, speed: 40, phase: 0.8, cycle: 2.3, onFrac: 0.68 }],
+    gridBars: [],
+    boss: {
+      floor: 1,
+      x: 160,
+      lo: 100,
+      hi: 222,
+      dir: -1,
+      speed: 44,
+      patrolTime: 3.0,
+      chargeWindup: 0.58,
+      chargeTime: 1.0,
+      chargeSpeed: 124,
+      stunTime: 0.98,
+      kind: "auditor",
+      name: "AUDITOR WREN",
+      short: "WREN",
+      tag: "HARBOR AUDITOR",
+      alertLabel: "WREN AUDITS THE ROUTE!",
+      causeCharge: "WREN'S LEDGER RUSH!",
+      causeContact: "AUDITOR WREN!",
+      causeBolt: "WREN'S STAMP BOLT!",
+    },
+    pickups: [
+      { floor: 0, x: 32, type: "extra", respawn: 16 },
+      { floor: 0, x: 286, type: "cloak", respawn: 16 },
+      { floor: 1, x: 32, type: "speed", respawn: 16 },
+      { floor: 1, x: 286, type: "shield", respawn: 18 },
+      { floor: 2, x: 32, type: "double", respawn: 18 },
+      { floor: 2, x: 286, type: "repair", respawn: 18 },
+    ],
+    theme: THEME_EXCHANGE,
+    fail: "EXCHANGE SEALED AT MIDNIGHT",
+  },
+  {
+    id: "3-3",
+    world: 3,
+    stage: 3,
+    worldName: "LANTERN HARBOR",
+    stageName: "THE TIDE REGULATOR",
+    name: "THE TIDE REGULATOR",
+    sub: "Climax — Tide Warden Osric guards the harbor engine",
+    clearLine: WORLD3_CLEAR_MESSAGE,
+    chainDash: true,
+    reward: { name: "TIDE KEY", score: 3000, life: true },
+    time: 130,
+    floors: 3,
+    bottomY: 210,
+    floorGap: 54,
+    start: { floor: 0, x: 30 },
+    shafts: [
+      { x: 56, w: 24 },
+      { x: 232, w: 24 },
+    ],
+    cars: [
+      { shaft: 0, floor: 0 },
+      { shaft: 1, floor: 1 },
+    ],
+    doors: [
+      { floor: 0, x: 96 },
+      { floor: 1, x: 186 },
+      { floor: 2, x: 156, vault: true },
+    ],
+    guards: [
+      { floor: 0, lo: 112, hi: 152, x: 126, dir: 1, speed: 56, elite: true },
+      { floor: 0, lo: 172, hi: 214, x: 196, dir: -1, speed: 60, elite: true },
+    ],
+    dogs: [],
+    cameras: [{ floor: 1, x: 186, range: 28, speed: 2.0, phase: 0.5 }],
+    lasers: [
+      { floor: 0, min: 104, max: 212, speed: 44, phase: 0, cycle: 2.1, onFrac: 0.7 },
+      { floor: 1, min: 94, max: 212, speed: 50, phase: 1.0, cycle: 2.0, onFrac: 0.7 },
+    ],
+    gridBars: [
+      { floor: 2, min: 92, max: 218, speed: 42, phase: 0, glow: "#7fe9ff" },
+      { floor: 2, min: 92, max: 218, speed: 56, phase: 1.4, glow: "#ffb454" },
+      { floor: 2, min: 92, max: 218, speed: 36, phase: 2.9, glow: "#7fe9ff" },
+    ],
+    boss: {
+      floor: 2,
+      x: 156,
+      lo: 96,
+      hi: 216,
+      dir: -1,
+      speed: 44,
+      patrolTime: 3.0,
+      chargeWindup: 0.6,
+      chargeTime: 1.02,
+      chargeSpeed: 126,
+      stunTime: 0.96,
+      kind: "tide",
+      name: "TIDE WARDEN OSRIC",
+      short: "OSRIC",
+      tag: "HARBOR ENGINE WARDEN",
+      alertLabel: "OSRIC — TIDE SURGE!",
+      causeCharge: "OSRIC'S TIDE RUSH!",
+      causeContact: "TIDE WARDEN OSRIC!",
+      causeBolt: "OSRIC'S BRINE BOLT!",
+    },
+    pickups: [
+      { floor: 0, x: 32, type: "extra", respawn: 16 },
+      { floor: 0, x: 286, type: "repair", respawn: 18 },
+      { floor: 1, x: 32, type: "cloak", respawn: 16 },
+      { floor: 1, x: 286, type: "double", respawn: 18 },
+      { floor: 2, x: 32, type: "shield", respawn: 18 },
+      { floor: 2, x: 286, type: "speed", respawn: 18 },
+    ],
+    theme: THEME_TIDEWORKS,
+    fail: "TIDE REGULATOR LOCKED AT MIDNIGHT",
+  },
+  {
+    id: "4-1",
+    world: 4,
+    stage: 1,
+    worldName: "THE MIDNIGHT SPIRE",
+    stageName: "THE BELL GAUNTLET",
+    name: "THE BELL GAUNTLET",
+    sub: "Midnight Spire — gauntlet of bells and storm",
+    clearLine: "The Bell Gauntlet falls quiet. Every bell rope cut, Mara climbs to the Crown Clock.",
+    chainDash: true,
+    time: 124,
+    floors: 4,
+    bottomY: 212,
+    floorGap: 42,
+    start: { floor: 0, x: 28 },
+    shafts: [
+      { x: 48, w: 24 },
+      { x: 148, w: 24 },
+      { x: 246, w: 24 },
+    ],
+    cars: [
+      { shaft: 0, floor: 0 },
+      { shaft: 1, floor: 1 },
+      { shaft: 2, floor: 2 },
+    ],
+    doors: [
+      { floor: 0, x: 94 },
+      { floor: 1, x: 190 },
+      { floor: 2, x: 34 },
+      { floor: 3, x: 218 },
+    ],
+    guards: [
+      { floor: 0, lo: 112, hi: 142, x: 126, dir: 1, speed: 50, elite: true },
+      { floor: 1, lo: 206, hi: 236, x: 220, dir: -1, speed: 56 },
+      { floor: 2, lo: 110, hi: 160, x: 136, dir: -1, speed: 54 },
+      { floor: 3, lo: 176, hi: 196, x: 186, dir: -1, speed: 60, elite: true },
+    ],
+    dogs: [
+      { floor: 0, lo: 180, hi: 234, x: 210, dir: -1, speed: 74, phase: 0 },
+      { floor: 1, lo: 104, hi: 136, x: 120, dir: 1, speed: 80, phase: 1.1 },
+      { floor: 3, lo: 104, hi: 136, x: 120, dir: 1, speed: 86, phase: 1.8 },
+    ],
+    cameras: [
+      { floor: 1, x: 190, range: 20, speed: 1.9, phase: 0.3 },
+      { floor: 2, x: 110, range: 26, speed: 2.1, phase: 1.2 },
+      { floor: 3, x: 214, range: 22, speed: 2.3, phase: 0.6 },
+    ],
+    lasers: [
+      { floor: 1, min: 84, max: 138, speed: 36, phase: 0, cycle: 2.4, onFrac: 0.68 },
+      { floor: 2, min: 84, max: 138, speed: 40, phase: 1.0, cycle: 2.3, onFrac: 0.68 },
+      { floor: 3, min: 84, max: 138, speed: 44, phase: 0.5, cycle: 2.2, onFrac: 0.68 },
+    ],
+    gridBars: [
+      { floor: 2, min: 90, max: 140, speed: 38, phase: 0, glow: "#ffcf5a" },
+      { floor: 2, min: 90, max: 140, speed: 48, phase: 1.5, glow: "#ff7a5a" },
+    ],
+    boss: null,
+    pickups: [
+      { floor: 0, x: 32, type: "double", respawn: 16 },
+      { floor: 0, x: 286, type: "extra", respawn: 16 },
+      { floor: 1, x: 32, type: "cloak", respawn: 16 },
+      { floor: 1, x: 286, type: "speed", respawn: 18 },
+      { floor: 2, x: 286, type: "shield", respawn: 18 },
+      { floor: 3, x: 32, type: "double", respawn: 18 },
+      { floor: 3, x: 286, type: "repair", respawn: 18 },
+    ],
+    theme: THEME_SPIRE,
+    fail: "BELL GAUNTLET SEALED AT MIDNIGHT",
+  },
+  {
+    id: "4-2",
+    world: 4,
+    stage: 2,
+    worldName: "THE MIDNIGHT SPIRE",
+    stageName: "THE CROWN CLOCK",
+    name: "THE CROWN CLOCK",
+    sub: "Rematch — Inspector Mercer guards the Crown Clock",
+    clearLine: "Inspector Mercer yields at the Crown Clock. The hands stop, and the stair to the Midnight Crown opens.",
+    chainDash: true,
+    time: 126,
+    floors: 3,
+    bottomY: 210,
+    floorGap: 54,
+    start: { floor: 0, x: 28 },
+    shafts: [
+      { x: 56, w: 24 },
+      { x: 232, w: 24 },
+    ],
+    cars: [
+      { shaft: 0, floor: 0 },
+      { shaft: 1, floor: 2 },
+    ],
+    doors: [
+      { floor: 0, x: 96 },
+      { floor: 1, x: 186 },
+      { floor: 2, x: 156, vault: true },
+    ],
+    guards: [
+      { floor: 0, lo: 112, hi: 152, x: 126, dir: 1, speed: 50, elite: true },
+      { floor: 1, lo: 112, hi: 212, x: 160, dir: -1, speed: 54, elite: true },
+    ],
+    dogs: [{ floor: 0, lo: 170, hi: 220, x: 196, dir: -1, speed: 68, phase: 0.4 }],
+    cameras: [{ floor: 2, x: 186, range: 26, speed: 2.0, phase: 0.5 }],
+    lasers: [{ floor: 1, min: 104, max: 212, speed: 42, phase: 0.8, cycle: 2.3, onFrac: 0.68 }],
+    gridBars: [
+      { floor: 2, min: 92, max: 218, speed: 40, phase: 0, glow: "#ffcf5a" },
+      { floor: 2, min: 92, max: 218, speed: 54, phase: 1.4, glow: "#ff7a8a" },
+      { floor: 2, min: 92, max: 218, speed: 34, phase: 2.9, glow: "#ffcf5a" },
+    ],
+    boss: {
+      floor: 1,
+      x: 160,
+      lo: 100,
+      hi: 222,
+      dir: -1,
+      speed: 46,
+      patrolTime: 2.8,
+      chargeWindup: 0.54,
+      chargeTime: 0.96,
+      chargeSpeed: 132,
+      stunTime: 0.92,
+      kind: "rival",
+      name: "INSPECTOR MERCER",
+      short: "MERCER",
+      tag: "RIVAL REMATCH",
+      alertLabel: "MERCER REMATCH — RAGE!",
+      causeCharge: "MERCER'S SECOND RUSH!",
+      causeContact: "INSPECTOR MERCER!",
+      causeBolt: "MERCER'S TASER!",
+    },
+    pickups: [
+      { floor: 0, x: 32, type: "extra", respawn: 16 },
+      { floor: 0, x: 286, type: "cloak", respawn: 16 },
+      { floor: 1, x: 32, type: "speed", respawn: 16 },
+      { floor: 1, x: 286, type: "shield", respawn: 18 },
+      { floor: 2, x: 32, type: "double", respawn: 18 },
+      { floor: 2, x: 286, type: "repair", respawn: 18 },
+    ],
+    theme: THEME_CROWN,
+    fail: "CROWN CLOCK LOCKED AT MIDNIGHT",
+  },
+  {
+    id: "4-3",
+    world: 4,
+    stage: 3,
+    worldName: "THE MIDNIGHT SPIRE",
+    stageName: "THE MIDNIGHT CROWN",
+    name: "THE MIDNIGHT CROWN",
+    sub: "Finale — the multi-phase Midnight Regent guards the Crown Engine",
+    clearLine: FINAL_VICTORY_MESSAGE,
+    chainDash: true,
+    reward: { name: "CROWN KEY", score: 2500, life: true },
+    time: 132,
+    floors: 3,
+    bottomY: 210,
+    floorGap: 54,
+    start: { floor: 0, x: 30 },
+    shafts: [
+      { x: 56, w: 24 },
+      { x: 232, w: 24 },
+    ],
+    cars: [
+      { shaft: 0, floor: 0 },
+      { shaft: 1, floor: 1 },
+    ],
+    doors: [
+      { floor: 0, x: 96 },
+      { floor: 1, x: 186 },
+      { floor: 2, x: 156, vault: true },
+    ],
+    guards: [
+      { floor: 0, lo: 112, hi: 152, x: 126, dir: 1, speed: 58, elite: true },
+      { floor: 0, lo: 172, hi: 214, x: 196, dir: -1, speed: 62, elite: true },
+    ],
+    dogs: [],
+    cameras: [{ floor: 1, x: 186, range: 28, speed: 2.1, phase: 0.5 }],
+    lasers: [
+      { floor: 0, min: 104, max: 212, speed: 46, phase: 0, cycle: 2.1, onFrac: 0.7 },
+      { floor: 1, min: 94, max: 212, speed: 52, phase: 1.0, cycle: 2.0, onFrac: 0.7 },
+    ],
+    gridBars: [
+      { floor: 2, min: 92, max: 218, speed: 44, phase: 0, glow: "#ff5a6a" },
+      { floor: 2, min: 92, max: 218, speed: 58, phase: 1.4, glow: "#ffe27a" },
+      { floor: 2, min: 92, max: 218, speed: 38, phase: 2.9, glow: "#ff5a6a" },
+    ],
+    boss: {
+      floor: 2,
+      x: 156,
+      lo: 96,
+      hi: 216,
+      dir: -1,
+      speed: 44,
+      patrolTime: 2.9,
+      chargeWindup: 0.58,
+      chargeTime: 1.02,
+      chargeSpeed: 132,
+      stunTime: 0.95,
+      kind: "regent",
+      name: "THE MIDNIGHT REGENT",
+      short: "REGENT",
+      tag: "CROWN ENGINE TYRANT",
+      alertLabel: "REGENT — FINAL CHIME!",
+      causeCharge: "REGENT'S CROWN RUSH!",
+      causeContact: "THE MIDNIGHT REGENT!",
+      causeBolt: "REGENT'S CHIME BOLT!",
+      phases: 3,
+      phaseThresholds: [1, 2],
+      phaseAlerts: ["", "REGENT PHASE 2 — STORM BOLTS!", "REGENT PHASE 3 — FINAL CHIME!"],
+    },
+    pickups: [
+      { floor: 0, x: 32, type: "extra", respawn: 16 },
+      { floor: 0, x: 286, type: "repair", respawn: 18 },
+      { floor: 1, x: 32, type: "cloak", respawn: 16 },
+      { floor: 1, x: 286, type: "double", respawn: 18 },
+      { floor: 2, x: 32, type: "shield", respawn: 18 },
+      { floor: 2, x: 286, type: "speed", respawn: 18 },
+    ],
+    theme: THEME_REGENT,
+    fail: "MIDNIGHT CROWN SEALED",
   },
 ];
 
@@ -976,6 +1683,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       dashCd: 0,
       dashTime: 0,
       dashDir: 1,
+      chainWindow: 0,
+      chainUsed: false,
     };
   }
 
@@ -1131,6 +1840,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           timer: cfg.boss.patrolTime / pressure,
           boltCd: 1.8 / pressure,
           enraged: false,
+          phase: 1,
+          maxPhases: Math.max(
+            1,
+            Math.min(4, Number.isFinite(cfg.boss.phases) ? Math.floor(cfg.boss.phases) : 1),
+          ),
+          phaseThresholds: Array.isArray(cfg.boss.phaseThresholds)
+            ? cfg.boss.phaseThresholds.slice()
+            : null,
+          phaseAlerts: Array.isArray(cfg.boss.phaseAlerts) ? cfg.boss.phaseAlerts.slice() : null,
         }
       : null;
 
@@ -1279,6 +1997,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.message = failMessage || OVER_MESSAGE;
     s.player.moving = false;
     s.player.dashTime = 0;
+    s.player.chainWindow = 0;
     burst(p.x, py - 12, "#ff7a6a", 16, 80);
     burst(p.x, py - 12, "#ffcf5a", 10, 55);
   }
@@ -1287,7 +2006,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (s.mode !== "playing" || s.phase !== "play") return;
     const cfg = s.levelCfg;
     const isFinal = s.level >= TOTAL_LEVELS;
-    const isWorldClear = cfg.world === 1 && cfg.stage === 3 && !isFinal;
+    const isWorldClear = !isFinal && cfg.stage === 3;
     const kind = isFinal ? "victory" : isWorldClear ? "world" : "stage";
     const duration = isFinal ? VICTORY_BEAT_TIME : isWorldClear ? WORLD_CLEAR_TIME : STAGE_CLEAR_TIME;
     const baseBonus = 400 + Math.floor(s.time) * 10 + s.level * 100;
@@ -1295,11 +2014,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const gained = addScore(bonusBase);
     s.clearBonus = gained;
     let reward = 0;
-    if (isFinal) {
-      reward = addScore(2500);
-      s.finalBonus = reward;
-      s.lives = Math.min(BASE_LIVES, s.lives + 1);
+    let rewardName = "";
+    const rewardCfg =
+      cfg.reward ||
+      (isFinal ? { name: "MIDNIGHT KEY", score: 2500, life: true } : null);
+    if (rewardCfg) {
+      rewardName = rewardCfg.name || "REWARD";
+      reward = addScore(rewardCfg.score);
+      if (rewardCfg.life) s.lives = Math.min(BASE_LIVES, s.lives + 1);
     }
+    if (isFinal) s.finalBonus = reward;
     s.phase = "clear";
     s.clearKind = kind;
     s.clearTimer = duration;
@@ -1307,33 +2031,46 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.hitBeat = null;
     s.player.moving = false;
     s.player.dashTime = 0;
+    s.player.chainWindow = 0;
     burst(s.player.x, playerFeetY() - 16, "#ffe27a", isFinal ? 18 : 14, isFinal ? 85 : 75);
     if (isFinal) burst(s.player.x, playerFeetY() - 16, "#69f0ae", 12, 65);
-    if (isWorldClear) burst(s.player.x, playerFeetY() - 16, "#ff6ad5", 10, 60);
+    if (isWorldClear) burst(s.player.x, playerFeetY() - 16, cfg.theme.accent2, 10, 60);
+    const timeLeft = Math.max(0, Math.floor(s.time));
+    const rewardStat = reward > 0 ? ` · ${rewardName} +${reward}` : "";
     const stats = isFinal
       ? [
           `SCORE ${Math.floor(s.score)} · CLEAR BONUS +${gained} · LIVES ${s.lives}`,
-          `STAGE ${cfg.world}-${cfg.stage} CLEAR · TIME ${Math.floor(s.time)}s · MIDNIGHT KEY +${reward}`,
+          `STAGE ${cfg.world}-${cfg.stage} CLEAR · TIME ${timeLeft}s${rewardStat}`,
         ]
-      : [
-          `SCORE ${Math.floor(s.score)} · TIME BONUS +${gained} · LIVES ${s.lives}`,
-          `STAGE ${cfg.world}-${cfg.stage} CLEAR · TIME LEFT ${Math.floor(s.time)}s · CYCLE ${s.cycle}`,
-        ];
+      : isWorldClear && reward > 0
+        ? [
+            `SCORE ${Math.floor(s.score)} · CLEAR BONUS +${gained} · LIVES ${s.lives}`,
+            `STAGE ${cfg.world}-${cfg.stage} CLEAR · TIME LEFT ${timeLeft}s${rewardStat}`,
+          ]
+        : [
+            `SCORE ${Math.floor(s.score)} · TIME BONUS +${gained} · LIVES ${s.lives}`,
+            `STAGE ${cfg.world}-${cfg.stage} CLEAR · TIME LEFT ${timeLeft}s · CYCLE ${s.cycle}`,
+          ];
     const cycleLine = isFinal
       ? `CYCLE ${s.cycle} CLEAR · NEXT: CYCLE ${nextCycle(s.cycle)}`
       : s.cycle > 1
         ? `CYCLE ${s.cycle}`
         : "";
+    const storyText = isFinal
+      ? FINAL_VICTORY_MESSAGE
+      : isWorldClear
+        ? cfg.clearLine || WORLD1_CLEAR_MESSAGE
+        : cfg.clearLine;
     s.clearData = {
       kind,
-      title: isFinal ? "CAMPAIGN COMPLETE" : isWorldClear ? "WORLD 1 CLEAR" : "STAGE CLEAR",
+      title: isFinal ? "CAMPAIGN COMPLETE" : isWorldClear ? `WORLD ${cfg.world} CLEAR` : "STAGE CLEAR",
       subtitle: `${cfg.stageName} · STAGE ${cfg.world}-${cfg.stage} · ${s.delivered}/${quota()} PARCELS`,
-      story: isFinal ? WIN_MESSAGE : isWorldClear ? WORLD1_CLEAR_MESSAGE : cfg.clearLine,
+      story: storyText,
       stats,
       cycleLine,
       footer: isFinal ? "A / B SKIP · NEXT CYCLE READY" : "A / B SKIP",
     };
-    s.message = isFinal ? WIN_MESSAGE : cfg.clearLine;
+    s.message = storyText;
   }
 
   function finishClear() {
@@ -1351,8 +2088,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       s.phase = "won";
       s.message =
         finishedCycle > 1
-          ? `Cycle ${finishedCycle} complete! ${WIN_MESSAGE}`
-          : WIN_MESSAGE;
+          ? `Cycle ${finishedCycle} complete! ${FINAL_VICTORY_MESSAGE}`
+          : FINAL_VICTORY_MESSAGE;
       s.nextCheckpoint = {
         v: CHECKPOINT_VERSION,
         seed: s.seed,
@@ -1382,6 +2119,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     p.dashCd = 0;
     p.dashTime = 0;
     p.dashDir = 1;
+    p.chainWindow = 0;
+    p.chainUsed = false;
   }
 
   function carAtFloor(car, floor) {
@@ -1407,6 +2146,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.hitFlash = HIT_FLASH_TIME;
     s.hitShake = HIT_SHAKE_TIME;
     s.player.dashTime = 0;
+    s.player.chainWindow = 0;
     burst(p.x, py - 12, "#ffb347", 14, 72);
     burst(p.x, py - 12, "#ff7a6a", 8, 52);
     setFlash(reason, 1.1, "#ff7a6a");
@@ -1540,6 +2280,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   // ---------- Player movement ----------
 
+  function bossNextPhase(b) {
+    const maxP = b.maxPhases || 1;
+    if (maxP <= 1) return 1;
+    const q = quota();
+    let want = 1;
+    if (Array.isArray(b.phaseThresholds) && b.phaseThresholds.length) {
+      for (let i = 0; i < b.phaseThresholds.length && i < maxP - 1; i++) {
+        if (s.delivered >= b.phaseThresholds[i]) want = i + 2;
+      }
+    } else {
+      want = 1 + Math.min(maxP - 1, Math.floor((s.delivered * maxP) / Math.max(1, q)));
+    }
+    if (q > 1 && s.delivered >= q - 1) want = maxP;
+    return Math.max(1, Math.min(maxP, want));
+  }
+
   function tryDeliver(input) {
     if (!isHit(input, A)) return false;
     const p = s.player;
@@ -1565,13 +2321,41 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       burst(d.x, doorY, "#ffdd55", 10, 58);
       burst(d.x, doorY, "#69f0ae", 6, 42);
       addPopup(`+${gained}`, d.x, doorY - 20, "#ffe27a");
-      if (s.levelCfg.boss && s.delivered === q - 1 && s.boss && !s.boss.enraged) {
-        const pressure = s.tuning.pressureMul;
-        s.boss.enraged = true;
-        s.boss.timer = Math.min(s.boss.timer, 1.4 / pressure);
-        if (s.boss.boltCd > 0.8 / pressure) s.boss.boltCd = 0.8 / pressure;
-        const alertText = s.boss.alertLabel || `${s.boss.short || "BOSS"} ALERTED!`;
-        setFlash(`PACKAGE ${s.delivered}/${q} — ${alertText}`, 1.5, "#ff7a6a");
+      if (s.levelCfg.boss && s.boss) {
+        const b = s.boss;
+        if ((b.maxPhases || 1) > 1) {
+          const nextP = bossNextPhase(b);
+          if (nextP > b.phase) {
+            const pressure = s.tuning.pressureMul;
+            b.phase = nextP;
+            if (b.phase >= b.maxPhases) {
+              b.enraged = true;
+              b.timer = Math.min(b.timer, 1.4 / pressure);
+              if (b.boltCd > 0.8 / pressure) b.boltCd = 0.8 / pressure;
+            } else {
+              b.timer = Math.min(b.timer, 1.1 / pressure);
+              if (b.boltCd > 0.7 / pressure) b.boltCd = 0.7 / pressure;
+            }
+            const alert =
+              (b.phaseAlerts && b.phaseAlerts[b.phase - 1]) ||
+              `${b.short || "BOSS"} PHASE ${b.phase}!`;
+            const by = floorY(b.floor) - 16;
+            burst(b.x, by, b.phase >= b.maxPhases ? "#ff5a4d" : "#ffe27a", 14, 72);
+            addPopup(`PHASE ${b.phase}`, b.x, by - 32, "#ffe27a");
+            setFlash(`PACKAGE ${s.delivered}/${q} — ${alert}`, 1.6, "#ff7a6a");
+          } else {
+            setFlash(`PACKAGE ${s.delivered}/${q} DELIVERED`, 1.2, "#ffe27a");
+          }
+        } else if (s.delivered === q - 1 && !b.enraged) {
+          const pressure = s.tuning.pressureMul;
+          b.enraged = true;
+          b.timer = Math.min(b.timer, 1.4 / pressure);
+          if (b.boltCd > 0.8 / pressure) b.boltCd = 0.8 / pressure;
+          const alertText = b.alertLabel || `${b.short || "BOSS"} ALERTED!`;
+          setFlash(`PACKAGE ${s.delivered}/${q} — ${alertText}`, 1.5, "#ff7a6a");
+        } else {
+          setFlash(`PACKAGE ${s.delivered}/${q} DELIVERED`, 1.2, "#ffe27a");
+        }
       } else {
         setFlash(`PACKAGE ${s.delivered}/${q} DELIVERED`, 1.2, "#ffe27a");
       }
@@ -1597,18 +2381,31 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function tryDash(input) {
     if (!isHit(input, B)) return false;
     const p = s.player;
-    if (p.mode !== "walk" || p.dashCd > 0 || p.dashTime > 0) return false;
+    if (p.mode !== "walk" || p.dashTime > 0) return false;
+    const canChain = s.levelCfg.chainDash === true;
+    const chaining = canChain && p.chainWindow > 0 && !p.chainUsed;
+    if (p.dashCd > 0 && !chaining) return false;
     const ax = readAxisX(input);
     p.dashDir = ax !== 0 ? ax : p.facing || 1;
     p.facing = p.dashDir;
     p.dashTime = DASH_TIME;
-    p.dashCd = DASH_CD / (1 + 0.08 * (s.tuning.bonusMul - 1));
     p.invuln = Math.max(p.invuln, DASH_INVULN);
     p.moving = true;
     const fy = playerFeetY();
-    burst(p.x, fy - 12, "#7fe9ff", 8, 46);
-    addPopup("DASH!", p.x, fy - 30, "#7fe9ff");
-    setFlash("COURIER DASH!", 0.6, "#7fe9ff");
+    if (chaining) {
+      p.chainUsed = true;
+      p.chainWindow = 0;
+      burst(p.x, fy - 12, "#b48cff", 10, 54);
+      addPopup("CHAIN DASH!", p.x, fy - 34, "#b48cff");
+      setFlash("CHAIN DASH!", 0.55, "#b48cff");
+    } else {
+      p.dashCd = DASH_CD / (1 + 0.08 * (s.tuning.bonusMul - 1));
+      p.chainUsed = false;
+      p.chainWindow = 0;
+      burst(p.x, fy - 12, "#7fe9ff", 8, 46);
+      addPopup("DASH!", p.x, fy - 30, "#7fe9ff");
+      setFlash("COURIER DASH!", 0.6, "#7fe9ff");
+    }
     return true;
   }
 
@@ -1624,10 +2421,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       tryDash(input);
       if (p.dashTime > 0) {
         p.dashTime = Math.max(0, p.dashTime - dt);
+        if (p.dashTime <= 0 && cfg.chainDash === true && !p.chainUsed) {
+          p.chainWindow = CHAIN_WINDOW;
+        }
         p.moving = true;
         p.facing = p.dashDir;
         moveWalkX(p, p.dashDir * DASH_SPEED * dt, cfg);
       } else {
+        if (p.chainWindow > 0) p.chainWindow = Math.max(0, p.chainWindow - dt);
         if (ax !== 0) p.facing = ax;
         p.moving = ax !== 0;
         moveWalkX(p, ax * WALK_SPEED * speedMul * dt, cfg);
@@ -1667,6 +2468,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       // Riding a lift.
       p.moving = false;
       p.dashTime = 0;
+      p.chainWindow = 0;
       const car = s.cars[p.shaft];
       const sh = cfg.shafts[car.shaft];
       p.x = sh.x + sh.w / 2;
@@ -1777,9 +2579,44 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const b = s.boss;
     if (!b) return;
     const pressure = s.tuning.pressureMul;
-    const stunResist = 1 + 0.12 * (s.tuning.enemyHpMul - 1);
+    const maxPhases = Math.max(1, b.maxPhases || 1);
+    const multi = maxPhases > 1;
+    const phase = Math.max(1, Math.min(maxPhases, b.phase || 1));
+    const phaseResist = multi ? 1 + 0.18 * (phase - 1) : 1;
+    const stunResist = (1 + 0.12 * (s.tuning.enemyHpMul - 1)) * phaseResist;
     const stunTimer = () => Math.max(0.12, b.stunTime / pressure / stunResist);
-    const patrolSpeed = (b.enraged ? (b.speed ?? 44) * 1.3 : (b.speed ?? 44)) * pressure;
+    const phaseSpeedMul = multi ? (phase >= 3 ? 1.3 : phase === 2 ? 1.15 : 1) : 1;
+    const patrolSpeed =
+      (b.enraged ? (b.speed ?? 44) * 1.3 : (b.speed ?? 44) * phaseSpeedMul) * pressure;
+    const windupMul = multi ? (phase >= 3 ? 1.2 : phase === 2 ? 1.1 : 1) : 1;
+    const chargeMul = multi ? (phase >= 3 ? 1.12 : phase === 2 ? 1.06 : 1) : 1;
+    const boltSpeedBase = multi
+      ? phase >= 3
+        ? 124
+        : phase === 2
+          ? 104
+          : 88
+      : b.enraged
+        ? 112
+        : 88;
+    const boltCdBase = multi
+      ? phase >= 3
+        ? 1.55
+        : phase === 2
+          ? 1.85
+          : 2.5
+      : b.enraged
+        ? 2.0
+        : 2.8;
+    const restBase = multi
+      ? phase >= 3
+        ? 2.1
+        : phase === 2
+          ? 2.6
+          : 3.2
+      : b.enraged
+        ? 2.6
+        : 3.4;
 
     if (b.state === "patrol") {
       b.x += b.dir * patrolSpeed * dt;
@@ -1794,7 +2631,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       b.boltCd -= dt;
       if (b.timer <= 0) {
         b.state = "windup";
-        b.timer = b.chargeWindup / pressure;
+        b.timer = b.chargeWindup / pressure / windupMul;
         const p = s.player;
         if (Math.abs(playerFeetY() - floorY(b.floor)) < 18) {
           b.dir = p.x < b.x ? -1 : 1;
@@ -1806,15 +2643,26 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const inHall = p.x > 84 && p.x < 228;
         if (sameFloor && inHall) {
           const dir = b.dir;
+          const boltSpeed = boltSpeedBase * pressure;
           s.bolts.push({
             x: b.x + dir * 13,
             y: floorY(b.floor) - 12,
             floor: b.floor,
             dir,
-            speed: (b.enraged ? 112 : 88) * pressure,
+            speed: boltSpeed,
             life: 1.15,
           });
-          b.boltCd = (b.enraged ? 2.0 : 2.8) / pressure;
+          if (multi && phase >= 3) {
+            s.bolts.push({
+              x: b.x - dir * 13,
+              y: floorY(b.floor) - 12,
+              floor: b.floor,
+              dir: -dir,
+              speed: boltSpeed * 0.85,
+              life: 1.15,
+            });
+          }
+          b.boltCd = boltCdBase / pressure;
         } else {
           b.boltCd = 0.25 / pressure;
         }
@@ -1823,7 +2671,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       b.timer -= dt;
       if (b.timer <= 0) {
         b.state = "charge";
-        b.timer = b.chargeTime / pressure;
+        b.timer = b.chargeTime / pressure / chargeMul;
       }
     } else if (b.state === "charge") {
       b.timer -= dt;
@@ -1846,7 +2694,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       b.timer -= dt;
       if (b.timer <= 0) {
         b.state = "patrol";
-        b.timer = (b.enraged ? 2.6 : 3.4) / pressure;
+        b.timer = restBase / pressure;
       }
     }
   }
@@ -2286,6 +3134,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const stunned = b.state === "stun";
     const walk = b.state === "patrol" && Math.floor(s.anim * 8) % 2 === 0;
     const flash = (windup || enraged) && Math.floor(s.anim * 14) % 2 === 0;
+    const maxPhases = Math.max(1, b.maxPhases || 1);
+    const phase = Math.max(1, Math.min(maxPhases, b.phase || 1));
 
     // Shadow
     ctx.globalAlpha = 0.4;
@@ -2304,6 +3154,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ctx.globalAlpha = 0.22 + 0.1 * Math.sin(s.anim * 12);
       box(ctx, x - 12, gy - 38, 24, 38, "#ff3b5a");
       ctx.globalAlpha = 1;
+    } else if (maxPhases > 1 && phase === 2) {
+      ctx.globalAlpha = 0.18 + 0.08 * Math.sin(s.anim * 9);
+      box(ctx, x - 12, gy - 38, 24, 38, "#ff9f5a");
+      ctx.globalAlpha = 1;
     }
 
     // Legs / boots
@@ -2319,10 +3173,55 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     // Long coat / rival uniform
     const kind = b.kind || "voss";
-    const baseCoat = kind === "rival" ? "#2a4f7a" : kind === "warden" ? "#6a2a1e" : "#5a2440";
-    const baseCoatDark = kind === "rival" ? "#1a3350" : kind === "warden" ? "#421810" : "#3a1630";
-    const baseSash = kind === "rival" ? "#ffcf5a" : kind === "warden" ? "#ffe27a" : "#b23a5c";
-    const coat = flash ? "#ffd0d0" : enraged ? (kind === "rival" ? "#3a6a9a" : kind === "warden" ? "#8a2a1a" : "#7a1f3a") : baseCoat;
+    const baseCoat =
+      kind === "rival"
+        ? "#2a4f7a"
+        : kind === "warden"
+          ? "#6a2a1e"
+          : kind === "auditor"
+            ? "#2a5a50"
+            : kind === "tide"
+              ? "#1f5a7a"
+              : kind === "regent"
+                ? "#5a1a3a"
+                : "#5a2440";
+    const baseCoatDark =
+      kind === "rival"
+        ? "#1a3350"
+        : kind === "warden"
+          ? "#421810"
+          : kind === "auditor"
+            ? "#1c3e36"
+            : kind === "tide"
+              ? "#123c50"
+              : kind === "regent"
+                ? "#3a1026"
+                : "#3a1630";
+    const baseSash =
+      kind === "rival"
+        ? "#ffcf5a"
+        : kind === "warden"
+          ? "#ffe27a"
+          : kind === "auditor"
+            ? "#d9c34a"
+            : kind === "tide"
+              ? "#7fe9ff"
+              : kind === "regent"
+                ? "#ffe27a"
+                : "#b23a5c";
+    const enragedCoat =
+      kind === "rival"
+        ? "#3a6a9a"
+        : kind === "warden"
+          ? "#8a2a1a"
+          : kind === "auditor"
+            ? "#3a7a6a"
+            : kind === "tide"
+              ? "#2a7a9a"
+              : kind === "regent"
+                ? "#8a1f4a"
+                : "#7a1f3a";
+    const coat = flash ? "#ffd0d0" : enraged ? enragedCoat : baseCoat;
     const coatDark = baseCoatDark;
     box(ctx, x - 8, gy - 26, 16, 17, coat);
     box(ctx, x - 9, gy - 16, 18, 7, coatDark);
@@ -2342,12 +3241,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     // Head
     box(ctx, x - 5, gy - 33, 10, 7, "#e8be92");
     // Peak cap / helmet
-    const cap = kind === "rival" ? "#1a2a44" : kind === "warden" ? "#2a1410" : "#2a1638";
+    const cap =
+      kind === "rival"
+        ? "#1a2a44"
+        : kind === "warden"
+          ? "#2a1410"
+          : kind === "auditor"
+            ? "#14261f"
+            : kind === "tide"
+              ? "#0e2a3a"
+              : kind === "regent"
+                ? "#3a1020"
+                : "#2a1638";
     box(ctx, x - 7, gy - 36, 14, 4, cap);
     box(ctx, x - 7, gy - 33, 14, 1, "#ffcf5a");
     box(ctx, x + (b.dir > 0 ? 6 : -9), gy - 32, 4, 2, cap);
     // eyes / visor glint
     box(ctx, x + (b.dir > 0 ? 1 : -4), gy - 30, 3, 1, enraged || windup ? "#ff3b3b" : "#1a1a22");
+    if (kind === "regent") {
+      // The Midnight Regent's crown.
+      box(ctx, x - 6, gy - 40, 12, 3, "#ffcf5a");
+      box(ctx, x - 6, gy - 43, 3, 3, "#ffcf5a");
+      box(ctx, x - 1, gy - 44, 2, 4, "#ffe27a");
+      box(ctx, x + 3, gy - 43, 3, 3, "#ffcf5a");
+    }
     // Stun stars
     if (stunned) {
       for (let k = 0; k < 3; k++) {
@@ -2363,10 +3280,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     // Name tag
-    const label = enraged ? b.alertLabel || "ALERTED!" : b.tag || "SECURITY";
-    const labelColor = enraged ? "#ff7a6a" : "#ffcf5a";
+    const baseLabel = enraged ? b.alertLabel || "ALERTED!" : b.tag || "SECURITY";
+    const label = maxPhases > 1 ? `${baseLabel} · P${phase}/${maxPhases}` : baseLabel;
+    const labelColor = enraged ? "#ff7a6a" : maxPhases > 1 && phase === 2 ? "#ffb454" : "#ffcf5a";
     const labelW = Math.max(56, label.length * 4 + 10);
     box(ctx, x - labelW / 2, gy - 48, labelW, 9, "#050810");
+    if (maxPhases > 1) {
+      for (let k = 0; k < maxPhases; k++) {
+        box(
+          ctx,
+          x - maxPhases * 4 + k * 8,
+          gy - 54,
+          6,
+          3,
+          k < phase ? (phase >= maxPhases ? "#ff7a6a" : "#ffb454") : "#3a2430",
+        );
+      }
+    }
     ctx.fillStyle = labelColor;
     ctx.font = "bold 6px monospace";
     ctx.textAlign = "center";
@@ -2607,7 +3537,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           box(ctx, 14, gy - 10, 14, 2, "#7a5a3a");
           box(ctx, 17, gy - 7, 8, 2, th.accent2);
         }
-      } else {
+      } else if (th.carStyle === "glass") {
         // Penthouse: panoramic night windows, gold trim, velvet wainscot.
         box(ctx, 8, top + 4, W - 16, Math.max(10, roomH - 14), "#120a26");
         // Window panes with stars and distant skyline.
@@ -2640,6 +3570,239 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           // Marble floor runner.
           box(ctx, 20, gy - 2, W - 40, 2, "#4a2a66");
           box(ctx, 26, gy - 2, W - 52, 1, th.accent);
+        }
+      } else if (th.carStyle === "harbor") {
+        // Lantern Harbor: corrugated dock walls, portholes, hanging lanterns.
+        for (let y = top + 5; y < gy - 6; y += 9) {
+          box(ctx, 10, y, W - 20, 1, th.brick);
+          for (let x = 18 + ((y - top) % 18); x < W - 14; x += 30) {
+            box(ctx, x, y - 3, 1, 4, th.slabDark);
+          }
+        }
+        for (let k = 0; k < 4; k++) {
+          const px = 104 + k * 34;
+          const py = top + 12;
+          pixelCircle(ctx, px, py, 8, th.brick);
+          pixelCircle(ctx, px, py, 6, th.glass);
+          box(ctx, px - 5, py + 1, 10, 4, th.glassDim);
+          box(ctx, px - 4, py + 2, 3, 1, th.glassLit);
+          box(ctx, px + 1, py - 3, 2, 2, "#d9ecff");
+          box(ctx, px - 6, py, 12, 1, th.brick);
+          box(ctx, px, py - 6, 1, 12, th.brick);
+        }
+        for (const lx of [32, 286]) {
+          box(ctx, lx, top + 2, 2, 7, th.slabDark);
+          box(ctx, lx - 4, top + 9, 10, 3, "#3a2f22");
+          box(ctx, lx - 2, top + 10, 6, 5, "#ffcf5a");
+          ctx.globalAlpha = 0.16;
+          box(ctx, lx - 7, top + 14, 16, 12, "#ffe27a");
+          ctx.globalAlpha = 1;
+        }
+        if (f === 0) {
+          box(ctx, 16, gy - 12, 18, 12, "#4a3a2a");
+          box(ctx, 16, gy - 12, 18, 2, "#7a5a3a");
+          box(ctx, 19, gy - 8, 12, 2, th.accent);
+          pixelCircle(ctx, 286, gy - 8, 7, "#3a5a60");
+          box(ctx, 280, gy - 15, 12, 2, "#86a6a0");
+          box(ctx, 282, gy - 14, 2, 14, "#4f6a6a");
+          box(ctx, 288, gy - 14, 2, 14, "#4f6a6a");
+        }
+      } else if (th.carStyle === "exchange") {
+        // Halcyon Exchange: ticker boards, columns and brass chandeliers.
+        box(ctx, 8, top + 4, W - 16, 2, th.brick);
+        for (let k = 0; k < 3; k++) {
+          const bx = 94 + k * 52;
+          const by = top + 7;
+          const bh = Math.max(10, Math.min(22, roomH - 18));
+          box(ctx, bx - 1, by - 1, 34, bh + 2, th.slabDark);
+          box(ctx, bx, by, 32, bh, th.glass);
+          for (let row = 0; row < Math.floor((bh - 4) / 6); row++) {
+            for (let col = 0; col < 8; col++) {
+              if ((row * 7 + col * 3 + k + f) % 5 === 0) continue;
+              const hBar = 2 + ((row * 3 + col + k + f) % 3);
+              const colr =
+                (row + col + k) % 3 === 0
+                  ? th.accent2
+                  : (row + col) % 2 === 0
+                    ? th.accent
+                    : th.slabHi;
+              const up = (row + k) % 2 === 0;
+              box(ctx, bx + 2 + col * 4, by + 2 + row * 6 + (up ? 2 - hBar : 0), 3, hBar, colr);
+            }
+          }
+          box(ctx, bx - 1, by - 2, 34, 2, th.accent);
+        }
+        for (const cx of [30, 286]) {
+          box(ctx, cx, top + 8, 8, Math.max(8, roomH - 16), th.brick);
+          box(ctx, cx, top + 8, 2, Math.max(8, roomH - 16), th.slabHi);
+          box(ctx, cx + 6, top + 8, 2, Math.max(8, roomH - 16), th.slabDark);
+          box(ctx, cx - 2, top + 6, 12, 3, th.slabHi);
+        }
+        box(ctx, 156, top + 2, 2, 6, th.frameDark);
+        box(ctx, 146, top + 8, 22, 2, th.frame);
+        box(ctx, 148, top + 10, 3, 3, th.frameGlowMove);
+        box(ctx, 158, top + 10, 3, 3, th.frameGlowMove);
+        box(ctx, 165, top + 10, 3, 3, th.frameGlowMove);
+        if (f === 0) {
+          box(ctx, 14, gy - 10, 22, 10, "#263a2c");
+          box(ctx, 14, gy - 10, 22, 2, th.accent);
+          box(ctx, 18, gy - 6, 14, 2, th.slabHi);
+        }
+      } else if (th.carStyle === "tideworks") {
+        // Tide Regulator: paddle wheels, copper pipes and glowing water.
+        box(ctx, 8, top + 4, W - 16, 2, th.brick);
+        for (let k = 0; k < 3; k++) {
+          const wx = 108 + k * 52;
+          const wy = top + Math.max(22, Math.floor(roomH / 2) + 2);
+          pixelCircle(ctx, wx, wy, 14, th.brick);
+          pixelCircle(ctx, wx, wy, 11, th.glass);
+          pixelCircle(ctx, wx, wy, 4, th.slab);
+          for (let p = 0; p < 6; p++) {
+            const a = s.anim * 1.2 * (k % 2 === 0 ? 1 : -1) + (p / 6) * Math.PI * 2;
+            const px = Math.round(wx + Math.cos(a) * 12);
+            const py = Math.round(wy + Math.sin(a) * 12);
+            box(ctx, px - 2, py - 2, 5, 4, th.accent);
+          }
+          box(ctx, wx - 15, wy - 2, 30, 1, th.slabHi);
+          box(ctx, wx - 1, wy - 15, 2, 30, th.slabDark);
+        }
+        box(ctx, 10, top + 7, W - 20, 2, th.slab);
+        for (let x = 22; x < W - 20; x += 28) {
+          box(ctx, x, top + 6, 4, 4, th.accent);
+          box(ctx, x + 1, top + 7, 2, 2, th.glassLit);
+        }
+        box(ctx, 14, gy - 7, W - 28, 2, th.accent);
+        ctx.globalAlpha = 0.3;
+        box(ctx, 14, gy - 6, W - 28, 4, th.accent);
+        ctx.globalAlpha = 1;
+        for (let x = 20; x < W - 20; x += 18) {
+          const off = Math.floor(s.anim * 14 + x) % 18;
+          box(ctx, x + off, gy - 5, 8, 1, th.glassLit);
+        }
+        if (f === 0) {
+          box(ctx, 280, gy - 22, 16, 22, th.brick);
+          box(ctx, 278, gy - 24, 20, 3, th.slabHi);
+          box(ctx, 284, gy - 18, 8, 4, th.accent);
+          box(ctx, 286, gy - 12, 4, 8, th.frameDark);
+        }
+      } else if (th.carStyle === "spire") {
+        // Midnight Spire: storm windows, bronze bells and crimson banners.
+        for (let k = 0; k < 5; k++) {
+          const wx = 26 + k * 62;
+          const wy = top + 7;
+          const wh = Math.max(8, Math.min(roomH - 14, 26));
+          box(ctx, wx - 1, wy - 1, 26, wh + 2, th.brick);
+          box(ctx, wx, wy, 24, wh, th.glass);
+          box(ctx, wx + 4, wy - 3, 16, 2, th.brick);
+          box(ctx, wx + 8, wy - 5, 8, 2, th.brick);
+          if (Math.floor(s.anim * 4 + k + f) % 7 === 0) {
+            box(ctx, wx + 6, wy + 3, 2, 7, th.glassLit);
+            box(ctx, wx + 8, wy + 9, 2, 5, th.glassLit);
+            box(ctx, wx + 10, wy + 13, 2, 4, th.glassLit);
+          } else {
+            box(ctx, wx + 10, wy + 3, 1, wh - 7, th.glassDim);
+            box(ctx, wx + 4, wy + 10, 16, 1, th.glassDim);
+          }
+        }
+        const bx = 160;
+        const by = top + 12;
+        box(ctx, bx, top + 2, 2, 8, th.frameDark);
+        box(ctx, bx - 5, by + 5, 12, 3, th.frame);
+        box(ctx, bx - 7, by + 8, 16, 5, th.frame);
+        box(ctx, bx - 8, by + 13, 18, 2, th.frameDark);
+        box(ctx, bx - 1, by + 15, 4, 3, th.frameDark);
+        const swing = Math.round(Math.sin(s.anim * 2 + f) * 1.5);
+        box(ctx, bx + swing, by + 15, 2, Math.max(4, Math.min(14, gy - by - 20)), th.frameRail);
+        for (const rx of [58, 262]) {
+          box(ctx, rx, top + 5, 8, Math.min(20, roomH - 14), "#5a1f2e");
+          box(ctx, rx, top + 5, 8, 2, th.accent2);
+          box(ctx, rx + 3, top + 9, 2, 8, th.accent);
+        }
+      } else if (th.carStyle === "crown") {
+        // Crown Clock: royal-blue panels, gold molding and clock faces.
+        box(ctx, 8, top + 5, W - 16, 2, th.accent);
+        box(ctx, 8, gy - 8, W - 16, 8, th.brick);
+        box(ctx, 8, gy - 8, W - 16, 1, th.accent);
+        for (let k = 0; k < 3; k++) {
+          const cx = 112 + k * 50;
+          const cy = top + Math.max(22, Math.floor(roomH / 2));
+          pixelCircle(ctx, cx, cy, 13, th.slabDark);
+          pixelCircle(ctx, cx, cy, 11, th.accent);
+          pixelCircle(ctx, cx, cy, 9, th.glass);
+          for (let t = 0; t < 12; t++) {
+            const a = (t / 12) * Math.PI * 2;
+            box(
+              ctx,
+              Math.round(cx + Math.cos(a) * 7) - 1,
+              Math.round(cy + Math.sin(a) * 7) - 1,
+              2,
+              2,
+              th.accent,
+            );
+          }
+          box(ctx, cx - 1, cy - 5, 2, 6, th.accent2);
+          box(ctx, cx, cy - 1, 5, 2, th.accent2);
+          const handA = s.anim * 0.8 + k * 1.3;
+          box(
+            ctx,
+            cx + Math.round(Math.cos(handA) * 6) - 1,
+            cy + Math.round(Math.sin(handA) * 6) - 1,
+            2,
+            2,
+            th.hudText,
+          );
+        }
+        for (let k = 0; k < 4; k++) {
+          const px = 36 + k * 83;
+          box(ctx, px, top + 8, 10, Math.max(8, roomH - 20), th.brick);
+          box(ctx, px, top + 8, 10, 2, th.accent);
+          box(ctx, px + 4, top + 10, 2, Math.max(4, roomH - 24), th.slabHi);
+        }
+        const crownX = 160;
+        box(ctx, crownX - 10, top + 4, 20, 4, th.accent);
+        box(ctx, crownX - 10, top + 1, 4, 4, th.accent);
+        box(ctx, crownX - 2, top, 4, 5, th.accent2);
+        box(ctx, crownX + 6, top + 1, 4, 4, th.accent);
+      } else {
+        // Midnight Crown: giant engine gears, molten channels, crown above.
+        box(ctx, 8, top + 4, W - 16, 2, th.accent);
+        box(ctx, 8, gy - 10, W - 16, 10, th.brick);
+        box(ctx, 8, gy - 10, W - 16, 1, th.accent2);
+        for (let k = 0; k < 3; k++) {
+          const gx = 104 + k * 56;
+          const gyy = top + Math.max(24, Math.floor(roomH / 2) + 2);
+          const dir = k % 2 === 0 ? 1 : -1;
+          pixelCircle(ctx, gx, gyy, 16, th.brick);
+          pixelCircle(ctx, gx, gyy, 12, th.accent);
+          pixelCircle(ctx, gx, gyy, 9, th.glass);
+          for (let t = 0; t < 8; t++) {
+            const a = s.anim * 0.9 * dir + (t / 8) * Math.PI * 2;
+            const px = Math.round(gx + Math.cos(a) * 17);
+            const py = Math.round(gyy + Math.sin(a) * 17);
+            box(ctx, px - 2, py - 2, 5, 5, th.accent2);
+            box(
+              ctx,
+              Math.round(gx + Math.cos(a) * 9) - 1,
+              Math.round(gyy + Math.sin(a) * 9) - 1,
+              2,
+              2,
+              th.accent,
+            );
+          }
+          pixelCircle(ctx, gx, gyy, 3, th.accent2);
+        }
+        const crownX = 160;
+        box(ctx, crownX - 14, top + 5, 28, 5, th.accent2);
+        box(ctx, crownX - 14, top + 1, 5, 5, th.accent2);
+        box(ctx, crownX - 5, top, 5, 6, th.accent);
+        box(ctx, crownX + 4, top, 5, 6, th.accent);
+        box(ctx, crownX + 9, top + 1, 5, 5, th.accent2);
+        ctx.globalAlpha = 0.12 + 0.06 * Math.sin(s.anim * 3);
+        box(ctx, 8, top + 10, W - 16, Math.max(8, roomH - 24), th.accent);
+        ctx.globalAlpha = 1;
+        for (let x = 20; x < W - 20; x += 24) {
+          box(ctx, x, gy - 7, 12, 2, th.accent);
+          box(ctx, x + 2, gy - 7, 5, 1, th.accent2);
         }
       }
       if (th.clock) {
@@ -2702,12 +3865,49 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         box(ctx, x, groundY + 5, 20, 2, th.wallA);
         box(ctx, x + 3, groundY + 9, 2, 2, th.accent);
       }
-    } else {
+    } else if (th.carStyle === "glass") {
       for (let x = 14; x < W - 14; x += 28) {
         box(ctx, x, groundY + 6, 16, 1, th.wallB);
         box(ctx, x + 4, groundY + 10, 8, 1, th.brick);
       }
       box(ctx, 20, floorY(0) + 1, W - 40, 2, "#4a2a66");
+    } else if (th.carStyle === "harbor") {
+      for (let x = 14; x < W - 14; x += 18) {
+        const wave = Math.floor(s.anim * 6 + x) % 18;
+        box(ctx, x + wave, groundY + 5, 9, 1, th.accent);
+        box(ctx, x + ((wave + 9) % 18), groundY + 9, 6, 1, th.glassDim);
+      }
+      box(ctx, 22, floorY(0) + 1, W - 44, 2, th.slabDark);
+    } else if (th.carStyle === "exchange") {
+      for (let x = 12; x < W - 12; x += 20) {
+        box(ctx, x, groundY + 4, 16, 8, (x / 20) % 2 === 0 ? th.wallA : th.brick);
+        box(ctx, x + 4, groundY + 6, 8, 1, th.accent);
+      }
+      box(ctx, 22, floorY(0) + 1, W - 44, 2, th.accent);
+    } else if (th.carStyle === "tideworks") {
+      for (let x = 16; x < W - 16; x += 24) {
+        box(ctx, x, groundY + 4, 16, 2, th.slabDark);
+        const flow = Math.floor(s.anim * 10 + x) % 24;
+        box(ctx, x + flow, groundY + 8, 10, 1, th.accent);
+      }
+      box(ctx, 20, floorY(0) + 1, W - 40, 2, th.accent);
+    } else if (th.carStyle === "spire") {
+      for (let x = 14; x < W - 14; x += 30) {
+        box(ctx, x, groundY + 4, 20, 2, th.brick);
+        box(ctx, x + 7, groundY + 7, 4, 3, th.accent);
+      }
+      box(ctx, 24, floorY(0) + 1, W - 48, 2, th.slabDark);
+    } else if (th.carStyle === "crown") {
+      for (let x = 12; x < W - 12; x += 18) {
+        box(ctx, x, groundY + 4, 14, 3, x % 36 === 12 ? th.accent : th.brick);
+      }
+      box(ctx, 20, floorY(0) + 1, W - 40, 2, th.accent);
+    } else {
+      for (let x = 16; x < W - 16; x += 24) {
+        box(ctx, x, groundY + 4, 14, 2, th.accent);
+        box(ctx, x + 2, groundY + 8, 8, 1, th.accent2);
+      }
+      box(ctx, 22, floorY(0) + 1, W - 44, 2, th.accent2);
     }
   }
 
@@ -2771,7 +3971,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           box(ctx, cx + 2 + s2 * 5, top + 23, 2, 3, "#1a1a1a");
         }
         box(ctx, cx + 10, top + 4, 4, 2, moving ? th.frameGlowMove : th.frameGlow);
-      } else {
+      } else if (th.carStyle === "glass") {
         // Penthouse glass lift.
         box(ctx, cx + 1, top, 22, 2, th.frame);
         box(ctx, cx + 3, top + 2, 18, 21, moving ? th.frameInnerMove : th.frameInner);
@@ -2789,6 +3989,103 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         // magenta undercarriage glow
         ctx.globalAlpha = 0.25;
         box(ctx, cx + 2, top + 26, 20, 3, th.frameGlow);
+        ctx.globalAlpha = 1;
+      } else if (th.carStyle === "harbor") {
+        // Harbor freight lift: timber slats, lantern, iron hooks.
+        box(ctx, cx + 1, top, 22, 3, th.frame);
+        box(ctx, cx + 1, top + 2, 22, 1, th.frameDark);
+        box(ctx, cx + 3, top + 3, 18, 20, moving ? th.frameInnerMove : th.frameInner);
+        for (let h = 0; h < 4; h++) {
+          box(ctx, cx + 4, top + 6 + h * 4, 16, 1, th.frameDark);
+        }
+        box(ctx, cx + 1, top + 3, 2, 23, th.frameRail);
+        box(ctx, cx + 21, top + 3, 2, 23, th.frameRail);
+        box(ctx, cx + 1, top + 23, 22, 3, th.frameDark);
+        box(ctx, cx + 9, top + 3, 6, 2, moving ? th.frameGlowMove : th.frameGlow);
+        box(ctx, cx + 10, top + 8, 4, 5, "#ffcf5a");
+        ctx.globalAlpha = 0.22;
+        box(ctx, cx + 6, top + 6, 12, 12, "#ffe27a");
+        ctx.globalAlpha = 1;
+      } else if (th.carStyle === "exchange") {
+        // Exchange brass cage lift with a lit ticker strip.
+        box(ctx, cx + 1, top, 22, 3, th.frame);
+        for (let h = 0; h < 5; h++) {
+          box(ctx, cx + 2 + h * 4, top, 2, 3, h % 2 === 0 ? th.frameDark : th.frame);
+        }
+        box(ctx, cx + 3, top + 3, 18, 20, moving ? th.frameInnerMove : th.frameInner);
+        box(ctx, cx + 1, top + 3, 2, 23, th.frameRail);
+        box(ctx, cx + 21, top + 3, 2, 23, th.frameRail);
+        for (let b = top + 6; b < top + 21; b += 5) {
+          box(ctx, cx + 4, b, 16, 1, th.frameDark);
+        }
+        box(ctx, cx + 9, top + 3, 6, 2, moving ? th.frameGlowMove : th.frameGlow);
+        box(ctx, cx + 9, top + 21, 6, 2, th.accent2);
+        box(ctx, cx + 1, top + 23, 22, 3, th.slabDark);
+      } else if (th.carStyle === "tideworks") {
+        // Copper tank lift with a glowing water gauge.
+        box(ctx, cx + 1, top, 22, 3, th.frame);
+        box(ctx, cx + 4, top + 3, 16, 20, moving ? th.frameInnerMove : th.frameInner);
+        box(ctx, cx + 1, top + 3, 3, 23, th.frameRail);
+        box(ctx, cx + 20, top + 3, 3, 23, th.frameRail);
+        box(ctx, cx + 1, top + 23, 22, 3, th.slabDark);
+        box(ctx, cx + 10, top + 6, 4, 14, th.accent);
+        const gauge = 3 + (Math.floor(s.anim * 3 + cx) % 9);
+        box(ctx, cx + 11, top + 18 - gauge, 2, gauge, th.glassLit);
+        box(ctx, cx + 9, top + 21, 6, 2, th.frameDark);
+        // bubbles
+        const bub = Math.floor(s.anim * 9 + cx) % 12;
+        box(ctx, cx + 12, top + 18 - bub, 1, 1, th.glassLit);
+      } else if (th.carStyle === "spire") {
+        // Bell-cage lift: iron ribs, bronze bell and crimson pennant.
+        box(ctx, cx + 1, top, 22, 2, th.frame);
+        box(ctx, cx + 5, top + 2, 14, 2, th.frameDark);
+        box(ctx, cx + 3, top + 4, 18, 19, moving ? th.frameInnerMove : th.frameInner);
+        box(ctx, cx + 1, top + 3, 2, 23, th.frameRail);
+        box(ctx, cx + 21, top + 3, 2, 23, th.frameRail);
+        for (let b = top + 8; b < top + 22; b += 5) {
+          box(ctx, cx + 4, b, 16, 1, th.frameDark);
+        }
+        box(ctx, cx + 9, top + 4, 6, 4, th.slabDark);
+        box(ctx, cx + 11, top + 6, 2, 4, th.accent2);
+        box(ctx, cx + 1, top + 23, 22, 3, th.slabDark);
+        box(ctx, cx + 10, top + 12, 4, 6, th.accent);
+        box(ctx, cx + 8, top + 18, 8, 2, th.accent2);
+      } else if (th.carStyle === "crown") {
+        // Royal clock lift: gold trim, crown crest and blue glass.
+        box(ctx, cx + 1, top, 22, 3, th.frame);
+        box(ctx, cx + 1, top + 2, 22, 1, th.frameDark);
+        box(ctx, cx + 3, top + 3, 18, 20, moving ? th.frameInnerMove : th.frameInner);
+        ctx.globalAlpha = 0.4;
+        box(ctx, cx + 4, top + 4, 16, 18, th.frame);
+        ctx.globalAlpha = 1;
+        box(ctx, cx + 1, top + 3, 2, 23, th.frameRail);
+        box(ctx, cx + 21, top + 3, 2, 23, th.frameRail);
+        box(ctx, cx + 1, top + 23, 22, 3, th.frame);
+        // crown crest
+        box(ctx, cx + 8, top + 8, 8, 2, th.accent);
+        box(ctx, cx + 8, top + 6, 2, 2, th.accent);
+        box(ctx, cx + 11, top + 5, 2, 3, th.accent2);
+        box(ctx, cx + 14, top + 6, 2, 2, th.accent);
+        box(ctx, cx + 10, top + 4, 4, 2, moving ? th.frameGlowMove : th.frameGlow);
+        box(ctx, cx + 10, top + 20, 4, 2, th.frameDark);
+      } else {
+        // Midnight Crown engine carriage: dark iron, gold seams, red core.
+        box(ctx, cx + 1, top, 22, 3, th.frame);
+        box(ctx, cx + 1, top + 2, 22, 1, th.frameDark);
+        box(ctx, cx + 3, top + 3, 18, 20, moving ? th.frameInnerMove : th.frameInner);
+        box(ctx, cx + 1, top + 3, 2, 23, th.frameRail);
+        box(ctx, cx + 21, top + 3, 2, 23, th.frameRail);
+        box(ctx, cx + 4, top + 6, 16, 2, th.frame);
+        box(ctx, cx + 4, top + 18, 16, 2, th.frame);
+        // crown emblem
+        box(ctx, cx + 8, top + 10, 8, 2, th.frameGlow);
+        box(ctx, cx + 8, top + 8, 2, 2, th.frameGlow);
+        box(ctx, cx + 11, top + 7, 2, 3, th.frameGlowMove);
+        box(ctx, cx + 14, top + 8, 2, 2, th.frameGlow);
+        box(ctx, cx + 1, top + 23, 22, 3, th.slabDark);
+        box(ctx, cx + 10, top + 3, 4, 2, moving ? th.frameGlowMove : th.frameGlow);
+        ctx.globalAlpha = 0.25;
+        box(ctx, cx + 2, top + 25, 20, 4, th.frameGlow);
         ctx.globalAlpha = 1;
       }
     }
@@ -2936,6 +4233,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       hint = "D-PAD MOVE / RIDE   A DELIVER   B: DASH   BEWARE MERCER";
     } else if (cfg.world === 2 && cfg.stage === 3) {
       hint = "D-PAD MOVE / RIDE   A DELIVER   B: DASH   DODGE THE WARDEN";
+    } else if (cfg.world === 3 && cfg.stage === 1) {
+      hint = "D-PAD MOVE / RIDE   A DELIVER   B: DASH, TAP B AGAIN TO CHAIN";
+    } else if (cfg.world === 3 && cfg.stage === 2) {
+      hint = "D-PAD MOVE / RIDE   A DELIVER   B: CHAIN DASH   BEWARE WREN";
+    } else if (cfg.world === 3 && cfg.stage === 3) {
+      hint = "D-PAD MOVE / RIDE   A DELIVER   B: CHAIN DASH   DODGE OSRIC";
+    } else if (cfg.world === 4 && cfg.stage === 1) {
+      hint = "D-PAD MOVE / RIDE   A DELIVER   B: CHAIN DASH   SURVIVE THE GAUNTLET";
+    } else if (cfg.world === 4 && cfg.stage === 2) {
+      hint = "D-PAD MOVE / RIDE   A DELIVER   B: CHAIN DASH   MERCER REMATCH";
+    } else if (cfg.world === 4 && cfg.stage === 3) {
+      hint = "D-PAD MOVE / RIDE   A DELIVER   B: CHAIN DASH   BEAT THE REGENT";
     } else if (cfg.theme.carStyle === "steel") {
       hint = "D-PAD MOVE / RIDE   A DELIVER   AVOID DOGS, CAMERAS & LASERS";
     } else if (cfg.theme.carStyle === "glass") {
@@ -3048,11 +4357,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     ctx.font = "bold 8px monospace";
     ctx.fillText(d.subtitle, W / 2, 57);
 
-    const lines = wrapTextLines(d.story, 54, 4);
+    const lines = wrapTextLines(d.story, 60, 5);
     ctx.fillStyle = "#cfe0ef";
     ctx.font = "7px monospace";
     for (let i = 0; i < lines.length; i++) {
-      ctx.fillText(lines[i], W / 2, 73 + i * 10);
+      ctx.fillText(lines[i], W / 2, 70 + i * 9);
     }
 
     box(ctx, 32, 116, 256, 1, "#2a3a55");
@@ -3202,29 +4511,29 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     ctx.textBaseline = "top";
     ctx.fillStyle = "#ffe27a";
     ctx.font = "bold 14px monospace";
-    ctx.fillText("MIDNIGHT ENGINE SEALED", 54, 29);
+    ctx.fillText("MIDNIGHT CROWN SEALED", 54, 29);
     ctx.fillStyle = "#69f0ae";
     ctx.font = "bold 8px monospace";
-    ctx.fillText(`LOWER SPINE CLEAR  ·  CYCLE ${s.cycle} COMPLETE`, 54, 47);
+    ctx.fillText(`FOUR WORLDS CLEAR  ·  CYCLE ${s.cycle} COMPLETE`, 54, 47);
 
     // Epilogue lines.
     ctx.fillStyle = "#cfe0ef";
     ctx.font = "8px monospace";
-    for (let i = 0; i < WIN_LINES.length; i++) {
-      ctx.fillText(WIN_LINES[i], 28, 68 + i * 11);
+    for (let i = 0; i < FINAL_EPILOGUE.length; i++) {
+      ctx.fillText(FINAL_EPILOGUE[i], 28, 68 + i * 10);
     }
 
-    box(ctx, 26, 116, 268, 1, "#3a4a5e");
+    box(ctx, 26, 118, 268, 1, "#3a4a5e");
     ctx.fillStyle = "#8fa3b8";
     ctx.font = "bold 7px monospace";
-    ctx.fillText("ROUTE: 1-1 > 1-2 > 1-3 > 2-1 > 2-2 > 2-3", 28, 122);
+    ctx.fillText("ROUTE: 1-1..1-3 · 2-1..2-3 · 3-1..3-3 · 4-1..4-3", 28, 123);
 
     ctx.fillStyle = "#ffe27a";
     ctx.font = "bold 10px monospace";
     ctx.fillText(`FINAL SCORE ${Math.floor(s.score)}`, 28, 137);
     ctx.fillStyle = "#69f0ae";
     ctx.font = "bold 8px monospace";
-    ctx.fillText(`MIDNIGHT KEY +${s.finalBonus}  ·  LIVES ${s.lives}`, 28, 153);
+    ctx.fillText(`CROWN KEY +${s.finalBonus}  ·  LIVES ${s.lives}`, 28, 153);
 
     ctx.fillStyle = "#ff6ad5";
     ctx.font = "bold 8px monospace";
@@ -3235,7 +4544,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     ctx.fillText("THE CITY SLEEPS. THE COURIER IS GONE.", 28, 189);
     ctx.fillStyle = "#8fa3b8";
     ctx.font = "bold 7px monospace";
-    ctx.fillText("MIDNIGHT COURIER  ·  TOWER NOCTURNE & THE LOWER SPINE", 28, 205);
+    ctx.fillText("MIDNIGHT COURIER  ·  TOWER, SPINE, HARBOR & SPIRE", 28, 205);
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
   }
@@ -3389,7 +4698,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     // Tagline.
     ctx.fillStyle = "#cfe0ef";
     ctx.font = "bold 8px monospace";
-    ctx.fillText("SIX SEALED PARCELS. TOWER NOCTURNE & THE LOWER SPINE.", W / 2, 60);
+    ctx.fillText("TWELVE SEALED PARCELS. FOUR DISTRICTS. ONE MIDNIGHT.", W / 2, 60);
 
     if (s.titleCheckpoint && s.titleCheckpoint.cycle > 1) {
       ctx.fillStyle = "#ff6ad5";
@@ -3424,13 +4733,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       box(ctx, 12, 206, 296, 1, "#2a3a55");
       ctx.fillStyle = "#cfe0ef";
       ctx.font = "bold 8px monospace";
-      ctx.fillText("Mara must deliver sealed parcels across Tower Nocturne", W / 2, 185);
-      ctx.fillText("and the Lower Spine before the clock strikes twelve.", W / 2, 195);
+      ctx.fillText("Mara carries sealed parcels through tower, spine,", W / 2, 185);
+      ctx.fillText("harbor, and spire before the final midnight chime.", W / 2, 195);
     }
 
     ctx.fillStyle = "#ffcf5a";
     ctx.font = "bold 8px monospace";
-    ctx.fillText("D-PAD: MOVE / RIDE   A: DELIVER   B: COURIER DASH", W / 2, 210);
+    if (s.titleCheckpoint) {
+      ctx.fillText("D-PAD: TOGGLE CONTINUE / NEW RUN   A / START: CONFIRM", W / 2, 210);
+    } else {
+      ctx.fillText("D-PAD: MOVE / RIDE   A: DELIVER   B: DASH / CHAIN DASH", W / 2, 210);
+    }
 
     // Press prompt.
     const press = Math.floor(anim * 2.2) % 2 === 0;
@@ -3440,7 +4753,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     ctx.fillStyle = "#4f6382";
     ctx.font = "bold 6px monospace";
-    ctx.fillText("ORIGINAL CARTRIDGE  ·  TOWER NOCTURNE & THE LOWER SPINE", W / 2, 235);
+    ctx.fillText("ORIGINAL CARTRIDGE  ·  TOWER, SPINE, HARBOR & SPIRE", W / 2, 235);
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
   }
@@ -3519,7 +4832,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else if (s.mode === "over") {
       label = "LOCKOUT";
     } else if (s.phase === "clear") {
-      label = s.clearKind === "victory" ? "CAMPAIGN COMPLETE" : `STAGE ${cfg.world}-${cfg.stage} CLEAR`;
+      label =
+        s.clearKind === "victory"
+          ? "CAMPAIGN COMPLETE"
+          : s.clearKind === "world"
+            ? `WORLD ${cfg.world} CLEAR`
+            : `STAGE ${cfg.world}-${cfg.stage} CLEAR`;
     } else if (s.phase === "hit") {
       label = s.hitBeat && s.hitBeat.kind === "defeat" ? "COURIER DOWN" : "HIT!";
     } else {
@@ -3585,6 +4903,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         dashCd: s.player.dashCd,
         dashTime: s.player.dashTime,
         invuln: s.player.invuln,
+        chainWindow: s.player.chainWindow,
+        chainUsed: s.player.chainUsed,
       },
       cars: s.cars.map((c) => ({
         shaft: c.shaft,
@@ -3608,11 +4928,24 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
             floor: s.boss.floor,
             x: s.boss.x,
             speed: s.boss.speed,
-            effectiveSpeed: (s.boss.enraged ? s.boss.speed * 1.3 : s.boss.speed) * s.tuning.pressureMul,
+            effectiveSpeed:
+              (s.boss.enraged
+                ? s.boss.speed * 1.3
+                : s.boss.speed *
+                  ((s.boss.maxPhases || 1) > 1 &&
+                  (s.boss.phase || 1) === 2
+                    ? 1.15
+                    : 1)) * s.tuning.pressureMul,
             chargeSpeed: s.boss.chargeSpeed,
             boltCd: s.boss.boltCd,
             enraged: s.boss.enraged,
-            stunResist: 1 + 0.12 * (s.tuning.enemyHpMul - 1),
+            phase: s.boss.phase || 1,
+            maxPhases: s.boss.maxPhases || 1,
+            stunResist:
+              (1 + 0.12 * (s.tuning.enemyHpMul - 1)) *
+              ((s.boss.maxPhases || 1) > 1
+                ? 1 + 0.18 * ((s.boss.phase || 1) - 1)
+                : 1),
           }
         : null,
       hitBeat: s.hitBeat

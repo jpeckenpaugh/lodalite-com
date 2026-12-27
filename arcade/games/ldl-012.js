@@ -1,15 +1,23 @@
 // LDL-012 Deep Excavation — miner Flint beneath Undermine.
-// Wave 3 campaign slice: 2 worlds / 6 stages.
+// Full campaign: 4 worlds / 12 stages.
 //   World 1 UPPER UNDERMINE: Topsoil Tunnels (1-1), Crystal Seam (1-2),
 //     Flooded Vault (1-3, Guardian Core).
 //   World 2 THE DROWNED WORKS: Brine Sluice (2-1, safe B Pump intro),
 //     Foreman Grask's Sump (2-2, named rival mini-boss),
 //     Abyssal Reservoir (2-3, Abyssal Warden climax + reward + story).
-// Wave 3.1: Cycles 1-99 scale ore/rock/guardian durability, hazards,
+//   World 3 OBSIDIAN GALLERY: Glassroot Gallery (3-1, safe X Charge intro),
+//     Overseer Vale's Crucible (3-2, named rival), Molten Reliquary (3-3,
+//     Cinder Colossus climax + ember key + story transition).
+//   World 4 THE PRIMORDIAL VAULT: The Sunken Gauntlet (4-1, gauntlet),
+//     Grask's Last Stand (4-2, rival rematch), The Primordial Engine (4-3,
+//     multi-phase final boss + campaign epilogue + next cycle).
+// Wave 3.1: Cycles 1-99 scale ore/rock/creature/boss durability, hazards,
 //   bonuses and score, and mix the cycle into stage RNG.
-// Controls: D-pad moves/digs, A Dig/Valve, B Sluice Pump (World 2 mastery
-//   verb: vents nearby floodwater and staggers creatures; A alone clears).
-// START/Home are handled by the shell. Deterministic, pure module.
+// Controls: D-pad moves/digs, A Dig/Valve, B Sluice Pump (World 2+ mastery
+//   verb: vents nearby floodwater and staggers creatures), X Seismic Charge
+//   (World 3+ mastery verb: cracks adjacent rock/ore and staggers foes).
+//   D-pad + A alone clears every stage. START/Home are shell-owned.
+// Deterministic, pure module.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
@@ -28,6 +36,7 @@ const LEFT = BUTTON_BITS.LEFT;
 const RIGHT = BUTTON_BITS.RIGHT;
 const A = BUTTON_BITS.A;
 const B = BUTTON_BITS.B;
+const X = BUTTON_BITS.X;
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
@@ -38,10 +47,10 @@ const TILE_W = 20;
 const TILE_H = 18;
 const OY = HUD_H;
 const START = { x: 1, y: 1 };
-const NUM_LEVELS = 6;
+const NUM_LEVELS = 12;
 const LEVEL_COUNT = NUM_LEVELS;
 const WORLD1_LAST_INDEX = 2;
-const NUM_WORLDS = 2;
+const NUM_WORLDS = 4;
 const START_LIVES = 3;
 const MAX_LIVES = 6;
 const MAX_SCORE = 99999999;
@@ -54,6 +63,8 @@ const ROCK_FALL = 0.24;
 const WORLDS = [
   { id: 1, name: "UPPER UNDERMINE" },
   { id: 2, name: "THE DROWNED WORKS" },
+  { id: 3, name: "OBSIDIAN GALLERY" },
+  { id: 4, name: "THE PRIMORDIAL VAULT" },
 ];
 // Transition / story beat timings (seconds). Gameplay freezes during beats.
 const LIFE_LOST_TIME = 0.95;
@@ -67,17 +78,59 @@ const SHAKE_TIME = 0.34;
 const PUMP_COOLDOWN = 4.5;
 const PUMP_RADIUS = 2;
 const PUMP_STUN_TIME = 1.6;
+const CHARGE_COOLDOWN = 4.2;
+const CHARGE_RADIUS = 1;
+const CHARGE_STUN_TIME = 1.5;
 
 const WORLD1_CLEAR_TEXT =
   "The Flooded Vault drains and the lift rises into daylight. World 1 is " +
   "secured — but the guild's oldest maps mark a drowned lower works beneath " +
   "the vault. Flint rides the ore-lift down into the Drowned Works.";
 
-const ENDING_MESSAGE =
+const WORLD2_CLEAR_TEXT =
   "The Abyssal Warden shatters and the Abyssal Reservoir drains into the deep " +
-  "sluice. The Drowned Works' lost ore and the guild's first engine rise to " +
-  "the surface. Flint climbs into daylight to the bells of Undermine — and a " +
-  "deeper seam still hums far below.";
+  "sluice. The Drowned Works' lost ore rides the lift to daylight — but the " +
+  "guild engine's hum points down, into the Obsidian Gallery.";
+
+const WORLD3_CLEAR_TEXT =
+  "The Cinder Colossus cools to black glass and the Molten Reliquary yields a " +
+  "living ember key. Below the reliquary floor, the Primordial Vault grinds " +
+  "open around its sleeping engine.";
+
+const WORLD_CLEAR_INFO = {
+  1: {
+    subtitle: "UPPER UNDERMINE SECURED",
+    text: WORLD1_CLEAR_TEXT,
+    nextWorld: 2,
+    nextName: "THE DROWNED WORKS",
+    nextStage: "2-1 BRINE SLUICE · NEW VERB: B SLUICE PUMP",
+    skip: "A / B SKIP — DESCEND TO THE DROWNED WORKS",
+    wait: "FLINT RIDES THE ORE-LIFT DOWN...",
+  },
+  2: {
+    subtitle: "THE DROWNED WORKS SECURED",
+    text: WORLD2_CLEAR_TEXT,
+    nextWorld: 3,
+    nextName: "OBSIDIAN GALLERY",
+    nextStage: "3-1 GLASSROOT GALLERY · NEW VERB: X SEISMIC CHARGE",
+    skip: "A / B SKIP — DESCEND TO THE OBSIDIAN GALLERY",
+    wait: "FLINT RIDES THE ORE-LIFT LOWER...",
+  },
+  3: {
+    subtitle: "OBSIDIAN GALLERY SECURED",
+    text: WORLD3_CLEAR_TEXT,
+    nextWorld: 4,
+    nextName: "THE PRIMORDIAL VAULT",
+    nextStage: "4-1 THE SUNKEN GAUNTLET · GRASK RETURNS",
+    skip: "A / B SKIP — DESCEND TO THE PRIMORDIAL VAULT",
+    wait: "THE EMBER KEY OPENS THE VAULT LIFT...",
+  },
+};
+
+const ENDING_MESSAGE =
+  "The Primordial Engine falls silent and the Vault's deep roots unwind. " +
+  "Flint carries the last ember key into daylight as Undermine's floods " +
+  "recede and the guild bells ring. Far below, a new cycle hums awake.";
 
 // ---------------------------------------------------------------------------
 // Original 5x7 pixel lettering for the title logo.
@@ -267,6 +320,199 @@ const PICKUP_SPRITES = {
 // ---------------------------------------------------------------------------
 // Three strata with original maps, palettes and hazards.
 // ---------------------------------------------------------------------------
+
+const PAL_OBSIDIAN = {
+  bg: "#0b0712",
+  hudBg: "#120a1a",
+  hudLine: "#3a2242",
+  hudBright: "#8a4a6a",
+  text: "#f2e8ef",
+  dim: "#b09ab0",
+  accent: "#ff9e6b",
+  danger: "#ff6b7a",
+  good: "#7cf0c0",
+  dirt: "#2f2438",
+  dirtTop: "#4a3858",
+  dirtBot: "#1a1322",
+  dirtSide: "#241a2c",
+  dirtSpeck: "#a07a9c",
+  dirtDark: "#140e1a",
+  floor: "#100a16",
+  floorTop: "#1d1328",
+  floorBot: "#08050c",
+  floorCrack: "#2a1b36",
+  bedrock: "#241c2a",
+  bedrockTop: "#3d2f46",
+  bedrockBot: "#120e18",
+  bedrockEdge: "#ff9e6b",
+  oreA: "#ffd0a0",
+  oreB: "#ffb070",
+  oreC: "#ff7a9c",
+  oreD: "#b84a6a",
+  oreGlow: "#fff2dc",
+  springFrame: "#33283a",
+  springRim: "#6a4a62",
+  springDark: "#120b16",
+  valveOn: "#5fd6a8",
+  valveOnHi: "#c0ffe8",
+  valveOff: "#d4607a",
+  valveOffHi: "#ffb6c4",
+  valveHub: "#ffd166",
+  drainFrame: "#261e2e",
+  drainInner: "#0a0610",
+  drainGrate: "#9a7a94",
+  drainWet: "#4a2a5c",
+  exitReady: "#7cf0c0",
+  exitReadyHi: "#e0fff8",
+  exitDark: "#0b2420",
+  exitLock: "#6a5678",
+  exitLockHi: "#b8a4c8",
+  bossA: "#ff7a4a",
+  bossB: "#ffd166",
+  bossGlow: "#fff2b0",
+  bossDark: "#3a1818",
+  bossDanger: "#ff5f6f",
+  rock: "#7a6078",
+  rockDark: "#3a2c3c",
+  rockHi: "#c4a8c0",
+  trim: "#08050c",
+};
+
+const PAL_OBSIDIAN_B = {
+  ...PAL_OBSIDIAN,
+  bg: "#120814",
+  hudBg: "#1a0b18",
+  hudLine: "#4a2840",
+  hudBright: "#9c5078",
+  accent: "#ffb347",
+  good: "#8fe0c0",
+  dirt: "#382434",
+  dirtTop: "#563a4c",
+  dirtBot: "#1f1320",
+  dirtSpeck: "#b88aa4",
+  oreB: "#ff8a70",
+  oreC: "#ffd166",
+  oreD: "#c98a3a",
+  bossA: "#ff5f6b",
+  bossB: "#ffb347",
+};
+
+const PAL_OBSIDIAN_C = {
+  ...PAL_OBSIDIAN,
+  bg: "#0c0508",
+  hudBg: "#14070a",
+  hudLine: "#45201f",
+  hudBright: "#9c4a3a",
+  accent: "#ffd166",
+  danger: "#ff5f5f",
+  dirt: "#402430",
+  dirtTop: "#603848",
+  dirtBot: "#221019",
+  dirtSpeck: "#c08a90",
+  oreA: "#ffe0b0",
+  oreB: "#ff9e6b",
+  oreC: "#ff6b8a",
+  bossA: "#ff7043",
+  bossB: "#ffd166",
+};
+
+const PAL_VAULT = {
+  bg: "#050c0e",
+  hudBg: "#071214",
+  hudLine: "#17363a",
+  hudBright: "#3f8a80",
+  text: "#e4f6ef",
+  dim: "#8fb3a8",
+  accent: "#9cffe0",
+  danger: "#ff6b8b",
+  good: "#8cffc0",
+  dirt: "#1e3434",
+  dirtTop: "#31524c",
+  dirtBot: "#102020",
+  dirtSide: "#172a2a",
+  dirtSpeck: "#7ab8a0",
+  dirtDark: "#0b1818",
+  floor: "#081414",
+  floorTop: "#102828",
+  floorBot: "#040b0c",
+  floorCrack: "#183434",
+  bedrock: "#14282a",
+  bedrockTop: "#224644",
+  bedrockBot: "#091617",
+  bedrockEdge: "#ffd166",
+  oreA: "#d6fff0",
+  oreB: "#9cffe0",
+  oreC: "#ffd166",
+  oreD: "#c9963f",
+  oreGlow: "#ffffff",
+  springFrame: "#1c3436",
+  springRim: "#3f6e6a",
+  springDark: "#071212",
+  valveOn: "#5fe0b0",
+  valveOnHi: "#c0fff0",
+  valveOff: "#d45b8f",
+  valveOffHi: "#ffb0d0",
+  valveHub: "#ffd166",
+  drainFrame: "#162a2e",
+  drainInner: "#040a0c",
+  drainGrate: "#7aa6a0",
+  drainWet: "#1a4f5c",
+  exitReady: "#ffd166",
+  exitReadyHi: "#fff6d0",
+  exitDark: "#2a200c",
+  exitLock: "#5d7a78",
+  exitLockHi: "#a8c8c0",
+  bossA: "#ffb347",
+  bossB: "#9cffe0",
+  bossGlow: "#ffffff",
+  bossDark: "#103030",
+  bossDanger: "#ff5f8f",
+  rock: "#5a7a74",
+  rockDark: "#2a3c3a",
+  rockHi: "#b0d0c4",
+  trim: "#040a0b",
+};
+
+const PAL_VAULT_B = {
+  ...PAL_VAULT,
+  bg: "#0d0808",
+  hudBg: "#160c0b",
+  hudLine: "#402424",
+  hudBright: "#a0524a",
+  accent: "#ffb347",
+  good: "#ffd166",
+  dirt: "#38282a",
+  dirtTop: "#563c3c",
+  dirtBot: "#1d1214",
+  dirtSpeck: "#b89080",
+  oreB: "#ffd166",
+  oreC: "#ff8a6b",
+  oreD: "#c05a3f",
+  bossA: "#ff6b5f",
+  bossB: "#ffd166",
+};
+
+const PAL_VAULT_C = {
+  ...PAL_VAULT,
+  bg: "#061014",
+  hudBg: "#08181c",
+  hudLine: "#1d4650",
+  hudBright: "#4fa8a0",
+  accent: "#ffe27a",
+  good: "#9cffe0",
+  dirt: "#203a44",
+  dirtTop: "#355c66",
+  dirtBot: "#10242a",
+  dirtSpeck: "#84c4c4",
+  oreA: "#ffffff",
+  oreB: "#9cffe0",
+  oreC: "#ffe27a",
+  oreD: "#d4a43f",
+  bossA: "#ffe27a",
+  bossB: "#9cffe0",
+  bossGlow: "#ffffff",
+  bossDanger: "#ff5f9f",
+};
 
 const LEVELS = [
   {
@@ -957,6 +1203,412 @@ const LEVELS = [
       trim: "#070914",
     },
   },
+  {
+    name: "GLASSROOT GALLERY",
+    style: "obsidian",
+    story: "Beneath the Drowned Works the rock turns to black glass. In Glassroot Gallery, Flint tests a seismic charge — X cracks nearby rock and ore and staggers creatures; D-pad and A still clear every seam.",
+    clearLine: "Glassroot Gallery's glass-ore is bagged and the root shafts settle. Ahead, smoke rises from Overseer Vale's Crucible.",
+    bannerTitle: "WORLD 3-1 · GLASSROOT GALLERY",
+    bannerLines: [
+      "NEW: X SEISMIC CHARGE cracks nearby rock/ore and staggers foes.",
+      "Eight glass-ore veins. Two valves. D-pad + A alone still clears.",
+    ],
+    time: 85,
+    ore: 8,
+    oreScore: 115,
+    clearBonus: 600,
+    waterRadius: 3,
+    spreadInterval: 0.74,
+    recedeInterval: 0.1,
+    drainInterval: 0.23,
+    verbHint: "charge",
+    map: [
+      "================",
+      "=....#...#....#=",
+      "=.#O#..#..#O#..=",
+      "=..#..VS.#....#=",
+      "=.O#..#..#..#O.=",
+      "=..#..#VS.#....=",
+      "=.#O#.#..#.#O#.=",
+      "=..#..D..#D..#.=",
+      "=..#O#....#O#..=",
+      "=...#...#...#..=",
+      "=....#.......E.=",
+      "================",
+    ],
+    springs: [
+      { x: 7, y: 3, valve: { x: 6, y: 3 }, offset: 0.85 },
+      { x: 8, y: 5, valve: { x: 7, y: 5 }, offset: 1.25 },
+    ],
+    drains: [{ x: 6, y: 7 }, { x: 10, y: 7 }],
+    pickups: [
+      { x: 2, y: 1, type: "speed" },
+      { x: 13, y: 1, type: "lantern" },
+      { x: 5, y: 4, type: "shield" },
+      { x: 10, y: 4, type: "life" },
+      { x: 2, y: 9, type: "x2" },
+    ],
+    enemies: [
+      { x: 7, y: 1, type: "bat" },
+      { x: 8, y: 8, type: "crab" },
+      { x: 10, y: 9, type: "bat" },
+    ],
+    rocks: [
+      { x: 8, y: 4 },
+      { x: 8, y: 6 },
+      { x: 5, y: 9 },
+    ],
+    boss: null,
+    rival: null,
+    waterColors: [
+      { bright: "#ff8844", deep: "#7a2a12", wave: "#ffd0a0", mid: "#ffb070" },
+      { bright: "#a06bff", deep: "#4a2a8a", wave: "#e0d0ff", mid: "#c09cff" },
+    ],
+    pal: PAL_OBSIDIAN,
+  },
+  {
+    name: "OVERSEER VALE'S CRUCIBLE",
+    style: "crucible",
+    story: "Overseer Vale runs the Crucible's glass furnaces and has turned its creatures loose to keep the ember seam for herself. Out-dig the overseer, crack her rig, and open the road to the Molten Reliquary.",
+    clearLine: "Overseer Vale's rig collapses in a shower of sparks and she retreats toward the Reliquary. The Crucible gate grinds open.",
+    bannerTitle: "WORLD 3-2 · OVERSEER VALE'S CRUCIBLE",
+    bannerLines: [
+      "RIVAL: OVERSEER VALE stalks the Crucible and slams telegraphed tiles.",
+      "Ten ore veins, three springs, elite creatures. A (or X / B) drives her off.",
+    ],
+    time: 110,
+    ore: 10,
+    oreScore: 120,
+    clearBonus: 1000,
+    waterRadius: 4,
+    spreadInterval: 0.6,
+    recedeInterval: 0.09,
+    drainInterval: 0.22,
+    map: [
+      "================",
+      "=..#...#...#...=",
+      "=.#O#..#O#..#O#=",
+      "=..#SV#.#.#SV#.=",
+      "=.O#..#O#..#O#.=",
+      "=..#..#...#..#.=",
+      "=.#O#..#...#O#.=",
+      "=..#.DSV.#.D.#.=",
+      "=..#O#.....#O#.=",
+      "=...SV#...#..#.=",
+      "=....#.......E.=",
+      "================",
+    ],
+    springs: [
+      { x: 4, y: 3, valve: { x: 5, y: 3 }, offset: 0.95 },
+      { x: 11, y: 3, valve: { x: 12, y: 3 }, offset: 1.35 },
+      { x: 6, y: 7, valve: { x: 7, y: 7 }, offset: 1.75 },
+      { x: 4, y: 9, valve: { x: 5, y: 9 }, offset: 2.05 },
+    ],
+    drains: [{ x: 5, y: 7 }, { x: 11, y: 7 }],
+    pickups: [
+      { x: 2, y: 1, type: "speed" },
+      { x: 13, y: 1, type: "lantern" },
+      { x: 4, y: 1, type: "shield" },
+      { x: 10, y: 4, type: "x2" },
+      { x: 7, y: 9, type: "life" },
+    ],
+    enemies: [
+      { x: 5, y: 1, type: "bat" },
+      { x: 12, y: 1, type: "crab" },
+      { x: 8, y: 5, type: "bat", elite: true },
+      { x: 9, y: 9, type: "crab" },
+    ],
+    rocks: [
+      { x: 7, y: 5 },
+      { x: 8, y: 8 },
+      { x: 8, y: 9 },
+    ],
+    boss: null,
+    rival: { name: "OVERSEER VALE", x: 10, y: 6, hp: 4, interval: 2.1, warn: 0.8, range: 4 },
+    waterColors: [
+      { bright: "#ff9e4a", deep: "#7a3a12", wave: "#ffe0b0", mid: "#ffb870" },
+      { bright: "#d05a8a", deep: "#5a1a3a", wave: "#ffc0dc", mid: "#ff86b0" },
+      { bright: "#a06bff", deep: "#4a2a8a", wave: "#e0d0ff", mid: "#c09cff" },
+    ],
+    pal: PAL_OBSIDIAN_B,
+  },
+  {
+    name: "MOLTEN RELIQUARY",
+    style: "reliquary",
+    story: "At the gallery's heart, the Molten Reliquary feeds heat into every furnace above. Cool the Cinder Colossus, haul its twelve glass-ore veins, and claim the living ember key.",
+    clearLine: "The Cinder Colossus cools to black glass. The living ember key drops into Flint's pack as the reliquary floor opens downward.",
+    bannerTitle: "WORLD 3-3 · MOLTEN RELIQUARY",
+    bannerLines: [
+      "Twelve glass-ore veins. Four valves. Elite creatures and the CINDER COLOSSUS.",
+      "Cool the Colossus to unseal the lift — claim the ember key and descend.",
+    ],
+    time: 120,
+    ore: 12,
+    oreScore: 130,
+    clearBonus: 1600,
+    waterRadius: 4,
+    spreadInterval: 0.5,
+    recedeInterval: 0.085,
+    drainInterval: 0.2,
+    map: [
+      "================",
+      "=....#O#...#O#.=",
+      "=.#O#..#VS#..#.=",
+      "=..#O#...#O#..#=",
+      "=.#..#SV...#.#.=",
+      "=..#...#G..#O..=",
+      "=.#O#.#VS#..#O.=",
+      "=..#O.DD...#O#.=",
+      "=.#..#SV...#.#.=",
+      "=..#O..D..D...#=",
+      "=.#O#........E.=",
+      "================",
+    ],
+    springs: [
+      { x: 9, y: 2, valve: { x: 8, y: 2 }, offset: 1.0 },
+      { x: 6, y: 4, valve: { x: 7, y: 4 }, offset: 1.3 },
+      { x: 8, y: 6, valve: { x: 7, y: 6 }, offset: 1.65 },
+      { x: 6, y: 8, valve: { x: 7, y: 8 }, offset: 2.0 },
+    ],
+    drains: [{ x: 6, y: 7 }, { x: 7, y: 7 }, { x: 7, y: 9 }, { x: 10, y: 9 }],
+    pickups: [
+      { x: 2, y: 1, type: "speed" },
+      { x: 14, y: 1, type: "lantern" },
+      { x: 10, y: 5, type: "shield" },
+      { x: 9, y: 8, type: "x2" },
+      { x: 2, y: 9, type: "life" },
+    ],
+    enemies: [
+      { x: 10, y: 1, type: "bat", elite: true },
+      { x: 12, y: 4, type: "bat" },
+      { x: 9, y: 9, type: "crab", elite: true },
+      { x: 10, y: 8, type: "crab" },
+    ],
+    rocks: [
+      { x: 8, y: 3 },
+      { x: 9, y: 7 },
+      { x: 8, y: 8 },
+    ],
+    boss: { name: "CINDER COLOSSUS", x: 8, y: 5, hp: 5, interval: 2.1, warn: 0.8, range: 4 },
+    rival: null,
+    waterColors: [
+      { bright: "#ff6b3a", deep: "#7a1e10", wave: "#ffd0a0", mid: "#ff9860" },
+      { bright: "#ffb347", deep: "#8a4a12", wave: "#fff0c0", mid: "#ffd070" },
+      { bright: "#a06bff", deep: "#4a2a8a", wave: "#e0d0ff", mid: "#c09cff" },
+      { bright: "#ff5f8a", deep: "#6a1a3a", wave: "#ffc0d8", mid: "#ff86ac" },
+    ],
+    pal: PAL_OBSIDIAN_C,
+  },
+  {
+    name: "THE SUNKEN GAUNTLET",
+    style: "gauntlet",
+    story: "The ember key wakes a rusted lift into the Primordial Vault. Its first gallery is a gauntlet of old mining traps: four springs, elite vermin, loose ceiling rock and twelve pale ore veins.",
+    clearLine: "The Sunken Gauntlet falls quiet. Beyond the last bulkhead, someone has barricaded the vault door — familiar bootprints cross the dust.",
+    bannerTitle: "WORLD 4-1 · THE SUNKEN GAUNTLET",
+    bannerLines: [
+      "Twelve pale-ore veins. Four valves. Elite creatures and heavy cave-ins.",
+      "No rival yet — cut through the gauntlet and reach the vault bulkhead.",
+    ],
+    time: 115,
+    ore: 12,
+    oreScore: 135,
+    clearBonus: 1700,
+    waterRadius: 4,
+    spreadInterval: 0.48,
+    recedeInterval: 0.085,
+    drainInterval: 0.2,
+    map: [
+      "================",
+      "=.....#....#..O=",
+      "=.#O#..#.#O#..#=",
+      "=..#SV#.#.#SV#.=",
+      "=.O#..#O#O#..#.=",
+      "=..#..#.#..#..#=",
+      "=.#O#..#.#O#O#.=",
+      "=..#.DSV.#.D.#.=",
+      "=.O#O#.....#O#.=",
+      "=...SV#...#..#.=",
+      "=....#.......E.=",
+      "================",
+    ],
+    springs: [
+      { x: 4, y: 3, valve: { x: 5, y: 3 }, offset: 1.0 },
+      { x: 11, y: 3, valve: { x: 12, y: 3 }, offset: 1.3 },
+      { x: 6, y: 7, valve: { x: 7, y: 7 }, offset: 1.65 },
+      { x: 4, y: 9, valve: { x: 5, y: 9 }, offset: 2.0 },
+    ],
+    drains: [{ x: 5, y: 7 }, { x: 11, y: 7 }],
+    pickups: [
+      { x: 2, y: 1, type: "speed" },
+      { x: 13, y: 1, type: "lantern" },
+      { x: 5, y: 5, type: "shield" },
+      { x: 10, y: 5, type: "x2" },
+      { x: 14, y: 9, type: "life" },
+    ],
+    enemies: [
+      { x: 3, y: 1, type: "bat" },
+      { x: 10, y: 1, type: "crab" },
+      { x: 12, y: 4, type: "bat", elite: true },
+      { x: 12, y: 5, type: "bat" },
+      { x: 8, y: 9, type: "crab", elite: true },
+    ],
+    rocks: [
+      { x: 7, y: 3 },
+      { x: 8, y: 8 },
+      { x: 7, y: 9 },
+    ],
+    boss: null,
+    rival: null,
+    waterColors: [
+      { bright: "#3fd0a8", deep: "#125a4a", wave: "#c8fff0", mid: "#7ce8c8" },
+      { bright: "#3a8fe8", deep: "#1b3c8c", wave: "#b0d6ff", mid: "#6ab0f5" },
+      { bright: "#7a6ff0", deep: "#352b82", wave: "#d0c4ff", mid: "#a08cf7" },
+      { bright: "#5fd0e0", deep: "#165a6a", wave: "#d0fbff", mid: "#8ce8f0" },
+    ],
+    pal: PAL_VAULT,
+  },
+  {
+    name: "GRASK'S LAST STAND",
+    style: "stand",
+    story: "Foreman Grask beat Flint to the Vault and has rigged its door with every charge he has left. This time there is no shaft to retreat up — crack his rig and break the last barricade.",
+    clearLine: "Foreman Grask's rig finally gives out. He drops his detonator and steps aside — the Primordial Engine's chamber lies open.",
+    bannerTitle: "WORLD 4-2 · GRASK'S LAST STAND",
+    bannerLines: [
+      "REMATCH: FOREMAN GRASK is faster, tougher and guards the vault door.",
+      "Eleven pale-ore veins, four springs and elite creatures. Drive him off for good.",
+    ],
+    time: 120,
+    ore: 11,
+    oreScore: 140,
+    clearBonus: 2000,
+    waterRadius: 4,
+    spreadInterval: 0.46,
+    recedeInterval: 0.08,
+    drainInterval: 0.19,
+    map: [
+      "================",
+      "=..#...#...#..#=",
+      "=.#O#.#O#.#O#.#=",
+      "=..#SV#..#..VS.=",
+      "=.O#..#O#O#..#.=",
+      "=..#..#.#..#..#=",
+      "=.#O#.#....#O#.=",
+      "=..#.DSV.#.D.#.=",
+      "=.O#O#..#O#..#.=",
+      "=...SV#...#..#.=",
+      "=....#.......E.=",
+      "================",
+    ],
+    springs: [
+      { x: 4, y: 3, valve: { x: 5, y: 3 }, offset: 1.0 },
+      { x: 13, y: 3, valve: { x: 12, y: 3 }, offset: 1.35 },
+      { x: 6, y: 7, valve: { x: 7, y: 7 }, offset: 1.7 },
+      { x: 4, y: 9, valve: { x: 5, y: 9 }, offset: 2.05 },
+    ],
+    drains: [{ x: 5, y: 7 }, { x: 11, y: 7 }],
+    pickups: [
+      { x: 2, y: 1, type: "speed" },
+      { x: 12, y: 1, type: "lantern" },
+      { x: 12, y: 4, type: "shield" },
+      { x: 10, y: 5, type: "x2" },
+      { x: 14, y: 9, type: "life" },
+    ],
+    enemies: [
+      { x: 5, y: 1, type: "bat", elite: true },
+      { x: 9, y: 1, type: "crab" },
+      { x: 12, y: 5, type: "bat" },
+      { x: 13, y: 5, type: "crab", elite: true },
+    ],
+    rocks: [
+      { x: 4, y: 5 },
+      { x: 7, y: 5 },
+      { x: 7, y: 8 },
+    ],
+    boss: null,
+    rival: { name: "FOREMAN GRASK", x: 10, y: 6, hp: 5, interval: 1.9, warn: 0.75, range: 4 },
+    waterColors: [
+      { bright: "#e8a04a", deep: "#7a4a18", wave: "#ffe4b8", mid: "#ffc070" },
+      { bright: "#ff6b5f", deep: "#6a1e18", wave: "#ffc8b8", mid: "#ff9070" },
+      { bright: "#3fd0a8", deep: "#125a4a", wave: "#c8fff0", mid: "#7ce8c8" },
+    ],
+    pal: PAL_VAULT_B,
+  },
+  {
+    name: "THE PRIMORDIAL ENGINE",
+    style: "engine",
+    story: "At the root of the Primordial Vault, the guild's first engine still turns — and it does not intend to stop. Crack its three phases, haul the fifteen core-ore veins and end the long dig.",
+    clearLine: "The Primordial Engine falls silent. Its roots unwind and the Vault's last ore rises toward daylight.",
+    bannerTitle: "WORLD 4-3 · THE PRIMORDIAL ENGINE",
+    bannerLines: [
+      "FINAL CORE: THE PRIMORDIAL ENGINE shifts through THREE phases.",
+      "Fifteen core-ore veins, four valves, elite guards. A alone can finish the dig.",
+    ],
+    time: 135,
+    ore: 15,
+    oreScore: 150,
+    clearBonus: 3000,
+    waterRadius: 4,
+    spreadInterval: 0.44,
+    recedeInterval: 0.08,
+    drainInterval: 0.18,
+    map: [
+      "================",
+      "=....#O#...#O#.=",
+      "=.O#..#VS#..#O#=",
+      "=..#O#..#O#..#.=",
+      "=.#..#SV...#.#.=",
+      "=..#O..#G..#O..=",
+      "=.#O#.#VS#..#O.=",
+      "=..#O.DD...#O#.=",
+      "=.#O#..VS..#.#.=",
+      "=..#O..D..D...#=",
+      "=.#O#........E.=",
+      "================",
+    ],
+    springs: [
+      { x: 8, y: 2, valve: { x: 7, y: 2 }, offset: 1.0 },
+      { x: 6, y: 4, valve: { x: 7, y: 4 }, offset: 1.3 },
+      { x: 8, y: 6, valve: { x: 7, y: 6 }, offset: 1.6 },
+      { x: 8, y: 8, valve: { x: 7, y: 8 }, offset: 1.95 },
+    ],
+    drains: [{ x: 6, y: 7 }, { x: 7, y: 7 }, { x: 7, y: 9 }, { x: 10, y: 9 }],
+    pickups: [
+      { x: 2, y: 1, type: "speed" },
+      { x: 14, y: 1, type: "lantern" },
+      { x: 10, y: 5, type: "shield" },
+      { x: 12, y: 3, type: "x2" },
+      { x: 2, y: 9, type: "life" },
+    ],
+    enemies: [
+      { x: 10, y: 1, type: "bat", elite: true },
+      { x: 6, y: 5, type: "crab", elite: true },
+      { x: 8, y: 9, type: "bat" },
+      { x: 12, y: 8, type: "crab", elite: true },
+    ],
+    rocks: [
+      { x: 7, y: 3 },
+      { x: 9, y: 7 },
+      { x: 6, y: 9 },
+    ],
+    boss: {
+      name: "THE PRIMORDIAL ENGINE",
+      x: 8,
+      y: 5,
+      hp: 6,
+      interval: 2.0,
+      warn: 0.78,
+      range: 5,
+      phases: 3,
+    },
+    rival: null,
+    waterColors: [
+      { bright: "#5fd6e8", deep: "#165a7a", wave: "#d0fbff", mid: "#8ce8f5" },
+      { bright: "#3fd0a8", deep: "#125a4a", wave: "#c8fff0", mid: "#7ce8c8" },
+      { bright: "#ffd166", deep: "#7a5a1a", wave: "#fff2c0", mid: "#ffe090" },
+      { bright: "#a06bff", deep: "#4a2a8a", wave: "#e0d0ff", mid: "#c09cff" },
+    ],
+    pal: PAL_VAULT_C,
+  },
 ];
 
 const FAIL_MESSAGES = {
@@ -1112,6 +1764,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let multTimer = 0;
   let pumpCd = 0;
   let pumpFlash = 0;
+  let chargeCd = 0;
+  let chargeFlash = 0;
   let verbHintTimer = 0;
   let toast = null;
   let banner = null;
@@ -1343,6 +1997,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           interval: cfg.boss.interval / tuning.pressureMul,
           warn: cfg.boss.warn / Math.sqrt(tuning.pressureMul),
           range: cfg.boss.range,
+          phase: 1,
+          phaseCount: Math.max(1, cfg.boss.phases || 1),
         }
       : null;
     rival = cfg.rival
@@ -1386,7 +2042,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     multTimer = 0;
     pumpCd = 0;
     pumpFlash = 0;
-    verbHintTimer = world === 2 && stage === 1 ? 14 : 0;
+    chargeCd = 0;
+    chargeFlash = 0;
+    verbHintTimer = cfg.verbHint ? 14 : 0;
     toast = null;
     beat = null;
     timeLeft = cfg.time;
@@ -1449,6 +2107,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!def) return null;
     const worldN = Math.floor((levelN - 1) / 3) + 1;
     const stageN = ((levelN - 1) % 3) + 1;
+    if (worldN < 1 || worldN > NUM_WORLDS) return null;
     if (Number(raw.world) !== worldN || Number(raw.stage) !== stageN) return null;
     const seedN = Number(raw.seed);
     if (!Number.isFinite(seedN)) return null;
@@ -1514,6 +2173,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     multTimer = 0;
     pumpCd = 0;
     pumpFlash = 0;
+    chargeCd = 0;
+    chargeFlash = 0;
     verbHintTimer = 0;
     toast = null;
     banner = null;
@@ -1613,7 +2274,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     };
     if (final) {
       lives = 0;
-      message = FAIL_MESSAGES[cause] || "Flint fell in the Undermine.";
+      if (cause === "boss" && boss) {
+        message = `${boss.name}'s shockwave sealed Flint out of ${cfg.name}.`;
+      } else if (cause === "rival" && rival) {
+        message = `${rival.name}'s slam drove Flint out of ${cfg.name}.`;
+      } else {
+        message = FAIL_MESSAGES[cause] || "Flint fell in the Undermine.";
+      }
+      beat.failMessage = message;
     } else {
       message = `${beat.causeLabel} HIT — ${lives} ${lives === 1 ? "LIFE" : "LIVES"} LEFT`;
     }
@@ -1662,6 +2330,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       bonus,
       pendingIndex,
       cascadeTimer: 0.1,
+      world: kind === "worldclear" ? world : undefined,
     };
     banner = null;
     toast = null;
@@ -1678,7 +2347,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       };
       message = ENDING_MESSAGE;
     } else if (kind === "worldclear") {
-      message = WORLD1_CLEAR_TEXT;
+      message = (WORLD_CLEAR_INFO[world] || WORLD_CLEAR_INFO[1]).text;
     } else {
       message = cfg.clearLine || `${cfg.name} cleared.`;
     }
@@ -1725,7 +2394,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (boss && boss.alive) {
         showToast(`ALL ORE FOUND — BREAK THE ${boss.name}!`, cfg.pal.accent);
       } else if (rival && rival.alive) {
-        showToast("ALL ORE FOUND — BEAT FOREMAN GRASK!", cfg.pal.accent);
+        showToast(`ALL ORE FOUND — BEAT ${rival.name}!`, cfg.pal.accent);
       } else {
         showToast("ALL ORE FOUND — REACH THE LIFT!", cfg.pal.good);
       }
@@ -1801,7 +2470,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     spawnFloater(cell.x, cell.y, `+${total}`, cfg.pal.accent);
     if (levelIndex >= NUM_LEVELS - 1) {
       startClearBeat("campaign", total, -1);
-    } else if (levelIndex === WORLD1_LAST_INDEX) {
+    } else if (levelIndex % 3 === 2) {
       startClearBeat("worldclear", total, levelIndex + 1);
     } else {
       startClearBeat("stageclear", total, levelIndex + 1);
@@ -1816,7 +2485,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   // -- World 2 mastery verb: Sluice Pump (B) ---------------------------------
 
   function tryPump(input) {
-    if (world !== 2 || pumpCd > 0 || state !== "playing" || beat) return false;
+    if (world < 2 || pumpCd > 0 || state !== "playing" || beat) return false;
     if (!isHit(input, B)) return false;
     pumpCd = Math.max(1.2, PUMP_COOLDOWN / tuning.bonusMul);
     pumpFlash = 0.45;
@@ -1880,6 +2549,81 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     showToast(
       cleared > 0 ? "SLUICE PUMP — FLOOD VENTED!" : stunned > 0 ? "SLUICE PUMP — CREATURES STAGGERED!" : "SLUICE PUMP!",
       "#8fe3ff",
+    );
+    return true;
+  }
+
+  // -- World 3 mastery verb: Seismic Charge (X) ------------------------------
+
+  function tryCharge(input) {
+    if (world < 3 || chargeCd > 0 || state !== "playing" || beat) return false;
+    if (!isHit(input, X)) return false;
+    chargeCd = Math.max(1.2, CHARGE_COOLDOWN / tuning.bonusMul);
+    chargeFlash = 0.45;
+    const cell = playerCell();
+    const targets = [
+      { x: cell.x + 1, y: cell.y },
+      { x: cell.x - 1, y: cell.y },
+      { x: cell.x, y: cell.y + 1 },
+      { x: cell.x, y: cell.y - 1 },
+    ];
+    let cracked = 0;
+    for (const t of targets) {
+      if (!inBounds(t.x, t.y)) continue;
+      const tt = tileAt(t.x, t.y);
+      if (tt === "#" || tt === "O") {
+        if (digTile(t.x, t.y)) cracked += 1;
+      }
+    }
+    let stunned = 0;
+    for (const e of enemies) {
+      if (e.dead) continue;
+      const d = Math.abs(e.x - cell.x) + Math.abs(e.y - cell.y);
+      if (d <= CHARGE_RADIUS + 1) {
+        e.stun = Math.max(e.stun, CHARGE_STUN_TIME);
+        e.moving = false;
+        e.t = 0;
+        e.px = e.x;
+        e.py = e.y;
+        stunned += 1;
+      }
+    }
+    if (rival && rival.alive) {
+      const d = Math.abs(rival.x - cell.x) + Math.abs(rival.y - cell.y);
+      if (d <= CHARGE_RADIUS + 1.5) {
+        rival.stun = Math.max(rival.stun, CHARGE_STUN_TIME + 0.3);
+        rival.telegraph = 0;
+        rival.pulse = 0;
+        rival.dangerTiles = [];
+        rival.attackTimer = Math.max(rival.attackTimer, 1.2);
+        stunned += 1;
+      }
+    }
+    if (boss && boss.alive) {
+      const d = Math.abs(boss.x - cell.x) + Math.abs(boss.y - cell.y);
+      if (d <= CHARGE_RADIUS + 1.5) {
+        boss.telegraph = 0;
+        boss.pulse = 0;
+        boss.dangerTiles = [];
+        boss.attackTimer = Math.max(boss.attackTimer, 1.1);
+        stunned += 1;
+      }
+    }
+    const reward = addScore(cracked * 3);
+    spawnBurst(cell.x, cell.y, ["#ffd166", "#ff9e6b", "#ffffff", cfg.pal.good], 12, 68);
+    spawnFloater(
+      cell.x,
+      cell.y,
+      reward > 0 ? `CHARGE +${reward}` : stunned > 0 ? "CHARGE STAGGER!" : "CHARGE!",
+      "#ffd166",
+    );
+    showToast(
+      cracked > 0
+        ? "SEISMIC CHARGE — ROCK & ORE CRACKED!"
+        : stunned > 0
+          ? "SEISMIC CHARGE — CREATURES STAGGERED!"
+          : "SEISMIC CHARGE!",
+      "#ffd166",
     );
     return true;
   }
@@ -2005,12 +2749,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       spawnBurst(rival.x, rival.y, [cfg.pal.bossA, cfg.pal.bossB, "#ffffff", cfg.pal.accent], 28, 98);
       spawnFloater(rival.x, rival.y, `+${bonus}`, cfg.pal.accent);
       pickups.push({ x: rival.x, y: rival.y, type: "x2", taken: false, phase: 2.1 });
-      showToast("FOREMAN GRASK DRIVEN OFF — SUMP UNSEALED!", cfg.pal.accent);
+      showToast(
+        rival.name === "FOREMAN GRASK"
+          ? "FOREMAN GRASK DRIVEN OFF — SUMP UNSEALED!"
+          : `${rival.name} DRIVEN OFF — EXIT UNSEALED!`,
+        cfg.pal.accent,
+      );
       message = cfg.clearLine || "Foreman Grask retreats up the old shaft.";
     } else {
       rival.stun = 0.9;
       rival.attackTimer = Math.max(rival.attackTimer, 1.3);
-      showToast(`FOREMAN GRASK RIG ${rival.hp}/${rival.maxHp}`, cfg.pal.danger);
+      showToast(`${rival.name} RIG ${rival.hp}/${rival.maxHp}`, cfg.pal.danger);
     }
   }
 
@@ -2178,10 +2927,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function buildBossDanger() {
     const list = [];
-    for (let dy = -2; dy <= 2; dy++) {
-      for (let dx = -2; dx <= 2; dx++) {
+    const phase = boss.phaseCount > 1 ? boss.phase : 1;
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
         const md = Math.abs(dx) + Math.abs(dy);
-        if (md < 1 || md > 2) continue;
+        if (md < 1) continue;
+        const inRing = md <= 2;
+        const inCross = phase >= 2 && md === 3 && (dx === 0 || dy === 0);
+        const inWide = phase >= 3 && md === 3;
+        if (!inRing && !inCross && !inWide) continue;
         const x = boss.x + dx;
         const y = boss.y + dy;
         if (!inBounds(x, y)) continue;
@@ -2191,6 +2945,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
     return list;
+  }
+
+  function bossAttackInterval() {
+    const phase = boss.phaseCount > 1 ? boss.phase : 1;
+    return boss.interval / (1 + 0.18 * (phase - 1));
   }
 
   function updateBoss(dt) {
@@ -2216,14 +2975,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (boss.pulse <= 0) {
         boss.pulse = 0;
         boss.dangerTiles = [];
-        boss.attackTimer = boss.interval;
+        boss.attackTimer = bossAttackInterval();
       }
     } else {
       boss.attackTimer -= dt;
       if (boss.attackTimer <= 0) {
         if (Math.abs(pc.x - boss.x) + Math.abs(pc.y - boss.y) <= boss.range) {
           boss.dangerTiles = buildBossDanger();
-          boss.telegraph = boss.warn;
+          const phase = boss.phaseCount > 1 ? boss.phase : 1;
+          boss.telegraph = boss.warn / (1 + 0.08 * (phase - 1));
         } else {
           boss.attackTimer = 0.55;
         }
@@ -2255,7 +3015,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       message = cfg.clearLine || `${boss.name} defeated — exit unsealed!`;
     } else {
-      showToast(`${boss.name} ARMOR ${boss.hp}/${boss.maxHp}`, cfg.pal.danger);
+      const phaseSize = Math.max(1, Math.ceil(boss.maxHp / boss.phaseCount));
+      const nextPhase = Math.min(
+        boss.phaseCount,
+        1 + Math.floor((boss.maxHp - boss.hp) / phaseSize),
+      );
+      if (nextPhase > boss.phase) {
+        boss.phase = nextPhase;
+        boss.hitFlash = 0.5;
+        spawnBurst(
+          boss.x,
+          boss.y,
+          [cfg.pal.bossA, cfg.pal.bossB, cfg.pal.bossGlow, "#ffffff"],
+          22,
+          88,
+        );
+        showToast(`${boss.name} — PHASE ${boss.phase}/${boss.phaseCount}!`, cfg.pal.accent);
+      } else {
+        showToast(`${boss.name} ARMOR ${boss.hp}/${boss.maxHp}`, cfg.pal.danger);
+      }
       boss.telegraph = 0;
       boss.pulse = 0;
       boss.dangerTiles = [];
@@ -2526,7 +3304,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       exitHint = 1.6;
       if (boss && boss.alive) exitHintText = `EXIT SEALED — BREAK THE ${boss.name}`;
-      else if (rival && rival.alive) exitHintText = "SUMP SEALED — BEAT FOREMAN GRASK";
+      else if (rival && rival.alive) exitHintText = rival.name === "FOREMAN GRASK" ? "SUMP SEALED — BEAT FOREMAN GRASK" : `EXIT SEALED — BEAT ${rival.name}`;
       else if (ore < oreTotal) exitHintText = `NEED ${oreTotal - ore} MORE ORE`;
       else exitHintText = "EXIT STILL SEALED";
     }
@@ -2584,7 +3362,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else if (b.type === "defeat") {
       beat = null;
       state = "over";
-      message = FAIL_MESSAGES[b.cause] || "Flint fell in the Undermine.";
+      message = b.failMessage || FAIL_MESSAGES[b.cause] || "Flint fell in the Undermine.";
     } else if (b.type === "stageclear" || b.type === "worldclear") {
       const pending = b.pendingIndex;
       beat = null;
@@ -2628,6 +3406,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (multTimer > 0) multTimer = Math.max(0, multTimer - dt);
     if (pumpCd > 0) pumpCd = Math.max(0, pumpCd - dt);
     if (pumpFlash > 0) pumpFlash = Math.max(0, pumpFlash - dt);
+    if (chargeCd > 0) chargeCd = Math.max(0, chargeCd - dt);
+    if (chargeFlash > 0) chargeFlash = Math.max(0, chargeFlash - dt);
     if (verbHintTimer > 0) verbHintTimer = Math.max(0, verbHintTimer - dt);
     if (toast) {
       toast.timer -= dt;
@@ -2656,8 +3436,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     updateEnemies(dt);
     if (beat || state !== "playing") return;
 
-    // World 2 mastery verb: B Sluice Pump (optional; A-alone still clears).
+    // World 2+ mastery verb: B Sluice Pump (optional; A-alone still clears).
     tryPump(input);
+    if (beat || state !== "playing") return;
+
+    // World 3+ mastery verb: X Seismic Charge (optional; A-alone still clears).
+    tryCharge(input);
     if (beat || state !== "playing") return;
 
     // Edge-triggered pick swing (buffered briefly so it fires on tile arrival).
@@ -3203,6 +3987,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       for (let i = 0; i < boss.maxHp; i++) {
         rect(ctx, x + 2 + i * 6, pipY, 5, 2, i < boss.hp ? p.bossB : p.hudLine);
       }
+      if (boss.phaseCount > 1) {
+        text(ctx, `P${boss.phase}/${boss.phaseCount}`, x + TILE_W / 2, Math.max(OY + 1, pipY - 8), {
+          color: p.bossB,
+          size: 6,
+          align: "center",
+        });
+      }
       if (boss.telegraph > 0 || boss.pulse > 0) {
         for (const t of boss.dangerTiles) {
           const tx = t.x * TILE_W;
@@ -3330,6 +4121,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const r2 = Math.max(2, r - 7);
       rect(ctx, cx - r2, cy - 1, r2 * 2, 2, "rgba(184,251,255,0.5)");
       rect(ctx, cx - 1, cy - r2, 2, r2 * 2, "rgba(184,251,255,0.5)");
+    }
+    if (chargeFlash > 0) {
+      const prog = 1 - Math.max(0, Math.min(1, chargeFlash / 0.45));
+      const r = Math.round(5 + prog * 26);
+      const col = chargeFlash > 0.22 ? "#ffe27a" : "#ff9e6b";
+      for (let i = 0; i < 4; i++) {
+        const dx = i === 0 ? 1 : i === 1 ? -1 : 0;
+        const dy = i === 2 ? 1 : i === 3 ? -1 : 0;
+        rect(ctx, cx + dx * r - 2, cy + dy * r - 2, 4, 4, col);
+        rect(ctx, cx + dx * (r - 5) - 1, cy + dy * (r - 5) - 1, 2, 2, cfg.pal.bossB);
+      }
+      rect(ctx, cx - r, cy - 1, r * 2, 2, "rgba(255,209,102,0.45)");
+      rect(ctx, cx - 1, cy - r, 2, r * 2, "rgba(255,209,102,0.45)");
     }
     if (beat && (beat.type === "hit" || beat.type === "defeat")) {
       // Visible impact flash + debris halo around the downed miner.
@@ -3459,19 +4263,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return;
     }
     if (b.type === "worldclear") {
+      const clearedWorld = b.world ?? world;
+      const info = WORLD_CLEAR_INFO[clearedWorld] || WORLD_CLEAR_INFO[1];
       rect(ctx, 0, OY, W, H - OY, "rgba(4,8,12,0.4)");
       const bx = 14;
       const by = 26;
       const bw = 292;
       const bh = 174;
       drawPanel(ctx, bx, by, bw, bh, "rgba(9,14,18,0.94)", "#6b4a2a", p.accent);
-      text(ctx, "WORLD 1 CLEAR", W / 2, by + 8, { color: p.accent, size: 18, align: "center" });
-      text(ctx, "UPPER UNDERMINE SECURED", W / 2, by + 31, {
+      text(ctx, `WORLD ${clearedWorld} CLEAR`, W / 2, by + 8, { color: p.accent, size: 18, align: "center" });
+      text(ctx, info.subtitle, W / 2, by + 31, {
         color: p.good,
         size: 9,
         align: "center",
       });
-      const story = wrapLines(WORLD1_CLEAR_TEXT, 50).slice(0, 5);
+      const story = wrapLines(info.text, 50).slice(0, 5);
       for (let i = 0; i < story.length; i++) {
         text(ctx, story[i], W / 2, by + 47 + i * 10, {
           color: p.text,
@@ -3487,25 +4293,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (cycle > 1) {
         text(ctx, `CYCLE ${cycle}`, W / 2, by + 118, { color: p.accent, size: 8, align: "center" });
       }
-      text(ctx, "NEXT: WORLD 2 — THE DROWNED WORKS", W / 2, by + 132, {
+      text(ctx, `NEXT: WORLD ${info.nextWorld} — ${info.nextName}`, W / 2, by + 132, {
         color: "#8fe3ff",
         size: 8,
         align: "center",
       });
-      text(ctx, "2-1 BRINE SLUICE · NEW VERB: B SLUICE PUMP", W / 2, by + 145, {
+      text(ctx, info.nextStage, W / 2, by + 145, {
         color: "#cfe6ff",
         size: 7,
         align: "center",
       });
       if (e >= CLEAR_SKIP_DELAY) {
         const blink = Math.floor(elapsed * 4) % 2 === 0;
-        text(ctx, "A / B SKIP — DESCEND TO THE DROWNED WORKS", W / 2, by + bh - 14, {
+        text(ctx, info.skip, W / 2, by + bh - 14, {
           color: blink ? "#e8fdff" : "#5f8898",
           size: 7,
           align: "center",
         });
       } else {
-        text(ctx, "FLINT RIDES THE ORE-LIFT DOWN...", W / 2, by + bh - 14, {
+        text(ctx, info.wait, W / 2, by + bh - 14, {
           color: "#7fa2b8",
           size: 7,
           align: "center",
@@ -3527,12 +4333,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         size: 13,
         align: "center",
       });
-      text(ctx, "WORLD 2 CLEAR · THE DROWNED WORKS", W / 2, by + 26, {
+      text(ctx, "WORLD 4 CLEAR · THE PRIMORDIAL VAULT", W / 2, by + 26, {
         color: p.good,
         size: 8,
         align: "center",
       });
-      const story = wrapLines(ENDING_MESSAGE, 52).slice(0, 6);
+      const story = wrapLines(ENDING_MESSAGE, 52).slice(0, 5);
       for (let i = 0; i < story.length; i++) {
         text(ctx, story[i], W / 2, by + 42 + i * 10, {
           color: i === story.length - 1 ? "#c9b8ff" : p.text,
@@ -3713,10 +4519,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, ex + 1, 15, Math.max(1, Math.round(17 * ratio)), 2, ef.color);
     }
 
-    // World 2 Sluice Pump status chip on the top border row.
-    if (world === 2 && !beat) {
+    // World 2+ Sluice Pump status chip on the top border row.
+    if (world >= 2 && !beat) {
       const ready = pumpCd <= 0;
-      rect(ctx, 5, 22, 76, 9, "rgba(6,12,16,0.8)");
+      rect(ctx, 5, 22, 80, 9, "rgba(6,12,16,0.8)");
       rect(ctx, 5, 22, 2, 9, ready ? "#8fe3ff" : "#395a66");
       text(
         ctx,
@@ -3724,6 +4530,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         10,
         23,
         { color: ready ? "#d8fbff" : "#7fa2b8", size: 6, align: "left" },
+      );
+    }
+    // World 3+ Seismic Charge status chip.
+    if (world >= 3 && !beat) {
+      const ready = chargeCd <= 0;
+      rect(ctx, 88, 22, 88, 9, "rgba(14,10,6,0.8)");
+      rect(ctx, 88, 22, 2, 9, ready ? "#ffd166" : "#6b5a36");
+      text(
+        ctx,
+        ready ? "X SEISMIC CHARGE READY" : `X CHARGE ${chargeCd.toFixed(1)}s`,
+        93,
+        23,
+        { color: ready ? "#fff2c4" : "#b8a47a", size: 6, align: "left" },
       );
     }
 
@@ -3777,28 +4596,32 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
 
-    // World 2-1 safe tutorial prompt for the new B verb.
+    // Safe tutorial prompt for a world's newly introduced mastery verb.
     if (
-      world === 2 &&
-      stage === 1 &&
+      cfg.verbHint &&
       verbHintTimer > 0 &&
       !banner &&
       !beat &&
       state === "playing"
     ) {
       const blink = Math.floor(elapsed * 4) % 2 === 0;
-      rect(ctx, 24, 40, 272, 22, "rgba(6,12,16,0.86)");
-      rect(ctx, 24, 40, 2, 22, "#8fe3ff");
-      text(ctx, "NEW: B SLUICE PUMP", W / 2, 44, {
-        color: blink ? "#e8fdff" : "#8fe3ff",
+      const isCharge = cfg.verbHint === "charge";
+      rect(ctx, 24, 40, 272, 22, isCharge ? "rgba(14,10,6,0.86)" : "rgba(6,12,16,0.86)");
+      rect(ctx, 24, 40, 2, 22, isCharge ? "#ffd166" : "#8fe3ff");
+      text(ctx, isCharge ? "NEW: X SEISMIC CHARGE" : "NEW: B SLUICE PUMP", W / 2, 44, {
+        color: blink ? (isCharge ? "#fff6d0" : "#e8fdff") : isCharge ? "#ffd166" : "#8fe3ff",
         size: 8,
         align: "center",
       });
-      text(ctx, "VENTS NEARBY FLOOD & STAGGERS CREATURES — A ALONE CLEARS", W / 2, 54, {
-        color: "#9fc8d8",
-        size: 6,
-        align: "center",
-      });
+      text(
+        ctx,
+        isCharge
+          ? "CRACKS NEARBY ROCK & ORE, STAGGERS FOES — A ALONE CLEARS"
+          : "VENTS NEARBY FLOOD & STAGGERS CREATURES — A ALONE CLEARS",
+        W / 2,
+        54,
+        { color: "#c8d8d8", size: 6, align: "center" },
+      );
     }
 
     // Damage flash frame.
@@ -3947,7 +4770,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       size: 8,
       align: "center",
     });
-    text(ctx, "Two worlds. Six strata. Rising floodwater. One stubborn miner.", W / 2, 105, {
+    text(ctx, "Four worlds. Twelve strata. Rising floodwater. One stubborn miner.", W / 2, 105, {
       color: "#cdbfa8",
       size: 8,
       align: "center",
@@ -3974,7 +4797,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       size: 8,
       align: "center",
     });
-    text(ctx, "B SLUICE PUMP (WORLD 2) · 6 STAGES · 2 WORLDS", W / 2, 136, {
+    text(ctx, "B SLUICE PUMP · X SEISMIC CHARGE · 12 STAGES · 4 WORLDS", W / 2, 136, {
       color: "#9fc8d8",
       size: 6,
       align: "center",
@@ -4033,7 +4856,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         size: 7,
         align: "center",
       });
-      text(ctx, "2 WORLDS · 6 STAGES · CYCLE 1-99", W / 2, 232, {
+      text(ctx, "4 WORLDS · 12 STAGES · CYCLE 1-99", W / 2, 232, {
         color: "#6f6252",
         size: 5,
         align: "center",
@@ -4119,7 +4942,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, 92 + i * 88, py + 8 + drop, 1, 3, "#bfeaff");
     }
 
-    text(ctx, "2 WORLDS · 6 STAGES · PRESS A / START TO ENTER THE SHAFT", W / 2, 232, {
+    text(ctx, "4 WORLDS · 12 STAGES · PRESS A / START TO ENTER THE SHAFT", W / 2, 232, {
       color: "#6f6252",
       size: 5,
       align: "center",
@@ -4186,7 +5009,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (beat.type === "hit") label = "FLINT HIT — RESPAWNING";
       else if (beat.type === "defeat") label = "FLINT DOWN";
       else if (beat.type === "stageclear") label = "STAGE CLEAR";
-      else if (beat.type === "worldclear") label = "WORLD 1 CLEAR";
+      else if (beat.type === "worldclear") label = `WORLD ${beat.world ?? world} CLEAR`;
       else label = `CYCLE ${cycle} CLEAR`;
     } else if (state === "won") {
       label = "UNDERMINE SAVED";
@@ -4196,12 +5019,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       label = `ORE ${ore}/${oreTotal}`;
       if (boss) {
         label += boss.alive
-          ? ` · ${boss.name} ${boss.hp}/${boss.maxHp}`
+          ? ` · ${boss.name} ${boss.hp}/${boss.maxHp}${boss.phaseCount > 1 ? ` P${boss.phase}/${boss.phaseCount}` : ""}`
           : ` · ${boss.name} DOWN`;
       } else if (rival) {
         label += rival.alive
-          ? ` · GRASK ${rival.hp}/${rival.maxHp}`
-          : " · GRASK DRIVEN OFF";
+          ? ` · ${rival.name} ${rival.hp}/${rival.maxHp}`
+          : ` · ${rival.name} DRIVEN OFF`;
       } else {
         label += ` · W${world}-${stage} ${cfg.name}`;
       }
@@ -4221,7 +5044,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       label,
       message: message || "",
       phase: beat ? beat.type : state === "playing" ? "play" : state,
-      pumpReady: world === 2 ? pumpCd <= 0 : false,
+      pumpReady: world >= 2 ? pumpCd <= 0 : false,
+      chargeReady: world >= 3 ? chargeCd <= 0 : false,
       checkpointAvailable: Boolean(
         state === "won"
           ? winCheckpoint

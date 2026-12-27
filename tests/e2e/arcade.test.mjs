@@ -1564,8 +1564,8 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal((await page.locator("#game-hint").textContent()).trim(), GAMES["ldl-001"].controller.hint);
   const promptKeys = await page.locator("#game-prompts .prompt-key").allTextContents();
   const promptLabels = await page.locator("#game-prompts .prompt-label").allTextContents();
-  assert.deepEqual(promptKeys.map((v) => v.trim()), ["D-PAD", "A", "B", "X", "START"]);
-  assert.deepEqual(promptLabels.map((v) => v.trim()), ["Move", "Pulse", "Gate", "Charge", "Pause"]);
+  assert.deepEqual(promptKeys.map((v) => v.trim()), ["D-PAD", "A", "B", "X", "Y", "START"]);
+  assert.deepEqual(promptLabels.map((v) => v.trim()), ["Move", "Pulse", "Gate", "Charge", "Focus", "Pause"]);
   const pulseCanvas = await canvasInfo(page);
   assertLogicalCanvas(pulseCanvas, "Pulse Court");
   assert.equal(pulseCanvas.visible, true);
@@ -1698,7 +1698,7 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal(shell.metaVisible, true, "launch tip visible after START confirms title");
   assert.match(shell.metaClass, /is-visible/);
   assert.equal(shell.metaAria, "false");
-  assert.equal(shell.metaPromptCount, 5);
+  assert.equal(shell.metaPromptCount, 6);
   assert.equal(shell.metaHint, GAMES["ldl-001"].controller.hint);
   assert.equal(shell.metaPosition, "absolute");
   assert.equal(shell.metaPointerEvents, "none");
@@ -1813,8 +1813,8 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   });
   assert.equal(pauseChrome.controls, true);
   assert.equal(pauseChrome.prompts, true);
-  assert.deepEqual(pauseChrome.promptKeys, ["D-PAD", "A", "B", "X", "START"]);
-  assert.deepEqual(pauseChrome.promptLabels, ["Move", "Pulse", "Gate", "Charge", "Pause"]);
+  assert.deepEqual(pauseChrome.promptKeys, ["D-PAD", "A", "B", "X", "Y", "START"]);
+  assert.deepEqual(pauseChrome.promptLabels, ["Move", "Pulse", "Gate", "Charge", "Focus", "Pause"]);
   assert.equal(pauseChrome.hint, true);
   assert.equal(pauseChrome.hintText, GAMES["ldl-001"].controller.hint);
   assert.equal(pauseChrome.keys, true);
@@ -1961,8 +1961,8 @@ test("arcade game chrome: launch tip fades ~5s, overlay bar auto-hides ~4s, reap
   });
   assert.equal(initialTip.metaContainsPrompts, true);
   assert.equal(initialTip.metaHint, GAMES["ldl-013"].controller.hint);
-  assert.deepEqual(initialTip.promptKeys, ["D-PAD", "B", "START"]);
-  assert.deepEqual(initialTip.promptLabels, ["Move", "Pin", "Pause"]);
+  assert.deepEqual(initialTip.promptKeys, ["D-PAD", "A", "B", "START"]);
+  assert.deepEqual(initialTip.promptLabels, ["Move", "Trim", "Pin", "Pause"]);
   assert.equal(initialTip.barContainsMeta, false, "launch tip is not part of the overlay bar");
   assert.equal(initialTip.barAria, "false");
   assert.equal(initialTip.barHidden, false);
@@ -2412,6 +2412,7 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   assert.equal(hud.metaAria, "false");
   assert.deepEqual(hud.prompts, [
     { key: "D-PAD", label: "Move" },
+    { key: "A", label: "Echo" },
     { key: "B", label: "Ripple" },
     { key: "START", label: "Pause" },
   ]);
@@ -2470,8 +2471,8 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   });
   assert.equal(pauseChrome.controls, true);
   assert.equal(pauseChrome.prompts, true);
-  assert.deepEqual(pauseChrome.promptKeys, ["D-PAD", "B", "START"]);
-  assert.deepEqual(pauseChrome.promptLabels, ["Move", "Ripple", "Pause"]);
+  assert.deepEqual(pauseChrome.promptKeys, ["D-PAD", "A", "B", "START"]);
+  assert.deepEqual(pauseChrome.promptLabels, ["Move", "Echo", "Ripple", "Pause"]);
   assert.equal(pauseChrome.hint, profile.hint);
   assert.equal(pauseChrome.hintVisible, true);
   assert.match(pauseChrome.keys, /Keyboard:/);

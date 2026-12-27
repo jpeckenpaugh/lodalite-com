@@ -1,9 +1,9 @@
 // LDL-005 Circuit Crawler — data-spark Amp in the mainframe.
-// Wave 3 campaign slice: World 1 MAINFRAME GRID (Boot Sector, Relay Maze,
-// Firewall Core) and World 2 DARK SUBNET (Anchor Crossing, Warden's Gate,
-// Zero-Day Vault).
+// Wave 3 full campaign (12 stages, 4 worlds): MAINFRAME GRID, DARK SUBNET,
+// MIRROR BACKPLANE, and ROOT VAULT.
 // Controls: D-pad steer, A Surge, B Anchor (World 2 mastery verb: holds the
-// current and pulses nearby firewall packets).
+// current and pulses nearby firewall packets), X Link (World 3 mastery verb:
+// remotely links the active terminal).
 // Wave 3.1: Cycle progression (1-99) scales terminal quotas, enemy pressure,
 // bonuses, and score; stage seeds mix the cycle.
 // Wave 3.2: Crash/defeat/clear/world-clear/completion beats keep the playfield
@@ -41,7 +41,8 @@ const PICKUP_LIFE = 9.0;
 const MAX_LIVES = 4;
 const START_LIVES = 3;
 const MAX_ENEMIES = 6;
-const LEVELS_TOTAL = 6;
+const LEVELS_TOTAL = 12;
+const WORLD_COUNT = 4;
 const CHECKPOINT_VERSION = 1;
 const MAX_QUOTA = 120;
 const ANCHOR_TIME = 1.0;
@@ -49,6 +50,8 @@ const ANCHOR_COOLDOWN = 3.2;
 const ANCHOR_RADIUS = 3;
 const ANCHOR_STUN_TIME = 1.8;
 const ANCHOR_FLASH = 0.35;
+const LINK_COOLDOWN = 12.0;
+const LINK_BEAM_TIME = 0.35;
 // Transition beat timings (seconds). Gameplay freezes while a beat is active.
 const INTRO_TIME = 2.3;
 const INTRO_SKIP_DELAY = 0.35;
@@ -62,6 +65,9 @@ const DEFEAT_BEAT_TIME = 1.8;
 
 const WORLD1_NAME = "MAINFRAME GRID";
 const WORLD2_NAME = "DARK SUBNET";
+const WORLD3_NAME = "MIRROR BACKPLANE";
+const WORLD4_NAME = "ROOT VAULT";
+const FINAL_BOSS_NAME = "THE ROOT ARCHON";
 const STAGE_SEED_MIX = 0x9e3779b9;
 const CYCLE_OVERRIDES = Object.freeze({});
 const tuningFor = (cycleValue) => cycleTuning(cycleValue, CYCLE_OVERRIDES);
@@ -94,6 +100,94 @@ const AMP_PALETTE = {
   C: "#3cffb8",
   W: "#e8fff8",
   G: "#19a873",
+};
+
+const WORLD3_PAL = {
+  bg: "#070b1a",
+  field: "#0b1228",
+  gridMinor: "#101a36",
+  gridMajor: "#182748",
+  node: "#28426e",
+  border: "#3a5f9c",
+  borderHi: "#7df9ff",
+  wallFill: "#172447",
+  wallEdge: "#6f9cff",
+  wallHi: "#d7e6ff",
+  gateFill: "#3a2410",
+  gateEdge: "#ffb347",
+  gateHi: "#fff3b0",
+  boss: "#ff2a6d",
+  bossHot: "#ffd166",
+  snakeA: "#5ff5e0",
+  snakeB: "#8ff9ff",
+  snakeInner: "#e0fffb",
+  snakeHead: "#ffffff",
+  snakeRim: "#26b9b0",
+  surgeA: "#ffb347",
+  surgeB: "#ffd166",
+  surgeInner: "#ffe29a",
+  surgeHead: "#fff6c9",
+  surgeRim: "#ff9f1c",
+  termDone: "#16294a",
+  termDoneHi: "#7df9ff",
+  termDoneCore: "#e0ffff",
+  termActiveRim: "#4a2a12",
+  termActive: "#ff9a3c",
+  termActiveMid: "#ffe66d",
+  termActiveCore: "#fffbe0",
+  termBracket: "#fff3b0",
+  termDim: "#101a36",
+  termDimMid: "#20345c",
+  termDimDot: "#3e5f93",
+  particle: ["#7df9ff", "#ffd166", "#ffffff"],
+  hudText: "#c8f7ff",
+  hudDim: "#8fb7cf",
+  hudBg: "#0b1a2e",
+  panel: "#08111f",
+};
+
+const WORLD4_PAL = {
+  bg: "#140508",
+  field: "#20080d",
+  gridMinor: "#321016",
+  gridMajor: "#4a1620",
+  node: "#6e2430",
+  border: "#9c3340",
+  borderHi: "#ffcf6b",
+  wallFill: "#3a141a",
+  wallEdge: "#ff6b4a",
+  wallHi: "#ffd0b0",
+  gateFill: "#3a2a0a",
+  gateEdge: "#ffd166",
+  gateHi: "#fff7c2",
+  boss: "#ff2a3d",
+  bossHot: "#ffd166",
+  snakeA: "#ffd166",
+  snakeB: "#ffe29a",
+  snakeInner: "#fff8dc",
+  snakeHead: "#ffffff",
+  snakeRim: "#c98a1e",
+  surgeA: "#5ff5e0",
+  surgeB: "#8ff9ff",
+  surgeInner: "#d6fffb",
+  surgeHead: "#ffffff",
+  surgeRim: "#22b8b0",
+  termDone: "#3a141a",
+  termDoneHi: "#ffcf6b",
+  termDoneCore: "#fff4d6",
+  termActiveRim: "#4a1220",
+  termActive: "#ff4f7d",
+  termActiveMid: "#ff9ab0",
+  termActiveCore: "#fff0f4",
+  termBracket: "#ffffff",
+  termDim: "#20080d",
+  termDimMid: "#42161e",
+  termDimDot: "#762a34",
+  particle: ["#ffd166", "#ff4f7d", "#ffffff"],
+  hudText: "#ffe0b8",
+  hudDim: "#d9a98a",
+  hudBg: "#2a0c12",
+  panel: "#1a060a",
 };
 
 const LEVELS = [
@@ -606,6 +700,384 @@ const LEVELS = [
       panel: "#06181e",
     },
   },
+  {
+    name: "GHOST HANDSHAKE",
+    subtitle: "MIRROR BACKPLANE LINK",
+    world: 3,
+    stage: 1,
+    worldName: WORLD3_NAME,
+    stageName: "GHOST HANDSHAKE",
+    quota: 8,
+    grow: 2,
+    moveInterval: 0.125,
+    pickupFirst: 1.9,
+    pickupEvery: 4.9,
+    walls: [
+      { x: 3, y: 3, w: 5, h: 1 },
+      { x: 16, y: 3, w: 5, h: 1 },
+      { x: 3, y: 12, w: 5, h: 1 },
+      { x: 16, y: 12, w: 5, h: 1 },
+      { x: 8, y: 5, w: 1, h: 3 },
+      { x: 15, y: 5, w: 1, h: 3 },
+      { x: 8, y: 9, w: 1, h: 3 },
+      { x: 15, y: 9, w: 1, h: 3 },
+      { x: 11, y: 4, w: 2, h: 1 },
+    ],
+    gates: [
+      { x: 11, y: 8, unlock: 2 },
+      { x: 12, y: 5, unlock: 4 },
+    ],
+    boss: null,
+    tutorial: "link",
+    enemies: [
+      { kind: "sweeper", x: 18, y: 8, dir: { x: -1, y: 0 }, interval: 0.78 },
+      { kind: "hunter", x: 19, y: 4, dir: { x: -1, y: 0 }, interval: 0.74 },
+    ],
+    introLines: [
+      "THE ROOT KEY UNSEALS A MIRROR BACKPLANE.",
+      "NEW: PRESS X TO LINK THE ACTIVE TERMINAL REMOTELY.",
+      "LINK 8 TERMINALS - D-PAD + A STILL CLEARS EVERY WAY.",
+    ],
+    clearLine: "GHOST HANDSHAKE STABLE",
+    clearStory: "The dead relay answers; Amp tunes its signal to the echo layer.",
+    pal: { ...WORLD3_PAL },
+  },
+  {
+    name: "WARDEN VEX'S COURT",
+    subtitle: "ECHO ELITE'S TRIAL",
+    world: 3,
+    stage: 2,
+    worldName: WORLD3_NAME,
+    stageName: "WARDEN VEX'S COURT",
+    quota: 10,
+    grow: 2,
+    moveInterval: 0.115,
+    pickupFirst: 1.8,
+    pickupEvery: 4.7,
+    walls: [
+      { x: 2, y: 2, w: 6, h: 1 },
+      { x: 16, y: 2, w: 6, h: 1 },
+      { x: 2, y: 13, w: 6, h: 1 },
+      { x: 16, y: 13, w: 6, h: 1 },
+      { x: 6, y: 5, w: 1, h: 4 },
+      { x: 17, y: 5, w: 1, h: 4 },
+      { x: 9, y: 4, w: 3, h: 1 },
+      { x: 12, y: 4, w: 3, h: 1 },
+      { x: 4, y: 6, w: 2, h: 1 },
+      { x: 18, y: 7, w: 2, h: 1 },
+      { x: 9, y: 11, w: 6, h: 1 },
+    ],
+    gates: [
+      { x: 8, y: 8, unlock: 2 },
+      { x: 15, y: 8, unlock: 4 },
+      { x: 11, y: 6, unlock: 5 },
+    ],
+    boss: null,
+    rival: { name: "WARDEN VEX", tag: "VEX", quota: 10, every: 3.1 },
+    enemies: [
+      { kind: "warden", x: 18, y: 8, dir: { x: -1, y: 0 }, interval: 0.54 },
+      { kind: "sweeper", x: 4, y: 5, dir: { x: 1, y: 0 }, interval: 0.68 },
+      { kind: "hunter", x: 6, y: 12, dir: { x: 1, y: 0 }, interval: 0.66 },
+    ],
+    introLines: [
+      "WARDEN VEX PATROLS THE MIRROR BACKPLANE.",
+      "LINK TERMINALS TO OUTPACE VEX BEFORE ITS COUNTER FILLS.",
+      "IF VEX FINISHES, IT DEPLOYS A FIREWALL HUNTER.",
+      "LINK 10 TERMINALS - B ANCHOR OR X LINK TURNS THE TIDE.",
+    ],
+    clearLine: "WARDEN VEX RETREATS",
+    clearStory: "Vex yields its court; the echo path leads to the Cantor Core.",
+    pal: {
+      ...WORLD3_PAL,
+      bg: "#100818",
+      field: "#1a0c28",
+      gridMinor: "#26143a",
+      gridMajor: "#382052",
+      node: "#523278",
+      border: "#6e48a8",
+      borderHi: "#d7a8ff",
+      wallEdge: "#a274ff",
+      particle: ["#ffd166", "#d7a8ff", "#ffffff"],
+      hudBg: "#1c0e2c",
+      panel: "#140a20",
+    },
+  },
+  {
+    name: "THE CANTOR CORE",
+    subtitle: "ECHO CHOIR REACTOR",
+    world: 3,
+    stage: 3,
+    worldName: WORLD3_NAME,
+    stageName: "THE CANTOR CORE",
+    quota: 15,
+    grow: 2,
+    moveInterval: 0.105,
+    pickupFirst: 1.7,
+    pickupEvery: 4.5,
+    walls: [
+      { x: 2, y: 3, w: 5, h: 1 },
+      { x: 17, y: 3, w: 5, h: 1 },
+      { x: 2, y: 12, w: 5, h: 1 },
+      { x: 17, y: 12, w: 5, h: 1 },
+      { x: 6, y: 5, w: 1, h: 3 },
+      { x: 17, y: 5, w: 1, h: 3 },
+      { x: 6, y: 9, w: 1, h: 3 },
+      { x: 17, y: 9, w: 1, h: 3 },
+      { x: 8, y: 4, w: 2, h: 1 },
+      { x: 14, y: 4, w: 2, h: 1 },
+      { x: 8, y: 12, w: 2, h: 1 },
+      { x: 14, y: 12, w: 2, h: 1 },
+    ],
+    gates: [
+      { x: 10, y: 8, unlock: 3 },
+      { x: 13, y: 8, unlock: 6 },
+      { x: 11, y: 5, unlock: 5 },
+      { x: 12, y: 11, unlock: 8 },
+    ],
+    boss: { x: 11, y: 7, w: 2, h: 2, layers: 15, name: "CANTOR PRIME" },
+    enemies: [
+      { kind: "warden", x: 19, y: 8, dir: { x: -1, y: 0 }, interval: 0.46 },
+      { kind: "hunter", x: 4, y: 4, dir: { x: 1, y: 0 }, interval: 0.5 },
+      { kind: "hunter", x: 19, y: 11, dir: { x: -1, y: 0 }, interval: 0.52 },
+      { kind: "sweeper", x: 8, y: 14, dir: { x: 1, y: 0 }, interval: 0.58 },
+    ],
+    introLines: [
+      "CANTOR PRIME GUARDS THE ECHO GATE.",
+      "EACH LINK PEELS A LAYER FROM THE CANTOR CHOIR.",
+      "LINK 15 TERMINALS - B ANCHOR STUNS, X LINK SURGES AHEAD.",
+    ],
+    clearLine: "CANTOR PRIME SILENCED",
+    clearStory: "Cantor Prime's chorus breaks; the Resonance Key wakes in Amp's core.",
+    pal: {
+      ...WORLD3_PAL,
+      bg: "#120818",
+      field: "#1e0c28",
+      gridMinor: "#2c1238",
+      gridMajor: "#421c52",
+      node: "#5e2c76",
+      border: "#8a3fa8",
+      borderHi: "#ff8fe6",
+      wallFill: "#2a1440",
+      wallEdge: "#c06bff",
+      wallHi: "#f0d0ff",
+      gateFill: "#3a1024",
+      gateEdge: "#ff4f9a",
+      gateHi: "#ffc0dc",
+      boss: "#ff2a8d",
+      bossHot: "#ffe66d",
+      termDone: "#2a1440",
+      termDoneHi: "#ff8fe6",
+      termDoneCore: "#ffe0fa",
+      termActiveRim: "#3a1024",
+      termActive: "#ff4f9a",
+      termActiveMid: "#ffc0dc",
+      termActiveCore: "#fff0fa",
+      termBracket: "#ffffff",
+      termDim: "#1c0c2c",
+      termDimMid: "#3a1c56",
+      termDimDot: "#6a348e",
+      particle: ["#ff8fe6", "#7df9ff", "#ffffff"],
+      hudText: "#ffd0f4",
+      hudDim: "#c9a0c9",
+      hudBg: "#1e0c2c",
+      panel: "#140820",
+    },
+  },
+  {
+    name: "THE SPINE OF KEYS",
+    subtitle: "ROOT VAULT GAUNTLET",
+    world: 4,
+    stage: 1,
+    worldName: WORLD4_NAME,
+    stageName: "THE SPINE OF KEYS",
+    quota: 11,
+    grow: 2,
+    moveInterval: 0.11,
+    pickupFirst: 1.8,
+    pickupEvery: 4.5,
+    walls: [
+      { x: 2, y: 2, w: 6, h: 1 },
+      { x: 16, y: 2, w: 6, h: 1 },
+      { x: 2, y: 13, w: 6, h: 1 },
+      { x: 16, y: 13, w: 6, h: 1 },
+      { x: 5, y: 4, w: 1, h: 3 },
+      { x: 18, y: 4, w: 1, h: 3 },
+      { x: 5, y: 10, w: 1, h: 3 },
+      { x: 18, y: 10, w: 1, h: 3 },
+      { x: 7, y: 7, w: 3, h: 1 },
+      { x: 14, y: 7, w: 3, h: 1 },
+      { x: 10, y: 4, w: 4, h: 1 },
+      { x: 10, y: 11, w: 4, h: 1 },
+      { x: 1, y: 7, w: 1, h: 2 },
+      { x: 22, y: 7, w: 1, h: 2 },
+    ],
+    gates: [
+      { x: 10, y: 8, unlock: 2 },
+      { x: 13, y: 8, unlock: 4 },
+      { x: 8, y: 5, unlock: 3 },
+      { x: 15, y: 10, unlock: 6 },
+      { x: 11, y: 6, unlock: 7 },
+    ],
+    boss: null,
+    enemies: [
+      { kind: "warden", x: 19, y: 8, dir: { x: -1, y: 0 }, interval: 0.5 },
+      { kind: "hunter", x: 4, y: 3, dir: { x: 1, y: 0 }, interval: 0.52 },
+      { kind: "hunter", x: 20, y: 7, dir: { x: -1, y: 0 }, interval: 0.55 },
+      { kind: "sweeper", x: 12, y: 14, dir: { x: 1, y: 0 }, interval: 0.55 },
+    ],
+    introLines: [
+      "THE ROOT VAULT'S FIRST GATE IS A GAUNTLET.",
+      "EVERY LOCK IS A KEY YOU ALREADY CARRY - LINK 11 TERMINALS.",
+      "D-PAD + A STEERS THROUGH; X LINK AND B ANCHOR EASE THE RUN.",
+    ],
+    clearLine: "GAUNTLET CROSSED",
+    clearStory: "The spine of keys aligns; the inner vault door grinds open.",
+    pal: { ...WORLD4_PAL },
+  },
+  {
+    name: "HEX'S LAST STAND",
+    subtitle: "ROOT VAULT REMATCH",
+    world: 4,
+    stage: 2,
+    worldName: WORLD4_NAME,
+    stageName: "HEX'S LAST STAND",
+    quota: 13,
+    grow: 2,
+    moveInterval: 0.1,
+    pickupFirst: 1.7,
+    pickupEvery: 4.4,
+    walls: [
+      { x: 2, y: 2, w: 5, h: 1 },
+      { x: 17, y: 2, w: 5, h: 1 },
+      { x: 2, y: 13, w: 5, h: 1 },
+      { x: 17, y: 13, w: 5, h: 1 },
+      { x: 6, y: 5, w: 1, h: 4 },
+      { x: 17, y: 5, w: 1, h: 4 },
+      { x: 9, y: 4, w: 6, h: 1 },
+      { x: 9, y: 11, w: 6, h: 1 },
+      { x: 3, y: 6, w: 2, h: 1 },
+      { x: 19, y: 9, w: 2, h: 1 },
+      { x: 10, y: 7, w: 4, h: 1 },
+    ],
+    gates: [
+      { x: 8, y: 8, unlock: 2 },
+      { x: 15, y: 8, unlock: 4 },
+      { x: 11, y: 5, unlock: 5 },
+      { x: 12, y: 12, unlock: 7 },
+    ],
+    boss: null,
+    rival: { name: "WARDEN HEX", tag: "HEX", quota: 12, every: 2.8 },
+    enemies: [
+      { kind: "warden", x: 18, y: 8, dir: { x: -1, y: 0 }, interval: 0.46 },
+      { kind: "hunter", x: 5, y: 12, dir: { x: 1, y: 0 }, interval: 0.5 },
+      { kind: "hunter", x: 19, y: 12, dir: { x: -1, y: 0 }, interval: 0.52 },
+      { kind: "sweeper", x: 12, y: 14, dir: { x: 1, y: 0 }, interval: 0.55 },
+    ],
+    introLines: [
+      "WARDEN HEX RETURNS AS THE ROOT VAULT'S GATEKEEPER.",
+      "LINK 13 TERMINALS TO OUTRUN HEX'S COUNTER.",
+      "IF HEX FINISHES, IT DEPLOYS A HUNTER - ANCHOR OR LINK TO PULL AHEAD.",
+    ],
+    clearLine: "WARDEN HEX UNPLUGGED",
+    clearStory: "Hex dissolves into clean current; only the Root Archon remains beyond the last door.",
+    pal: {
+      ...WORLD4_PAL,
+      bg: "#16060a",
+      field: "#240a10",
+      gridMinor: "#381018",
+      gridMajor: "#541824",
+      node: "#7a2836",
+      border: "#ac3c4a",
+      borderHi: "#ffb347",
+      wallEdge: "#ff8a3c",
+      gateFill: "#3a1a0a",
+      gateEdge: "#ffb347",
+      hudBg: "#30101a",
+      panel: "#1e080e",
+    },
+  },
+  {
+    name: "ROOT VAULT ZERO",
+    subtitle: "THE ROOT ARCHON'S CORE",
+    world: 4,
+    stage: 3,
+    worldName: WORLD4_NAME,
+    stageName: "ROOT VAULT ZERO",
+    quota: 18,
+    grow: 2,
+    moveInterval: 0.098,
+    pickupFirst: 1.6,
+    pickupEvery: 4.3,
+    walls: [
+      { x: 2, y: 3, w: 5, h: 1 },
+      { x: 17, y: 3, w: 5, h: 1 },
+      { x: 2, y: 12, w: 5, h: 1 },
+      { x: 17, y: 12, w: 5, h: 1 },
+      { x: 6, y: 5, w: 1, h: 3 },
+      { x: 17, y: 5, w: 1, h: 3 },
+      { x: 6, y: 9, w: 1, h: 3 },
+      { x: 17, y: 9, w: 1, h: 3 },
+      { x: 8, y: 4, w: 2, h: 1 },
+      { x: 14, y: 4, w: 2, h: 1 },
+      { x: 8, y: 12, w: 2, h: 1 },
+      { x: 14, y: 12, w: 2, h: 1 },
+    ],
+    gates: [
+      { x: 10, y: 8, unlock: 3 },
+      { x: 13, y: 8, unlock: 6 },
+      { x: 11, y: 5, unlock: 5 },
+      { x: 12, y: 11, unlock: 9 },
+    ],
+    boss: { x: 11, y: 7, w: 2, h: 2, layers: 18, name: FINAL_BOSS_NAME, phases: 3 },
+    enemies: [
+      { kind: "warden", x: 19, y: 8, dir: { x: -1, y: 0 }, interval: 0.44 },
+      { kind: "hunter", x: 4, y: 4, dir: { x: 1, y: 0 }, interval: 0.48 },
+      { kind: "hunter", x: 19, y: 11, dir: { x: -1, y: 0 }, interval: 0.5 },
+      { kind: "sweeper", x: 8, y: 14, dir: { x: 1, y: 0 }, interval: 0.54 },
+      { kind: "hunter", x: 20, y: 4, dir: { x: -1, y: 0 }, interval: 0.52 },
+    ],
+    introLines: [
+      "ROOT VAULT ZERO OPENS ON THE ROOT ARCHON.",
+      "THREE PHASES GUARD 18 TERMINALS - EACH LINK STRIKES THE CORE.",
+      "B ANCHOR STALLS THE PACK; X LINK STRIKES FROM RANGE.",
+    ],
+    clearLine: "ROOT ARCHON PURGED",
+    clearStory: "The Root Archon falls; both keys turn and the vault seals behind Amp.",
+    pal: {
+      ...WORLD4_PAL,
+      bg: "#0d0408",
+      field: "#18060c",
+      gridMinor: "#280c14",
+      gridMajor: "#3e1220",
+      node: "#5e1c2e",
+      border: "#9a2a3c",
+      borderHi: "#ffe66d",
+      wallFill: "#341018",
+      wallEdge: "#ff4f6d",
+      wallHi: "#ffd0d8",
+      gateFill: "#3a2a08",
+      gateEdge: "#ffe66d",
+      gateHi: "#fffbd0",
+      boss: "#ff2038",
+      bossHot: "#ffffff",
+      termDone: "#341018",
+      termDoneHi: "#ffe66d",
+      termDoneCore: "#fffbe0",
+      termActiveRim: "#4a1220",
+      termActive: "#ff4f7d",
+      termActiveMid: "#ff9ab0",
+      termActiveCore: "#fff0f4",
+      termBracket: "#ffffff",
+      termDim: "#18060c",
+      termDimMid: "#3a1220",
+      termDimDot: "#6a2434",
+      particle: ["#ffe66d", "#ff4f7d", "#ffffff"],
+      hudText: "#ffe6c0",
+      hudDim: "#d9b09a",
+      hudBg: "#2a0c14",
+      panel: "#18060a",
+    },
+  },
 ];
 
 const SNAKE_START = [
@@ -615,25 +1087,41 @@ const SNAKE_START = [
   { x: 2, y: 8 },
 ];
 
-const ENDING_LINE = "FIREWALL CORE PURGED — AMP RESTORES THE MAINFRAME GRID";
+const ENDING_LINE = "ROOT ARCHON PURGED — AMP RESEEDS ALL FOUR NETWORKS";
 const ENDING_LINES = [
-  "THE FIREWALL CORE COLLAPSES INTO STARLIGHT.",
-  "AMP RE-ROUTES THE MAINFRAME — EVERY NODE PULSES CLEAN.",
-  "MISSION COMPLETE // MAINFRAME RESTORED",
+  "THE ROOT ARCHON FALLS AND THE ROOT VAULT SEALS.",
+  "AMP RE-ROUTES ALL FOUR NETWORKS — EVERY NODE PULSES CLEAN.",
+  "MISSION COMPLETE // CAMPAIGN RESTORED",
 ];
 const WORLD1_STORY_LINES = [
   "THE FIREWALL CORE COLLAPSES INTO STARLIGHT.",
   "AMP RE-ROUTES THE MAINFRAME — EVERY NODE PULSES CLEAN.",
   "BUT DEEP BELOW, THE DARK SUBNET IS STILL HUMMING.",
 ];
-const CAMPAIGN_STORY_LINES = [
+const WORLD2_STORY_LINES = [
   "ARCHON NULL SHATTERS AND THE ZERO-DAY VAULT FALLS SILENT.",
   "AMP CLAIMS THE ROOT KEY; THE DARK SUBNET PULSES CLEAN.",
-  "MAINFRAME RESTORED — YET A NEW CYCLE BECKONS BEYOND.",
+  "THE ROOT KEY TURNS — A HIDDEN MIRROR BACKPLANE UNFOLDS BELOW.",
+];
+const WORLD3_STORY_LINES = [
+  "CANTOR PRIME'S CHORUS BREAKS; THE MIRROR BACKPLANE FALLS QUIET.",
+  "AMP CLAIMS THE RESONANCE KEY; TWO KEYS NOW HUM IN TUNE.",
+  "THE ROOT VAULT UNSEALS — SOMETHING OLDER WAITS INSIDE.",
+];
+const WORLD_STORY_LINES = {
+  1: WORLD1_STORY_LINES,
+  2: WORLD2_STORY_LINES,
+  3: WORLD3_STORY_LINES,
+};
+const CAMPAIGN_STORY_LINES = [
+  "THE ROOT ARCHON FALLS; THE ROOT VAULT SEALS FROM WITHIN.",
+  "BOTH KEYS TURN; ALL FOUR NETWORKS PULSE CLEAN AGAIN.",
+  "THE GRID RESTS — YET A NEW CYCLE BECKONS BEYOND.",
 ];
 const ENDING_TEXT_BASE =
-  "Archon Null shatters and the Zero-Day Vault falls silent. Amp claims the Root Key; the mainframe and Dark Subnet pulse clean.";
+  "The Root Archon falls and the Root Vault seals. Amp carries the Root Key and Resonance Key back to the mainframe; all four networks pulse clean.";
 const ANCHOR_TUTORIAL_LINE = "B ANCHOR: HOLD CURRENT + PULSE NEARBY FOES";
+const LINK_TUTORIAL_LINE = "X LINK: REMOTE-LINK THE ACTIVE TERMINAL";
 
 const PICKUP_INFO = {
   shield: { color: "#58d6ff", edge: "#c8f5ff", label: "STIM SHIELD" },
@@ -713,6 +1201,16 @@ function sanitizeCheckpoint(cp) {
   if (cp.v !== CHECKPOINT_VERSION) return null;
   const lvl = cp.level;
   if (!Number.isInteger(lvl) || lvl < 1 || lvl > LEVELS_TOTAL) return null;
+  const cfg = LEVELS[lvl - 1];
+  if (!cfg) return null;
+  if (cp.world !== undefined) {
+    if (!Number.isInteger(cp.world) || cp.world < 1 || cp.world > WORLD_COUNT) return null;
+    if (cp.world !== cfg.world) return null;
+  }
+  if (cp.stage !== undefined) {
+    if (!Number.isInteger(cp.stage) || cp.stage < 1 || cp.stage > 3) return null;
+    if (cp.stage !== cfg.stage) return null;
+  }
   const seedNum = Number(cp.seed);
   if (!Number.isFinite(seedNum)) return null;
   const scoreNum = Number(cp.score);
@@ -720,7 +1218,6 @@ function sanitizeCheckpoint(cp) {
   const livesNum = Number(cp.lives);
   if (!Number.isFinite(livesNum) || livesNum < 1) return null;
   const elapsedNum = Number(cp.elapsed);
-  const cfg = LEVELS[lvl - 1];
   return {
     v: CHECKPOINT_VERSION,
     seed: Math.floor(seedNum) >>> 0,
@@ -784,6 +1281,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let animTime = 0;
   let anchorTimer = 0;
   let anchorCooldown = 0;
+  let linkCooldown = 0;
+  let linkBeam = null;
+  let bossPhase = 1;
   let rivalAcc = 0;
   let rivalProgress = 0;
 
@@ -813,7 +1313,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const bossLayersLeftNow = () => Math.max(0, bossLayersMaxNow() - lit);
 
+  const bossPhasesNow = () => {
+    if (!config.boss) return 1;
+    const raw = Number(config.boss.phases);
+    if (!Number.isFinite(raw) || raw < 1) return 1;
+    return Math.max(1, Math.min(6, Math.trunc(raw)));
+  };
+
+  const bossPhaseForLit = (litValue) => {
+    const phases = bossPhasesNow();
+    if (phases <= 1) return 1;
+    const total = quotaNow();
+    if (total <= 0) return 1;
+    return Math.min(phases, 1 + Math.floor((Math.max(0, litValue) * phases) / total));
+  };
+
+  const bossPhaseNow = () => bossPhaseForLit(lit);
+
   const rivalQuotaNow = () => (config.rival ? config.rival.quota : 0);
+  const rivalTagNow = () => (config.rival && config.rival.tag ? config.rival.tag : "HEX");
 
   const maxEnemiesNow = () =>
     Math.min(10, Math.max(MAX_ENEMIES, Math.round(MAX_ENEMIES * tuning.pressureMul)));
@@ -1149,6 +1667,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     shieldActive = false;
     anchorTimer = 0;
     anchorCooldown = 0;
+    linkCooldown = 0;
+    linkBeam = null;
+    bossPhase = 1;
     rivalAcc = 0;
     rivalProgress = 0;
     pickupTimer = config.pickupFirst;
@@ -1286,6 +1807,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     titleTime = 0;
     anchorTimer = 0;
     anchorCooldown = 0;
+    linkCooldown = 0;
+    linkBeam = null;
+    bossPhase = 1;
     rivalAcc = 0;
     rivalProgress = 0;
     toastText = "";
@@ -1460,9 +1984,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function finalOutcomeMessage() {
     if (cycle >= MAX_CYCLE) {
-      return `${ENDING_TEXT_BASE} Cycle 99 mastered - the mainframe grid holds eternal.`;
+      return `${ENDING_TEXT_BASE} Cycle 99 mastered - all four networks hold eternal.`;
     }
-    return `${ENDING_TEXT_BASE} Cycle ${cycle} cleared; Cycle ${nextCycle(cycle)} awaits in the Dark Subnet.`;
+    return `${ENDING_TEXT_BASE} Cycle ${cycle} cleared; Cycle ${nextCycle(cycle)} awaits beyond the Root Vault.`;
   }
 
   function completeLevel() {
@@ -1472,7 +1996,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     let bonusBase = (250 * (levelIndex + 1) + snake.length * 5) * tuning.bonusMul;
     let rewardLives = 0;
     if (isFinal) {
-      // Zero-Day Vault reward: the Root Key restores a spare spark + bonus.
+      // Root Vault reward: the Root Key + Resonance Key restore a spare spark + bonus.
       bonusBase += 500 * tuning.bonusMul;
       if (lives < MAX_LIVES) {
         lives += 1;
@@ -1507,20 +2031,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return;
     }
 
-    const worldClear = levelIndex === 2;
+    const worldClear = config.stage === 3;
     const nextCfg = LEVELS[levelIndex + 1];
     const statBits = [`+${bonusAwarded} BONUS`, `SCORE ${score}`];
     if (cycle > 1) statBits.push(`CYCLE ${cycle}`);
-    const storyLines = worldClear
-      ? WORLD1_STORY_LINES.slice()
+    const worldStory = WORLD_STORY_LINES[config.world];
+    const storyLines = worldClear && worldStory
+      ? worldStory.slice()
       : wrapLines(config.clearStory, 50);
     const duration = worldClear ? WORLD_CLEAR_TIME : STAGE_CLEAR_TIME;
     banner = {
       kind: "clear",
       worldClear,
-      title: worldClear ? "WORLD 1 CLEAR" : "STAGE CLEAR",
+      title: worldClear ? `WORLD ${config.world} CLEAR` : "STAGE CLEAR",
       subtitle: worldClear
-        ? `1-3 ${config.name} - ${config.clearLine}`
+        ? `${config.world}-${config.stage} ${config.name} - ${config.clearLine}`
         : `${config.world}-${config.stage} ${config.name} - ${config.clearLine}`,
       statLine: statBits.join("  |  "),
       cycleLine: cycle > 1 ? `CYCLE ${cycle}` : "",
@@ -1536,6 +2061,69 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     phase = "clear";
     message = config.clearLine;
     beep(worldClear ? 780 : 740, 0.11, { slide: 1100 });
+  }
+
+  function handleBossPhaseChange(prevPhase) {
+    if (!config.boss) return;
+    const nextPhase = bossPhaseNow();
+    if (nextPhase <= prevPhase) return;
+    bossPhase = nextPhase;
+    if (snake.length > 0) spawnBurst(snake[0].x, snake[0].y, ["#ffffff", "#ffd166"], 10);
+    spawnBurst(config.boss.x, config.boss.y, ["#ff4fd8", "#ffd166", "#ffffff"], 16);
+    spawnGuardPacket();
+    toastText = `${config.boss.name} PHASE ${nextPhase}`;
+    toastTimer = 1.9;
+    beep(300 + nextPhase * 90, 0.16, { slide: 620 });
+  }
+
+  function lightActiveTerminal(nx, ny) {
+    const active = activeIndex < terminals.length ? terminals[activeIndex] : null;
+    if (!active) return;
+    for (let g = 1; g < config.grow; g++) {
+      const tail = snake[snake.length - 1];
+      snake.push({ x: tail.x, y: tail.y });
+    }
+    active.collected = true;
+    activeIndex++;
+    const prevPhase = bossPhase;
+    lit++;
+    const mult = (surgeTimer > 0 ? 2 : 1) * (x2Timer > 0 ? 2 : 1);
+    addScore(100 * (levelIndex + 1) * mult);
+    spawnBurst(nx, ny, config.pal.particle, 12);
+    beep(660, 0.07, { slide: 990 });
+    if (lit >= quotaNow()) {
+      completeLevel();
+      return;
+    }
+    handleBossPhaseChange(prevPhase);
+    if (config.boss && lit > 0 && lit % 3 === 0) {
+      spawnGuardPacket();
+    }
+    if (lit > 0 && lit % 3 === 0 && pickups.length === 0) {
+      spawnPickup();
+    }
+  }
+
+  function triggerLink() {
+    if (state !== "playing" || phase !== "play") return false;
+    if (linkCooldown > 0 || activeIndex >= terminals.length) return false;
+    const head = snake[0];
+    const target = terminals[activeIndex];
+    if (!head || !target) return false;
+    linkCooldown = LINK_COOLDOWN;
+    linkBeam = {
+      fromX: head.x,
+      fromY: head.y,
+      toX: target.x,
+      toY: target.y,
+      timer: LINK_BEAM_TIME,
+      duration: LINK_BEAM_TIME,
+    };
+    toastText = "X LINK";
+    toastTimer = 0.85;
+    beep(720, 0.09, { slide: 1180 });
+    lightActiveTerminal(target.x, target.y);
+    return true;
   }
 
   function stepSnake() {
@@ -1582,27 +2170,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!ate) {
       snake.pop();
     } else {
-      for (let g = 1; g < config.grow; g++) {
-        const tail = snake[snake.length - 1];
-        snake.push({ x: tail.x, y: tail.y });
-      }
-      active.collected = true;
-      lit++;
-      activeIndex++;
-      const mult = (surgeTimer > 0 ? 2 : 1) * (x2Timer > 0 ? 2 : 1);
-      addScore(100 * (levelIndex + 1) * mult);
-      spawnBurst(nx, ny, config.pal.particle, 12);
-      beep(660, 0.07, { slide: 990 });
-      if (lit >= quotaNow()) {
-        completeLevel();
-        return;
-      }
-      if (config.boss && lit > 0 && lit % 3 === 0) {
-        spawnGuardPacket();
-      }
-      if (lit > 0 && lit % 3 === 0 && pickups.length === 0) {
-        spawnPickup();
-      }
+      lightActiveTerminal(nx, ny);
+      if (state !== "playing" || phase !== "play") return;
     }
 
     // Floating data chip pickup.
@@ -1686,7 +2255,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   function updateEnemies(step) {
-    const timeScale = slowTimer > 0 ? 0.45 : 1;
+    const phaseHaste = bossPhasesNow() > 1 ? 1 + 0.1 * Math.max(0, bossPhase - 1) : 1;
+    const timeScale = (slowTimer > 0 ? 0.45 : 1) * phaseHaste;
     for (let i = 0; i < enemies.length; i++) {
       if (state !== "playing" || phase !== "play") break;
       const e = enemies[i];
@@ -1751,6 +2321,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (toastTimer > 0) toastTimer = Math.max(0, toastTimer - step);
     updateParticles(step);
+    if (linkBeam) {
+      linkBeam.timer -= step;
+      if (linkBeam.timer <= 0) linkBeam = null;
+    }
 
     if (state !== "playing") return;
 
@@ -1843,6 +2417,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     invulnTimer = Math.max(0, invulnTimer - step);
     anchorTimer = Math.max(0, anchorTimer - step);
     anchorCooldown = Math.max(0, anchorCooldown - step);
+    linkCooldown = Math.max(0, linkCooldown - step);
 
     if (isHit(input, BUTTON_BITS.A) && surgeCooldown <= 0) {
       surgeTimer = SURGE_TIME;
@@ -1873,6 +2448,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       toastText = stalled > 0 ? `ANCHOR PULSE - ${stalled} STALLED` : "ANCHOR!";
       toastTimer = 1.1;
       beep(340, 0.1, { slide: 220 });
+    }
+
+    if (isHit(input, BUTTON_BITS.X) && linkCooldown <= 0) {
+      triggerLink();
+      if (state !== "playing" || phase !== "play") {
+        moveAcc = 0;
+        return;
+      }
     }
 
     if (isHit(input, BUTTON_BITS.UP)) queueDir(0, -1);
@@ -1923,7 +2506,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       (isHit(input, BUTTON_BITS.LEFT) ||
         isHit(input, BUTTON_BITS.RIGHT) ||
         isHit(input, BUTTON_BITS.UP) ||
-        isHit(input, BUTTON_BITS.DOWN))
+        isHit(input, BUTTON_BITS.DOWN) ||
+        isHit(input, BUTTON_BITS.X) ||
+        isHit(input, BUTTON_BITS.Y))
     ) {
       titleChoice = titleChoice === "continue" ? "new" : "continue";
     }
@@ -1976,12 +2561,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const ey = OY + FIELD_H + 2;
     const badges = [];
     if (anchorTimer > 0) badges.push({ text: "ANCHORED", color: "#b58cff" });
-    if (config.boss) badges.push({ text: `CORE ${bossLayersLeftNow()}`, color: "#ff9aa8" });
+    if (config.boss) {
+      const phaseTag = bossPhasesNow() > 1 ? ` P${bossPhaseNow()}/${bossPhasesNow()}` : "";
+      badges.push({ text: `CORE ${bossLayersLeftNow()}${phaseTag}`, color: "#ff9aa8" });
+    }
     if (config.rival) {
       badges.push({
-        text: `HEX ${rivalProgress}/${rivalQuotaNow()}`,
+        text: `${rivalTagNow()} ${rivalProgress}/${rivalQuotaNow()}`,
         color: "#ffc45c",
       });
+    }
+    if (linkCooldown > 0 && badges.length < 4) {
+      badges.push({ text: `LINK ${linkCooldown.toFixed(1)}`, color: "#7df9ff" });
     }
     if (shieldActive) badges.push({ text: "SHIELD", color: "#58d6ff" });
     if (slowTimer > 0) badges.push({ text: `CLOCK ${slowTimer.toFixed(1)}`, color: "#a8a6ff" });
@@ -1991,6 +2582,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (badges.length === 0) {
       if (config.tutorial === "anchor") {
         txt(ctx, ANCHOR_TUTORIAL_LINE, OX, ey, "#ffd166", 8, "left");
+      } else if (config.tutorial === "link") {
+        txt(ctx, LINK_TUTORIAL_LINE, OX, ey, "#7df9ff", 8, "left");
       } else {
         txt(ctx, "AMP ONLINE // LINK THE LIT TERMINAL", OX, ey, pal.hudDim, 8, "left");
       }
@@ -2061,24 +2654,37 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       r(ctx, x + 6, y + 6, 2, 2, pal.wallFill);
     }
 
-    // Firewall Core boss (2x2 glowing block).
+    // Boss core (2x2 glowing block); the Root Archon shifts color per phase.
     if (bossCells.length > 0) {
-      const pulse = 0.5 + 0.5 * Math.sin(animTime * 6);
+      const phase = bossPhaseNow();
+      const phaseCount = bossPhasesNow();
+      const pulse = 0.5 + 0.5 * Math.sin(animTime * (6 + phase * 2));
+      const bossShell = phase >= 3 ? "#ff2a4d" : phase === 2 ? "#ff4fd8" : pal.boss;
+      const bossMid = phase >= 3 ? "#ffffff" : phase === 2 ? "#ffd166" : "#ff5a6e";
+      const bossHot = phase >= 3 ? "#fff7c2" : pal.bossHot;
       for (let i = 0; i < bossCells.length; i++) {
         const c = bossCells[i];
         const x = OX + c.x * GRID;
         const y = OY + c.y * GRID;
-        r(ctx, x, y, GRID, GRID, pal.boss);
+        r(ctx, x, y, GRID, GRID, bossShell);
         r(ctx, x + 1, y + 1, GRID - 2, GRID - 2, "#3a0c14");
-        r(ctx, x + 2, y + 2, GRID - 4, GRID - 4, pulse > 0.5 ? "#ff5a6e" : pal.boss);
-        r(ctx, x + 4, y + 4, GRID - 8, GRID - 8, pal.bossHot);
+        r(ctx, x + 2, y + 2, GRID - 4, GRID - 4, pulse > 0.5 ? bossMid : bossShell);
+        r(ctx, x + 4, y + 4, GRID - 8, GRID - 8, bossHot);
       }
       const bx = OX + config.boss.x * GRID + config.boss.w * GRID / 2;
       const by = OY + config.boss.y * GRID + config.boss.h * GRID / 2;
       r(ctx, bx - 7, by - 7, 14, 14, "#1a0508");
-      r(ctx, bx - 5, by - 5, 10, 10, pulse > 0.4 ? "#ff2a3d" : "#ffd166");
-      r(ctx, bx - 3, by - 3, 6, 6, "#fff3b0");
+      r(ctx, bx - 5, by - 5, 10, 10, pulse > 0.4 ? bossShell : bossHot);
+      r(ctx, bx - 3, by - 3, 6, 6, bossMid);
       r(ctx, bx - 1, by - 1, 2, 2, "#7a0a1a");
+      if (phaseCount > 1) {
+        const pipW = phaseCount * 5;
+        const px0 = Math.round(bx - pipW / 2);
+        const py0 = OY + (config.boss.y + config.boss.h) * GRID + 2;
+        for (let p = 0; p < phaseCount; p++) {
+          r(ctx, px0 + p * 5, py0, 4, 2, p < phase ? bossHot : "#3a0c14");
+        }
+      }
     }
 
     // Locked / unlocked gates.
@@ -2171,6 +2777,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         r(ctx, x + 4, y + 6, 2, 2, "#4a2400");
         r(ctx, x + 5, y + 8, 1, 1, "#4a2400");
       }
+    }
+
+    // X Link trace beam between Amp and the remote-linked terminal.
+    if (linkBeam) {
+      const lfx = OX + linkBeam.fromX * GRID + GRID / 2;
+      const lfy = OY + linkBeam.fromY * GRID + GRID / 2;
+      const ltx = OX + linkBeam.toX * GRID + GRID / 2;
+      const lty = OY + linkBeam.toY * GRID + GRID / 2;
+      const lsegs = Math.max(1, Math.max(Math.abs(ltx - lfx), Math.abs(lty - lfy)));
+      for (let i = 0; i <= lsegs; i++) {
+        const px = Math.round(lfx + ((ltx - lfx) * i) / lsegs);
+        const py = Math.round(lfy + ((lty - lfy) * i) / lsegs);
+        r(ctx, px - 1, py - 1, 2, 2, i % 2 === 0 ? "#7df9ff" : "#ffffff");
+      }
+      r(ctx, ltx - 5, lty - 5, 10, 2, "#7df9ff");
+      r(ctx, ltx - 5, lty + 3, 10, 2, "#7df9ff");
     }
 
     // Enemy firewall packets.
@@ -2333,8 +2955,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     r(ctx, bx + 16, by + 40, bw - 32, 1, pal.border);
     for (let i = 0; i < b.lines.length; i++) {
-      const color = i === 0 ? "#d6fff5" : config.tutorial === "anchor" && i > 0 ? "#ffd166" : pal.hudDim;
-      txt(ctx, b.lines[i], W / 2, by + 46 + i * 13, color, 8, "center");
+      const line = String(b.lines[i] || "");
+      const tutorialLine =
+        line.startsWith("NEW:") || line.startsWith("B ANCHOR") || line.startsWith("X LINK");
+      const color = i === 0 ? "#d6fff5" : tutorialLine ? "#ffd166" : pal.hudDim;
+      txt(ctx, line, W / 2, by + 46 + i * 13, color, 8, "center");
     }
     const prog = Math.max(0, Math.min(1, b.timer / b.duration));
     r(ctx, bx + 28, by + bh - 22, bw - 56, 5, pal.panel);
@@ -2504,9 +3129,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         ? `CYCLE ${cb.cycle} CLEAR!`
         : "CAMPAIGN COMPLETE";
     txt(ctx, heading, W / 2, cy + 7, "#ffd166", 15, "center");
-    txt(ctx, "ARCHON NULL PURGED - ZERO-DAY VAULT SEALED", W / 2, cy + 25, "#ffb3c0", 7, "center");
+    txt(ctx, "ROOT ARCHON PURGED - ROOT VAULT SEALED", W / 2, cy + 25, "#ffb3c0", 7, "center");
     const cycleLine = cb.maxCycle
-      ? "CYCLE 99 MASTERED - THE MAINFRAME HOLDS ETERNAL"
+      ? "CYCLE 99 MASTERED - ALL FOUR NETWORKS HOLD ETERNAL"
       : `CYCLE ${cb.cycle} CLEAR - NEXT: CYCLE ${cb.nextCycle}`;
     txt(ctx, cycleLine, W / 2, cy + 37, "#9fdfe8", 9, "center");
     r(ctx, cx + 22, cy + 50, cw - 44, 1, "#3a3050");
@@ -2535,8 +3160,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     txt(
       ctx,
       cb.rewardLives > 0
-        ? "ROOT KEY REWARD: +1 SPARE SPARK + VAULT ACCESS"
-        : "ROOT KEY REWARD: VAULT ACCESS + BONUS SCORE",
+        ? "ROOT KEY + RESONANCE KEY: +1 SPARE SPARK + VAULT SEALED"
+        : "ROOT KEY + RESONANCE KEY: BONUS SCORE + VAULT SEALED",
       W / 2,
       cy + 120,
       "#ffd166",
@@ -2547,8 +3172,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     txt(
       ctx,
       cb.maxCycle
-        ? "MAX CYCLE REACHED - THE DARK SUBNET STANDS OPEN"
-        : `NEXT CYCLE ${cb.nextCycle}: TERM x${fmtMul(nextT.enemyHpMul)}  PRESSURE x${fmtMul(nextT.pressureMul)}  SCORE x${fmtMul(nextT.scoreMul)}`,
+        ? "MAX CYCLE REACHED - THE ROOT VAULT STANDS SEALED"
+        : `NEXT CYCLE ${cb.nextCycle}: TERM x${fmtMul(nextT.enemyHpMul)} PRESSURE x${fmtMul(nextT.pressureMul)} SCORE x${fmtMul(nextT.scoreMul)} BONUS x${fmtMul(nextT.bonusMul)}`,
       W / 2,
       cy + 132,
       "#ffd0dc",
@@ -2561,7 +3186,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const canSkip = cb.age >= cb.skipDelay;
     txt(
       ctx,
-      canSkip ? "A / B SKIP" : "ARCHIVING ROOT KEY...",
+      canSkip ? "A / B SKIP" : "ARCHIVING BOTH KEYS...",
       W / 2,
       cy + 159,
       canSkip ? "#ffd166" : "#a899d9",
@@ -2623,8 +3248,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     txt(ctx, "DATA-SPARK AMP // MAINFRAME RUN", W / 2, 119, "#7dffcf", 9, "center");
     txt(ctx, "Amp wakes in a corrupted mainframe; the Firewall Core falls,", W / 2, 132, "#d6fff5", 8, "center");
-    txt(ctx, "but the Dark Subnet hums below with a colder warden.", W / 2, 143, "#d6fff5", 8, "center");
-    txt(ctx, "D-PAD STEER   A SURGE   B ANCHOR (WORLD 2)", W / 2, 157, "#ffd166", 9, "center");
+    txt(ctx, "then the Dark Subnet, Mirror Backplane, and Root Vault.", W / 2, 143, "#d6fff5", 8, "center");
+    txt(ctx, "D-PAD STEER  A SURGE  B ANCHOR  X LINK (W3)", W / 2, 157, "#ffd166", 8, "center");
     txt(ctx, "CHIPS: SHIELD / CLOCK / x2 / 1UP / OVERCLOCK", W / 2, 170, "#8fc9b7", 7, "center");
 
     const tc = titleCycleNow();
@@ -2632,15 +3257,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (tc > 1) {
       txt(
         ctx,
-        `CYCLE ${tc}: TERM x${fmtMul(tt.enemyHpMul)} PRESSURE x${fmtMul(tt.pressureMul)} SCORE x${fmtMul(tt.scoreMul)}`,
+        `CYCLE ${tc}: TERM x${fmtMul(tt.enemyHpMul)} PRES x${fmtMul(tt.pressureMul)} SCORE x${fmtMul(tt.scoreMul)} BONUS x${fmtMul(tt.bonusMul)}`,
         W / 2,
         182,
         "#ffd166",
-        7,
+        6,
         "center"
       );
     } else {
-      txt(ctx, "6 STAGES  |  MAINFRAME GRID > DARK SUBNET", W / 2, 182, "#ffd166", 7, "center");
+      txt(ctx, "4 WORLDS // 12 STAGES - MAINFRAME TO ROOT VAULT", W / 2, 182, "#ffd166", 7, "center");
     }
 
     const blink = Math.floor(t * 2.5) % 2 === 0;
@@ -2660,7 +3285,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       txt(ctx, "NEW RUN", 234, 197, !contSel ? "#ffe27a" : "#7f96aa", 7, "center");
       txt(
         ctx,
-        "PRESS A / START  |  D-PAD TOGGLE",
+        "PRESS A / START  |  D-PAD / X TOGGLE",
         W / 2,
         212,
         blink ? "#ffe27a" : "#ffb066",
@@ -2673,7 +3298,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       r(ctx, 86, 213, 148, 1, "#3cffb8");
       txt(ctx, "PRESS A / START", W / 2, 198, "#ffffff", 11, "center");
     }
-    txt(ctx, "2 WORLDS // 6 STAGES // 3 SPARES", W / 2, 225, "#4f8a7a", 7, "center");
+    txt(ctx, "4 WORLDS // 12 STAGES // 3 SPARES", W / 2, 225, "#4f8a7a", 7, "center");
   }
 
   function renderEnding(ctx) {
@@ -2687,9 +3312,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     for (let row = 0; row < 6; row++) {
       r(ctx, 0, 26 + row * 36, W, 1, "#0c2a30");
     }
-    const heading = cycle > 1 ? `CYCLE ${cycle} CLEAR` : "CORE PURGED";
-    txt(ctx, heading, W / 2 + 2, 27, "#7a2c10", 22, "center");
-    txt(ctx, heading, W / 2, 25, "#3cffb8", 22, "center");
+    const heading = cycle > 1 ? `CYCLE ${cycle} CLEAR` : "ROOT VAULT SEALED";
+    txt(ctx, heading, W / 2 + 2, 27, "#7a2c10", cycle > 1 ? 22 : 18, "center");
+    txt(ctx, heading, W / 2, 25, "#3cffb8", cycle > 1 ? 22 : 18, "center");
     const bob = Math.round(Math.sin(t * 3) * 2);
     drawSpr(ctx, AMP_ROWS, AMP_PALETTE, W / 2 - 18, 64 + bob, 3);
     r(ctx, W / 2 - 34, 96 + bob, 16, 4, "#23c78a");
@@ -2699,12 +3324,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     const cycleLine =
       cycle >= MAX_CYCLE
-        ? `CYCLE ${MAX_CYCLE} MASTERED - MAINFRAME ETERNAL`
+        ? `CYCLE ${MAX_CYCLE} MASTERED - ALL NETWORKS ETERNAL`
         : `CYCLE ${cycle} CLEAR - NEXT: CYCLE ${nextCycle(cycle)}`;
     txt(ctx, cycleLine, W / 2, 163, "#ffd166", 8, "center");
     txt(ctx, `FINAL SCORE ${String(score).padStart(6, "0")}`, W / 2, 181, "#58d6ff", 12, "center");
-    txt(ctx, "MAINFRAME RESTORED // RUN COMPLETE", W / 2, 207, "#8fc9b7", 9, "center");
-    txt(ctx, "DARK SUBNET SEALED // ROOT KEY CLAIMED", W / 2, 223, "#4f8a7a", 7, "center");
+    txt(ctx, "FOUR NETWORKS RESTORED // RUN COMPLETE", W / 2, 207, "#8fc9b7", 9, "center");
+    txt(ctx, "ROOT VAULT SEALED // NEW CYCLE BECKONS", W / 2, 223, "#4f8a7a", 7, "center");
   }
 
   function renderOver(ctx) {
@@ -2796,10 +3421,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           MAX_QUOTA,
           Math.max(1, Math.ceil((cfg.boss.layers || cfg.quota) * dtune.enemyHpMul))
         );
-        label += ` CORE ${Math.max(0, bossMax - lit)}/${bossMax}`;
+        const phasesRaw = Number(cfg.boss.phases);
+        const phases = Number.isFinite(phasesRaw) && phasesRaw > 1 ? Math.min(6, Math.trunc(phasesRaw)) : 1;
+        const phaseTag = phases > 1
+          ? ` P${Math.min(phases, 1 + Math.floor((lit * phases) / Math.max(1, quota)))}/${phases}`
+          : "";
+        label += ` CORE ${Math.max(0, bossMax - lit)}/${bossMax}${phaseTag}`;
       }
       if (cfg.rival) {
-        label += ` HEX ${rivalProgress}/${cfg.rival.quota}`;
+        label += ` ${cfg.rival.tag || "HEX"} ${rivalProgress}/${cfg.rival.quota}`;
       }
       if (displayCycle > 1) label += ` CYCLE ${displayCycle}`;
     }

@@ -1,8 +1,11 @@
-// LDL-016 Frontier Patrol — Wave 3 campaign slice
-// Ranger Vega answers distress beacons across two worlds:
+// LDL-016 Frontier Patrol — Wave 3 full campaign (4 worlds x 3 stages = 12)
+// Ranger Vega answers distress beacons across four frontiers:
 //   World 1 CINDER FRONTIER: Dust Basin (1-1), Canyon Relay (1-2), Night Ridge (1-3)
 //   World 2 AURORA RIFT: Glacier Gate (2-1), Whiteout Pass (2-2), Rime Citadel (2-3)
-// Controls: D-pad fly/aim, A fire, B flip, X boost (World 2 mastery verb).
+//   World 3 VOLTAIC REACH: Thunder Mesa (3-1), Arc Ravine (3-2), Tempest Spire (3-3)
+//   World 4 OBSIDIAN CITADEL: Iron Gate (4-1), Echo Hangar (4-2), Hollow Throne (4-3)
+// Controls: D-pad fly/aim, A fire, B flip, X boost (World 2+ mastery verb),
+//           Y Nova Pulse (World 3+ mastery verb, optional safe tutorial in 3-1).
 // Wave 3.1: Cycles 1-99 via progression.js; Wave 3.2 transition/story beats.
 // Pure module: no browser globals, timers, storage, or unseeded randomness;
 // START/Home owned by shell.
@@ -22,7 +25,7 @@ const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
 const WORLD_W = 640;
 const MAX_FUEL = 100;
-const TOTAL_LEVELS = 6;
+const TOTAL_LEVELS = 12;
 const START_LIVES = 3;
 const PAD_X = 60;
 const CEILING = 30;
@@ -43,10 +46,15 @@ const CAMPAIGN_SKIP_DELAY = 0.8;
 const BOOST_TIME = 0.4;
 const BOOST_COOLDOWN = 2.6;
 const BOOST_SPEED = 268;
+const PULSE_TIME = 0.45;
+const PULSE_COOLDOWN = 5.5;
+const PULSE_RADIUS = 86;
 
 const WORLD_NAMES = {
   1: "CINDER FRONTIER",
   2: "AURORA RIFT",
+  3: "VOLTAIC REACH",
+  4: "OBSIDIAN CITADEL",
 };
 
 const EFFECT_DURATIONS = {
@@ -69,6 +77,12 @@ const CAUSE_TEXT = {
   "BOSS SHOT": "A boss cannon blast connected.",
   "RIVAL SHOT": "The Rime Ace landed a shot.",
   "RIVAL RAM": "The Rime Ace cut across the bow.",
+  "ARC SHOT": "Arc Ace Kestrel landed a storm shot.",
+  "ARC RAM": "Arc Ace Kestrel cut across the bow.",
+  "STINGER COLLISION": "A storm stinger clipped the hull.",
+  "SENTINEL COLLISION": "A citadel sentinel rammed the ship.",
+  "SENTINEL SHOT": "A sentinel volley found its mark.",
+  "STINGER SHOT": "A storm stinger's bolt caught the ship.",
   "OUT OF FUEL": "The fuel tanks ran dry.",
   "SHIP LOST": "The patrol ship went down.",
 };
@@ -447,6 +461,378 @@ const LEVELS = [
       rockHi: "#9fe0ee",
     },
   },
+  {
+    id: "3-1",
+    level: 7,
+    world: 3,
+    stage: 1,
+    worldName: "VOLTAIC REACH",
+    name: "THUNDER MESA",
+    short: "THUNDER",
+    sector: "WORLD 3  STAGE 1 / 3",
+    tagline: "VOLTAIC REACH  //  NOVA PULSE TRAINING",
+    intro: [
+      "Voltaic Reach crackles with storm energy.",
+      "New mod online. Tap Y for NOVA PULSE.",
+    ],
+    theme: "thunder",
+    sky: ["#0c0a24", "#161038", "#25184e", "#3a2470", "#5b3a96", "#9a7ad0"],
+    accent: "#b58cff",
+    banner: "#ffe27a",
+    fuelRate: 1.6,
+    explorers: [158, 330, 492],
+    boss: false,
+    rival: false,
+    storm: false,
+    startingStorm: 0,
+    tutorialPulse: true,
+    enemies: [
+      { kind: "drone", x: 242, baseY: 66, speed: 52, phase: 0.3 },
+      { kind: "saucer", x: 350, baseY: 88, speed: 46, phase: 1.1 },
+      { kind: "wisp", x: 470, baseY: 72, speed: 60, phase: 2.3 },
+      { kind: "stinger", x: 588, baseY: 60, speed: 70, phase: 0.9 },
+    ],
+    pickups: [
+      { type: "rapid", x: 112, height: 64 },
+      { type: "fuel", x: 262, height: 70 },
+      { type: "shield", x: 402, height: 62 },
+      { type: "double", x: 566, height: 58 },
+    ],
+    dropPool: ["fuel", "rapid", "shield", "double", "repair"],
+    obstacles: [
+      { kind: "spire", x: 104, w: 22, h: 70 },
+      { kind: "spire", x: 392, w: 24, h: 76 },
+      { kind: "hang", x: 254, w: 34, top: 26, h: 38 },
+      { kind: "hang", x: 520, w: 32, top: 26, h: 38 },
+    ],
+    ground: {
+      base: "#2a2450",
+      crust: "#9a82e0",
+      hi: "#e0d4ff",
+      mid: "#4c3f86",
+      deep: "#161230",
+      strataA: "#3a306a",
+      strataB: "#6550a8",
+      rock: "#332a62",
+      rockHi: "#c9b8ff",
+    },
+  },
+  {
+    id: "3-2",
+    level: 8,
+    world: 3,
+    stage: 2,
+    worldName: "VOLTAIC REACH",
+    name: "ARC RAVINE",
+    short: "ARC",
+    sector: "WORLD 3  STAGE 2 / 3",
+    tagline: "ARC RAVINE  //  ARC ACE KESTREL",
+    intro: [
+      "Kestrel, the Arc Ace, rules the lightning ravine.",
+      "Recover the crews and break the ace's storm wing.",
+    ],
+    theme: "arc",
+    sky: ["#06161e", "#0b2832", "#123e44", "#1c5c5a", "#358a7c", "#a8dcc4"],
+    accent: "#7df0ff",
+    banner: "#ff8fa3",
+    fuelRate: 1.7,
+    explorers: [168, 338, 506],
+    boss: false,
+    rival: true,
+    rivalName: "ARC ACE KESTREL",
+    rivalHp: 66,
+    rivalSpeed: 52,
+    rivalFire: 1.55,
+    storm: true,
+    startingStorm: 3.8,
+    enemies: [
+      { kind: "drone", x: 230, baseY: 64, speed: 54, phase: 0.4 },
+      { kind: "drone", x: 470, baseY: 88, speed: 60, phase: 2.2 },
+      { kind: "turret", x: 126 },
+      { kind: "turret", x: 396 },
+      { kind: "bomber", x: 292, baseY: 54, speed: 62, phase: 1.1 },
+      { kind: "stinger", x: 560, baseY: 72, speed: 72, phase: 2.9 },
+      { kind: "saucer", x: 420, baseY: 94, speed: 48, phase: 0.9 },
+    ],
+    pickups: [
+      { type: "rapid", x: 120, height: 70 },
+      { type: "fuel", x: 270, height: 74 },
+      { type: "repair", x: 372, height: 66 },
+      { type: "shield", x: 448, height: 62 },
+      { type: "double", x: 580, height: 58 },
+    ],
+    dropPool: ["fuel", "rapid", "shield", "double", "repair"],
+    obstacles: [
+      { kind: "spire", x: 94, w: 22, h: 74 },
+      { kind: "spire", x: 248, w: 22, h: 82 },
+      { kind: "spire", x: 432, w: 24, h: 78 },
+      { kind: "spire", x: 562, w: 22, h: 72 },
+      { kind: "hang", x: 180, w: 34, top: 26, h: 40 },
+      { kind: "hang", x: 350, w: 36, top: 26, h: 44 },
+      { kind: "hang", x: 500, w: 32, top: 26, h: 40 },
+    ],
+    ground: {
+      base: "#184048",
+      crust: "#64c8c0",
+      hi: "#d8fff4",
+      mid: "#2c6c68",
+      deep: "#0a2228",
+      strataA: "#225258",
+      strataB: "#3e8c84",
+      rock: "#1e4c50",
+      rockHi: "#9fe8dc",
+    },
+  },
+  {
+    id: "3-3",
+    level: 9,
+    world: 3,
+    stage: 3,
+    worldName: "VOLTAIC REACH",
+    name: "TEMPEST SPIRE",
+    short: "TEMPEST",
+    sector: "WORLD 3  STAGE 3 / 3",
+    tagline: "TEMPEST SPIRE  //  STORMCROWN",
+    intro: [
+      "Stormcrown gathers lightning atop Tempest Spire.",
+      "Rescue four crews, break its storm pods, and clear the reach.",
+    ],
+    theme: "tempest",
+    sky: ["#0a0718", "#130c2c", "#211446", "#34205e", "#4c347c", "#8a70b8"],
+    accent: "#c7a6ff",
+    banner: "#ffe27a",
+    fuelRate: 1.8,
+    explorers: [142, 290, 432, 564],
+    boss: true,
+    bossName: "STORMCROWN",
+    bossHp: 140,
+    bossWeakHp: 20,
+    bossTheme: "storm",
+    rival: false,
+    storm: true,
+    startingStorm: 3.4,
+    enemies: [
+      { kind: "drone", x: 220, baseY: 60, speed: 56, phase: 0.5 },
+      { kind: "saucer", x: 310, baseY: 80, speed: 48, phase: 1.0 },
+      { kind: "stinger", x: 470, baseY: 68, speed: 72, phase: 2.1 },
+      { kind: "bomber", x: 380, baseY: 54, speed: 64, phase: 0.2 },
+      { kind: "wisp", x: 560, baseY: 74, speed: 62, phase: 1.7 },
+      { kind: "turret", x: 540 },
+    ],
+    pickups: [
+      { type: "rapid", x: 102, height: 64 },
+      { type: "fuel", x: 238, height: 74 },
+      { type: "shield", x: 340, height: 62 },
+      { type: "repair", x: 478, height: 66 },
+      { type: "double", x: 594, height: 58 },
+    ],
+    dropPool: ["fuel", "rapid", "shield", "double", "repair"],
+    obstacles: [],
+    ground: {
+      base: "#261c46",
+      crust: "#7a68c8",
+      hi: "#d8d0ff",
+      mid: "#44357a",
+      deep: "#120c24",
+      strataA: "#34285c",
+      strataB: "#5a489a",
+      rock: "#2c2252",
+      rockHi: "#b8a8f0",
+    },
+  },
+  {
+    id: "4-1",
+    level: 10,
+    world: 4,
+    stage: 1,
+    worldName: "OBSIDIAN CITADEL",
+    name: "IRON GATE",
+    short: "IRON",
+    sector: "WORLD 4  STAGE 1 / 3",
+    tagline: "OBSIDIAN CITADEL  //  IRON GAUNTLET",
+    intro: [
+      "The Obsidian Citadel's Iron Gate bristles with sentinels.",
+      "Run the gauntlet, recover the crews, and reach the keep.",
+    ],
+    theme: "iron",
+    sky: ["#120c12", "#241418", "#3c1e1e", "#5a2a24", "#8a3c2a", "#d0764a"],
+    accent: "#ff9a5c",
+    banner: "#ffe27a",
+    fuelRate: 1.75,
+    explorers: [154, 320, 486],
+    boss: false,
+    rival: false,
+    storm: true,
+    startingStorm: 4.2,
+    gauntlet: true,
+    enemies: [
+      { kind: "sentinel", x: 240, baseY: 64, speed: 34, phase: 0.4 },
+      { kind: "sentinel", x: 452, baseY: 86, speed: 36, phase: 2.1 },
+      { kind: "turret", x: 120 },
+      { kind: "turret", x: 380 },
+      { kind: "drone", x: 300, baseY: 90, speed: 58, phase: 1.2 },
+      { kind: "saucer", x: 360, baseY: 56, speed: 50, phase: 0.8 },
+      { kind: "bomber", x: 534, baseY: 60, speed: 64, phase: 2.7 },
+      { kind: "stinger", x: 590, baseY: 82, speed: 74, phase: 1.6 },
+      { kind: "wisp", x: 190, baseY: 48, speed: 62, phase: 3.1 },
+    ],
+    pickups: [
+      { type: "rapid", x: 110, height: 66 },
+      { type: "fuel", x: 232, height: 72 },
+      { type: "shield", x: 342, height: 64 },
+      { type: "repair", x: 436, height: 68 },
+      { type: "double", x: 574, height: 60 },
+    ],
+    dropPool: ["fuel", "rapid", "shield", "double", "repair"],
+    obstacles: [
+      { kind: "spire", x: 90, w: 22, h: 72 },
+      { kind: "spire", x: 270, w: 22, h: 80 },
+      { kind: "spire", x: 458, w: 24, h: 76 },
+      { kind: "spire", x: 586, w: 22, h: 70 },
+      { kind: "hang", x: 164, w: 34, top: 26, h: 40 },
+      { kind: "hang", x: 368, w: 36, top: 26, h: 42 },
+      { kind: "hang", x: 516, w: 32, top: 26, h: 38 },
+    ],
+    ground: {
+      base: "#2e2228",
+      crust: "#c07a54",
+      hi: "#ffb87a",
+      mid: "#543a3c",
+      deep: "#160e12",
+      strataA: "#402e34",
+      strataB: "#7a5050",
+      rock: "#3a2a30",
+      rockHi: "#e8a070",
+    },
+  },
+  {
+    id: "4-2",
+    level: 11,
+    world: 4,
+    stage: 2,
+    worldName: "OBSIDIAN CITADEL",
+    name: "ECHO HANGAR",
+    short: "ECHO",
+    sector: "WORLD 4  STAGE 2 / 3",
+    tagline: "ECHO HANGAR  //  ARC ACE REMATCH",
+    intro: [
+      "Kestrel returns with a rebuilt storm wing.",
+      "Clear the hangar crews and finish the rematch.",
+    ],
+    theme: "hangar",
+    sky: ["#0e1018", "#1a1e2c", "#2a3044", "#3e465c", "#5c647c", "#a0a8bc"],
+    accent: "#ff7a5c",
+    banner: "#8ff2ff",
+    fuelRate: 1.8,
+    explorers: [160, 332, 498],
+    boss: false,
+    rival: true,
+    rivalName: "ARC ACE KESTREL",
+    rivalHp: 88,
+    rivalSpeed: 58,
+    rivalFire: 1.3,
+    rematch: true,
+    storm: true,
+    startingStorm: 4.0,
+    enemies: [
+      { kind: "sentinel", x: 236, baseY: 62, speed: 36, phase: 0.5 },
+      { kind: "sentinel", x: 474, baseY: 88, speed: 38, phase: 2.2 },
+      { kind: "turret", x: 128 },
+      { kind: "turret", x: 398 },
+      { kind: "drone", x: 320, baseY: 90, speed: 58, phase: 1.3 },
+      { kind: "stinger", x: 558, baseY: 72, speed: 74, phase: 2.8 },
+      { kind: "bomber", x: 292, baseY: 52, speed: 64, phase: 0.9 },
+      { kind: "saucer", x: 420, baseY: 94, speed: 50, phase: 1.8 },
+    ],
+    pickups: [
+      { type: "rapid", x: 118, height: 70 },
+      { type: "fuel", x: 268, height: 74 },
+      { type: "repair", x: 370, height: 66 },
+      { type: "shield", x: 448, height: 62 },
+      { type: "double", x: 580, height: 58 },
+    ],
+    dropPool: ["fuel", "rapid", "shield", "double", "repair"],
+    obstacles: [
+      { kind: "spire", x: 94, w: 22, h: 74 },
+      { kind: "spire", x: 250, w: 22, h: 82 },
+      { kind: "spire", x: 430, w: 24, h: 78 },
+      { kind: "spire", x: 564, w: 22, h: 72 },
+      { kind: "hang", x: 180, w: 34, top: 26, h: 40 },
+      { kind: "hang", x: 350, w: 36, top: 26, h: 44 },
+      { kind: "hang", x: 502, w: 32, top: 26, h: 40 },
+    ],
+    ground: {
+      base: "#30323e",
+      crust: "#9aa2b8",
+      hi: "#e8ecff",
+      mid: "#4c5064",
+      deep: "#14161e",
+      strataA: "#3e4254",
+      strataB: "#666c84",
+      rock: "#383c4c",
+      rockHi: "#c8d0e4",
+    },
+  },
+  {
+    id: "4-3",
+    level: 12,
+    world: 4,
+    stage: 3,
+    worldName: "OBSIDIAN CITADEL",
+    name: "HOLLOW THRONE",
+    short: "THRONE",
+    sector: "WORLD 4  STAGE 3 / 3",
+    tagline: "HOLLOW THRONE  //  OBSIDIAN REGENT",
+    intro: [
+      "The Obsidian Regent waits in the hollow throne.",
+      "Rescue the last crews and end the Regent's cycle.",
+    ],
+    theme: "throne",
+    sky: ["#08060c", "#140a12", "#24101a", "#3a1622", "#5c2030", "#9a3c4c"],
+    accent: "#ff6b8a",
+    banner: "#ffe27a",
+    fuelRate: 1.85,
+    explorers: [136, 284, 430, 560],
+    boss: true,
+    bossName: "OBSIDIAN REGENT",
+    bossHp: 190,
+    bossWeakHp: 26,
+    bossTheme: "obsidian",
+    bossPhases: 3,
+    final: true,
+    rival: false,
+    storm: true,
+    startingStorm: 3.0,
+    enemies: [
+      { kind: "sentinel", x: 220, baseY: 62, speed: 36, phase: 0.5 },
+      { kind: "sentinel", x: 470, baseY: 88, speed: 38, phase: 2.1 },
+      { kind: "saucer", x: 310, baseY: 80, speed: 50, phase: 1.0 },
+      { kind: "stinger", x: 500, baseY: 68, speed: 74, phase: 2.4 },
+      { kind: "bomber", x: 380, baseY: 54, speed: 66, phase: 0.2 },
+      { kind: "wisp", x: 570, baseY: 74, speed: 64, phase: 1.7 },
+      { kind: "turret", x: 546 },
+    ],
+    pickups: [
+      { type: "rapid", x: 102, height: 64 },
+      { type: "fuel", x: 236, height: 74 },
+      { type: "shield", x: 338, height: 62 },
+      { type: "repair", x: 476, height: 66 },
+      { type: "double", x: 596, height: 58 },
+    ],
+    dropPool: ["fuel", "rapid", "shield", "double", "repair"],
+    obstacles: [],
+    ground: {
+      base: "#241820",
+      crust: "#8a4a5c",
+      hi: "#ffb0c0",
+      mid: "#44303c",
+      deep: "#0e080c",
+      strataA: "#34222c",
+      strataB: "#663e4c",
+      rock: "#2e1e28",
+      rockHi: "#e090a4",
+    },
+  },
 ];
 
 const CLEAR_STORIES = {
@@ -455,6 +841,10 @@ const CLEAR_STORIES = {
   "1-3": "The Warden breaks. A cold aurora flares beyond Night Ridge.",
   "2-1": "Glacier Gate swept. The new boost thrusters hold the line.",
   "2-2": "Varga's Rime Ace breaks off. The crews clear Whiteout Pass.",
+  "3-1": "Thunder Mesa swept. Nova Pulse readings steady the storm sky.",
+  "3-2": "Kestrel's storm wing breaks off. Arc Ravine falls quiet.",
+  "4-1": "Iron Gate gauntlet cleared. The citadel keep lies open.",
+  "4-2": "Kestrel's rematch ended. Echo Hangar is clear of the storm wing.",
 };
 
 const WORLD1_STORY =
@@ -462,10 +852,23 @@ const WORLD1_STORY =
   "team home. Dawn breaks on the Cinder Frontier, but a frozen aurora signal " +
   "calls from beyond the ridge. World 2: AURORA RIFT awaits.";
 
+const WORLD_STORIES = {
+  1: WORLD1_STORY,
+  2:
+    "The Rime Leviathan falls and the Aurora Rift opens. Ranger Vega brings " +
+    "the last crews home, but a violet storm signal burns across the ice. " +
+    "World 3: VOLTAIC REACH awaits.",
+  3:
+    "Stormcrown shatters and the Voltaic Reach clears. Through the calm, the " +
+    "beacon points to a black stronghold on the horizon: the Obsidian Regent's " +
+    "citadel. World 4: OBSIDIAN CITADEL awaits.",
+};
+
 const CAMPAIGN_STORY =
-  "The Rime Leviathan falls and the Aurora Rift opens. Ranger Vega lights " +
-  "the frontier beacon as both worlds breathe free, yet the signal repeats " +
-  "stronger on the next cycle.";
+  "The Obsidian Regent's three phases collapse and the Hollow Throne falls " +
+  "silent. Ranger Vega lifts the beacon, the four frontiers breathe free, " +
+  "and every stranded crew finally goes home. Epilogue: the patrol flies on " +
+  "into the next cycle.";
 
 function wrapX(x) {
   return ((x % WORLD_W) + WORLD_W) % WORLD_W;
@@ -497,6 +900,24 @@ function groundYAt(levelNum, x) {
   }
   if (levelNum === 6) {
     return Math.round(194 + 10 * Math.sin(wx * 0.026 + 3.0) + 6 * Math.sin(wx * 0.071 + 1.2));
+  }
+  if (levelNum === 7) {
+    return Math.round(196 + 11 * Math.sin(wx * 0.02 + 0.9) + 5 * Math.sin(wx * 0.057 + 1.8));
+  }
+  if (levelNum === 8) {
+    return Math.round(194 + 13 * Math.sin(wx * 0.023 + 2.4) + 6 * Math.sin(wx * 0.064 + 0.5));
+  }
+  if (levelNum === 9) {
+    return Math.round(195 + 12 * Math.sin(wx * 0.025 + 1.2) + 6 * Math.sin(wx * 0.07 + 2.9));
+  }
+  if (levelNum === 10) {
+    return Math.round(194 + 10 * Math.sin(wx * 0.021 + 0.3) + 5 * Math.sin(wx * 0.055 + 1.4));
+  }
+  if (levelNum === 11) {
+    return Math.round(196 + 9 * Math.sin(wx * 0.019 + 2.8) + 5 * Math.sin(wx * 0.061 + 0.7));
+  }
+  if (levelNum === 12) {
+    return Math.round(193 + 12 * Math.sin(wx * 0.027 + 1.7) + 6 * Math.sin(wx * 0.073 + 2.2));
   }
   return Math.round(198 + 8 * Math.sin(wx * 0.016) + 5 * Math.sin(wx * 0.043 + 1.1));
 }
@@ -555,6 +976,65 @@ function drawPixelDisc(ctx, cx, cy, radius, color, innerColor = null) {
   }
 }
 
+function bossPalette(theme) {
+  if (theme === "rime") {
+    return {
+      glowA: "#8ff2ff", glowB: "#e8ffff",
+      pylon: "#1a3548", hull: "#24485e", hullMid: "#326a84",
+      hullTop: "#6aa8c0", dark: "#10283a",
+      eye: "#8ff2ff", eyeDim: "#2a4454", pupil: "#ffd166", pupilDim: "#4a5a66",
+      maw: "#ff8a5a", pod: "#5fc8e8", podHi: "#c9f4ff", podCore: "#ffffff",
+      dead: "#22404f", podDead: "#35505e", podDeadDark: "#162c3a",
+      antenna: "#4a88a0", antennaTip: "#ffd166",
+    };
+  }
+  if (theme === "storm") {
+    return {
+      glowA: "#b58cff", glowB: "#7df0ff",
+      pylon: "#2a1e54", hull: "#3d2a70", hullMid: "#5a3e9c",
+      hullTop: "#8a6ad0", dark: "#20163e",
+      eye: "#e0d4ff", eyeDim: "#3a3354", pupil: "#ffe27a", pupilDim: "#5a5370",
+      maw: "#7df0ff", pod: "#7df0ff", podHi: "#c9f4ff", podCore: "#ffffff",
+      dead: "#2e264c", podDead: "#3a3354", podDeadDark: "#1a1630",
+      antenna: "#5a3e9c", antennaTip: "#ffdd55",
+    };
+  }
+  if (theme === "obsidian") {
+    return {
+      glowA: "#ff6b8a", glowB: "#ffb347",
+      pylon: "#2e2028", hull: "#3c2c34", hullMid: "#5e404c",
+      hullTop: "#96566a", dark: "#1a1014",
+      eye: "#ff6b8a", eyeDim: "#4a2a34", pupil: "#ffe27a", pupilDim: "#6a4a54",
+      maw: "#ffb347", pod: "#ff8a5a", podHi: "#ffd166", podCore: "#ffffff",
+      dead: "#3a2c32", podDead: "#4a3a40", podDeadDark: "#22181c",
+      antenna: "#6a4a54", antennaTip: "#ffdd55",
+    };
+  }
+  return {
+    glowA: "#8fd8ff", glowB: "#c7a6ff",
+    pylon: "#2b2450", hull: "#3c3168", hullMid: "#5a4a94",
+    hullTop: "#7a68b8", dark: "#241c3e",
+    eye: "#b78cff", eyeDim: "#3a334f", pupil: "#ffe27a", pupilDim: "#5a5370",
+    maw: "#ff6b8a", pod: "#ff6b8a", podHi: "#ff9ab0", podCore: "#ffe27a",
+    dead: "#3a334f", podDead: "#3a334f", podDeadDark: "#1a1430",
+    antenna: "#5a4a94", antennaTip: "#ffdd55",
+  };
+}
+
+function bossRequired(cfg) {
+  if (!cfg.boss) return false;
+  // The World 1 Warden remains an optional set-piece; later world bosses
+  // (including the three-phase Obsidian Regent) must be broken to clear.
+  return cfg.world >= 2 || Boolean(cfg.final);
+}
+
+function bossBarColors(theme) {
+  if (theme === "rime") return { bg: "#163648", fill: "#8ff2ff", text: "#e8fbff" };
+  if (theme === "storm") return { bg: "#241a44", fill: "#b58cff", text: "#efe4ff" };
+  if (theme === "obsidian") return { bg: "#2e1a22", fill: "#ff6b8a", text: "#ffe4ea" };
+  return { bg: "#241a32", fill: "#ff6b8a", text: "#ffe8f0" };
+}
+
 export function createGame({ seed = 1, checkpoint = null } = {}) {
   const s = {
     rng: createRng(seed),
@@ -573,6 +1053,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     level: 1,
     rescued: 0,
     carried: -1,
+    runRescuedTotal: 0,
+    runStagesCleared: 0,
+    pulseFx: 0,
     ship: {
       x: PAD_X,
       y: 120,
@@ -585,6 +1068,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       thrust: 0,
       boostCd: 0,
       boostTimer: 0,
+      pulseCd: 0,
+      pulseTimer: 0,
     },
     effects: { rapid: 0, shield: 0, double: 0 },
     explorers: [],
@@ -627,6 +1112,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       thrust: 0,
       boostCd: 0,
       boostTimer: 0,
+      pulseCd: 0,
+      pulseTimer: 0,
     };
   }
 
@@ -689,7 +1176,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function createEnemy(spec, idx = 0) {
     const kind = spec.kind;
-    const baseHp = kind === "drone" || kind === "wisp" ? 1 : 2;
+    const baseHp = kind === "drone" || kind === "wisp" || kind === "stinger" ? 1 : kind === "sentinel" ? 3 : 2;
     const hp = Math.max(1, Math.round(baseHp * s.tuning.enemyHpMul));
     const base = {
       kind,
@@ -727,6 +1214,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       theme: cfg.bossTheme || "warden",
       hp,
       maxHp: hp,
+      maxPhase: Math.max(1, cfg.bossPhases || 1),
+      phase: 1,
       dead: false,
       hitFlash: 0,
       fireCd: 1.3 / s.tuning.pressureMul,
@@ -740,19 +1229,24 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function createRival(cfg) {
     const hp = Math.max(1, Math.round((cfg.rivalHp || 56) * s.tuning.enemyHpMul));
+    const arcAce = String(cfg.rivalName || "").includes("ARC");
     return {
       kind: "rival",
       name: cfg.rivalName || "RIME ACE",
+      rematch: Boolean(cfg.rematch),
+      shotSource: arcAce ? "ARC SHOT" : "RIVAL SHOT",
+      ramSource: arcAce ? "ARC RAM" : "RIVAL RAM",
       x: 420,
       y: 70,
       baseY: 70,
       dir: 1,
-      speed: cfg.rivalSpeed || 46,
+      speed: (cfg.rivalSpeed || 46) * (cfg.rematch ? 1.06 : 1),
       phase: 0.4,
       hp,
       maxHp: hp,
       hitFlash: 0,
-      fireCd: 1.1 / s.tuning.pressureMul,
+      fireCd: (cfg.rivalFire || 1.1) / s.tuning.pressureMul,
+      baseFire: cfg.rivalFire || 1.75,
       alive: true,
     };
   }
@@ -810,9 +1304,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.flashText = "";
     s.stormTimer = cfg.startingStorm;
     s.lightning = null;
-    s.tutorialTimer = cfg.tutorialBoost ? 14 : 0;
-    s.tutorialDone = !cfg.tutorialBoost;
+    s.tutorialTimer = cfg.tutorialBoost || cfg.tutorialPulse ? 14 : 0;
+    s.tutorialDone = !(cfg.tutorialBoost || cfg.tutorialPulse);
     s.boostedOnce = false;
+    s.pulseFx = 0;
     s.pendingNextCheckpoint = null;
     s.stageCheckpoint = {
       v: 1,
@@ -835,6 +1330,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.fuel = MAX_FUEL;
     s.rescued = 0;
     s.carried = -1;
+    s.runRescuedTotal = 0;
+    s.runStagesCleared = 0;
+    s.pulseFx = 0;
     s.bossKilled = false;
     s.rivalDead = false;
     s.beat = null;
@@ -1033,7 +1531,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (s.rescued < s.explorers.length) return false;
     const cfg = LEVELS[s.level - 1];
     if (cfg.rival && !s.rivalDead) return false;
-    if (cfg.id === "2-3" && !s.bossKilled) return false;
+    if (bossRequired(cfg) && !s.bossKilled) return false;
     return true;
   }
 
@@ -1042,11 +1540,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const cfg = LEVELS[s.level - 1];
     const clearBonus = Math.round(500 * s.level * s.tuning.bonusMul);
     const gained = addScore(clearBonus);
+    s.runStagesCleared = Math.min(TOTAL_LEVELS, s.runStagesCleared + 1);
     s.flash = 0;
     s.flashText = "";
     s.enemyBullets = [];
     s.bullets = [];
-    if (cfg.id === "2-3") {
+    if (cfg.final || s.level >= TOTAL_LEVELS) {
       const fuelBonus = addScore(Math.floor(Math.max(0, s.fuel)) * 5, s.tuning.bonusMul);
       s.stageCheckpoint = null;
       s.pendingNextCheckpoint = {
@@ -1066,10 +1565,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return;
     }
     if (cfg.stage === 3) {
+      const nextDef = LEVELS[Math.min(TOTAL_LEVELS - 1, s.level)];
       startBeat("worldclear", WORLD_CLEAR_TIME, {
         bonus: gained,
+        world: cfg.world,
         worldName: cfg.worldName,
-        nextName: LEVELS[s.level].name,
+        story: WORLD_STORIES[cfg.world] || "The frontier is secure.",
+        nextWorld: nextDef.world,
+        nextWorldName: nextDef.worldName,
+        nextName: nextDef.name,
       });
     } else {
       startBeat("clear", STAGE_CLEAR_TIME, {
@@ -1122,21 +1626,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       e.kind === "drone" ? 150 :
       e.kind === "saucer" ? 250 :
       e.kind === "bomber" ? 220 :
-      e.kind === "wisp" ? 200 : 200;
+      e.kind === "wisp" ? 200 :
+      e.kind === "stinger" ? 260 :
+      e.kind === "sentinel" ? 380 : 200;
     const gained = addScore(points, s.tuning.bonusMul);
     const eY = e.kind === "turret" ? groundYAt(s.level, e.x) - 12 : e.y;
     const color =
       e.kind === "turret" ? "#ffb56a" :
       e.kind === "saucer" ? "#9fd4ff" :
       e.kind === "bomber" ? "#ff8a5a" :
-      e.kind === "wisp" ? "#b8f6ff" : "#d94c7a";
+      e.kind === "wisp" ? "#b8f6ff" :
+      e.kind === "stinger" ? "#b58cff" :
+      e.kind === "sentinel" ? "#ff9a5c" : "#d94c7a";
     burst(e.x, eY, color, 10, 95);
     burst(e.x, eY, "#ffdd55", 6, 70);
     const label =
       e.kind === "saucer" ? "SAUCER DOWN" :
       e.kind === "bomber" ? "BOMBER DOWN" :
       e.kind === "turret" ? "TURRET DOWN" :
-      e.kind === "wisp" ? "WISP DOWN" : "DRONE DOWN";
+      e.kind === "wisp" ? "WISP DOWN" :
+      e.kind === "stinger" ? "STINGER DOWN" :
+      e.kind === "sentinel" ? "SENTINEL DOWN" : "DRONE DOWN";
     setFlash(`${label} +${gained}`, 0.85);
     if (s.rng.chance(Math.min(0.85, (e.kind === "turret" ? 0.6 : 0.24) * s.tuning.pressureMul))) {
       spawnDrop(e.x, eY, 22);
@@ -1152,8 +1662,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.bossKilled = true;
     for (const w of boss.weak) w.alive = false;
     const gained = addScore(BOSS_HULL_SCORE, s.tuning.bonusMul);
+    const pal = bossPalette(boss.theme);
     burst(boss.x, boss.y, "#ffdd55", 24, 125);
-    burst(boss.x, boss.y, cfg.bossTheme === "rime" ? "#8ff2ff" : "#ff6b8a", 20, 100);
+    burst(boss.x, boss.y, pal.glowA, 20, 100);
+    burst(boss.x, boss.y, pal.glowB, 12, 90);
     burst(boss.x, boss.y, "#ffffff", 14, 85);
     setFlash(`${boss.name} DOWN +${gained}`, 1.6);
     if (stageObjectivesDone()) finishLevel();
@@ -1162,7 +1674,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function hitBoss(b) {
     const boss = s.boss;
     if (!boss || boss.dead) return false;
-    const coreColor = boss.theme === "rime" ? "#8ff2ff" : "#ff6b8a";
+    const coreColor = bossPalette(boss.theme).pod;
     for (const w of boss.weak) {
       if (!w.alive) continue;
       if (Math.abs(wrapDelta(b.x - (boss.x + w.dx))) < 8 && Math.abs(b.y - (boss.y + w.dy)) < 8) {
@@ -1235,11 +1747,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (r.fireCd <= 0) {
       const dx = wrapDelta(ship.x - r.x);
       if (Math.abs(dx) < 260) {
-        r.fireCd = (1.75 + s.rng.next() * 0.5) / press;
+        r.fireCd = ((r.baseFire || 1.75) + s.rng.next() * 0.5) / press;
         const dy = ship.y - (r.y + 6);
         const dist = Math.hypot(dx, dy) || 1;
         const sp = 104 * press;
-        for (const off of [-0.16, 0.16]) {
+        const spread = r.rematch ? [-0.22, 0, 0.22] : [-0.16, 0.16];
+        for (const off of spread) {
           const base = Math.atan2(dy, dx) + off;
           s.enemyBullets.push({
             x: r.x,
@@ -1248,6 +1761,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
             vy: (Math.sin(base) * sp),
             gravity: 0,
             kind: "rival",
+            source: r.shotSource || "RIVAL SHOT",
             life: 3.2,
             dead: false,
           });
@@ -1257,7 +1771,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
     if (Math.abs(wrapDelta(ship.x - r.x)) < 24 && Math.abs(ship.y - r.y) < 13 && ship.invuln <= 0) {
-      damagePlayer("RIVAL RAM");
+      damagePlayer(r.ramSource || "RIVAL RAM");
     }
   }
 
@@ -1332,12 +1846,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const baseSpeed =
       e.kind === "drone" ? 46 :
       e.kind === "saucer" ? 44 :
-      e.kind === "wisp" ? 62 : 58;
+      e.kind === "wisp" ? 62 :
+      e.kind === "stinger" ? 68 :
+      e.kind === "sentinel" ? 30 : 58;
     e.speed = baseSpeed + s.rng.next() * 12;
     e.phase = s.rng.next() * 6;
     if (e.kind === "saucer") e.fireCd = (1.2 + s.rng.next() * 0.8) / s.tuning.pressureMul;
     if (e.kind === "bomber") e.dropCd = (1.2 + s.rng.next() * 0.4) / s.tuning.pressureMul;
-    if (e.kind === "wisp") e.fireCd = (1.4 + s.rng.next() * 0.7) / s.tuning.pressureMul;
+    if (e.kind === "wisp" || e.kind === "stinger") e.fireCd = (1.4 + s.rng.next() * 0.7) / s.tuning.pressureMul;
+    if (e.kind === "sentinel") e.fireCd = (1.1 + s.rng.next() * 0.6) / s.tuning.pressureMul;
   }
 
   function updateEnemies(dt, cfg) {
@@ -1375,19 +1892,51 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           if (s.phase !== "play") return;
           e.dir *= -1;
         }
-      } else if (e.kind === "wisp") {
-        const spd = e.speed * press;
+      } else if (e.kind === "wisp" || e.kind === "stinger") {
+        const isStinger = e.kind === "stinger";
+        const spd = e.speed * press * (isStinger ? 1.2 : 1);
         e.x = wrapX(e.x + e.dir * spd * dt);
-        e.y = e.baseY + Math.sin(s.time * 2.4 + e.phase) * 22 + Math.sin(s.time * 5.1 + e.phase) * 5;
+        const wob = isStinger ? 2.9 : 2.4;
+        e.y = e.baseY + Math.sin(s.time * wob + e.phase) * (isStinger ? 26 : 22) + Math.sin(s.time * 5.1 + e.phase) * 5;
         e.fireCd -= dt;
         if (e.fireCd <= 0 && Math.abs(wrapDelta(ship.x - e.x)) < 220) {
-          e.fireCd = (2.15 + s.rng.next() * 0.6) / press;
-          fireAimed(e.x, e.y + 4, 94 * press, "orb");
+          e.fireCd = ((isStinger ? 1.85 : 2.15) + s.rng.next() * 0.6) / press;
+          fireAimed(e.x, e.y + 4, (isStinger ? 102 : 94) * press, "orb", 0, 3.3, isStinger ? "STINGER SHOT" : undefined);
         }
         if (Math.abs(wrapDelta(ship.x - e.x)) < 12 && Math.abs(ship.y - e.y) < 10 && ship.invuln <= 0) {
-          damagePlayer("WISP COLLISION");
+          damagePlayer(isStinger ? "STINGER COLLISION" : "WISP COLLISION");
           if (s.phase !== "play") return;
-          burst(e.x, e.y, "#b8f6ff", 8, 70);
+          burst(e.x, e.y, isStinger ? "#b58cff" : "#b8f6ff", 8, 70);
+          e.dir *= -1;
+        }
+      } else if (e.kind === "sentinel") {
+        e.x = wrapX(e.x + e.dir * e.speed * press * 0.7 * dt);
+        e.y = e.baseY + Math.sin(s.time * 0.85 + e.phase) * 10;
+        e.fireCd -= dt;
+        if (e.fireCd <= 0 && Math.abs(wrapDelta(ship.x - e.x)) < 250) {
+          e.fireCd = (1.75 + s.rng.next() * 0.55) / press;
+          const dxS = wrapDelta(ship.x - e.x);
+          const dyS = ship.y - (e.y + 5);
+          const distS = Math.hypot(dxS, dyS) || 1;
+          const spS = 88 * press;
+          for (const off of [-0.13, 0.13]) {
+            const a = Math.atan2(dyS, dxS) + off;
+            s.enemyBullets.push({
+              x: e.x,
+              y: e.y + 5,
+              vx: Math.cos(a) * spS,
+              vy: Math.sin(a) * spS,
+              gravity: 0,
+              kind: "orb",
+              source: "SENTINEL SHOT",
+              life: 3.2,
+              dead: false,
+            });
+          }
+        }
+        if (Math.abs(wrapDelta(ship.x - e.x)) < 18 && Math.abs(ship.y - e.y) < 11 && ship.invuln <= 0) {
+          damagePlayer("SENTINEL COLLISION");
+          if (s.phase !== "play") return;
           e.dir *= -1;
         }
       } else if (e.kind === "bomber") {
@@ -1447,48 +1996,89 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const press = s.tuning.pressureMul;
     boss.hitFlash = Math.max(0, boss.hitFlash - dt);
     for (const w of boss.weak) w.flash = Math.max(0, w.flash - dt);
-    boss.x = wrapX(boss.x + boss.dir * 34 * press * dt);
-    boss.y = 72 + Math.sin(s.time * 0.75) * 12;
+    if (boss.maxPhase > 1) {
+      const frac = Math.max(0, boss.hp / boss.maxHp);
+      const nextPhase = Math.max(
+        1,
+        Math.min(boss.maxPhase, 1 + Math.floor((1 - frac) * boss.maxPhase)),
+      );
+      if (nextPhase > boss.phase) {
+        boss.phase = nextPhase;
+        const pal = bossPalette(boss.theme);
+        burst(boss.x, boss.y, pal.glowA, 18, 120);
+        burst(boss.x, boss.y, pal.podHi, 12, 95);
+        setFlash(`${boss.name} PHASE ${boss.phase}`, 1.2);
+        boss.fireCd = Math.min(boss.fireCd, 0.45);
+      }
+    }
+    const phase = boss.phase;
+    boss.x = wrapX(boss.x + boss.dir * 34 * press * (1 + 0.16 * (phase - 1)) * dt);
+    boss.y = 72 + Math.sin(s.time * (0.75 + 0.18 * (phase - 1))) * 12;
     boss.fireCd -= dt;
     if (boss.fireCd <= 0) {
-      boss.fireCd = (1.5 + s.rng.next() * 0.35) / press;
       const bx = boss.x;
       const by = boss.y + 10;
-      const base = Math.atan2(ship.y - by, wrapDelta(ship.x - bx));
       const sp = 84 * press;
-      for (const off of [-0.24, 0, 0.24]) {
-        const a = base + off;
-        s.enemyBullets.push({
-          x: bx,
-          y: by,
-          vx: Math.cos(a) * sp,
-          vy: Math.sin(a) * sp,
-          gravity: 0,
-          kind: "orb",
-          source: "BOSS SHOT",
-          life: 3.4,
-          dead: false,
-        });
+      if (boss.maxPhase > 1 && phase >= 3) {
+        boss.fireCd = (1.05 + s.rng.next() * 0.25) / press;
+        const aim = Math.atan2(ship.y - by, wrapDelta(ship.x - bx));
+        for (let k = 0; k < 10; k += 1) {
+          const a = aim + (k / 10) * Math.PI * 2;
+          s.enemyBullets.push({
+            x: bx,
+            y: by,
+            vx: Math.cos(a) * sp * 0.92,
+            vy: Math.sin(a) * sp * 0.92,
+            gravity: 0,
+            kind: "orb",
+            source: "BOSS SHOT",
+            life: 3.6,
+            dead: false,
+          });
+        }
+      } else {
+        boss.fireCd = ((boss.maxPhase > 1 && phase === 2 ? 1.2 : 1.5) + s.rng.next() * 0.35) / press;
+        const base = Math.atan2(ship.y - by, wrapDelta(ship.x - bx));
+        const fan = boss.maxPhase > 1 && phase === 2 ? [-0.32, -0.16, 0, 0.16, 0.32] : [-0.24, 0, 0.24];
+        for (const off of fan) {
+          const a = base + off;
+          s.enemyBullets.push({
+            x: bx,
+            y: by,
+            vx: Math.cos(a) * sp,
+            vy: Math.sin(a) * sp,
+            gravity: 0,
+            kind: "orb",
+            source: "BOSS SHOT",
+            life: 3.4,
+            dead: false,
+          });
+        }
       }
     }
     boss.spawnCd -= dt;
     if (boss.spawnCd <= 0) {
-      boss.spawnCd = (6.5 + s.rng.next() * 1.5) / press;
+      boss.spawnCd = ((boss.maxPhase > 1 && phase >= 2 ? 4.8 : 6.5) + s.rng.next() * 1.5) / press;
       const active = s.enemies.filter((e) => e.alive && e.kind !== "turret").length;
       if (active < 6) {
-        const kind = s.rng.chance(0.5) ? "drone" : "saucer";
+        let kind = s.rng.chance(0.5) ? "drone" : "saucer";
+        if (boss.theme === "obsidian" && phase >= 2) {
+          kind = s.rng.chance(0.5) ? "sentinel" : "stinger";
+        } else if (boss.theme === "storm") {
+          kind = s.rng.chance(0.5) ? "stinger" : "drone";
+        }
         const e = createEnemy(
           {
             kind,
             x: wrapX(boss.x + (s.rng.next() - 0.5) * 50),
             baseY: 60 + s.rng.next() * 48,
-            speed: 48 + s.rng.next() * 12,
+            speed: (kind === "sentinel" ? 32 : 48) + s.rng.next() * 12,
             phase: s.rng.next() * 6,
           },
           s.enemies.length
         );
         s.enemies.push(e);
-        burst(e.x, e.baseY, boss.theme === "rime" ? "#8ff2ff" : "#ff6b8a", 5, 45);
+        burst(e.x, e.baseY, bossPalette(boss.theme).glowA, 5, 45);
       }
     }
     if (
@@ -1599,7 +2189,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     return (
       input.hit(BUTTON_BITS.A) ||
       input.hit(BUTTON_BITS.B) ||
-      input.hit(BUTTON_BITS.X)
+      input.hit(BUTTON_BITS.X) ||
+      input.hit(BUTTON_BITS.Y)
     );
   }
 
@@ -1668,21 +2259,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     ship.fireCd = Math.max(0, ship.fireCd - dt);
     ship.flipLock = Math.max(0, ship.flipLock - dt);
     ship.boostCd = Math.max(0, ship.boostCd - dt);
+    ship.pulseCd = Math.max(0, ship.pulseCd - dt);
     if (ship.boostTimer > 0) {
       ship.boostTimer = Math.max(0, ship.boostTimer - dt);
     }
+    if (ship.pulseTimer > 0) {
+      ship.pulseTimer = Math.max(0, ship.pulseTimer - dt);
+    }
+    if (s.pulseFx > 0) s.pulseFx = Math.max(0, s.pulseFx - dt);
 
     const dx = typeof input?.axisX === "function" ? input.axisX() : 0;
     const dy = typeof input?.axisY === "function" ? input.axisY() : 0;
     const hitB = typeof input?.hit === "function" ? input.hit(BUTTON_BITS.B) : false;
     const hitX = typeof input?.hit === "function" ? input.hit(BUTTON_BITS.X) : false;
+    const hitY = typeof input?.hit === "function" ? input.hit(BUTTON_BITS.Y) : false;
     const fireHeld = typeof input?.down === "function" ? input.down(BUTTON_BITS.A) : false;
     const fireHit = typeof input?.hit === "function" ? input.hit(BUTTON_BITS.A) : false;
     const ax = clamp(Number(dx) || 0, -1, 1);
     const ay = clamp(Number(dy) || 0, -1, 1);
 
-    // X = BOOST, the World 2 mastery verb (safe tool, never required).
-    if (hitX && cfg.world === 2 && ship.boostCd <= 0 && ship.boostTimer <= 0) {
+    // X = BOOST, the World 2+ mastery verb (safe tool, never required).
+    if (hitX && cfg.world >= 2 && ship.boostCd <= 0 && ship.boostTimer <= 0) {
       ship.boostTimer = BOOST_TIME;
       ship.boostCd = BOOST_COOLDOWN;
       ship.invuln = Math.max(ship.invuln, BOOST_TIME + 0.12);
@@ -1693,6 +2290,40 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       burst(ship.x - ship.facing * 10, ship.y, "#8ff2ff", 10, 95);
       burst(ship.x - ship.facing * 10, ship.y, "#ffffff", 5, 65);
       setFlash("BOOST!", 0.6);
+    }
+    // Y = NOVA PULSE, the World 3+ mastery verb: clears nearby shots, chips
+    // nearby foes and grants a short ward. Optional; D-pad + A still clears.
+    if (hitY && cfg.world >= 3 && ship.pulseCd <= 0 && ship.pulseTimer <= 0) {
+      ship.pulseTimer = PULSE_TIME;
+      ship.pulseCd = PULSE_COOLDOWN;
+      ship.invuln = Math.max(ship.invuln, PULSE_TIME + 0.15);
+      s.pulseFx = PULSE_TIME * 1.1;
+      s.tutorialDone = true;
+      burst(ship.x, ship.y, "#b58cff", 12, 100);
+      burst(ship.x, ship.y, "#7df0ff", 8, 75);
+      burst(ship.x, ship.y, "#ffffff", 5, 55);
+      s.enemyBullets = s.enemyBullets.filter(
+        (b) => Math.hypot(wrapDelta(b.x - ship.x), b.y - ship.y) > PULSE_RADIUS,
+      );
+      for (const e of s.enemies) {
+        if (!e.alive) continue;
+        const ey = e.kind === "turret" ? groundYAt(s.level, e.x) - 12 : e.y;
+        if (Math.hypot(wrapDelta(e.x - ship.x), ey - ship.y) <= PULSE_RADIUS) {
+          damageEnemy(e, 2);
+        }
+      }
+      if (s.rival && s.rival.alive && Math.hypot(wrapDelta(s.rival.x - ship.x), s.rival.y - ship.y) <= PULSE_RADIUS) {
+        s.rival.hp -= 2;
+        s.rival.hitFlash = 0.12;
+        if (s.rival.hp <= 0) killRival();
+      }
+      if (s.phase === "play" && s.boss && !s.boss.dead && Math.hypot(wrapDelta(s.boss.x - ship.x), s.boss.y - ship.y) <= PULSE_RADIUS + 8) {
+        s.boss.hp = Math.max(0, s.boss.hp - 2);
+        s.boss.hitFlash = 0.1;
+        if (s.boss.hp <= 0) killBoss();
+      }
+      if (s.phase !== "play") return;
+      setFlash("NOVA PULSE!", 0.65);
     }
     const boosting = ship.boostTimer > 0;
 
@@ -1847,6 +2478,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         if (ex) ex.state = "rescued";
         s.carried = -1;
         s.rescued += 1;
+        s.runRescuedTotal += 1;
         const gained = addScore(500, bonus);
         s.fuel = Math.min(MAX_FUEL, s.fuel + 15 * bonus);
         burst(PAD_X, padY - 12, "#69f0ae", 12, 70);
@@ -1857,8 +2489,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           return;
         }
         if (s.rescued >= s.explorers.length) {
-          if (cfg.rival && !s.rivalDead) setFlash("RIME ACE STILL FLYING", 1.3);
-          if (cfg.id === "2-3" && !s.bossKilled) setFlash("DESTROY THE LEVIATHAN", 1.3);
+          if (cfg.rival && !s.rivalDead) {
+            setFlash(`${cfg.rematch ? "ARC ACE REMATCH" : cfg.rivalName || "RIVAL"} STILL FLYING`, 1.3);
+          }
+          if (bossRequired(cfg) && !s.bossKilled) {
+            setFlash(`DESTROY THE ${cfg.bossName || "BOSS"}`, 1.3);
+          }
         }
       }
     }
@@ -2086,6 +2722,47 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     box(ctx, x + 8, y - 1, 2, 2, "#b8f6ff");
   }
 
+  function drawStinger(ctx, x, y, t, hitFlash) {
+    const flash = hitFlash > 0;
+    const pulse = Math.floor(t * 11) % 2 === 0;
+    // swept storm wings
+    box(ctx, x - 13, y - 2, 26, 3, flash ? "#ffffff" : "#5a3e9c");
+    box(ctx, x - 9, y - 6, 18, 4, flash ? "#ffffff" : "#8a6ad0");
+    // body
+    box(ctx, x - 5, y - 4, 10, 8, flash ? "#ffffff" : "#b58cff");
+    box(ctx, x - 2, y - 2, 4, 5, pulse ? "#ffffff" : "#e0d4ff");
+    // tail stinger
+    box(ctx, x - 15, y - 1, 4, 2, flash ? "#ffffff" : "#7df0ff");
+    box(ctx, x + 10, y - 1, 4, 2, "#ffdd55");
+    box(ctx, x - 2, y + 4, 4, 3, "#3d2a70");
+    // sparks
+    if (pulse) {
+      box(ctx, x - 16, y + 2, 3, 1, "#7df0ff");
+      box(ctx, x + 13, y + 2, 3, 1, "#7df0ff");
+    }
+  }
+
+  function drawSentinel(ctx, x, y, t, hitFlash) {
+    const flash = hitFlash > 0;
+    const pulse = Math.floor(t * 7) % 2 === 0;
+    // armor shell
+    box(ctx, x - 14, y - 7, 28, 14, flash ? "#ffffff" : "#3a2a30");
+    box(ctx, x - 12, y - 10, 24, 4, flash ? "#ffffff" : "#7a5050");
+    box(ctx, x - 10, y + 6, 20, 3, flash ? "#ffe8e0" : "#241a20");
+    // plating
+    box(ctx, x - 11, y - 5, 6, 9, flash ? "#ffe8e0" : "#5e404c");
+    box(ctx, x + 5, y - 5, 6, 9, flash ? "#ffe8e0" : "#5e404c");
+    // eye slit
+    box(ctx, x - 4, y - 4, 8, 5, "#1a1014");
+    box(ctx, x - 2, y - 3, 4, 3, pulse ? "#ffb347" : "#ff6b8a");
+    box(ctx, x - 1, y - 2, 2, 1, "#ffffff");
+    // side cannons
+    box(ctx, x - 17, y - 2, 4, 4, "#8a5a68");
+    box(ctx, x + 13, y - 2, 4, 4, "#8a5a68");
+    // underlight
+    box(ctx, x - 6, y + 3, 12, 2, pulse ? "#ff9a5c" : "#7a3a34");
+  }
+
   function drawRival(ctx, r, sx, sy) {
     const flash = r.hitFlash > 0;
     const t = s.time;
@@ -2116,25 +2793,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const flash = boss.hitFlash > 0;
     const alive = !boss.dead;
     const rime = boss.theme === "rime";
-    const pal = rime
-      ? {
-          glowA: "#8ff2ff", glowB: "#e8ffff",
-          pylon: "#1a3548", hull: "#24485e", hullMid: "#326a84",
-          hullTop: "#6aa8c0", dark: "#10283a",
-          eye: "#8ff2ff", eyeDim: "#2a4454", pupil: "#ffd166", pupilDim: "#4a5a66",
-          maw: "#ff8a5a", pod: "#5fc8e8", podHi: "#c9f4ff", podCore: "#ffffff",
-          dead: "#22404f", podDead: "#35505e", podDeadDark: "#162c3a",
-          antenna: "#4a88a0", antennaTip: "#ffd166",
-        }
-      : {
-          glowA: "#8fd8ff", glowB: "#c7a6ff",
-          pylon: "#2b2450", hull: "#3c3168", hullMid: "#5a4a94",
-          hullTop: "#7a68b8", dark: "#241c3e",
-          eye: "#b78cff", eyeDim: "#3a334f", pupil: "#ffe27a", pupilDim: "#5a5370",
-          maw: "#ff6b8a", pod: "#ff6b8a", podHi: "#ff9ab0", podCore: "#ffe27a",
-          dead: "#3a334f", podDead: "#3a334f", podDeadDark: "#1a1430",
-          antenna: "#5a4a94", antennaTip: "#ffdd55",
-        };
+    const storm = boss.theme === "storm";
+    const obsidian = boss.theme === "obsidian";
+    const pal = bossPalette(boss.theme);
     // engine glow
     box(ctx, sx - 26, sy + 11, 8, 3, Math.floor(s.time * 10) % 2 === 0 ? pal.glowA : pal.glowB);
     box(ctx, sx + 18, sy + 11, 8, 3, Math.floor(s.time * 10) % 2 === 0 ? pal.glowB : pal.glowA);
@@ -2163,6 +2824,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       box(ctx, sx + 21, sy - 15, 3, 7, pal.hullTop);
       box(ctx, sx - 16, sy - 17, 2, 5, pal.podHi);
       box(ctx, sx + 14, sy - 17, 2, 5, pal.podHi);
+    } else if (storm) {
+      // Stormcrown lightning horns.
+      const horn = Math.floor(s.time * 9) % 2 === 0 ? pal.glowA : pal.glowB;
+      box(ctx, sx - 26, sy - 14, 3, 8, pal.hullTop);
+      box(ctx, sx + 23, sy - 14, 3, 8, pal.hullTop);
+      box(ctx, sx - 22, sy - 19, 2, 5, horn);
+      box(ctx, sx + 20, sy - 19, 2, 5, horn);
+      box(ctx, sx - 10, sy - 16, 20, 3, pal.hullTop);
+      box(ctx, sx - 3, sy - 20, 6, 4, horn);
+    } else if (obsidian) {
+      // Regent crown and phase halo (3 notches for its three phases).
+      box(ctx, sx - 20, sy - 18, 40, 5, flash ? "#ffffff" : pal.hullTop);
+      for (let k = -1; k <= 1; k += 1) {
+        const lit = boss.maxPhase > 1 && boss.phase > k + 1;
+        box(ctx, sx + k * 13 - 2, sy - 25, 4, 8, lit ? pal.glowB : pal.hullTop);
+        box(ctx, sx + k * 13 - 1, sy - 27, 2, 3, lit ? "#ffffff" : pal.antennaTip);
+      }
+      box(ctx, sx - 30, sy + 2, 6, 4, pal.dark);
+      box(ctx, sx + 24, sy + 2, 6, 4, pal.dark);
     }
     // weak point pods
     for (const w of boss.weak) {
@@ -2287,12 +2967,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     drawText(ctx, "FRONTIER", 160, 13, "#fff3d6", 23, "center");
     drawText(ctx, "PATROL", 162, 39, "#8a2f2a", 25, "center");
     drawText(ctx, "PATROL", 160, 37, "#ffcf5a", 25, "center");
-    drawText(ctx, "RANGER VEGA  //  CINDER FRONTIER + AURORA RIFT", 160, 70, "#ffe6b0", 8, "center");
+    drawText(ctx, "RANGER VEGA  //  FOUR-FRONTIER CAMPAIGN", 160, 70, "#ffe6b0", 8, "center");
 
     // Story.
-    drawText(ctx, "Beacons flare across the Cinder Frontier and frozen Rift.", 160, 161, "#dbe8f5", 8, "center");
-    drawText(ctx, "Fly with Ranger Vega, recover stranded crews, and bring", 160, 172, "#dbe8f5", 8, "center");
-    drawText(ctx, "them home before fuel runs dry. Break the Rime host.", 160, 183, "#dbe8f5", 8, "center");
+    drawText(ctx, "Four frontiers call: Cinder dust, Aurora ice, Voltaic storm,", 160, 161, "#dbe8f5", 8, "center");
+    drawText(ctx, "and the Obsidian Citadel. Fly with Ranger Vega, recover", 160, 172, "#dbe8f5", 8, "center");
+    drawText(ctx, "stranded crews, and break the Regent before fuel runs dry.", 160, 183, "#dbe8f5", 8, "center");
     box(ctx, 40, 194, 240, 1, "#2d465c");
     const blink = Math.floor(t * 2.5) % 2 === 0;
     if (s.restoredCheckpoint) {
@@ -2323,7 +3003,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       );
       drawText(ctx, "D-PAD SELECT  X CONTINUE  A/START GO", 160, 226, blink ? "#ffe27a" : "#c9a85a", 7, "center");
     } else {
-      drawText(ctx, "D-PAD fly / aim   A fire   B flip   X boost (W2)", 160, 198, "#9fd4ff", 8, "center");
+      drawText(ctx, "D-PAD fly/aim  A fire  B flip  X boost (W2)  Y pulse (W3)", 160, 198, "#9fd4ff", 7, "center");
       drawText(ctx, "Crates: R Rapid  F Fuel  S Shield  + Repair  2 Double", 160, 210, "#ffcf5a", 7, "center");
       drawText(ctx, "PRESS A / START", 160, 222, blink ? "#ffe27a" : "#c9a85a", 11, "center");
     }
@@ -2378,6 +3058,98 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const sx = (((i * 53 + s.time * 40 - camX * 0.2) % (W + 40)) + W + 40) % (W + 40) - 20;
         const sy = 30 + ((i * 31 + s.time * 55) % 150);
         box(ctx, sx, sy, 2, 2, i % 3 === 0 ? "#c9f4ff" : "#7fbcc8");
+      }
+    } else if (cfg.theme === "thunder") {
+      drawPixelDisc(ctx, 250, 44, 22, "#9a82e0", "#d8ccff");
+      for (let i = 0; i < 6; i += 1) {
+        const cx = (((i * 112 - camX * 0.12 - s.time * (5 + (i % 3) * 3)) % 460) + 460) % 460 - 70;
+        box(ctx, cx, 18 + (i % 3) * 13, 92, 9, "#1c1440");
+        box(ctx, cx + 16, 12 + (i % 3) * 13, 54, 8, "#2e2060");
+        box(ctx, cx + 30, 8 + (i % 3) * 13, 24, 6, "#402c80");
+      }
+      if (Math.floor(s.time * 3) % 3 === 0) {
+        const bx = 70 + ((Math.floor(s.time * 3) * 53) % 200);
+        for (let k = 0; k < 8; k += 1) {
+          box(ctx, bx + Math.round(Math.sin(k * 1.7) * 6), 28 + k * 9, 2, 8, k % 2 ? "#c7a6ff" : "#f0e4ff");
+        }
+      }
+    } else if (cfg.theme === "arc") {
+      drawPixelDisc(ctx, 246, 44, 20, "#b8fff0", "#f0fffc");
+      for (let b = 0; b < 2; b += 1) {
+        for (let i = 0; i < 7; i += 1) {
+          const ax = (((i * 52 - camX * 0.1 + s.time * (16 + b * 8) + b * 29) % (W + 80)) + W + 80) % (W + 80) - 40;
+          const ay = 40 + b * 22 + Math.sin(i * 1.9 + b + s.time * 2) * 6;
+          box(ctx, ax, ay, 28, 2, b === 0 ? "#7df0ff" : "#c9f4ff");
+          box(ctx, ax + 8, ay - 2, 12, 2, "#ffffff");
+        }
+      }
+      for (let i = 0; i < 5; i += 1) {
+        const cx = (((i * 126 - camX * 0.14 - s.time * (7 + i)) % 480) + 480) % 480 - 70;
+        box(ctx, cx, 20 + (i % 2) * 18, 82, 8, "#0c3038");
+        box(ctx, cx + 14, 14 + (i % 2) * 18, 44, 6, "#185058");
+      }
+    } else if (cfg.theme === "tempest") {
+      // Swirling storm eye over the spire.
+      drawPixelDisc(ctx, 244, 48, 26, "#2a1c54", null);
+      drawPixelDisc(ctx, 244, 48, 19, "#4c347c", null);
+      drawPixelDisc(ctx, 244, 48, 11, "#8a70b8", "#e0d4ff");
+      drawPixelDisc(ctx, 244, 48, 5, "#e8ffff", "#ffffff");
+      for (let i = 0; i < 8; i += 1) {
+        const a = i * 0.9 + s.time * 0.6;
+        const rad = 30 + (i % 3) * 6;
+        box(ctx, 244 + Math.cos(a) * rad, 48 + Math.sin(a) * rad * 0.7, 12, 2, "#3a2868");
+      }
+      for (let i = 0; i < 34; i += 1) {
+        const rx = (((i * 41 + s.time * 130 - camX * 0.2) % (W + 40)) + W + 40) % (W + 40) - 20;
+        const ry = (i * 29 + s.time * 210) % 180;
+        box(ctx, rx, ry, 1, 4, i % 3 === 0 ? "#b58cff" : "#5c4a9a");
+      }
+    } else if (cfg.theme === "iron") {
+      drawPixelDisc(ctx, 248, 52, 24, "#d0764a", "#ffb87a");
+      // Smelter chimneys and furnace glow.
+      for (let i = 0; i < 5; i += 1) {
+        const cx = (((i * 118 - camX * 0.12 - s.time * (6 + i)) % 460) + 460) % 460 - 70;
+        box(ctx, cx, 28 + (i % 3) * 14, 88, 7, "#2a1818");
+        box(ctx, cx + 14, 22 + (i % 3) * 14, 48, 6, "#462626");
+      }
+      for (let i = 0; i < 18; i += 1) {
+        const ex = (((i * 61 + s.time * 26 - camX * 0.3) % (W + 30)) + W + 30) % (W + 30) - 15;
+        const ey = 160 - ((i * 23 + s.time * 38) % 120);
+        box(ctx, ex, ey, 2, 2, i % 2 === 0 ? "#ffb87a" : "#ff7a3d");
+      }
+    } else if (cfg.theme === "hangar") {
+      // Hangar floodlights and girder ceiling glow.
+      drawPixelDisc(ctx, 250, 46, 18, "#a0a8bc", "#e8ecff");
+      for (let i = 0; i < 7; i += 1) {
+        const lx = (((i * 66 - camX * 0.16) % 420) + 420) % 420 - 40;
+        const on = (i + Math.floor(s.time * 2)) % 5 !== 0;
+        box(ctx, lx, 24, 4, 8, "#3e465c");
+        box(ctx, lx - 4, 32, 12, 4, on ? "#ffb347" : "#5c647c");
+        if (on) {
+          ctx.globalAlpha = 0.16;
+          box(ctx, lx - 10, 36, 24, 42, "#ffdc9a");
+          ctx.globalAlpha = 1;
+        }
+      }
+      for (let i = 0; i < 16; i += 1) {
+        const sx = (((i * 57 + s.time * 20 - camX * 0.2) % (W + 20)) + W + 20) % (W + 20) - 10;
+        const sy = 44 + ((i * 31 + s.time * 30) % 128);
+        box(ctx, sx, sy, 2, 2, i % 3 === 0 ? "#8ff2ff" : "#c8d0e4");
+      }
+    } else if (cfg.theme === "throne") {
+      // Eclipse ring over the Hollow Throne.
+      drawPixelDisc(ctx, 246, 48, 27, "#5c2030", null);
+      drawPixelDisc(ctx, 246, 48, 23, "#1a0a12", null);
+      drawPixelDisc(ctx, 252, 43, 3, "#ff6b8a", "#ffd0d8");
+      const pulse = Math.floor(s.time * 3) % 2 === 0;
+      for (let i = 0; i < 10; i += 1) {
+        const a = i * 0.63 + s.time * 0.4;
+        box(ctx, 246 + Math.cos(a) * 30, 48 + Math.sin(a) * 30, 3, 3, pulse ? "#ffb347" : "#ff6b8a");
+      }
+      for (let i = 0; i < 5; i += 1) {
+        const cx = (((i * 126 - camX * 0.14 - s.time * (5 + i)) % 480) + 480) % 480 - 70;
+        box(ctx, cx, 20 + (i % 3) * 14, 86, 8, "#140810");
+        box(ctx, cx + 16, 14 + (i % 3) * 14, 48, 6, "#2a101c");
       }
     } else {
       drawPixelDisc(ctx, 250, 40, 22, "#cbd8f2", "#eef3ff");
@@ -2531,6 +3303,127 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const sy = 104 + ((i * 19 + s.time * (16 + (i % 3) * 4)) % 88);
         box(ctx, sx, sy, 2, 2, i % 3 === 0 ? "#c9f4ff" : "#7fbcc8");
       }
+    } else if (cfg.theme === "thunder") {
+      // Storm-swept mesa and lightning rods.
+      for (let i = 0; i < 5; i += 1) {
+        const mx = ((((i * 152 - camX * 0.24) % 780) + 780) % 780) - 60;
+        const mh = 34 + ((i * 17) % 24);
+        const base = 182;
+        box(ctx, mx, base - mh, 92, mh, "#2c2058");
+        box(ctx, mx + 14, base - mh - 10, 58, 10, "#42307c");
+        box(ctx, mx + 14, base - mh - 10, 38, 2, "#7a62c0");
+        box(ctx, mx + 44, base - mh - 30, 3, 22, "#8a70c8");
+        box(ctx, mx + 42, base - mh - 34, 7, 5, Math.floor(s.time * 4 + i) % 2 === 0 ? "#ffe27a" : "#5a4890");
+      }
+      for (let i = 0; i < 30; i += 1) {
+        const rx = (((i * 43 + s.time * 125 - camX * 0.5) % (W + 40)) + W + 40) % (W + 40) - 20;
+        const ry = (i * 31 + s.time * 205) % 184;
+        box(ctx, rx, ry, 1, 4, i % 3 === 0 ? "#b58cff" : "#5a4890");
+      }
+    } else if (cfg.theme === "arc") {
+      // Electric pylons and teal ravine walls.
+      for (let i = 0; i < 4; i += 1) {
+        const mx = ((((i * 190 - camX * 0.3) % 860) + 860) % 860) - 80;
+        const mh = 30 + ((i * 15) % 24);
+        const base = 186;
+        box(ctx, mx, base - mh, 104, mh + 12, "#143c44");
+        box(ctx, mx + 18, base - mh - 8, 62, 8, "#225c60");
+        box(ctx, mx + 18, base - mh - 8, 42, 2, "#5cc8c0");
+        box(ctx, mx + 52, base - mh - 34, 4, 28, "#7df0ff");
+        box(ctx, mx + 44, base - mh - 30, 20, 2, "#5cc8c0");
+        const arc = Math.floor(s.time * 8 + i) % 3 === 0;
+        if (arc) box(ctx, mx + 48, base - mh - 26, 12, 2, "#e8ffff");
+      }
+      for (let i = 0; i < 26; i += 1) {
+        const sx = (((i * 59 + s.time * (26 + (i % 4) * 8) - camX * 0.6) % (W + 20)) + W + 20) % (W + 20) - 10;
+        const sy = 100 + ((i * 17 + s.time * 18) % 90);
+        box(ctx, sx, sy, 2, 2, i % 3 === 0 ? "#ffffff" : "#7df0ff");
+      }
+    } else if (cfg.theme === "tempest") {
+      // Jagged storm spires under the vortex.
+      for (let sx = 0; sx <= W; sx += 10) {
+        const h = Math.round(34 + 22 * Math.sin((sx + camX * 0.24) * 0.04 + 0.8) + 10 * Math.sin((sx + camX * 0.24) * 0.11));
+        box(ctx, sx, 188 - h, 11, h + 10, "#241a4c");
+        box(ctx, sx + 2, 188 - h, 3, 3, "#b58cff");
+      }
+      for (let i = 0; i < 4; i += 1) {
+        const tx = ((((i * 200 - camX * 0.44) % 880) + 880) % 880) - 80;
+        const th = 52 + ((i * 17) % 26);
+        const base = 194;
+        box(ctx, tx, base - th, 24, th + 8, "#30225e");
+        box(ctx, tx + 6, base - th - 14, 12, 14, "#4c3488");
+        box(ctx, tx + 10, base - th - 24, 4, 10, "#8a70d0");
+        box(ctx, tx + 9, base - th - 28, 6, 5, Math.floor(s.time * 5 + i) % 2 === 0 ? "#7df0ff" : "#3a2c70");
+      }
+      for (let i = 0; i < 40; i += 1) {
+        const sx = (((i * 37 + s.time * 150 - camX * 0.7) % (W + 60)) + W + 60) % (W + 60) - 30;
+        const sy = 28 + ((i * 23 + s.time * 85) % 164);
+        box(ctx, sx, sy, 2, 4, i % 3 === 0 ? "#d8ccff" : "#6c58b0");
+      }
+    } else if (cfg.theme === "iron") {
+      // Citadel curtain wall, furnaces and gate towers.
+      for (let sx = 0; sx <= W; sx += 12) {
+        const h = Math.round(28 + 12 * Math.sin((sx + camX * 0.22) * 0.05 + 0.6));
+        box(ctx, sx, 188 - h, 13, h + 10, "#2c1c20");
+        box(ctx, sx + 2, 188 - h, 5, 4, sx % 24 === 0 ? "#3c2828" : "#2c1c20");
+      }
+      for (let i = 0; i < 4; i += 1) {
+        const tx = ((((i * 196 - camX * 0.42) % 880) + 880) % 880) - 80;
+        const th = 44 + ((i * 15) % 24);
+        const base = 194;
+        box(ctx, tx, base - th, 30, th + 8, "#241418");
+        box(ctx, tx + 4, base - th - 10, 22, 10, "#3a2224");
+        box(ctx, tx + 8, base - th - 18, 14, 8, "#523030");
+        box(ctx, tx + 11, base - th - 26, 8, 8, "#7a4444");
+        box(ctx, tx + 12, base - th - 30, 6, 4, Math.floor(s.time * 4 + i) % 2 === 0 ? "#ffb87a" : "#6a3a2a");
+        box(ctx, tx + 6, base - th + 12, 6, 8, Math.floor(s.time * 6 + i) % 2 === 0 ? "#ff7a3d" : "#7a3020");
+      }
+      for (let i = 0; i < 24; i += 1) {
+        const ex = (((i * 61 + s.time * 28 - camX * 0.5) % (W + 20)) + W + 20) % (W + 20) - 10;
+        const ey = 104 + ((i * 19 + s.time * (18 + (i % 3) * 5)) % 86);
+        box(ctx, ex, ey, 2, 2, i % 3 === 0 ? "#ffb87a" : "#c0603a");
+      }
+    } else if (cfg.theme === "hangar") {
+      // Steel hangar ribs and gantry catwalks.
+      for (let i = 0; i < 5; i += 1) {
+        const gx = ((((i * 160 - camX * 0.26) % 820) + 820) % 820) - 70;
+        box(ctx, gx, 106, 16, 86, "#222836");
+        box(ctx, gx + 2, 106, 3, 86, "#3e465c");
+        box(ctx, gx + 2, 132, 76, 4, "#2e3648");
+        box(ctx, gx + 10, 130, 12, 6, i % 2 === 0 ? "#ffb347" : "#5c647c");
+        box(ctx, gx - 4, 156, 82, 3, "#3a4258");
+        box(ctx, gx, 186, 76, 8, "#1c202c");
+      }
+      for (let i = 0; i < 30; i += 1) {
+        const sx = (((i * 47 + s.time * 34 - camX * 0.6) % (W + 20)) + W + 20) % (W + 20) - 10;
+        const sy = 110 + ((i * 21 + s.time * (14 + (i % 3) * 4)) % 80);
+        box(ctx, sx, sy, 2, 2, i % 3 === 0 ? "#8ff2ff" : "#a0a8bc");
+      }
+    } else if (cfg.theme === "throne") {
+      // Obsidian keep and the Hollow Throne silhouette.
+      for (let sx = 0; sx <= W; sx += 10) {
+        const h = Math.round(38 + 22 * Math.sin((sx + camX * 0.24) * 0.038 + 1.4) + 11 * Math.sin((sx + camX * 0.24) * 0.1));
+        box(ctx, sx, 188 - h, 11, h + 10, "#1c0e16");
+        box(ctx, sx + 2, 188 - h, 3, 2, "#8a3044");
+      }
+      for (let i = 0; i < 4; i += 1) {
+        const tx = ((((i * 198 - camX * 0.42) % 880) + 880) % 880) - 80;
+        const th = 50 + ((i * 19) % 26);
+        const base = 194;
+        box(ctx, tx, base - th, 28, th + 8, "#2a1822");
+        box(ctx, tx + 5, base - th - 12, 18, 12, "#422432");
+        box(ctx, tx + 9, base - th - 22, 10, 10, "#64384c");
+        box(ctx, tx + 11, base - th - 32, 6, 10, "#9a5068");
+        const lit = Math.floor(s.time * 4 + i) % 2 === 0;
+        box(ctx, tx + 4, base - th + 10, 5, 4, lit ? "#ff6b8a" : "#4a2634");
+        box(ctx, tx + 19, base - th + 10, 5, 4, lit ? "#4a2634" : "#ffb347");
+        box(ctx, tx + 12, base - th - 36, 4, 4, lit ? "#ffdd55" : "#6a4a2a");
+      }
+      for (let i = 0; i < 26; i += 1) {
+        const sx = (((i * 59 + s.time * 24 - camX * 0.5) % (W + 20)) + W + 20) % (W + 20) - 10;
+        const sy = 104 + ((i * 19 + s.time * (16 + (i % 3) * 4)) % 88);
+        box(ctx, sx, sy, 2, 2, i % 3 === 0 ? "#ffb0c0" : "#7a3a4c");
+      }
     } else {
       // Far jagged ridge.
       for (let sx = 0; sx <= W; sx += 8) {
@@ -2621,6 +3514,33 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         if (i % 3 === 1) {
           box(ctx, sx - 8, gy + 14, 12, 3, "#1c3a4c");
           box(ctx, sx - 4, gy + 12, 4, 2, "#8ff2ff");
+        }
+      } else if (cfg.theme === "thunder" || cfg.theme === "tempest") {
+        if (i % 3 === 0) {
+          box(ctx, sx + 14, gy - 8, 3, 8, "#7a68c8");
+          box(ctx, sx + 15, gy - 12, 1, 4, Math.floor(s.time * 5 + i) % 2 === 0 ? "#e0d4ff" : "#8a70d0");
+        }
+        if (i % 4 === 1) {
+          box(ctx, sx - 8, gy - 2, 7, 2, "#6550a8");
+          box(ctx, sx - 5, gy - 3, 2, 1, "#c9b8ff");
+        }
+      } else if (cfg.theme === "arc") {
+        if (i % 3 === 1) {
+          box(ctx, sx + 15, gy - 7, 3, 7, "#3e8c84");
+          box(ctx, sx + 16, gy - 10, 1, 3, Math.floor(s.time * 6 + i) % 2 === 0 ? "#d8fff4" : "#7df0ff");
+        }
+        if (i % 5 === 2) {
+          box(ctx, sx - 9, gy + 18, 9, 2, "#3e8c84");
+        }
+      } else if (cfg.theme === "iron" || cfg.theme === "hangar" || cfg.theme === "throne") {
+        if (i % 4 === 0) {
+          box(ctx, sx + 14, gy - 7, 4, 7, cfg.theme === "hangar" ? "#9aa2b8" : "#8a4a5c");
+          box(ctx, sx + 15, gy - 10, 2, 3, cfg.theme === "throne" ? "#ffb0c0" : "#ffb87a");
+        }
+        if (i % 3 === 1) {
+          box(ctx, sx - 9, gy + 12, 12, 3, "#1c141c");
+          const on = Math.floor(s.time * 5 + i) % 2 === 0;
+          box(ctx, sx - 4, gy + 10, 4, 2, cfg.theme === "hangar" ? (on ? "#8ff2ff" : "#3e465c") : on ? "#ff7a3d" : "#5a2a24");
         }
       }
     }
@@ -2743,6 +3663,29 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     ctx.globalAlpha = 1;
   }
 
+  function drawPulseFx(ctx, camX) {
+    if (s.pulseFx <= 0) return;
+    const sx = Math.round(wrapX(s.ship.x - camX));
+    const sy = Math.round(s.ship.y);
+    const elapsed = Math.max(0, PULSE_TIME * 1.1 - s.pulseFx);
+    const frac = clamp(elapsed / (PULSE_TIME * 1.1), 0, 1);
+    const radius = Math.round(10 + frac * PULSE_RADIUS);
+    const alpha = 1 - frac;
+    ctx.globalAlpha = Math.max(0.15, alpha);
+    const col = frac < 0.5 ? "#e0d4ff" : "#7df0ff";
+    for (let i = 0; i < 28; i += 1) {
+      const a = (i / 28) * Math.PI * 2 + frac * 0.8;
+      const px = sx + Math.cos(a) * radius;
+      const py = sy + Math.sin(a) * radius * 0.85;
+      if (py < 24 || py > H) continue;
+      box(ctx, px - 1, py - 1, i % 4 === 0 ? 3 : 2, 2, col);
+    }
+    if (frac < 0.35) {
+      drawPixelDisc(ctx, sx, sy, Math.max(3, Math.round((1 - frac / 0.35) * 18)), "#b58cff", "#e0d4ff");
+    }
+    ctx.globalAlpha = 1;
+  }
+
   function drawBullets(ctx, camX) {
     for (const b of s.bullets) {
       const sx = Math.round(wrapX(b.x - camX));
@@ -2772,6 +3715,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         drawBomber(ctx, sx, Math.round(e.y), s.time, e.hitFlash, e.dropCd);
       } else if (e.kind === "wisp") {
         drawWisp(ctx, sx, Math.round(e.y), s.time, e.hitFlash);
+      } else if (e.kind === "stinger") {
+        drawStinger(ctx, sx, Math.round(e.y), s.time, e.hitFlash);
+      } else if (e.kind === "sentinel") {
+        drawSentinel(ctx, sx, Math.round(e.y), s.time, e.hitFlash);
       }
     }
   }
@@ -2882,8 +3829,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     });
 
-    // World 2 mastery verb (X boost) readiness.
-    if (cfg.world === 2) {
+    // World 2+ mastery verb (X boost) readiness.
+    if (cfg.world >= 2) {
       const ready = s.ship.boostCd <= 0 && s.ship.boostTimer <= 0;
       const active = s.ship.boostTimer > 0;
       const col = active ? "#ffffff" : ready ? "#8ff2ff" : "#316476";
@@ -2898,10 +3845,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         box(ctx, 203, 18, 14, 2, "#8ff2ff");
       }
     }
+    // World 3+ mastery verb (Y Nova Pulse) readiness.
+    if (cfg.world >= 3) {
+      const ready = s.ship.pulseCd <= 0 && s.ship.pulseTimer <= 0;
+      const active = s.ship.pulseTimer > 0;
+      box(ctx, 219, 5, 14, 12, active ? "#c7a6ff" : ready ? "#3a2a64" : "#1a162e");
+      box(ctx, 220, 6, 12, 10, active ? "#2a1c48" : ready ? "#160f2e" : "#0e0c1c");
+      drawText(ctx, "Y", 226, 6, active ? "#ffffff" : ready ? "#e0d4ff" : "#4a3e72", 7, "center");
+      if (!ready && !active) {
+        const frac = clamp(1 - s.ship.pulseCd / PULSE_COOLDOWN, 0, 1);
+        box(ctx, 219, 18, 14, 2, "#1a162e");
+        box(ctx, 219, 18, Math.round(14 * frac), 2, "#b58cff");
+      } else if (ready) {
+        box(ctx, 219, 18, 14, 2, "#c7a6ff");
+      }
+    }
 
     // Cycle chip (only when >1) and score.
     if (s.cycle > 1) {
-      drawText(ctx, `CYCLE ${s.cycle}`, 220, 8, "#ffcf5a", 7, "left");
+      drawText(ctx, `CYCLE ${s.cycle}`, cfg.world >= 3 ? 237 : 220, 8, "#ffcf5a", 7, "left");
     }
     drawText(ctx, String(Math.floor(s.score)).padStart(6, "0"), W - 4, 7, "#ffdd55", 9, "right");
 
@@ -2911,9 +3873,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     let flashY = 28;
     if (boss && !boss.dead) {
       flashY = 42;
-      const rime = boss.theme === "rime";
+      const bc = bossBarColors(boss.theme);
       box(ctx, 60, 26, 200, 12, "#08121c");
-      box(ctx, 61, 27, 198, 10, rime ? "#163648" : "#241a32");
+      box(ctx, 61, 27, 198, 10, bc.bg);
       const frac = clamp(boss.hp / boss.maxHp, 0, 1);
       box(
         ctx,
@@ -2921,9 +3883,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         28,
         Math.round(196 * frac),
         8,
-        frac > 0.35 ? (rime ? "#8ff2ff" : "#ff6b8a") : "#ff5a4d",
+        frac > 0.35 ? bc.fill : "#ff5a4d",
       );
-      drawText(ctx, boss.name, 66, 29, rime ? "#e8fbff" : "#ffe8f0", 7, "left");
+      drawText(ctx, boss.name, 66, 29, bc.text, 7, "left");
+      if (boss.maxPhase > 1) {
+        drawText(ctx, `PHASE ${boss.phase}/${boss.maxPhase}`, 190, 29, "#ffe27a", 7, "center");
+      }
       for (let i = 0; i < boss.weak.length; i++) {
         const w = boss.weak[i];
         box(ctx, 234 + i * 10, 29, 7, 6, w.alive ? "#ffdd55" : "#4a4260");
@@ -2936,7 +3901,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const frac = clamp(rival.hp / rival.maxHp, 0, 1);
       box(ctx, 78, 28, Math.round(164 * frac), 8, frac > 0.35 ? "#ffd166" : "#ff7a4d");
       drawText(ctx, rival.name, 82, 29, "#fff3d6", 7, "left");
-      drawText(ctx, "RIVAL", 238, 29, "#ffb347", 7, "right");
+      drawText(ctx, rival.rematch ? "REMATCH" : "RIVAL", 238, 29, "#ffb347", 7, "right");
     }
 
     // Flash message.
@@ -2961,6 +3926,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         drawText(ctx, "RESCUE THE TEAM - BREAK THE LEVIATHAN", 160, 229, "#cfe0ef", 8, "center");
       } else if (cfg.id === "2-1") {
         drawText(ctx, "FLY LOW NEAR EXPLORERS - X BOOST WHEN READY", 160, 229, "#cfe0ef", 7, "center");
+      } else if (cfg.tutorialPulse) {
+        drawText(ctx, "FLY LOW NEAR EXPLORERS - Y NOVA PULSE WHEN READY", 160, 229, "#cfe0ef", 7, "center");
+      } else if (cfg.rival) {
+        drawText(ctx, `RESCUE THE TEAM - BREAK ${cfg.rivalName || "THE RIVAL"}`, 160, 229, "#cfe0ef", 7, "center");
+      } else if (bossRequired(cfg)) {
+        drawText(ctx, `RESCUE THE TEAM - BREAK THE ${cfg.bossName || "BOSS"}`, 160, 229, "#cfe0ef", 7, "center");
+      } else if (cfg.gauntlet) {
+        drawText(ctx, "RESCUE THE TEAM - RUN THE IRON GAUNTLET", 160, 229, "#cfe0ef", 8, "center");
       } else {
         drawText(ctx, "FLY LOW NEAR EXPLORERS TO RESCUE", 160, 229, "#cfe0ef", 8, "center");
       }
@@ -2969,13 +3942,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function drawTutorialPrompt(ctx) {
     const cfg = LEVELS[s.level - 1];
-    if (!cfg.tutorialBoost || s.tutorialDone || s.tutorialTimer <= 0 || s.phase !== "play") return;
+    if (!(cfg.tutorialBoost || cfg.tutorialPulse) || s.tutorialDone || s.tutorialTimer <= 0 || s.phase !== "play") return;
     const pulse = Math.floor(s.time * 5) % 2 === 0;
-    const col = pulse ? "#8ff2ff" : "#e8fbff";
+    const isPulse = Boolean(cfg.tutorialPulse);
+    const col = pulse ? (isPulse ? "#c7a6ff" : "#8ff2ff") : "#e8fbff";
     box(ctx, 50, 40, 220, 20, "#08121c");
     box(ctx, 50, 40, 220, 1, col);
     box(ctx, 50, 59, 220, 1, col);
-    drawText(ctx, "NEW VERB: PRESS X TO BOOST", 160, 46, col, 9, "center");
+    drawText(ctx, isPulse ? "NEW VERB: PRESS Y FOR NOVA PULSE" : "NEW VERB: PRESS X TO BOOST", 160, 46, col, 9, "center");
   }
 
   function drawIntroBanner(ctx, cfg) {
@@ -3122,11 +4096,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const elapsed = beat.elapsed || 0;
     const canSkip = elapsed >= STAGE_SKIP_DELAY;
     const pulse = Math.floor(s.time * 4) % 2 === 0;
+    const worldN = beat.world || 1;
+    const nextWorld = beat.nextWorld || worldN + 1;
+    const nextWorldName = beat.nextWorldName || "AURORA RIFT";
+    const story = beat.story || WORLD_STORIES[worldN] || "The frontier is secure.";
     drawCardPanel(ctx, 12, 78, 296, 120, "#ffcf5a", "#08121c");
-    drawText(ctx, "WORLD 1 CLEAR", 161, 86, "#1a1208", 18, "center");
-    drawText(ctx, "WORLD 1 CLEAR", 160, 85, "#ffe27a", 18, "center");
-    drawText(ctx, "CINDER FRONTIER SECURED", 160, 107, "#8fe8ff", 9, "center");
-    wrapLines(WORLD1_STORY, 48).slice(0, 4).forEach((line, i) => {
+    drawText(ctx, `WORLD ${worldN} CLEAR`, 161, 86, "#1a1208", 18, "center");
+    drawText(ctx, `WORLD ${worldN} CLEAR`, 160, 85, "#ffe27a", 18, "center");
+    drawText(ctx, `${beat.worldName || ""} SECURED`, 160, 107, "#8fe8ff", 9, "center");
+    wrapLines(story, 48).slice(0, 4).forEach((line, i) => {
       drawText(ctx, line, 160, 122 + i * 10, "#dcecff", 8, "center");
     });
     drawText(
@@ -3138,11 +4116,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       8,
       "center",
     );
-    drawText(ctx, "NEXT: WORLD 2 - AURORA RIFT // GLACIER GATE", 160, 177, "#9fd4ff", 8, "center");
+    drawText(ctx, `NEXT: WORLD ${nextWorld} - ${nextWorldName} // ${beat.nextName || ""}`, 160, 177, "#9fd4ff", 7, "center");
     if (canSkip) {
-      drawText(ctx, "A / B / X  ENTER AURORA RIFT", 160, 190, pulse ? "#fff3b0" : "#ffb347", 8, "center");
+      drawText(ctx, `A / B / X  ENTER ${nextWorldName}`, 160, 190, pulse ? "#fff3b0" : "#ffb347", 8, "center");
     } else {
-      drawText(ctx, "DAWN BREAKS ON THE FRONTIER...", 160, 190, "#7f9cc4", 7, "center");
+      drawText(ctx, "THE FRONTIER CALLS...", 160, 190, "#7f9cc4", 7, "center");
     }
   }
 
@@ -3154,60 +4132,77 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const pulse = Math.floor(s.time * 4) % 2 === 0;
     const next = nextCycle(s.cycle);
     const nt = cycleTuning(next);
-    drawCardPanel(ctx, 12, 70, 296, 132, "#8ff2ff", "#08121c");
-    drawText(ctx, `CYCLE ${s.cycle} CLEAR`, 161, 78, "#0c2028", 18, "center");
-    drawText(ctx, `CYCLE ${s.cycle} CLEAR`, 160, 77, "#ffe27a", 18, "center");
-    drawText(ctx, "AURORA RIFT SECURED - CAMPAIGN COMPLETE", 160, 99, "#8ff2ff", 8, "center");
+    drawCardPanel(ctx, 12, 58, 296, 142, "#8ff2ff", "#08121c");
+    drawText(ctx, `CYCLE ${s.cycle} CLEAR`, 161, 65, "#0c2028", 18, "center");
+    drawText(ctx, `CYCLE ${s.cycle} CLEAR`, 160, 64, "#ffe27a", 18, "center");
+    drawText(ctx, "OBSIDIAN CITADEL SECURED - CAMPAIGN COMPLETE", 160, 87, "#8ff2ff", 8, "center");
     wrapLines(CAMPAIGN_STORY, 48).slice(0, 4).forEach((line, i) => {
-      drawText(ctx, line, 160, 114 + i * 10, "#dcecff", 8, "center");
+      drawText(ctx, line, 160, 101 + i * 10, "#dcecff", 8, "center");
     });
     drawText(
       ctx,
-      `SCORE ${Math.floor(s.score)}   LIVES ${s.lives}   BONUS +${beat.bonus}`,
+      `SCORE ${Math.floor(s.score)}  LIVES ${s.lives}  TIME ${Math.floor(s.runTime)}s`,
       160,
-      158,
+      145,
       "#ffdd55",
       8,
       "center",
     );
     drawText(
       ctx,
+      `RESCUED ${s.runRescuedTotal}  STAGES ${s.runStagesCleared}/${TOTAL_LEVELS}  BONUS +${beat.bonus}`,
+      160,
+      156,
+      "#9fd4ff",
+      7,
+      "center",
+    );
+    drawText(
+      ctx,
       `NEXT: CYCLE ${next}  ENEMY x${fmtMul(nt.enemyHpMul)} BONUS x${fmtMul(nt.bonusMul)} SCORE x${fmtMul(nt.scoreMul)}`,
       160,
-      170,
+      169,
       "#7dffcf",
       7,
       "center",
     );
     if (canSkip) {
-      drawText(ctx, "A / B / X  FINISH", 160, 188, pulse ? "#fff3b0" : "#ffb347", 8, "center");
+      drawText(ctx, "A / B / X / Y  FINISH", 160, 186, pulse ? "#fff3b0" : "#ffb347", 8, "center");
     } else {
-      drawText(ctx, "THE SIGNAL REPEATS BEYOND THE RIFT...", 160, 188, "#7f9cc4", 7, "center");
+      drawText(ctx, "THE SIGNAL REPEATS BEYOND THE CITADEL...", 160, 186, "#7f9cc4", 7, "center");
     }
   }
 
   function drawWinBanner(ctx) {
     const next = nextCycle(s.cycle);
     const nt = cycleTuning(next);
-    drawCardPanel(ctx, 12, 72, 296, 128, "#ffcf5a", "#08121c");
-    drawText(ctx, "FRONTIER SECURED", 161, 80, "#1a1208", 18, "center");
-    drawText(ctx, "FRONTIER SECURED", 160, 79, "#ffe27a", 18, "center");
-    drawText(ctx, `CYCLE ${s.cycle} COMPLETE - AURORA RIFT HELD`, 160, 101, "#8ff2ff", 8, "center");
-    wrapLines(CAMPAIGN_STORY, 48).slice(0, 3).forEach((line, i) => {
-      drawText(ctx, line, 160, 116 + i * 10, "#dcecff", 8, "center");
+    drawCardPanel(ctx, 12, 54, 296, 146, "#ffcf5a", "#08121c");
+    drawText(ctx, "FRONTIER SECURED", 161, 62, "#1a1208", 18, "center");
+    drawText(ctx, "FRONTIER SECURED", 160, 61, "#ffe27a", 18, "center");
+    drawText(ctx, `CYCLE ${s.cycle} COMPLETE - OBSIDIAN CITADEL HELD`, 160, 83, "#8ff2ff", 8, "center");
+    wrapLines(CAMPAIGN_STORY, 48).slice(0, 4).forEach((line, i) => {
+      drawText(ctx, line, 160, 98 + i * 10, "#dcecff", 8, "center");
     });
-    drawText(ctx, `FINAL SCORE ${Math.floor(s.score)}`, 160, 150, "#ffdd55", 10, "center");
+    drawText(
+      ctx,
+      `FINAL SCORE ${Math.floor(s.score)}  RESCUED ${s.runRescuedTotal}  TIME ${Math.floor(s.runTime)}s`,
+      160,
+      144,
+      "#ffdd55",
+      8,
+      "center",
+    );
     drawText(
       ctx,
       `NEXT CYCLE ${next}: ENEMY x${fmtMul(nt.enemyHpMul)} BONUS x${fmtMul(nt.bonusMul)} SCORE x${fmtMul(nt.scoreMul)}`,
       160,
-      164,
+      158,
       "#ff9f6b",
       7,
       "center",
     );
     const blink = Math.floor(s.time * 4) % 2 === 0;
-    drawText(ctx, `A / START  BEGIN CYCLE ${next}`, 160, 182, blink ? "#fff3b0" : "#ffb347", 8, "center");
+    drawText(ctx, `A / START  BEGIN CYCLE ${next}`, 160, 178, blink ? "#fff3b0" : "#ffb347", 8, "center");
   }
 
   function drawOverBanner(ctx) {
@@ -3238,6 +4233,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     drawPickups(ctx, camX);
     drawLightning(ctx, camX);
     drawParticles(ctx, camX);
+    drawPulseFx(ctx, camX);
     drawBullets(ctx, camX);
     drawEnemies(ctx, camX);
     if (s.rival && s.rival.alive) {
@@ -3320,9 +4316,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const cfg = LEVELS[Math.max(0, Math.min(TOTAL_LEVELS - 1, s.level - 1))];
     let label = "";
     if (s.mode === "title") {
-      label = "RANGER VEGA // CINDER FRONTIER";
+      label = "RANGER VEGA // FOUR-FRONTIER PATROL";
     } else if (s.mode === "won") {
-      label = "CINDER FRONTIER SECURED";
+      label = "OBSIDIAN CITADEL SECURED";
     } else if (s.mode === "over") {
       label = s.message || "RANGER DOWN";
     } else if (s.phase === "hit") {
@@ -3332,7 +4328,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else if (s.phase === "clear") {
       label = "STAGE CLEAR";
     } else if (s.phase === "worldclear") {
-      label = "WORLD 1 CLEAR";
+      label = `WORLD ${cfg.world} CLEAR`;
     } else if (s.phase === "campaignclear") {
       label = `CYCLE ${s.cycle} CLEAR`;
     } else {
@@ -3367,6 +4363,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           ? "boost"
           : null,
       boostActive: s.ship.boostTimer > 0,
+      boostReady: cfg.world >= 2 && s.ship.boostCd <= 0 && s.ship.boostTimer <= 0,
+      pulseReady: cfg.world >= 3 && s.ship.pulseCd <= 0 && s.ship.pulseTimer <= 0,
+      pulseActive: s.ship.pulseTimer > 0,
+      yVerbReady:
+        cfg.world >= 3 && s.phase === "play" && s.ship.pulseCd <= 0 && s.ship.pulseTimer <= 0
+          ? "pulse"
+          : null,
       tutorialDone: s.tutorialDone,
       checkpointAvailable: hasCheckpoint,
       beat: s.beat
@@ -3386,15 +4389,32 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         facing: s.ship.facing,
         boostCd: Math.round(s.ship.boostCd * 100) / 100,
         boostTimer: Math.round(s.ship.boostTimer * 100) / 100,
+        pulseCd: Math.round(s.ship.pulseCd * 100) / 100,
+        pulseTimer: Math.round(s.ship.pulseTimer * 100) / 100,
       },
       explorers: s.explorers.map((e) => ({ x: e.x, state: e.state })),
       boss:
         s.boss && !s.boss.dead
-          ? { x: s.boss.x, y: s.boss.y, hp: s.boss.hp, maxHp: s.boss.maxHp, name: s.boss.name }
+          ? {
+              x: s.boss.x,
+              y: s.boss.y,
+              hp: s.boss.hp,
+              maxHp: s.boss.maxHp,
+              name: s.boss.name,
+              phase: s.boss.phase,
+              maxPhase: s.boss.maxPhase,
+            }
           : null,
       rival:
         s.rival && s.rival.alive
-          ? { x: s.rival.x, y: s.rival.y, hp: s.rival.hp, maxHp: s.rival.maxHp, name: s.rival.name }
+          ? {
+              x: s.rival.x,
+              y: s.rival.y,
+              hp: s.rival.hp,
+              maxHp: s.rival.maxHp,
+              name: s.rival.name,
+              rematch: Boolean(s.rival.rematch),
+            }
           : null,
       threats: s.enemyBullets.map((b) => ({
         x: Math.round(b.x),

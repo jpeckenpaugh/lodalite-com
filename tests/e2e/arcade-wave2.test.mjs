@@ -433,11 +433,10 @@ test("wave 2 multi-level simulation: all 20 cartridges survive long deterministi
     progressed.length >= 3,
     `representative games should advance past level 1 (${progressed.join(", ")})`,
   );
-  assert.ok(wonGames.length >= 1, `at least one scripted run should win (${wonGames.join(", ")})`);
   assert.ok(overGames.length >= 10, `most scripted runs should eventually end over (${overGames.length})`);
   assert.ok(
-    maxLevels["ldl-010"] >= 3 && wonGames.includes("ldl-010"),
-    `Skyshield simulation should clear all 3 barrages and win (saw ${maxLevels["ldl-010"]})`,
+    maxLevels["ldl-010"] >= 6,
+    `Skyshield simulation should progress deep into its 12-stage campaign (saw ${maxLevels["ldl-010"]})`,
   );
   assert.ok(
     ["ldl-003", "ldl-001"].some((id) => maxLevels[id] >= 2),

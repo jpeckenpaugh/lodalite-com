@@ -1,13 +1,16 @@
 // Garden Siege
 // Gardener Fern defends the glasshouse from the Gloombug brood.
-// Wave 3 campaign slice: World 1 GLASSHOUSE GROUNDS (Sprout Row, Mushroom
-// Hollow, The Glasshouse) and World 2 BRAMBLE DEEP (Ember Trellis,
-// Mycelium Court, Sunken Arbor). 6 stages total.
+// Wave 3 campaign: 12 stages across 4 worlds.
+//   World 1 GLASSHOUSE GROUNDS (Sprout Row, Mushroom Hollow, The Glasshouse)
+//   World 2 BRAMBLE DEEP (Ember Trellis, Mycelium Court, Sunken Arbor)
+//   World 3 MOSSWATER TERRACES (Dewstep Terrace, Lotus Sluice, Reed Crown)
+//   World 4 OBSIDIAN ARBORETUM (Thorn Gatehouse, Thorn Gallery, Heartwood Throne)
 // Wave 3.1 Cycles: every campaign clear advances to the next cycle with
 // tougher pests/segments, faster pressure, and richer bonuses/score.
 // Wave 3.2 transition beats: crop-loss/respawn callouts, a defeat beat before
 // "over", stage/world clear cards, and a campaign-complete story beat.
-// Controls: D-pad move, A Fire, B Bramble Ward (World 2 mastery verb).
+// Controls: D-pad move, A Fire, B Bramble Ward (World 2+ mastery verb),
+// X Sunlance (World 3+ piercing mastery verb; safe tutorial in 3-1).
 // START/Home are handled by the shell.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
@@ -27,6 +30,7 @@ const LEFT = BUTTON_BITS.LEFT;
 const RIGHT = BUTTON_BITS.RIGHT;
 const A = BUTTON_BITS.A;
 const B = BUTTON_BITS.B;
+const X = BUTTON_BITS.X;
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
@@ -55,7 +59,7 @@ const HIT_HALF_W = 8;
 const HIT_HALF_H = 8.5;
 
 const SEEDLING_Y = 232;
-const LEVEL_COUNT = 6;
+const LEVEL_COUNT = 12;
 const MAX_SEEDLINGS = 5;
 const MAX_SCORE = 99999999;
 
@@ -65,9 +69,15 @@ const WARD_DAMAGE = 2;
 const WARD_VISUAL = 0.4;
 const WARD_TUTORIAL_TIME = 12;
 
+const SUNLANCE_COOLDOWN = 4.2;
+const SUNLANCE_DAMAGE = 2;
+const SUNLANCE_HALF_W = 15;
+const SUNLANCE_VISUAL = 0.38;
+const SUNLANCE_TUTORIAL_TIME = 12;
+
 const STAGE_CLEAR_TIME = 2.6;
 const WORLD_CLEAR_TIME = 3.1;
-const CAMPAIGN_CLEAR_TIME = 3.5;
+const CAMPAIGN_CLEAR_TIME = 3.8;
 const CLEAR_SKIP_DELAY = 0.4;
 const CAMPAIGN_SKIP_DELAY = 0.8;
 const CROP_HIT_TIME = 0.95;
@@ -82,6 +92,59 @@ const ENDING_TEXT =
   "The Briar Matriarch falls and the Sunken Arbor blooms with dawn-light. " +
   "Fern gathers the Golden Bloom seed and the Gloombug brood scatters into " +
   "the dark. The glasshouse is safe — until the next cycle calls.";
+
+const WORLD2_CLEAR_TEXT =
+  ENDING_TEXT +
+  " Beyond the garden wall, the mosswater terraces are rising...";
+
+const WORLD3_CLEAR_TEXT =
+  "The Lotus Tyrant wilts and the marshwater runs clear. Fern lifts the " +
+  "Marsh Pearl from the empty throne as fireflies relight the terraces. " +
+  "Ahead, the Obsidian Arboretum's thorn gates grind open...";
+
+const ENDING_TEXT_FINAL =
+  "The Gloamroot Sovereign splinters and dawn floods the Obsidian Arboretum. " +
+  "Fern plants the Heartseed in the throne's root and every garden blooms as " +
+  "one. The Gloombug brood is broken — yet cycles turn anew.";
+
+const WORLD_CLEAR_INFO = {
+  1: {
+    title: "DAWN BREAKS",
+    sub: "WORLD 1 CLEAR - GLASSHOUSE GROUNDS",
+    text: WORLD1_CLEAR_TEXT,
+    next: "NEXT: WORLD 2-1 - EMBER TRELLIS",
+    tip: "NEW VERB: B BRAMBLE WARD (SAFE TUTORIAL)",
+    tipColor: "#8ff0c4",
+    enter: "ENTER BRAMBLE DEEP",
+    nextColor: "#ffb347",
+    bg: "#08202a",
+    accent: "#8fe7ff",
+  },
+  2: {
+    title: "BRAMBLE DEEP CLEAR",
+    sub: "WORLD 2 CLEAR - SUNKEN ARBOR",
+    text: WORLD2_CLEAR_TEXT,
+    next: "NEXT: WORLD 3-1 - DEWSTEP TERRACE",
+    tip: "NEW VERB: X SUNLANCE (SAFE TUTORIAL)",
+    tipColor: "#7ff0d0",
+    enter: "ENTER MOSSWATER TERRACES",
+    nextColor: "#7ff0d0",
+    bg: "#0d1a26",
+    accent: "#d6a4ff",
+  },
+  3: {
+    title: "MARSH CLEARS",
+    sub: "WORLD 3 CLEAR - MOSSWATER TERRACES",
+    text: WORLD3_CLEAR_TEXT,
+    next: "NEXT: WORLD 4-1 - THORN GATEHOUSE",
+    tip: "FINAL STRONGHOLD: OBSIDIAN ARBORETUM",
+    tipColor: "#ff8a6b",
+    enter: "ENTER OBSIDIAN ARBORETUM",
+    nextColor: "#ff8a6b",
+    bg: "#1a0c22",
+    accent: "#7ff0d0",
+  },
+};
 
 function mix32(value) {
   let x = value >>> 0;
@@ -285,6 +348,186 @@ const LEVELS = [
     slotBg: "#18122c",
     slotTop: "#3a2f5e",
     seedPal: { l: "#d6a4ff", L: "#6f4aa8" },
+  },
+  {
+    id: "terrace",
+    world: 3,
+    stage: 1,
+    worldName: "MOSSWATER TERRACES",
+    name: "DEWSTEP TERRACE",
+    short: "TERRACE",
+    introStory: "Mist rises from the flooded beds. Test the Sunlance in peace.",
+    clearStory: "The mist lifts and the dewstep beds shine green again.",
+    seedX: [50, 160, 270],
+    bloomSpots: [{ x: 246, y: 116 }, { x: 74, y: 108 }],
+    startBlooms: 1,
+    maxBlooms: 2,
+    bloomInterval: 16,
+    dropChance: 0.13,
+    pressureInterval: 13,
+    accent: "#7ff0d0",
+    bannerBg: "#0c2420",
+    hudBg: "#071713",
+    hudLine: "#1f4f47",
+    hudLine2: "#3d8e7d",
+    hudText: "#e6fff7",
+    hudMuted: "#7fb5a6",
+    trayBg: "#0b1d19",
+    trayEdge: "#2c6252",
+    trayEdge2: "#1b4237",
+    slotBg: "#122b24",
+    slotTop: "#29564a",
+    seedPal: { l: "#8ff0d0", L: "#2f9a7c" },
+  },
+  {
+    id: "sluice",
+    world: 3,
+    stage: 2,
+    worldName: "MOSSWATER TERRACES",
+    name: "LOTUS SLUICE",
+    short: "SLUICE",
+    introStory: "Mirewing, the Sluice Warden, guards the lotus gates!",
+    clearStory: "Mirewing yields and the lotus sluice opens before Fern.",
+    seedX: [46, 122, 198, 274],
+    bloomSpots: [{ x: 62, y: 140 }, { x: 258, y: 138 }, { x: 160, y: 122 }],
+    startBlooms: 2,
+    maxBlooms: 2,
+    bloomInterval: 14,
+    dropChance: 0.14,
+    pressureInterval: 10,
+    accent: "#ffd27f",
+    bannerBg: "#13210f",
+    hudBg: "#0c160a",
+    hudLine: "#3a4f22",
+    hudLine2: "#6f8a3f",
+    hudText: "#fbffe0",
+    hudMuted: "#a7b984",
+    trayBg: "#101a0c",
+    trayEdge: "#3d5524",
+    trayEdge2: "#283c17",
+    slotBg: "#182410",
+    slotTop: "#3a5223",
+    seedPal: { l: "#ffe07a", L: "#b58a2f" },
+  },
+  {
+    id: "reed",
+    world: 3,
+    stage: 3,
+    worldName: "MOSSWATER TERRACES",
+    name: "REED CROWN",
+    short: "REED CROWN",
+    introStory: "The Lotus Tyrant blooms atop the drowned reed crown!",
+    clearStory: "The Lotus Tyrant wilts and the marshwater runs clear.",
+    seedX: [40, 100, 160, 220, 280],
+    bloomSpots: [{ x: 52, y: 126 }, { x: 268, y: 126 }, { x: 160, y: 108 }],
+    startBlooms: 2,
+    maxBlooms: 2,
+    bloomInterval: 13,
+    dropChance: 0.15,
+    pressureInterval: 9,
+    accent: "#ff9ed6",
+    bannerBg: "#160b26",
+    hudBg: "#0d0719",
+    hudLine: "#3f2360",
+    hudLine2: "#754aa8",
+    hudText: "#f6eaff",
+    hudMuted: "#ab8fcb",
+    trayBg: "#110c1e",
+    trayEdge: "#4a3a70",
+    trayEdge2: "#2f254a",
+    slotBg: "#1b1230",
+    slotTop: "#3f3062",
+    seedPal: { l: "#ff9ed6", L: "#a8488a" },
+  },
+  {
+    id: "gatehouse",
+    world: 4,
+    stage: 1,
+    worldName: "OBSIDIAN ARBORETUM",
+    name: "THORN GATEHOUSE",
+    short: "GATEHOUSE",
+    introStory: "Thorn gates grind open. Break through the Obsidian gauntlet!",
+    clearStory: "The gatehouse thorns split and the inner arboretum waits.",
+    seedX: [36, 96, 156, 216, 276],
+    bloomSpots: [{ x: 48, y: 128 }, { x: 272, y: 128 }, { x: 160, y: 112 }],
+    startBlooms: 2,
+    maxBlooms: 2,
+    bloomInterval: 13,
+    dropChance: 0.16,
+    pressureInterval: 9,
+    accent: "#ff8a6b",
+    bannerBg: "#220d18",
+    hudBg: "#170810",
+    hudLine: "#511f30",
+    hudLine2: "#8a3a52",
+    hudText: "#ffe9e2",
+    hudMuted: "#bf8a98",
+    trayBg: "#1a0a12",
+    trayEdge: "#54243a",
+    trayEdge2: "#381728",
+    slotBg: "#27101a",
+    slotTop: "#4f2335",
+    seedPal: { l: "#ff8a6b", L: "#a8443a" },
+  },
+  {
+    id: "gallery",
+    world: 4,
+    stage: 2,
+    worldName: "OBSIDIAN ARBORETUM",
+    name: "THORN GALLERY",
+    short: "GALLERY",
+    introStory: "Rustmandible returns, gilded and hungry for a rematch!",
+    clearStory: "The gilded marshal falls and the thorn gallery falls silent.",
+    seedX: [48, 124, 198, 272],
+    bloomSpots: [{ x: 62, y: 140 }, { x: 258, y: 138 }, { x: 160, y: 122 }],
+    startBlooms: 2,
+    maxBlooms: 2,
+    bloomInterval: 13,
+    dropChance: 0.17,
+    pressureInterval: 10,
+    accent: "#ffd166",
+    bannerBg: "#1c1020",
+    hudBg: "#120a16",
+    hudLine: "#45254f",
+    hudLine2: "#7a4a8a",
+    hudText: "#fff1d6",
+    hudMuted: "#bfa0c4",
+    trayBg: "#150d19",
+    trayEdge: "#4c2a56",
+    trayEdge2: "#331c3c",
+    slotBg: "#211427",
+    slotTop: "#472b52",
+    seedPal: { l: "#ffd166", L: "#a8742c" },
+  },
+  {
+    id: "heartwood",
+    world: 4,
+    stage: 3,
+    worldName: "OBSIDIAN ARBORETUM",
+    name: "HEARTWOOD THRONE",
+    short: "HEARTWOOD",
+    introStory: "At the arboretum's heart, the Gloamroot Sovereign awakens!",
+    clearStory: "The Gloamroot Sovereign falls and the heartwood blazes gold.",
+    seedX: [40, 100, 160, 220, 280],
+    bloomSpots: [{ x: 52, y: 126 }, { x: 268, y: 126 }, { x: 160, y: 108 }],
+    startBlooms: 2,
+    maxBlooms: 2,
+    bloomInterval: 12,
+    dropChance: 0.18,
+    pressureInterval: 7,
+    accent: "#ff5c8a",
+    bannerBg: "#1e0a18",
+    hudBg: "#140610",
+    hudLine: "#56203e",
+    hudLine2: "#9a3a68",
+    hudText: "#ffe6f0",
+    hudMuted: "#c48aa4",
+    trayBg: "#190812",
+    trayEdge: "#56223e",
+    trayEdge2: "#3a152b",
+    slotBg: "#25101c",
+    slotTop: "#4f223a",
+    seedPal: { l: "#ff7aa8", L: "#a82f62" },
   },
 ];
 
@@ -545,6 +788,106 @@ const PAL_RIVAL_FLASH = {
   a: "#ffffff",
 };
 
+// Gilded rematch palette for Rustmandible in World 4.
+const PAL_RIVAL_GOLD = {
+  m: "#3a2418",
+  M: "#e0a82e",
+  l: "#fff4c2",
+  r: "#ffffff",
+  s: "#c0561c",
+  a: "#ffe9a6",
+};
+const PAL_RIVAL_GOLD_FLASH = {
+  m: "#fff6dc",
+  M: "#ffffff",
+  l: "#ffffff",
+  r: "#ffffff",
+  s: "#ffe0a0",
+  a: "#ffffff",
+};
+
+// Mirewing, the Sluice Warden (World 3 rival): a dragonfly-like marsh predator.
+const SPR_MIREWING = [
+  "....w........w....",
+  "...ww........ww...",
+  "..wwww......wwww..",
+  "...wwww....wwww...",
+  ".....mm....mm.....",
+  "....mMMm..mMMm....",
+  "...mMMMMmmMMMMm...",
+  "..mMMllMMMMllMMm..",
+  "..mMMMlMMMMlMMMm..",
+  "...mMMMMMMMMMMm...",
+  "....mMMrrrrMMm....",
+  ".....mMMMMMMm.....",
+  "......mm..mm......",
+  ".....l..ll..l.....",
+];
+const PAL_MIREWING = {
+  m: "#12343a",
+  M: "#2f8a8a",
+  l: "#d6fff4",
+  r: "#ffd166",
+  w: "#8fe7ff",
+};
+const PAL_MIREWING_FLASH = {
+  m: "#fff6dc",
+  M: "#ffffff",
+  l: "#ffffff",
+  r: "#ffffff",
+  w: "#ffffff",
+};
+
+// World 3/4 chain palettes.
+const PAL_HEAD_W3 = { o: "#1d5560", y: "#f2fff0", m: "#ffb86b", a: "#8ff0d0" };
+const PAL_BODY_W3 = { o: "#0f3a40", g: "#3aa6a0", l: "#c4fff2", y: "#ffe38a" };
+const PAL_HEAD_W4 = { o: "#4a1a30", y: "#ffe6d6", m: "#ff4f6d", a: "#ffb347" };
+const PAL_BODY_W4 = { o: "#2a0c1c", g: "#a8325c", l: "#ffc2d6", y: "#ffd166" };
+
+// World 3/4 bug palettes.
+const PAL_BEETLE_W3 = { b: "#0f2e33", B: "#2f8a80", l: "#d6fff4", s: "#1a4a4c", h: "#ffe9a6" };
+const PAL_BEETLE_W4 = { b: "#2a0c1c", B: "#a8325c", l: "#ffd0de", s: "#4a1830", h: "#ffd166" };
+const PAL_APHID_W3 = { w: "#d6fff4", a: "#1f5a50", A: "#8ff0c0", e: "#0a2a26" };
+const PAL_APHID_W4 = { w: "#ffe0ec", a: "#5a1838", A: "#ff7aa8", e: "#2a0818" };
+
+// Lotus Tyrant (World 3 boss) and Gloamroot Sovereign (World 4 final boss).
+const PAL_LOTUS = {
+  Q: "#ffe6f4",
+  q: "#7a2a5e",
+  c: "#8ff0d0",
+  e: "#ff5c9a",
+  m: "#ffd166",
+  p: "#ffb3d6",
+  l: "#fff6ff",
+};
+const PAL_LOTUS_ENRAGED = {
+  Q: "#ffd0e8",
+  q: "#a01e5a",
+  c: "#fff0a0",
+  e: "#fff05a",
+  m: "#ff7a3c",
+  p: "#ff8fbe",
+  l: "#ffffff",
+};
+const PAL_GLOAM = {
+  Q: "#d8c6e8",
+  q: "#210e2a",
+  c: "#ffd166",
+  e: "#ff4f6d",
+  m: "#ff9a3c",
+  p: "#a8325c",
+  l: "#f6eeff",
+};
+const PAL_GLOAM_ENRAGED = {
+  Q: "#ffd0da",
+  q: "#3a0a1e",
+  c: "#fff0a0",
+  e: "#fff05a",
+  m: "#ff6b3c",
+  p: "#ff5c8a",
+  l: "#ffffff",
+};
+
 const SPR_MUSHROOM = [
   "......rrrrrrrr......",
   "....rrRRRRRRRRrr....",
@@ -768,10 +1111,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let wardCooldown = 0;
   let wardTimer = 0;
   let wardUses = 0;
+  let sunlanceCooldown = 0;
+  let sunlanceTimer = 0;
+  let sunlanceX = W / 2;
+  let sunlanceUses = 0;
   let verbPromptTimer = 0;
   let active = { triple: 0, rapid: 0, shield: 0, honey: 0, double: 0 };
 
   const currentConfig = () => LEVELS[clamp(level, 1, LEVEL_COUNT) - 1];
+
+  const pressureBase = (cfg) => {
+    if (cfg && Number.isFinite(cfg.pressureInterval)) return cfg.pressureInterval;
+    if (!cfg) return 0;
+    if (cfg.id === "trellis") return 18;
+    if (cfg.id === "court") return 14;
+    if (cfg.id === "arbor") return 11;
+    return 0;
+  };
   const aliveSeedlings = () => {
     let n = 0;
     for (const s of seedlings) if (s.alive) n += 1;
@@ -908,7 +1264,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       feastTimer: 0,
       flash: 0,
       dead: false,
-      tint: cfg.id === "mushroom" ? "l2" : cfg.world === 2 ? "w2" : "l1",
+      tint:
+        cfg.id === "mushroom"
+          ? "l2"
+          : cfg.world === 2
+          ? "w2"
+          : cfg.world === 3
+          ? "w3"
+          : cfg.world === 4
+          ? "w4"
+          : "l1",
     };
   };
 
@@ -955,31 +1320,78 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       feastTimer: 0,
       flash: 0,
       dead: false,
-      tint: cfg.id === "glasshouse" || cfg.id === "arbor" ? "night" : cfg.world === 2 ? "w2" : "day",
+      tint:
+        cfg.id === "glasshouse" || cfg.id === "arbor" || cfg.id === "reed"
+          ? "night"
+          : cfg.world === 2
+          ? "w2"
+          : cfg.world === 3
+          ? "w3"
+          : cfg.world === 4
+          ? "w4"
+          : "day",
     };
   };
 
   const makeBoss = (cfg) => {
     const id = cfg ? cfg.id : "glasshouse";
-    const isRival = id === "court";
+    const isRival =
+      id === "court" || id === "sluice" || id === "gallery";
     const isBriar = id === "arbor";
-    const baseHp = isRival ? 20 : isBriar ? 46 : 36;
+    const isLotus = id === "reed";
+    const isGloam = id === "heartwood";
+    let variant = "queen";
+    if (id === "court") variant = "rival";
+    else if (id === "sluice") variant = "mirewing";
+    else if (id === "gallery") variant = "rivalGold";
+    else if (isBriar) variant = "briar";
+    else if (isLotus) variant = "lotus";
+    else if (isGloam) variant = "gloam";
+    let name = "GRUB QUEEN";
+    if (variant === "rival" || variant === "rivalGold") name = "RUSTMANDIBLE";
+    else if (variant === "mirewing") name = "MIREWING";
+    else if (variant === "briar") name = "BRIAR MATRIARCH";
+    else if (variant === "lotus") name = "LOTUS TYRANT";
+    else if (variant === "gloam") name = "GLOAMROOT SOVEREIGN";
+    const baseHp =
+      variant === "rival"
+        ? 20
+        : variant === "mirewing"
+        ? 20
+        : variant === "rivalGold"
+        ? 24
+        : variant === "briar"
+        ? 46
+        : variant === "lotus"
+        ? 42
+        : variant === "gloam"
+        ? 50
+        : 36;
     const hp = scaledHp(baseHp);
     const b = {
       kind: isRival ? "rival" : "boss",
-      variant: isRival ? "rival" : isBriar ? "briar" : "queen",
-      name: isRival ? "RUSTMANDIBLE" : isBriar ? "BRIAR MATRIARCH" : "GRUB QUEEN",
+      variant,
+      name,
       x: W / 2,
       y: isRival ? 78 : 64,
       dir: 1,
       hp,
       maxHp: hp,
-      speed: isRival ? 42 : 34,
+      speed:
+        variant === "mirewing"
+          ? 40
+          : variant === "rivalGold"
+          ? 42
+          : isRival
+          ? 42
+          : 34,
       wiggle: 0,
       attackTimer: (isRival ? 2.4 : 2.0) / tuning.pressureMul,
       pattern: 0,
       hitFlash: 0,
       dropStage: 0,
+      phase: 1,
+      maxPhase: isGloam ? 3 : isLotus ? 2 : 1,
       enraged: false,
       dead: false,
       segs: [],
@@ -1037,7 +1449,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     active = { triple: 0, rapid: 0, shield: 0, honey: 0, double: 0 };
     wardCooldown = 0;
     wardTimer = 0;
-    verbPromptTimer = cfg.id === "trellis" ? WARD_TUTORIAL_TIME : 0;
+    sunlanceCooldown = 0;
+    sunlanceTimer = 0;
+    sunlanceX = W / 2;
+    verbPromptTimer =
+      cfg.id === "trellis"
+        ? WARD_TUTORIAL_TIME
+        : cfg.id === "terrace"
+        ? SUNLANCE_TUTORIAL_TIME
+        : 0;
     levelPhase = "intro";
     introTimer = 1.65;
     clearTimer = 0;
@@ -1088,7 +1508,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const hp = scaledHp(2);
         mushrooms.push({ x: mx, y: my, hp, maxHp: hp, r: 11, variant, hitFlash: 0, dead: false });
       }
-    } else {
+    } else if (cfg.id === "arbor") {
       // World 2 climax: the Briar Matriarch in the Sunken Arbor.
       boss = makeBoss(cfg);
       chains.push(makeChain(64, 40, 5, 1, 0.44 + rng.next() * 0.08, 50 + rng.int(0, 4), { armorEvery: 2, tint: "l2" }));
@@ -1097,8 +1517,48 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       bugs.push(makeAphid(280, 46, -18, cfg));
       const hp = scaledHp(3);
       mushrooms.push({ x: 160, y: 104, hp, maxHp: hp, r: 11, variant: 1, hitFlash: 0, dead: false });
+    } else if (cfg.id === "terrace") {
+      // World 3 safe intro: slow marsh crawlers and a sleepy beetle for X practice.
+      chains.push(makeChain(92, 50, 5, 1, 0.82 + rng.next() * 0.1, 29 + rng.int(0, 2), { tint: "w3" }));
+      chains.push(makeChain(238, 64, 4, -1, 0.9 + rng.next() * 0.1, 27 + rng.int(0, 2), { tint: "w3" }));
+      bugs.push(makeBeetle(174, 94, cfg));
+    } else if (cfg.id === "sluice") {
+      // World 3 rival: Mirewing, the Sluice Warden, and the lotus guard.
+      boss = makeBoss(cfg);
+      chains.push(makeChain(76, 46, 4, 1, 0.56 + rng.next() * 0.08, 44 + rng.int(0, 4), { armorEvery: 3, tint: "w3" }));
+      chains.push(makeChain(250, 62, 4, -1, 0.62 + rng.next() * 0.1, 42 + rng.int(0, 4), { armorEvery: 3, tint: "w3" }));
+      bugs.push(makeBurrower(104, 94, cfg, 1));
+    } else if (cfg.id === "reed") {
+      // World 3 climax: the Lotus Tyrant on the drowned reed crown.
+      boss = makeBoss(cfg);
+      chains.push(makeChain(62, 42, 4, 1, 0.5 + rng.next() * 0.08, 46 + rng.int(0, 4), { armorEvery: 2, tint: "w3" }));
+      chains.push(makeChain(258, 58, 4, -1, 0.55 + rng.next() * 0.1, 44 + rng.int(0, 4), { armorEvery: 2, tint: "w3" }));
+      bugs.push(makeAphid(40, 46, 18, cfg));
+      bugs.push(makeAphid(280, 46, -18, cfg));
+      const hp = scaledHp(3);
+      mushrooms.push({ x: 160, y: 104, hp, maxHp: hp, r: 11, variant: 1, hitFlash: 0, dead: false });
+    } else if (cfg.id === "gatehouse") {
+      // World 4-1 gauntlet: thorn-gate guards in a dense formation.
+      chains.push(makeChain(70, 42, 5, 1, 0.46 + rng.next() * 0.08, 48 + rng.int(0, 4), { armorEvery: 2, tint: "w4" }));
+      chains.push(makeChain(252, 56, 4, -1, 0.52 + rng.next() * 0.1, 46 + rng.int(0, 4), { armorEvery: 3, tint: "w4" }));
+      chains.push(makeChain(160, 72, 4, 1, 0.6 + rng.next() * 0.08, 40 + rng.int(0, 4), { armorEvery: 3, tint: "w4" }));
+      bugs.push(makeBeetle(84, 90, cfg));
+      bugs.push(makeBeetle(236, 88, cfg));
+      bugs.push(makeBurrower(132, 96, cfg, 1));
+      bugs.push(makeBurrower(196, 98, cfg, -1));
+    } else if (cfg.id === "gallery") {
+      // World 4-2 rematch: gilded Rustmandible in the thorn gallery.
+      boss = makeBoss(cfg);
+      chains.push(makeChain(72, 44, 4, 1, 0.5 + rng.next() * 0.08, 46 + rng.int(0, 4), { armorEvery: 2, tint: "w4" }));
+      chains.push(makeChain(250, 62, 4, -1, 0.56 + rng.next() * 0.1, 44 + rng.int(0, 4), { armorEvery: 2, tint: "w4" }));
+      bugs.push(makeBurrower(116, 94, cfg, 1));
+    } else {
+      // World 4-3 final: the multi-phase Gloamroot Sovereign.
+      boss = makeBoss(cfg);
+      chains.push(makeChain(60, 42, 4, 1, 0.48 + rng.next() * 0.08, 46 + rng.int(0, 4), { armorEvery: 2, tint: "w4" }));
+      chains.push(makeChain(260, 56, 4, -1, 0.54 + rng.next() * 0.1, 44 + rng.int(0, 4), { armorEvery: 2, tint: "w4" }));
     }
-    spawnPressureTimer = (cfg.id === "trellis" ? 18 : cfg.id === "court" ? 14 : cfg.id === "arbor" ? 11 : 0) / tuning.pressureMul;
+    spawnPressureTimer = pressureBase(cfg) / tuning.pressureMul;
   };
 
   const resetTitleState = (seedValue) => {
@@ -1152,6 +1612,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     wardCooldown = 0;
     wardTimer = 0;
     wardUses = 0;
+    sunlanceCooldown = 0;
+    sunlanceTimer = 0;
+    sunlanceX = W / 2;
+    sunlanceUses = 0;
     verbPromptTimer = 0;
     active = { triple: 0, rapid: 0, shield: 0, honey: 0, double: 0 };
     rng = createRng(runSeed);
@@ -1164,7 +1628,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!Number.isInteger(levelN) || levelN < 1 || levelN > LEVEL_COUNT) return null;
     const def = LEVELS[levelN - 1];
     if (!def) return null;
-    if (Number(raw.world) !== def.world || Number(raw.stage) !== def.stage) return null;
+    const worldN = Number(raw.world);
+    const stageN = Number(raw.stage);
+    if (!Number.isInteger(worldN) || worldN < 1 || worldN > 4) return null;
+    if (!Number.isInteger(stageN) || stageN < 1 || stageN > 3) return null;
+    if (worldN !== def.world || stageN !== def.stage) return null;
     const seedN = Number(raw.seed);
     if (!Number.isFinite(seedN)) return null;
     const scoreN = Number(raw.score);
@@ -1385,6 +1853,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ? ["#9a63d6", "#e2c6ff", "#ffc15a"]
       : chain.tint === "w2"
       ? ["#ffb347", "#ffe0a8", "#9a5a2c"]
+      : chain.tint === "w3"
+      ? ["#3aa6a0", "#c4fff2", "#ffe38a"]
+      : chain.tint === "w4"
+      ? ["#a8325c", "#ffc2d6", "#ffd166"]
       : ["#c6f27c", "#7fdc4a", "#b56cff"];
     spawnBurst(seg.x, seg.y, colors, seg.armored ? 8 : 5, 50);
     const cfg = currentConfig();
@@ -1472,7 +1944,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (source.kind === "hazard" || source.kind === "sap") return "FALLING SAP";
     if (source.kind === "rival") return (source.name || "RIVAL") + "'S GUARD";
     if (source.kind === "boss") return (source.name || "BROOD") + "'S BROOD";
-    if (source.segs) return source.tint === "w2" ? "EMBER CRAWLER" : "GLOOMBUG CRAWLER";
+    if (source.segs) {
+      if (source.tint === "w2") return "EMBER CRAWLER";
+      if (source.tint === "w3") return "MARSH CRAWLER";
+      if (source.tint === "w4") return "BRIAR CRAWLER";
+      return "GLOOMBUG CRAWLER";
+    }
     return "GLOOMBUG BROOD";
   };
 
@@ -1593,6 +2070,75 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     addFloater(wx, wy - 14, hits > 0 ? `BRAMBLE WARD! x${hits}` : "BRAMBLE WARD!", "#8ff0c4");
     message = `${cfg.name}: Bramble Ward bursts around Fern!`;
+    return true;
+  };
+
+  const triggerSunlance = () => {
+    const cfg = currentConfig();
+    if (cfg.world < 3 || levelPhase !== "play" || state !== "playing") return false;
+    if (sunlanceCooldown > 0) return false;
+    sunlanceCooldown = SUNLANCE_COOLDOWN;
+    sunlanceTimer = SUNLANCE_VISUAL;
+    sunlanceX = player.x;
+    sunlanceUses += 1;
+    const px = player.x;
+    const py = player.y - 8;
+    let hits = 0;
+    spawnBurst(px, py, ["#fff3a0", "#ffe27a", "#ffb347", "#ffffff"], 16, 90);
+    // Piercing sun-beam up Fern's column.
+    for (const h of hazards) {
+      if (h.dead) continue;
+      if (Math.abs(h.x - px) <= SUNLANCE_HALF_W) {
+        popHazard(h, false);
+        hits += 1;
+      }
+    }
+    for (const bug of bugs) {
+      if (bug.dead) continue;
+      if (bug.kind === "burrower" && bug.state === "burrow") continue;
+      if (Math.abs(bug.x - px) <= SUNLANCE_HALF_W) {
+        damageBug(bug, SUNLANCE_DAMAGE, bug.x, bug.y);
+        hits += 1;
+      }
+    }
+    const chainList = chains.slice();
+    for (const chain of chainList) {
+      if (chain.dead) continue;
+      for (let i = chain.segs.length - 1; i >= 0; i--) {
+        const seg = chain.segs[i];
+        if (!seg) continue;
+        if (Math.abs(seg.x - px) <= SUNLANCE_HALF_W) {
+          damageChainSeg(chain, i, SUNLANCE_DAMAGE, seg.x, seg.y);
+          hits += 1;
+          if (chain.dead) break;
+        }
+      }
+    }
+    const mushroomList = mushrooms.slice();
+    for (const m of mushroomList) {
+      if (m.dead) continue;
+      if (Math.abs(m.x - px) <= SUNLANCE_HALF_W + 4) {
+        hitMushroom(m, m.x, m.y);
+        hits += 1;
+      }
+    }
+    if (boss && !boss.dead) {
+      let inBeam = Math.abs(boss.x - px) <= SUNLANCE_HALF_W + 8;
+      if (!inBeam) {
+        for (const seg of boss.segs) {
+          if (seg && Math.abs(seg.x - px) <= SUNLANCE_HALF_W) {
+            inBeam = true;
+            break;
+          }
+        }
+      }
+      if (inBeam) {
+        hitBoss(SUNLANCE_DAMAGE, boss.x, boss.y + 6);
+        hits += 1;
+      }
+    }
+    addFloater(px, py - 14, hits > 0 ? `SUNLANCE! x${hits}` : "SUNLANCE!", "#ffe27a");
+    message = `${cfg.name}: Sunlance pierces the lane!`;
     return true;
   };
 
@@ -1938,22 +2484,39 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     const slowTimer = active.honey > 0 ? 0.72 : 1;
     const press = tuning.pressureMul;
-    boss.attackTimer -= dtE * slowTimer * (boss.enraged ? 1.35 : 1) * press;
+    const phase = boss.phase || 1;
+    const phasePress = phase > 1 ? 1 + 0.1 * (phase - 1) : 1;
+    boss.attackTimer -= dtE * slowTimer * (boss.enraged ? 1.35 : 1) * press * phasePress;
     if (boss.attackTimer <= 0) {
       let did = false;
-      const sapCount = Math.min(7, Math.max(1, Math.round((boss.enraged ? 3 : 2) * press)));
-      const aphidCount = Math.min(4, Math.max(1, Math.round((boss.enraged ? 2 : 1) * press)));
+      const sapCount = Math.min(
+        9,
+        Math.max(1, Math.round((boss.enraged ? 3 : 2) * press)) + (phase >= 3 ? 1 : 0),
+      );
+      const aphidCount = Math.min(
+        5,
+        Math.max(1, Math.round((boss.enraged ? 2 : 1) * press)) +
+          (boss.variant === "gloam" && phase >= 2 ? 1 : 0),
+      );
       if (boss.pattern === 0) {
         did = spawnAphidsFromBoss(aphidCount, cfg);
         if (!did) {
           spawnSapVolley(sapCount);
           did = true;
         }
+        if (boss.variant === "gloam" && phase >= 2) {
+          spawnSapVolley(Math.max(1, sapCount - 1));
+        }
       } else {
         spawnSapVolley(sapCount);
+        if (boss.variant === "gloam" && phase >= 2) {
+          spawnAphidsFromBoss(1, cfg);
+        }
       }
       boss.pattern = (boss.pattern + 1) % 2;
-      boss.attackTimer = ((boss.enraged ? 2.15 : 2.95) + rng.next() * 0.25) / press;
+      const baseDelay =
+        boss.variant === "gloam" && phase >= 3 ? 2.8 : boss.enraged ? 2.15 : 2.95;
+      boss.attackTimer = (baseDelay + rng.next() * 0.25) / (press * phasePress);
     }
   };
 
@@ -1970,7 +2533,33 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       boss.dropStage += 1;
       spawnBurst(boss.x, boss.y + 8, ["#ffd166", "#fff6c2", "#9cf06b"], 10, 60);
     }
-    if (!boss.enraged && boss.hp <= boss.maxHp * 0.5) {
+    if (boss.variant === "gloam") {
+      if (boss.phase < 2 && ratio <= 0.66) {
+        boss.phase = 2;
+        dangerFlash = 0.5;
+        addFloater(boss.x, boss.y - 16, `${boss.name} PHASE 2!`, "#ffd166");
+        spawnBurst(boss.x, boss.y, ["#ffd166", "#ff5c8a", "#ffffff"], 20, 95);
+        spawnAphidsFromBoss(2, currentConfig());
+        spawnSapVolley(2);
+      }
+      if (boss.phase < 3 && ratio <= 0.33) {
+        boss.phase = 3;
+        boss.enraged = true;
+        dangerFlash = 0.6;
+        addFloater(boss.x, boss.y - 16, `${boss.name} FINAL PHASE!`, "#ff7ab0");
+        spawnBurst(boss.x, boss.y, ["#ff5c8a", "#ffd166", "#ffffff"], 26, 110);
+        spawnSapVolley(3);
+      }
+    } else if (boss.variant === "lotus") {
+      if (boss.phase < 2 && ratio <= 0.5) {
+        boss.phase = 2;
+        boss.enraged = true;
+        dangerFlash = 0.5;
+        addFloater(boss.x, boss.y - 16, `${boss.name} BLOOMS!`, "#ff7ab0");
+        spawnBurst(boss.x, boss.y, ["#ff9ed6", "#ffd166", "#ffffff"], 18, 95);
+        spawnAphidsFromBoss(1, currentConfig());
+      }
+    } else if (!boss.enraged && boss.hp <= boss.maxHp * 0.5) {
       boss.enraged = true;
       dangerFlash = 0.5;
       addFloater(boss.x, boss.y - 16, `${boss.name} ENRAGED!`, "#ff7ab0");
@@ -1985,7 +2574,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     deadBoss.dead = true;
     boss = null;
     const isRival = deadBoss.kind === "rival";
-    const rewardPts = isRival ? 300 : 500;
+    const rewardPts = isRival ? 300 : deadBoss.variant === "gloam" ? 1000 : 500;
     addScore(rewardPts);
     addFloater(deadBoss.x, deadBoss.y - 12, `${deadBoss.name} DOWN! +${rewardPts}`, "#ffe9a6");
     spawnBurst(deadBoss.x, deadBoss.y, ["#efe0ff", "#ff5c8a", "#ffd166", "#8fe7ff"], 36, 130);
@@ -2027,6 +2616,43 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       addFloater(W / 2, 120, "GOLDEN BLOOM REWARD!", "#ffe27a");
     } else if (cfg.id === "court") {
       spawnPickup(deadBoss.x, deadBoss.y + 14, "rapid");
+    } else if (cfg.id === "sluice") {
+      spawnPickup(deadBoss.x - 18, deadBoss.y + 14, "rapid");
+      spawnPickup(deadBoss.x + 18, deadBoss.y + 14, "triple");
+      addFloater(W / 2, 120, "SLUICE WARDEN YIELDS!", "#7ff0d0");
+    } else if (cfg.id === "reed") {
+      // World 3 climax reward: Marsh Pearl revives a seedling + drops bonuses.
+      const deadSeed = seedlings.find((s) => !s.alive);
+      if (deadSeed) {
+        deadSeed.alive = true;
+        deadSeed.eatFlash = 0;
+        deadSeed.reviveFlash = 0.9;
+        spawnBurst(deadSeed.x, deadSeed.y - 16, ["#8ff0d0", "#fff3a0", "#ff9ed6"], 14, 80);
+        addFloater(deadSeed.x, deadSeed.y - 30, "MARSH PEARL REVIVE!", "#8ff0d0");
+      } else {
+        addScore(200);
+      }
+      spawnPickup(deadBoss.x - 26, deadBoss.y + 12, "double");
+      spawnPickup(deadBoss.x + 26, deadBoss.y + 12, "honey");
+      addFloater(W / 2, 120, "MARSH PEARL REWARD!", "#ffe27a");
+    } else if (cfg.id === "gallery") {
+      spawnPickup(deadBoss.x - 18, deadBoss.y + 14, "double");
+      spawnPickup(deadBoss.x + 18, deadBoss.y + 14, "shield");
+      addFloater(W / 2, 120, "GILDED REMATCH REWARD!", "#ffd166");
+    } else if (cfg.id === "heartwood") {
+      // Final campaign reward: Heartseed restores every seedling.
+      for (const s of seedlings) {
+        if (!s.alive) {
+          s.alive = true;
+          s.eatFlash = 0;
+          s.reviveFlash = 0.9;
+          spawnBurst(s.x, s.y - 16, ["#ffd166", "#ff5c8a", "#fff3a0"], 12, 80);
+          addFloater(s.x, s.y - 30, "HEARTSEED REVIVE!", "#ffd166");
+        }
+      }
+      spawnPickup(deadBoss.x - 26, deadBoss.y + 12, "double");
+      spawnPickup(deadBoss.x + 26, deadBoss.y + 12, "triple");
+      addFloater(W / 2, 120, "HEARTSEED REWARD!", "#ffe27a");
     }
   };
 
@@ -2148,7 +2774,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rival = null;
     hazards = [];
     bullets = [];
-    message = `${ENDING_TEXT} Next: CYCLE ${next}.`;
+    message = `${ENDING_TEXT_FINAL} Next: CYCLE ${next}.`;
   };
 
   const clearLevel = () => {
@@ -2159,7 +2785,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const baseRaw = 100 + level * 50;
     const seedRaw = alive * 25;
     const perfectRaw = alive === total ? 50 : 0;
-    const victoryRaw = level === 3 ? 300 : level === 6 ? 500 : 0;
+    const victoryRaw =
+      cfg.stage !== 3
+        ? 0
+        : cfg.world === 1
+        ? 300
+        : cfg.world === 2
+        ? 500
+        : cfg.world === 3
+        ? 650
+        : 900;
     const mult = scoreMult() * tuning.scoreMul;
     const before = score;
     addScore(baseRaw);
@@ -2194,14 +2829,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       clearTier = "campaign";
       levelPhase = "campaignclear";
       clearTimer = CAMPAIGN_CLEAR_TIME;
-      clearFxCascade = 1.3;
-      message = ENDING_TEXT;
-    } else if (cfg.world === 1 && cfg.stage === 3) {
+      clearFxCascade = 1.4;
+      message = ENDING_TEXT_FINAL;
+    } else if (cfg.stage === 3) {
       clearTier = "world";
       levelPhase = "worldclear";
       clearTimer = WORLD_CLEAR_TIME;
-      clearFxCascade = 1.0;
-      message = WORLD1_CLEAR_TEXT;
+      clearFxCascade = 1.1;
+      message =
+        cfg.world === 1
+          ? WORLD1_CLEAR_TEXT
+          : cfg.world === 2
+          ? WORLD2_CLEAR_TEXT
+          : WORLD3_CLEAR_TEXT;
     } else {
       clearTier = "stage";
       levelPhase = "clear";
@@ -2209,7 +2849,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       clearFxCascade = 0.9;
       message = `${cfg.clearStory} ${alive} seedling${alive === 1 ? "" : "s"} saved.`;
     }
-    addFloater(W / 2, 112, level === 3 ? "WORLD 1 CLEAR!" : level === 6 ? "BRAMBLE DEEP CLEAR!" : "STAGE CLEAR!", "#ffe9a6");
+    const clearCallout =
+      cfg.world === 1 && cfg.stage === 3
+        ? "WORLD 1 CLEAR!"
+        : cfg.world === 2 && cfg.stage === 3
+        ? "BRAMBLE DEEP CLEAR!"
+        : cfg.world === 3 && cfg.stage === 3
+        ? "MOSSWATER CLEAR!"
+        : level >= LEVEL_COUNT
+        ? "ARBORETUM SAVED!"
+        : "STAGE CLEAR!";
+    addFloater(W / 2, 112, clearCallout, "#ffe9a6");
     spawnBurst(W / 2, 92, ["#ffd166", "#fff6c2", "#8fe7ff", "#9cf06b"], 18, 95);
   };
 
@@ -2299,6 +2949,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (shieldFlash > 0) shieldFlash -= dt;
     if (wardCooldown > 0) wardCooldown = Math.max(0, wardCooldown - dt);
     if (wardTimer > 0) wardTimer = Math.max(0, wardTimer - dt);
+    if (sunlanceCooldown > 0) sunlanceCooldown = Math.max(0, sunlanceCooldown - dt);
+    if (sunlanceTimer > 0) sunlanceTimer = Math.max(0, sunlanceTimer - dt);
     if (verbPromptTimer > 0) verbPromptTimer = Math.max(0, verbPromptTimer - dt);
 
     for (const key of ["triple", "rapid", "shield", "honey", "double"]) {
@@ -2340,15 +2992,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
 
-    // B: World 2 mastery verb — Bramble Ward (optional; A alone clears).
+    // B: World 2+ mastery verb — Bramble Ward (optional; A alone clears).
     if (isHit(input, B)) triggerWard();
+    // X: World 3+ mastery verb — Sunlance (optional piercing column strike).
+    if (isHit(input, X)) triggerSunlance();
 
-    // World 2 pressure spawns (scaled by pressureMul).
+    // World 2+ pressure spawns (scaled by pressureMul, including W3/W4).
     const cfg = currentConfig();
-    if (cfg.world === 2 && spawnPressureTimer > 0) {
+    if (cfg.world >= 2 && spawnPressureTimer > 0) {
       spawnPressureTimer -= dt;
       if (spawnPressureTimer <= 0) {
-        const intervalBase = cfg.id === "trellis" ? 18 : cfg.id === "court" ? 14 : 11;
+        const intervalBase = pressureBase(cfg) || 11;
         spawnPressureTimer = intervalBase / tuning.pressureMul;
         if (liveAphids() < liveAphidCap() && bugs.length < 14) {
           const side = rng.chance(0.5) ? -1 : 1;
@@ -2726,6 +3380,317 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, LANE_MAX + 6, HUD_H + 2, 2, 170, "#39265c");
   };
 
+  const drawTerraceBackground = (ctx) => {
+    clear(ctx, "#0a1c19");
+    // Misty terrace bands stepping down toward the tray.
+    for (let row = 0, y = HUD_H; y < TRAY_Y; row++, y += 24) {
+      rect(ctx, 0, y, W, 24, row % 2 === 0 ? "#0f2621" : "#122d26");
+      rect(ctx, 0, y + 23, W, 1, "#1c3e34");
+    }
+    // Pale marsh mist bands.
+    rect(ctx, 0, 58, W, 8, "rgba(160,230,210,0.06)");
+    rect(ctx, 0, 112, W, 6, "rgba(160,230,210,0.05)");
+    rect(ctx, 0, 162, W, 7, "rgba(160,230,210,0.05)");
+    // Stepped stone terrace edges and puddles.
+    for (let i = 0; i < 4; i++) {
+      const tx = 12 + i * 78;
+      const ty = 138 + (i % 2) * 20;
+      rect(ctx, tx, ty, 62, 3, "#274a3e");
+      rect(ctx, tx + 4, ty + 4, 50, 2, "#356657");
+      const glint = Math.floor(animTime * 2 + i) % 3 === 0;
+      rect(ctx, tx + 12, ty - 8, 32, 2, glint ? "#8ff0d0" : "#3f7566");
+      rect(ctx, tx + 20, ty - 5, 16, 1, "#5aa18c");
+    }
+    // Rain streaks (deterministic, time-based).
+    for (let i = 0; i < 22; i++) {
+      const rx = (i * 67 + Math.floor(animTime * 34 + i * 11)) % W;
+      const ry = HUD_H + ((i * 43 + Math.floor(animTime * 70 + i * 17)) % (TRAY_Y - HUD_H - 12));
+      rect(ctx, rx, ry, 1, 4, i % 3 === 0 ? "rgba(170,240,220,0.35)" : "rgba(120,190,170,0.22)");
+    }
+    // Reeds framing the lane.
+    for (let i = 0; i < 12; i++) {
+      const side = i % 2 === 0 ? 2 : W - 7;
+      const ry = HUD_H + i * 16;
+      rect(ctx, side, ry, 3, 18, i % 3 === 0 ? "#2f6b58" : "#234f44");
+      rect(ctx, side + (i % 2 === 0 ? 2 : -2), ry + 4, 2, 5, "#6fbf9a");
+    }
+    const plantPalette = { g: "#1f5a48", G: "#2f8a70", s: "#153f34", p: "#3f8a79", P: "#7ff0d0" };
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 5; col++) {
+        const variant = (row * 2 + col + 1) % 3;
+        const px = 20 + col * 62 + (row % 2 ? 10 : 0);
+        const py = 40 + row * 38;
+        if (variant === 0) drawSprite(ctx, SPR_PLANT_A, plantPalette, px, py);
+        else if (variant === 1) drawSprite(ctx, SPR_PLANT_B, plantPalette, px, py);
+        else drawSprite(ctx, SPR_PLANT_C, plantPalette, px, py);
+      }
+    }
+    rect(ctx, LANE_MIN - 8, HUD_H + 2, 2, 170, "#1f5145");
+    rect(ctx, LANE_MAX + 6, HUD_H + 2, 2, 170, "#1f5145");
+  };
+
+  const drawSluiceBackground = (ctx) => {
+    clear(ctx, "#0b1a10");
+    for (let row = 0, y = HUD_H; y < TRAY_Y; row++, y += 22) {
+      rect(ctx, 0, y, W, 22, row % 2 === 0 ? "#102414" : "#132b18");
+      rect(ctx, 0, y + 21, W, 1, "#234522");
+    }
+    // Sluice water channels with golden-green reflections.
+    for (let i = 0; i < 4; i++) {
+      const cy = 84 + i * 28;
+      rect(ctx, 0, cy, W, 14, i % 2 === 0 ? "#163a30" : "#123228");
+      const off = Math.round(Math.sin(animTime * 1.3 + i * 1.1) * 14);
+      rect(ctx, 20 + off, cy + 3, 80, 1, "#4f9a80");
+      rect(ctx, 180 - off, cy + 8, 96, 1, "#3f806a");
+      rect(ctx, 90 + off, cy + 6, 42, 1, "#7fd6b0");
+    }
+    // Wooden sluice gates left and right.
+    for (const gx of [4, 300]) {
+      rect(ctx, gx, HUD_H, 16, 168, "#2f2516");
+      rect(ctx, gx + 2, HUD_H, 2, 168, "#5a4528");
+      for (let gy = HUD_H + 8; gy < TRAY_Y; gy += 22) {
+        rect(ctx, gx, gy, 16, 3, "#6f5630");
+      }
+    }
+    // Lily pads and small lotus lights.
+    for (let i = 0; i < 9; i++) {
+      const lx = 34 + ((i * 71 + 19) % (W - 68));
+      const ly = 78 + ((i * 37 + 11) % 110);
+      rect(ctx, lx, ly, 12, 4, i % 2 === 0 ? "#2f7a4c" : "#266340");
+      rect(ctx, lx + 3, ly - 2, 7, 2, "#4f9a66");
+      if (i % 3 === 0) {
+        const glow = Math.floor(animTime * 3 + i) % 2 === 0;
+        rect(ctx, lx + 4, ly - 5, 4, 3, glow ? "#ffd27f" : "#e0a85a");
+        rect(ctx, lx + 5, ly - 6, 2, 1, "#fff3c2");
+      }
+    }
+    const plantPalette = { g: "#2a5f34", G: "#418a4c", s: "#1c4424", p: "#7a8a2f", P: "#ffd27f" };
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 4; col++) {
+        const variant = (row + col * 2) % 3;
+        const px = 48 + col * 62 + (row % 2 ? 12 : 0);
+        const py = 42 + row * 38;
+        if (variant === 0) drawSprite(ctx, SPR_PLANT_A, plantPalette, px, py);
+        else if (variant === 1) drawSprite(ctx, SPR_PLANT_B, plantPalette, px, py);
+        else drawSprite(ctx, SPR_PLANT_C, plantPalette, px, py);
+      }
+    }
+    rect(ctx, LANE_MIN - 8, HUD_H + 2, 2, 170, "#3a5a24");
+    rect(ctx, LANE_MAX + 6, HUD_H + 2, 2, 170, "#3a5a24");
+  };
+
+  const drawReedBackground = (ctx) => {
+    clear(ctx, "#0d0a1e");
+    for (let row = 0, y = HUD_H; y < TRAY_Y; row++, y += 20) {
+      rect(ctx, 0, y, W, 20, row % 2 === 0 ? "#130f29" : "#171330");
+      rect(ctx, 0, y + 19, W, 1, "#2a2050");
+    }
+    // Moonlit marsh water shimmer.
+    rect(ctx, 0, 144, W, 62, "rgba(80,110,190,0.08)");
+    for (let i = 0; i < 5; i++) {
+      const ry = 150 + i * 11;
+      const off = Math.round(Math.sin(animTime * 1.2 + i * 1.5) * 16);
+      rect(ctx, 34 + off, ry, 252, 1, i % 2 === 0 ? "#3a3470" : "#28225a");
+    }
+    // Drowned reed crown silhouettes framing the arena.
+    for (let i = 0; i < 9; i++) {
+      const side = i % 2 === 0 ? 0 : W - 12;
+      const rx = side + (i % 2 === 0 ? i * 2 : -(i * 2));
+      const ry = HUD_H + i * 18;
+      rect(ctx, rx, ry, 7, 20, i % 3 === 0 ? "#22183f" : "#1b1233");
+      rect(ctx, rx + 2, ry + 4, 3, 2, "#4a3478");
+    }
+    // Giant lotus halo behind the boss area.
+    for (let i = 0; i < 6; i++) {
+      const px = 118 + i * 17;
+      const py = 62 + Math.round(Math.sin(animTime * 1.4 + i * 0.9) * 3);
+      rect(ctx, px, py, 9, 12, i % 2 === 0 ? "#3a1f55" : "#4f2a70");
+      rect(ctx, px + 2, py + 2, 5, 4, "#7a4aa8");
+    }
+    // Fireflies drifting over the marsh.
+    for (let i = 0; i < 18; i++) {
+      const sx = (i * 57 + 21 + Math.sin(animTime * 0.6 + i * 1.3) * 11 + W) % W;
+      const sy = HUD_H + ((i * 37 + animTime * (4 + (i % 3) * 3)) % 122);
+      const twinkle = (i + Math.floor(animTime * 2.2)) % 4 === 0;
+      rect(ctx, Math.round(sx), Math.round(sy), twinkle ? 2 : 1, twinkle ? 2 : 1, twinkle ? "#ff9ed6" : "#7a5ab8");
+    }
+    const plantPalette = { g: "#2f2458", G: "#4a3a86", s: "#1e163e", p: "#8a4aa8", P: "#ff9ed6" };
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 5; col++) {
+        const variant = (row * 2 + col) % 3;
+        const px = 18 + col * 62 + (row % 2 ? 12 : 0);
+        const py = 42 + row * 38;
+        if (variant === 0) drawSprite(ctx, SPR_PLANT_A, plantPalette, px, py);
+        else if (variant === 1) drawSprite(ctx, SPR_PLANT_B, plantPalette, px, py);
+        else drawSprite(ctx, SPR_PLANT_C, plantPalette, px, py);
+      }
+    }
+    rect(ctx, LANE_MIN - 8, HUD_H + 2, 2, 170, "#3f2360");
+    rect(ctx, LANE_MAX + 6, HUD_H + 2, 2, 170, "#3f2360");
+  };
+
+  const drawGatehouseBackground = (ctx) => {
+    clear(ctx, "#140a12");
+    for (let row = 0, y = HUD_H; y < TRAY_Y; row++, y += 22) {
+      rect(ctx, 0, y, W, 22, row % 2 === 0 ? "#1a0c16" : "#20101b");
+      rect(ctx, 0, y + 21, W, 1, "#3a1a2a");
+    }
+    // Obsidian wall blocks.
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 8; c++) {
+        const bx = c * 42 + (r % 2 ? 12 : 0);
+        const by = 30 + r * 34;
+        rect(ctx, bx, by, 40, 32, (r + c) % 2 === 0 ? "#211019" : "#1b0d15");
+        rect(ctx, bx + 2, by + 2, 36, 1, "#3a1f2c");
+      }
+    }
+    // Central thorn gate bars.
+    for (let i = 0; i < 7; i++) {
+      const bx = 112 + i * 16;
+      rect(ctx, bx, 70, 4, 120, i % 2 === 0 ? "#3a141e" : "#551c2c");
+      rect(ctx, bx + (i % 2 === 0 ? 1 : 2), 70, 1, 120, "#7a2a3e");
+    }
+    rect(ctx, 108, 112, 108, 5, "#551c2c");
+    rect(ctx, 108, 154, 108, 5, "#551c2c");
+    // Braziers with flickering embers.
+    for (const [bx, i] of [[56, 0], [264, 1]]) {
+      rect(ctx, bx - 6, 132, 12, 4, "#3a2418");
+      rect(ctx, bx - 2, 136, 4, 20, "#25150f");
+      const flick = Math.floor(animTime * 8 + i * 3) % 3;
+      rect(ctx, bx - 5, 122 + flick, 10, 10, "#ff8a3c");
+      rect(ctx, bx - 3, 119 + flick, 6, 8, "#ffd166");
+      rect(ctx, bx - 2, 124 + flick, 3, 4, "#fff3c2");
+    }
+    // Embers rising.
+    for (let i = 0; i < 16; i++) {
+      const ex = (i * 69 + 13 + Math.sin(animTime * 0.8 + i) * 8 + W) % W;
+      const ey = HUD_H + ((i * 41 + animTime * (14 + (i % 3) * 5)) % 130);
+      rect(ctx, Math.round(ex), Math.round(ey), 2, 2, i % 3 === 0 ? "#ffe0a8" : "#ff7a4a");
+    }
+    const plantPalette = { g: "#4a2030", G: "#7a3048", s: "#2f1420", p: "#6f2a4a", P: "#ff8a6b" };
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 4; col++) {
+        const variant = (row + col * 2) % 3;
+        const px = 26 + col * 72 + (row % 2 ? 12 : 0);
+        const py = 46 + row * 38;
+        if (variant === 0) drawSprite(ctx, SPR_PLANT_A, plantPalette, px, py);
+        else if (variant === 1) drawSprite(ctx, SPR_PLANT_B, plantPalette, px, py);
+        else drawSprite(ctx, SPR_PLANT_C, plantPalette, px, py);
+      }
+    }
+    rect(ctx, LANE_MIN - 8, HUD_H + 2, 2, 170, "#511f30");
+    rect(ctx, LANE_MAX + 6, HUD_H + 2, 2, 170, "#511f30");
+  };
+
+  const drawGalleryBackground = (ctx) => {
+    clear(ctx, "#100916");
+    for (let row = 0, y = HUD_H; y < TRAY_Y; row++, y += 22) {
+      rect(ctx, 0, y, W, 22, row % 2 === 0 ? "#150d1e" : "#1a1026");
+      rect(ctx, 0, y + 21, W, 1, "#2f1b42");
+    }
+    // Colonnade arches with gilded thorn tracery.
+    for (let i = 0; i < 4; i++) {
+      const ax = 18 + i * 80;
+      rect(ctx, ax, HUD_H, 10, 168, "#241430");
+      rect(ctx, ax + 2, HUD_H, 2, 168, "#4a2a62");
+      rect(ctx, ax + 8, HUD_H, 2, 82, "#3a204e");
+      const archTop = 86;
+      for (let k = 0; k < 8; k++) {
+        const halfW = Math.round(Math.sqrt(Math.max(0, 64 - (k * 4) * (k * 4) / 4)));
+        rect(ctx, ax + 10 - halfW, archTop + k * 3, halfW * 2, 2, "#3a2050");
+      }
+      const glow = Math.floor(animTime * 2.5 + i) % 3 === 0;
+      rect(ctx, ax + 2, 122, 6, 12, glow ? "#ffd166" : "#a8742c");
+      rect(ctx, ax + 4, 124, 2, 8, glow ? "#fff3c2" : "#e0a84a");
+    }
+    // Gallery floor with violet/gold inlay.
+    rect(ctx, 0, 148, W, 58, "#120b1a");
+    for (let i = 0; i < 5; i++) {
+      const off = Math.round(Math.sin(animTime * 1 + i * 1.4) * 8);
+      rect(ctx, 30 + off, 154 + i * 10, 260, 1, i % 2 === 0 ? "#4a2a62" : "#2f1b42");
+    }
+    // Hanging thorn banners.
+    for (const [bx, c1, st] of [[58, "#7a2a4a", 0], [252, "#8a5a1c", 1]]) {
+      const sway = Math.round(Math.sin(animTime * 1.6 + st * 2) * 2);
+      rect(ctx, bx + sway, HUD_H, 18, 34, c1);
+      rect(ctx, bx + sway + 2, HUD_H + 4, 14, 2, "#ffd166");
+      rect(ctx, bx + sway + 6, HUD_H + 12, 6, 14, "#ffd166");
+    }
+    // Drifting golden motes.
+    for (let i = 0; i < 14; i++) {
+      const sx = (i * 61 + 23 + Math.sin(animTime * 0.6 + i * 1.2) * 10 + W) % W;
+      const sy = HUD_H + ((i * 39 + animTime * (5 + (i % 3) * 3)) % 124);
+      const twinkle = (i + Math.floor(animTime * 2.4)) % 4 === 0;
+      rect(ctx, Math.round(sx), Math.round(sy), twinkle ? 2 : 1, twinkle ? 2 : 1, twinkle ? "#fff0a8" : "#a8742c");
+    }
+    const plantPalette = { g: "#3a2050", G: "#5a3278", s: "#241430", p: "#7a4a2a", P: "#ffd166" };
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 5; col++) {
+        const variant = (row * 2 + col + 2) % 3;
+        const px = 20 + col * 62 + (row % 2 ? 10 : 0);
+        const py = 42 + row * 38;
+        if (variant === 0) drawSprite(ctx, SPR_PLANT_A, plantPalette, px, py);
+        else if (variant === 1) drawSprite(ctx, SPR_PLANT_B, plantPalette, px, py);
+        else drawSprite(ctx, SPR_PLANT_C, plantPalette, px, py);
+      }
+    }
+    rect(ctx, LANE_MIN - 8, HUD_H + 2, 2, 170, "#45254f");
+    rect(ctx, LANE_MAX + 6, HUD_H + 2, 2, 170, "#45254f");
+  };
+
+  const drawHeartwoodBackground = (ctx) => {
+    clear(ctx, "#10060e");
+    for (let row = 0, y = HUD_H; y < TRAY_Y; row++, y += 20) {
+      rect(ctx, 0, y, W, 20, row % 2 === 0 ? "#160914" : "#1b0b19");
+      rect(ctx, 0, y + 19, W, 1, "#351428");
+    }
+    // Glowing heartwood trunk and roots framing the throne.
+    rect(ctx, 132, HUD_H, 56, 178, "#26101c");
+    rect(ctx, 142, HUD_H, 6, 178, "#3f1a2c");
+    rect(ctx, 172, HUD_H, 6, 178, "#3f1a2c");
+    for (let i = 0; i < 6; i++) {
+      const side = i % 2 === 0 ? 0 : W - 18;
+      const ry = 36 + i * 26;
+      rect(ctx, side, ry, 18, 26, i % 2 === 0 ? "#2a1020" : "#22101e");
+      rect(ctx, side + (i % 2 === 0 ? 12 : 2), ry + 8, 8, 3, "#4a1c34");
+      rect(ctx, side + (i % 2 === 0 ? 6 : 6), ry + 14, 6, 2, "#6f2a48");
+    }
+    // Heartseed glow pulsing behind the final boss.
+    const pulse = 0.5 + 0.5 * Math.sin(animTime * 2.2);
+    const halo = Math.round(20 + pulse * 8);
+    rect(ctx, W / 2 - halo, 62 - Math.round(halo * 0.6), halo * 2, Math.round(halo * 1.2), "rgba(255,92,138,0.10)");
+    rect(ctx, W / 2 - 12, 54, 24, 24, "#5a1838");
+    rect(ctx, W / 2 - 8, 50, 16, 20, pulse > 0.5 ? "#ff5c8a" : "#a8325c");
+    rect(ctx, W / 2 - 4, 54, 8, 12, pulse > 0.5 ? "#ffd166" : "#ff9a3c");
+    // Thorn arches across the top.
+    for (let i = 0; i < 10; i++) {
+      const x = 10 + i * 32;
+      const h = 10 + (i % 3) * 4;
+      rect(ctx, x, HUD_H, 4, h, "#3a1228");
+      rect(ctx, x + 2, HUD_H + h - 3, 8, 2, "#6f2a48");
+    }
+    // Falling crimson petals and gold embers.
+    for (let i = 0; i < 20; i++) {
+      const sx = (i * 53 + 17 + Math.sin(animTime * 0.9 + i * 1.4) * 12 + W) % W;
+      const sy = HUD_H + ((i * 41 + animTime * (9 + (i % 3) * 5)) % 130);
+      const gold = i % 4 === 0;
+      rect(ctx, Math.round(sx), Math.round(sy), gold ? 1 : 2, gold ? 1 : 2, gold ? "#ffd166" : "#ff5c8a");
+    }
+    const plantPalette = { g: "#3a1428", G: "#632040", s: "#240c1a", p: "#7a2a4a", P: "#ff5c8a" };
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 5; col++) {
+        const variant = (row * 2 + col + 1) % 3;
+        const px = 22 + col * 62 + (row % 2 ? 10 : 0);
+        const py = 42 + row * 38;
+        if (variant === 0) drawSprite(ctx, SPR_PLANT_A, plantPalette, px, py);
+        else if (variant === 1) drawSprite(ctx, SPR_PLANT_B, plantPalette, px, py);
+        else drawSprite(ctx, SPR_PLANT_C, plantPalette, px, py);
+      }
+    }
+    rect(ctx, LANE_MIN - 8, HUD_H + 2, 2, 170, "#56203e");
+    rect(ctx, LANE_MAX + 6, HUD_H + 2, 2, 170, "#56203e");
+  };
+
   const drawTray = (ctx, cfg) => {
     rect(ctx, 0, TRAY_Y, W, H - TRAY_Y, cfg.trayBg);
     rect(ctx, 0, TRAY_Y, W, 2, cfg.trayEdge);
@@ -2742,6 +3707,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     else if (cfg.id === "trellis") drawEmberBackground(ctx);
     else if (cfg.id === "court") drawCourtBackground(ctx);
     else if (cfg.id === "arbor") drawArborBackground(ctx);
+    else if (cfg.id === "terrace") drawTerraceBackground(ctx);
+    else if (cfg.id === "sluice") drawSluiceBackground(ctx);
+    else if (cfg.id === "reed") drawReedBackground(ctx);
+    else if (cfg.id === "gatehouse") drawGatehouseBackground(ctx);
+    else if (cfg.id === "gallery") drawGalleryBackground(ctx);
+    else if (cfg.id === "heartwood") drawHeartwoodBackground(ctx);
     else drawGlasshouseBackground(ctx);
     drawTray(ctx, cfg);
   };
@@ -2783,6 +3754,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (chain.tint === "l2") {
         bodyPal = PAL_BODY_L2;
         headPal = PAL_HEAD_L2;
+      } else if (chain.tint === "w3") {
+        bodyPal = PAL_BODY_W3;
+        headPal = PAL_HEAD_W3;
+      } else if (chain.tint === "w4") {
+        bodyPal = PAL_BODY_W4;
+        headPal = PAL_HEAD_W4;
       }
       for (let i = segs.length - 1; i >= 1; i--) {
         const s = segs[i];
@@ -2818,7 +3795,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     for (const bug of bugs) {
       if (bug.dead) continue;
       if (bug.kind === "beetle") {
-        const pal = bug.flash > 0 ? PAL_BEETLE_FLASH : bug.tint === "l2" ? PAL_BEETLE_L2 : PAL_BEETLE;
+        const pal =
+          bug.flash > 0
+            ? PAL_BEETLE_FLASH
+            : bug.tint === "l2"
+            ? PAL_BEETLE_L2
+            : bug.tint === "w3"
+            ? PAL_BEETLE_W3
+            : bug.tint === "w4"
+            ? PAL_BEETLE_W4
+            : PAL_BEETLE;
         const x = Math.round(bug.x) - 8;
         const y = Math.round(bug.y) - 6;
         rect(ctx, x + 2, y + 12, 12, 2, "rgba(0,0,0,0.28)");
@@ -2843,7 +3829,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         }
       } else if (bug.kind === "aphid") {
         const pal =
-          bug.flash > 0 ? PAL_APHID_FLASH : bug.tint === "night" ? PAL_APHID_NIGHT : PAL_APHID;
+          bug.flash > 0
+            ? PAL_APHID_FLASH
+            : bug.tint === "night"
+            ? PAL_APHID_NIGHT
+            : bug.tint === "w3"
+            ? PAL_APHID_W3
+            : bug.tint === "w4"
+            ? PAL_APHID_W4
+            : PAL_APHID;
         const x = Math.round(bug.x) - 4;
         const y = Math.round(bug.y) - 4 + Math.round(Math.sin(bug.phase * 1.4) * 1);
         drawSprite(ctx, SPR_APHID, pal, x, y, bug.vx < 0);
@@ -2860,26 +3854,44 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const flash = boss.hitFlash > 0;
     const bob = Math.round(Math.sin(boss.wiggle * 1.7) * 1);
     if (boss.kind === "rival") {
-      const pal = flash ? PAL_RIVAL_FLASH : PAL_RIVAL;
       const rx = Math.round(boss.x) - 18;
       const ry = Math.round(boss.y) - 14 + bob;
+      if (boss.variant === "mirewing") {
+        const pal = flash ? PAL_MIREWING_FLASH : PAL_MIREWING;
+        rect(ctx, rx + 4, ry + 30, 28, 3, "rgba(0,0,0,0.32)");
+        drawSprite(ctx, SPR_MIREWING, pal, rx, ry, boss.dir < 0, 2);
+        if (boss.enraged && !flash) {
+          const sparkle = Math.floor(animTime * 10) % 2 === 0;
+          rect(ctx, rx + (boss.dir < 0 ? 8 : 24), ry - 4, 3, 3, sparkle ? "#fff05a" : "#8ff0d0");
+        }
+        return;
+      }
+      const gold = boss.variant === "rivalGold";
+      const pal = flash
+        ? gold
+          ? PAL_RIVAL_GOLD_FLASH
+          : PAL_RIVAL_FLASH
+        : gold
+        ? PAL_RIVAL_GOLD
+        : PAL_RIVAL;
       rect(ctx, rx + 6, ry + 30, 24, 3, "rgba(0,0,0,0.32)");
       drawSprite(ctx, SPR_RIVAL, pal, rx, ry, boss.dir < 0, 2);
+      if (gold && !flash) {
+        rect(ctx, rx + (boss.dir < 0 ? 6 : 22), ry - 2, 8, 2, "#ffe27a");
+        rect(ctx, rx + (boss.dir < 0 ? 9 : 25), ry - 4, 2, 2, "#fff6c2");
+      }
       if (boss.enraged && !flash) {
         const sparkle = Math.floor(animTime * 10) % 2 === 0;
         rect(ctx, rx + (boss.dir < 0 ? 8 : 24), ry - 4, 3, 3, sparkle ? "#fff05a" : "#ff7ab0");
       }
       return;
     }
-    const pal = flash
-      ? PAL_QUEEN_FLASH
-      : boss.variant === "briar"
-      ? boss.enraged
-        ? PAL_BRIAR_ENRAGED
-        : PAL_BRIAR
-      : boss.enraged
-      ? PAL_QUEEN_ENRAGED
-      : PAL_QUEEN;
+    let pal;
+    if (flash) pal = PAL_QUEEN_FLASH;
+    else if (boss.variant === "briar") pal = boss.enraged ? PAL_BRIAR_ENRAGED : PAL_BRIAR;
+    else if (boss.variant === "lotus") pal = boss.enraged ? PAL_LOTUS_ENRAGED : PAL_LOTUS;
+    else if (boss.variant === "gloam") pal = boss.enraged ? PAL_GLOAM_ENRAGED : PAL_GLOAM;
+    else pal = boss.enraged ? PAL_QUEEN_ENRAGED : PAL_QUEEN;
     for (let i = boss.segs.length - 1; i >= 0; i--) {
       const seg = boss.segs[i];
       drawSprite(ctx, SPR_QUEEN_BODY, pal, Math.round(seg.x) - 6, Math.round(seg.y) - 3 + (i % 2 ? 1 : 0));
@@ -2887,6 +3899,26 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const hx = Math.round(boss.x) - 9;
     const hy = Math.round(boss.y) - 7 + bob;
     rect(ctx, hx + 3, hy + 18, 12, 2, "rgba(0,0,0,0.32)");
+    if (boss.variant === "lotus" && !flash) {
+      // Lotus petals fan out around the tyrant's crown.
+      const petals = ["#ff9ed6", "#ffd166", "#8ff0d0"];
+      for (let i = 0; i < 3; i++) {
+        rect(ctx, hx - 6 + i * 2, hy - 2 - i, 5, 3, petals[i]);
+        rect(ctx, hx + 13 + i * 2, hy - 2 - i, 5, 3, petals[(i + 1) % 3]);
+      }
+    }
+    if (boss.variant === "gloam" && !flash) {
+      // Obsidian crown spikes and phase orbs.
+      for (let i = 0; i < 4; i++) {
+        rect(ctx, hx + 2 + i * 4, hy - 5 - (i % 2), 2, 5, "#ffd166");
+      }
+      const phase = boss.phase || 1;
+      for (let i = 0; i < phase; i++) {
+        const orbCol = i === 0 ? "#ffd166" : i === 1 ? "#ff8a3c" : "#ff5c8a";
+        rect(ctx, hx + 4 + i * 6, hy + 23, 4, 4, orbCol);
+        rect(ctx, hx + 5 + i * 6, hy + 24, 2, 2, "#fff6c2");
+      }
+    }
     drawSprite(ctx, SPR_QUEEN_HEAD, pal, hx, hy, boss.dir < 0);
     if (boss.enraged && !flash) {
       const sparkle = Math.floor(animTime * 10) % 2 === 0;
@@ -3129,11 +4161,26 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const fw = Math.max(0, Math.round((bw - 2) * ratio));
       rect(ctx, bx, by, bw - 2, 5, "#2a1c2c");
       if (fw > 0) {
-        const barCol = boss.kind === "rival" ? "#ffb347" : boss.variant === "briar" ? "#d6a4ff" : "#ff9ecb";
+        const barCol =
+          boss.kind === "rival"
+            ? boss.variant === "mirewing"
+              ? "#7ff0d0"
+              : "#ffb347"
+            : boss.variant === "briar"
+            ? "#d6a4ff"
+            : boss.variant === "lotus"
+            ? "#ff9ed6"
+            : boss.variant === "gloam"
+            ? "#ff5c8a"
+            : "#ff9ecb";
         rect(ctx, bx, by, fw, 5, barCol);
         rect(ctx, bx, by, fw, 2, "#fff0f8");
       }
-      text(ctx, boss.name, W / 2, HUD_H + 13, {
+      const bossLabel =
+        (boss.maxPhase || 1) > 1
+          ? `${boss.name} - PHASE ${boss.phase || 1}/${boss.maxPhase}`
+          : boss.name;
+      text(ctx, bossLabel, W / 2, HUD_H + 13, {
         color: boss.enraged ? "#ff7ab0" : "#ffd6ea",
         size: 7,
         align: "center",
@@ -3283,7 +4330,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 38, 20, 4, 2, "#5fbf3f");
     rect(ctx, 273, 22, 5, 2, "#7fdc4a");
     rect(ctx, 278, 20, 4, 2, "#5fbf3f");
-    text(ctx, "SPLIT THE PESTS. SAVE THE GLASSHOUSE.", W / 2, 35, {
+    text(ctx, "SPLIT THE PESTS. SAVE FOUR WORLDS.", W / 2, 35, {
       color: "#9fe3aa",
       size: 8,
       align: "center",
@@ -3293,9 +4340,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       size: 7,
       align: "center",
     });
-    text(ctx, "from the Gloombug brood. Save the seedlings!", W / 2, 56, {
+    text(ctx, "and beyond from the Gloombug brood. Save the seedlings!", W / 2, 56, {
       color: "#e9e2c4",
-      size: 7,
+      size: 6,
       align: "center",
     });
 
@@ -3318,6 +4365,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       { key: "D-PAD", act: "MOVE", w: 30, col: "#173b2f", edge: "#63d6a0", ink: "#eafff2" },
       { key: "A", act: "FIRE", w: 26, col: "#3a2c10", edge: "#ffd166", ink: "#fff6c2" },
       { key: "B", act: "WARD", w: 28, col: "#14322e", edge: "#8ff0c4", ink: "#e8fff8" },
+      { key: "X", act: "LANCE", w: 30, col: "#332a12", edge: "#ffe27a", ink: "#fff6c2" },
     ];
     let totalW = 0;
     for (let i = 0; i < items.length; i++) {
@@ -3385,7 +4433,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         size: 10,
         align: "center",
       });
-      text(ctx, "6 STAGES - 2 WORLDS - B WARD IN WORLD 2", W / 2, 225, {
+      text(ctx, "12 STAGES - 4 WORLDS - B WARD - X SUNLANCE", W / 2, 225, {
         color: "#6fae90",
         size: 6,
         align: "center",
@@ -3497,13 +4545,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const elapsedClear = total - clearTimer;
     const isCampaign = clearTier === "campaign";
     const isWorld = clearTier === "world";
+    const worldInfo = isWorld ? WORLD_CLEAR_INFO[cfg.world] || WORLD_CLEAR_INFO[1] : null;
     // Translucent card keeps the playfield visible around the panel.
     rect(ctx, 0, HUD_H, W, TRAY_Y - HUD_H, "rgba(5,10,14,0.52)");
-    const py = isCampaign ? 20 : 34;
-    const ph = isCampaign ? 186 : 150;
-    const accent = isCampaign ? "#ffd166" : isWorld ? "#8fe7ff" : cfg.accent;
+    const py = isCampaign ? 18 : isWorld ? 30 : 34;
+    const ph = isCampaign ? 186 : isWorld ? 158 : 150;
+    const accent = isCampaign ? "#ffd166" : isWorld ? worldInfo.accent : cfg.accent;
     rect(ctx, 20, py + 3, 280, ph, "rgba(0,0,0,0.35)");
-    rect(ctx, 22, py, 276, ph, isCampaign ? "#171026" : isWorld ? "#08202a" : cfg.bannerBg);
+    rect(ctx, 22, py, 276, ph, isCampaign ? "#171026" : isWorld ? worldInfo.bg : cfg.bannerBg);
     rect(ctx, 22, py, 276, 2, accent);
     rect(ctx, 22, py + ph - 2, 276, 2, accent);
     rect(ctx, 22, py, 2, ph, accent);
@@ -3514,71 +4563,76 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 290, py + ph - 8, 2, 2, "#fff6c2");
 
     if (isCampaign) {
-      drawPixelText(ctx, "GARDEN REBORN", W / 2, py + 8, 2, "#fff3a0", "center", "#2a1b40");
-      text(ctx, "WORLD 2 CLEAR - BRAMBLE DEEP", W / 2, py + 29, {
-        color: "#d6a4ff", size: 8, align: "center",
+      drawPixelText(ctx, "GARDEN REBORN", W / 2, py + 7, 2, "#fff3a0", "center", "#2a1b40");
+      text(ctx, "CAMPAIGN COMPLETE - OBSIDIAN ARBORETUM", W / 2, py + 24, {
+        color: "#ff9ed6", size: 7, align: "center",
       });
-      const lines = wrapLines(ENDING_TEXT, 44);
-      for (let i = 0; i < Math.min(4, lines.length); i++) {
-        text(ctx, lines[i], W / 2, py + 43 + i * 11, {
-          color: i === lines.length - 1 ? "#ffe27a" : "#e8f4e0",
+      const lines = wrapLines(ENDING_TEXT_FINAL, 44);
+      for (let i = 0; i < Math.min(5, lines.length); i++) {
+        text(ctx, lines[i], W / 2, py + 35 + i * 11, {
+          color: i >= lines.length - 1 ? "#ffe27a" : "#e8f4e0",
           size: 8,
           align: "center",
         });
       }
-      text(ctx, `STAGE BONUS +${info.gained}`, W / 2, py + 92, {
+      text(ctx, `STAGE BONUS +${info.gained}  -  SEEDLINGS ${info.alive}/${info.total}`, W / 2, py + 94, {
         color: "#9fe3aa", size: 7, align: "center",
       });
-      text(ctx, `SCORE ${Math.floor(score)}  -  SEEDLINGS ${info.alive}/${info.total}`, W / 2, py + 105, {
-        color: "#ffffff", size: 9, align: "center",
+      text(ctx, `FINAL SCORE ${Math.floor(score)}`, W / 2, py + 107, {
+        color: "#ffffff", size: 10, align: "center",
       });
       const next = nextCycle(cycle);
       const nt = cycleTuning(next);
       text(ctx, `CYCLE ${cycle} CLEAR - NEXT: CYCLE ${next}`, W / 2, py + 123, {
-        color: "#ffe27a", size: 10, align: "center",
+        color: "#ffe27a", size: 9, align: "center",
       });
-      text(ctx, `NEXT: ENEMY HP x${fmtMul(nt.enemyHpMul)} - BONUS x${fmtMul(nt.bonusMul)}`, W / 2, py + 138, {
+      text(ctx, `NEXT: ENEMY HP x${fmtMul(nt.enemyHpMul)} - BONUS x${fmtMul(nt.bonusMul)}`, W / 2, py + 136, {
         color: "#d6a4ff", size: 7, align: "center",
       });
       if (elapsedClear >= skipDelay) {
         const blink = Math.floor(animTime * 6) % 2 === 0;
-        text(ctx, `A / B SKIP - BEGIN CYCLE ${next}`, W / 2, py + 158, {
+        text(ctx, `A / B SKIP - BEGIN CYCLE ${next}`, W / 2, py + 156, {
           color: blink ? "#fff6c2" : "#8a7a4a", size: 8, align: "center",
         });
       } else {
-        text(ctx, "GOLDEN BLOOM SECURED - CYCLE COMPLETE", W / 2, py + 158, {
+        text(ctx, "HEARTSEED PLANTED - CYCLE COMPLETE", W / 2, py + 156, {
           color: "#9c8bb8", size: 7, align: "center",
         });
       }
     } else if (isWorld) {
-      drawPixelText(ctx, "DAWN BREAKS", W / 2, py + 8, 2, "#fff3a0", "center", "#123a34");
-      text(ctx, "WORLD 1 CLEAR - GLASSHOUSE GROUNDS", W / 2, py + 28, {
-        color: "#8fe7ff", size: 8, align: "center",
+      drawPixelText(ctx, worldInfo.title, W / 2, py + 6, 2, "#fff3a0", "center", "#123a34");
+      text(ctx, worldInfo.sub, W / 2, py + 23, {
+        color: worldInfo.accent, size: 7, align: "center",
       });
-      const lines = wrapLines(WORLD1_CLEAR_TEXT, 44);
-      for (let i = 0; i < Math.min(4, lines.length); i++) {
-        text(ctx, lines[i], W / 2, py + 42 + i * 11, {
-          color: i === lines.length - 1 ? "#ffd166" : "#e8f4e0",
-          size: 8,
+      const lines = wrapLines(worldInfo.text, 54);
+      for (let i = 0; i < Math.min(6, lines.length); i++) {
+        text(ctx, lines[i], W / 2, py + 35 + i * 9, {
+          color: i >= lines.length - 1 ? "#ffd166" : "#e8f4e0",
+          size: 7,
           align: "center",
         });
       }
-      text(ctx, `SCORE ${Math.floor(score)}  -  BONUS +${info.gained}`, W / 2, py + 91, {
-        color: "#ffe9a6", size: 9, align: "center",
+      text(ctx, `SCORE ${Math.floor(score)}  -  BONUS +${info.gained}  -  SEEDLINGS ${info.alive}/${info.total}`, W / 2, py + 90, {
+        color: "#ffe9a6", size: 8, align: "center",
       });
-      text(ctx, "NEXT: WORLD 2-1 - EMBER TRELLIS", W / 2, py + 106, {
-        color: "#ffb347", size: 8, align: "center",
+      text(ctx, worldInfo.next, W / 2, py + 104, {
+        color: worldInfo.nextColor, size: 8, align: "center",
       });
-      text(ctx, "NEW VERB: B BRAMBLE WARD (SAFE TUTORIAL)", W / 2, py + 119, {
-        color: "#8ff0c4", size: 7, align: "center",
+      text(ctx, worldInfo.tip, W / 2, py + 116, {
+        color: worldInfo.tipColor, size: 7, align: "center",
       });
+      if (cycle > 1) {
+        text(ctx, `CYCLE ${cycle}`, W / 2, py + 126, {
+          color: "#ffe27a", size: 6, align: "center",
+        });
+      }
       if (elapsedClear >= skipDelay) {
         const blink = Math.floor(animTime * 6) % 2 === 0;
-        text(ctx, "A / B SKIP - ENTER BRAMBLE DEEP", W / 2, py + 134, {
+        text(ctx, `A / B SKIP - ${worldInfo.enter}`, W / 2, py + 138, {
           color: blink ? "#e8fdff" : "#4f8098", size: 8, align: "center",
         });
       } else {
-        text(ctx, "FERN CATCHES HER BREATH...", W / 2, py + 134, {
+        text(ctx, "FERN CATCHES HER BREATH...", W / 2, py + 138, {
           color: "#7f9cc4", size: 7, align: "center",
         });
       }
@@ -3641,11 +4695,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   };
 
+  const drawSunlanceFx = (ctx) => {
+    if (sunlanceTimer <= 0) return;
+    const k = 1 - sunlanceTimer / SUNLANCE_VISUAL;
+    const bx = Math.round(sunlanceX);
+    const top = HUD_H + 4;
+    const bottom = Math.round(player.y - 4);
+    const beamW = Math.max(2, Math.round(SUNLANCE_HALF_W * (1 - k * 0.55)));
+    const flicker = Math.floor(animTime * 24) % 2 === 0;
+    rect(ctx, bx - beamW - 2, top, beamW * 2 + 4, bottom - top, "rgba(255,220,120,0.16)");
+    rect(ctx, bx - beamW, top, beamW * 2, bottom - top, flicker ? "#ffe27a" : "#ffd166");
+    rect(ctx, bx - Math.max(1, beamW - 4), top, Math.max(2, (beamW - 4) * 2), bottom - top, "#fff6c2");
+    rect(ctx, bx - 1, top, 2, bottom - top, "#ffffff");
+    for (let i = 0; i < 10; i++) {
+      const sy = top + ((i * 29 + Math.floor(animTime * 180 + i * 11)) % Math.max(1, bottom - top));
+      const side = i % 2 === 0 ? -1 : 1;
+      rect(ctx, bx + side * (beamW + 2 + (i % 3) * 2), sy, 2, 2, i % 3 === 0 ? "#fff6c2" : "#ffb347");
+    }
+  };
+
   const drawEndPanel = (ctx) => {
     const won = state === "won";
     rect(ctx, 0, 0, W, H, won ? "rgba(4,12,14,0.45)" : "rgba(12,4,8,0.55)");
-    const py = won ? 34 : 62;
-    const ph = won ? 172 : 112;
+    const py = won ? 30 : 62;
+    const ph = won ? 176 : 112;
     const accent = won ? "#8fe7ff" : "#ff8a7a";
     rect(ctx, 20, py + 3, 280, ph, "rgba(0,0,0,0.4)");
     rect(ctx, 22, py, 276, ph, won ? "#0a1e24" : "#1a0e14");
@@ -3659,27 +4732,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const half = 5 + dy * 3;
         rect(ctx, W / 2 - half, py + 22 + dy, half * 2, 2, dy < 2 ? "#fff0a8" : "#ffb347");
       }
-      drawPixelText(ctx, "GARDEN REBORN", W / 2, py + 8, 2, "#fff3a0", "center", "#173a34");
-      const lines = wrapLines(ENDING_TEXT, 44);
-      for (let i = 0; i < Math.min(4, lines.length); i++) {
-        text(ctx, lines[i], W / 2, py + 44 + i * 12, {
+      drawPixelText(ctx, "GARDEN REBORN", W / 2, py + 6, 2, "#fff3a0", "center", "#173a34");
+      const lines = wrapLines(ENDING_TEXT_FINAL, 44);
+      for (let i = 0; i < Math.min(5, lines.length); i++) {
+        text(ctx, lines[i], W / 2, py + 36 + i * 10, {
           color: "#e8f4e0", size: 8, align: "center",
         });
       }
-      text(ctx, `FINAL SCORE ${Math.floor(score)}`, W / 2, py + 96, {
-        color: "#ffe9a6", size: 11, align: "center",
+      text(ctx, `FINAL SCORE ${Math.floor(score)}`, W / 2, py + 93, {
+        color: "#ffe9a6", size: 10, align: "center",
       });
       if (clearBonusInfo) {
-        text(ctx, `STAGE BONUS +${clearBonusInfo.gained}  -  CYCLE ${cycle} CLEAR`, W / 2, py + 113, {
+        text(ctx, `STAGE BONUS +${clearBonusInfo.gained}  -  CYCLE ${cycle} CLEAR`, W / 2, py + 109, {
           color: "#9fe3aa", size: 7, align: "center",
         });
       }
       const next = nextCycle(cycle);
       const nt = cycleTuning(next);
-      text(ctx, `NEXT: CYCLE ${next} - ENEMY HP x${fmtMul(nt.enemyHpMul)} - BONUS x${fmtMul(nt.bonusMul)}`, W / 2, py + 131, {
+      text(ctx, `NEXT: CYCLE ${next} - ENEMY HP x${fmtMul(nt.enemyHpMul)} - BONUS x${fmtMul(nt.bonusMul)}`, W / 2, py + 127, {
         color: "#8fe7ff", size: 7, align: "center",
       });
-      text(ctx, "Fern will keep watch. The beds are safe.", W / 2, py + 150, {
+      text(ctx, "Every garden blooms. Fern keeps watch.", W / 2, py + 149, {
         color: "#b9d8cf", size: 7, align: "center",
       });
     } else {
@@ -3724,6 +4797,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     drawPlayer(ctx);
     drawBullets(ctx);
     drawWardFx(ctx);
+    drawSunlanceFx(ctx);
     // Shield aura over the tray.
     drawShieldAura(ctx);
     // Particles and floating feedback.
@@ -3754,6 +4828,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           color: blink ? "#fff6c2" : "#ffb347", size: 8, align: "center",
         });
         text(ctx, "BURST NEARBY PESTS & SAP - A ALONE STILL CLEARS", W / 2, 164, {
+          color: "#cfe3d8", size: 6, align: "center",
+        });
+      }
+    }
+    if (state === "playing" && levelPhase === "play" && cfg.world >= 3) {
+      const wardReady = wardCooldown <= 0;
+      const lanceReady = sunlanceCooldown <= 0;
+      const status = `${
+        wardReady ? "B WARD READY" : `B WARD ${Math.ceil(wardCooldown)}s`
+      }  ${lanceReady ? "X LANCE READY" : `X LANCE ${Math.ceil(sunlanceCooldown)}s`}`;
+      text(ctx, status, W - 5, TRAY_Y - 9, {
+        color: wardReady && lanceReady ? "#8ff0c4" : "#8aa89a",
+        size: 6,
+        align: "right",
+      });
+      if (verbPromptTimer > 0 && cfg.id === "terrace") {
+        const blink = Math.floor(animTime * 4) % 2 === 0;
+        rect(ctx, 34, 148, 252, 24, "rgba(8,22,20,0.86)");
+        rect(ctx, 34, 148, 252, 1, "#7ff0d0");
+        rect(ctx, 34, 171, 252, 1, "#7ff0d0");
+        text(ctx, "NEW: X SUNLANCE", W / 2, 153, {
+          color: blink ? "#fff6c2" : "#7ff0d0", size: 8, align: "center",
+        });
+        text(ctx, "PIERCES A WHOLE COLUMN - A ALONE STILL CLEARS", W / 2, 164, {
           color: "#cfe3d8", size: 6, align: "center",
         });
       }
@@ -3813,7 +4911,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     else if (levelPhase === "hit") label = "SEEDLING LOST";
     else if (levelPhase === "defeat") label = "GARDEN OVERRUN";
     else if (levelPhase === "clear") label = `${cfg.short} CLEAR`;
-    else if (levelPhase === "worldclear") label = "WORLD 1 CLEAR";
+    else if (levelPhase === "worldclear") label = `WORLD ${cfg.world} CLEAR`;
     else if (levelPhase === "campaignclear") label = `CYCLE ${cycle} CLEAR`;
     else if (levelPhase === "intro") label = `W${cfg.world}-${cfg.stage} ${cfg.name}`;
     else if (boss && !boss.dead) label = `${boss.kind === "rival" ? "RIVAL" : "BOSS"}: ${boss.name}`;
@@ -3833,9 +4931,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       label,
       message: message || "",
       phase: levelPhase,
-      verbReady: cfg.world === 2 ? "ward" : null,
+      verbReady:
+        cfg.world === 2 ? "ward" : cfg.world >= 3 ? "sunlance" : null,
+      wardReady: cfg.world >= 2 ? wardCooldown <= 0 : false,
       wardCooldown: Number(wardCooldown.toFixed(2)),
       wardUses,
+      sunlanceReady: cfg.world >= 3 ? sunlanceCooldown <= 0 : false,
+      sunlanceCooldown: Number(sunlanceCooldown.toFixed(2)),
+      sunlanceUses,
       checkpointAvailable: Boolean(
         state === "title"
           ? restoredCheckpoint

@@ -1,8 +1,10 @@
 // Iron Outpost — Cmdr. Vega defends generator Kestrel-9 with an armored tank.
-// Wave 3 campaign slice: World 1 RUSTCLAW FRONT (Outer Bunkers, Supply Yard,
-// Core Bastion) and World 2 ASHEN FOUNDRY (Slag Gate, Molten Rails, Slag Throne).
+// Full 12-stage campaign: World 1 RUSTCLAW FRONT (Outer Bunkers, Supply Yard,
+// Core Bastion), World 2 ASHEN FOUNDRY (Slag Gate, Molten Rails, Slag Throne),
+// World 3 RIME CITADEL (Frostline Breach, Gearworks Bridge, Glacier Throne),
+// and World 4 CRIMSON CITADEL (Iron Gauntlet, Forge of Echoes, Heart of the Citadel).
 // Wave 3.1: Cycle progression (1-99) scales enemy HP/pressure and bonuses/score.
-// Controls: D-pad drive, A fire, B Aegis Pulse (World 2 mastery verb).
+// Controls: D-pad drive, A fire, B Aegis Pulse (World 2+), X Breaker Shot (World 3+).
 // START/Home are handled by the shell.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
@@ -29,9 +31,11 @@ const RAPID_FIRE_CD = 0.13;
 const PLAYER_SHELL_SPEED = 230;
 const GEN_MAX_HP = 100;
 const BOSS_MAX_HP = 26;
-const LEVEL_COUNT = 6;
+const LEVEL_COUNT = 12;
 const WORLD1_LAST_INDEX = 2;
 const WORLD2_LAST_INDEX = 5;
+const WORLD3_LAST_INDEX = 8;
+const WORLD4_LAST_INDEX = 11;
 const DEFAULT_INTRO_TIME = 1.8;
 const STAGE_CLEAR_TIME = 2.6;
 const WORLD_CLEAR_TIME = 3.4;
@@ -46,20 +50,46 @@ const AEGIS_RADIUS = 76;
 const AEGIS_SHELL_RADIUS = 68;
 const AEGIS_STUN = 1.6;
 const AEGIS_DAMAGE = 2;
+const BREAKER_COOLDOWN = 6.0;
+const BREAKER_SPEED = 270;
+const BREAKER_DAMAGE = 3;
 
 const WORLD_NAMES = {
   1: "RUSTCLAW FRONT",
   2: "ASHEN FOUNDRY",
+  3: "RIME CITADEL",
+  4: "CRIMSON CITADEL",
 };
 
 const WORLD1_CLEAR_TEXT =
   "OUTPOST HELD! Cmdr. Vega destroys the Rustclaw Colossus and saves generator Kestrel-9. " +
   "The Legion retreats — but smoke rises from their Ashen Foundry, where a new siege is being forged.";
 
-const ENDING_TEXT =
+const WORLD2_CLEAR_TEXT =
   "The Slag Behemoth collapses and the Ashen Foundry falls silent. " +
   "Kestrel-9 holds through the night, and the Rustclaw Legion loses its last forge. " +
   "Yet deep beneath the cooled slag, older gears begin to turn again...";
+
+const WORLD3_CLEAR_TEXT =
+  "The Rime Leviathan shatters across the Glacier Throne. Cmdr. Vega claims its frozen core " +
+  "and turns the captured frost-cannons toward the Crimson Citadel, seat of the Iron Regent.";
+
+const ENDING_TEXT =
+  "The Iron Regent falls and the Crimson Citadel dims. Cmdr. Vega's line holds from Kestrel-9 " +
+  "to the frozen throne, breaking the Legion's war-engine. As the beacon burns clean, " +
+  "new cycles call the outpost's defender onward.";
+
+const WORLD_CLEAR_TEXT = {
+  1: WORLD1_CLEAR_TEXT,
+  2: WORLD2_CLEAR_TEXT,
+  3: WORLD3_CLEAR_TEXT,
+};
+
+const WORLD_REWARDS = {
+  1: "OUTPOST HELD — SCORE BONUS",
+  2: "ARMOR PLATE +1",
+  3: "FROSTPLATE ARMOR +1",
+};
 
 const DIR_VECS = [
   [0, -1],
@@ -90,6 +120,56 @@ const ENEMY_LABEL = {
   artillery: "ARTILLERY",
   heavy: "HEAVY",
   kamikaze: "KAMIKAZE",
+};
+
+const RIME_BASE = {
+  bg: "#050c12",
+  frame: "#3f6a80",
+  floorA: "#12222c",
+  floorB: "#18303c",
+  floorLine: "#0a151d",
+  floorMark: "#2f5568",
+  brickDark: "#1e3f52",
+  brickMid: "#2e6078",
+  brickLight: "#63a8c4",
+  brickTop: "#a5dff2",
+  steelDark: "#1c2c3a",
+  steelMid: "#31495c",
+  steelLight: "#7aa4c0",
+  steelCore: "#4d6f88",
+  crateDark: "#3d4a2a",
+  crateMid: "#6f823f",
+  crateLight: "#c6d877",
+  fuelDark: "#0f3a44",
+  fuelMid: "#1d6d7c",
+  fuelLight: "#7ff0ff",
+  accent: "#7fe8ff",
+  danger: "#ff6a5a",
+};
+
+const CRIMSON_BASE = {
+  bg: "#0d0508",
+  frame: "#733345",
+  floorA: "#261016",
+  floorB: "#34151d",
+  floorLine: "#17080d",
+  floorMark: "#572130",
+  brickDark: "#4c1320",
+  brickMid: "#7a1e32",
+  brickLight: "#bd3a52",
+  brickTop: "#ee7a8a",
+  steelDark: "#241a24",
+  steelMid: "#3f2c3f",
+  steelLight: "#8a6a8d",
+  steelCore: "#5c405c",
+  crateDark: "#5e2c14",
+  crateMid: "#a85022",
+  crateLight: "#ffa25a",
+  fuelDark: "#4a1020",
+  fuelMid: "#8a1e3a",
+  fuelLight: "#ff7aa0",
+  accent: "#ff6f7f",
+  danger: "#ff5a4d",
 };
 
 const LEVELS = [
@@ -272,6 +352,7 @@ const LEVELS = [
     name: "SLAG GATE",
     intro: "A safe probe of the foundry gate. Test B AEGIS PULSE: it clears shells, stuns tanks, and sweeps mines. A alone still clears.",
     verbHint: "NEW: B AEGIS PULSE — CLEAR SHELLS & STUN TANKS",
+    verbSub: "CLEARS SHELLS · STUNS TANKS · SWEEPS MINES — A ALONE CLEARS",
     clearLine: "Slag Gate falls. Vega's Aegis Pulse hums steady as the foundry road opens.",
     total: 7,
     maxActive: 2,
@@ -439,6 +520,282 @@ const LEVELS = [
       danger: "#ff5a4d",
     },
   },
+  {
+    world: 3,
+    stage: 1,
+    worldName: "RIME CITADEL",
+    name: "FROSTLINE BREACH",
+    intro: "Rime Citadel outposts block the frozen road. Test X BREAKER SHOT: a heavy piercing round for armor and mines. A alone still clears.",
+    verbHint: "NEW: X BREAKER SHOT — HEAVY PIERCING ROUND",
+    verbSub: "X MASTERY TOOL · A ALONE STILL CLEARS",
+    clearLine: "Frostline Breach falls. Vega's Breaker Shot cracks the ice-works and opens the road to Gearworks Bridge.",
+    total: 7,
+    maxActive: 2,
+    spawnInterval: 1.25,
+    script: ["scout", "scout", "scout", "scout", "scout", "scout", "scout"],
+    spawnPoints: DEFAULT_SPAWNS,
+    playerSpawn: [7, 8],
+    mines: [],
+    ambientLaser: null,
+    ambientMortar: null,
+    map: [
+      "...............",
+      "..B.........B..",
+      "....C.....C....",
+      "...B..F.F..B...",
+      "..B.........B..",
+      ".....C...C.....",
+      "..BB.......BB..",
+      "....B.....B....",
+      "...............",
+      "..B.........B..",
+      "......GGG......",
+    ],
+    palette: {
+      ...RIME_BASE,
+      accent: "#7fe8ff",
+      floorA: "#101f29",
+      floorB: "#172d39",
+    },
+  },
+  {
+    world: 3,
+    stage: 2,
+    worldName: "RIME CITADEL",
+    name: "GEARWORKS BRIDGE",
+    intro: "Coldmarshal Vesk's command tank guards the Gearworks Bridge. Break the rival while frost-artillery closes in.",
+    rivalName: "COLDMARSHAL VESK",
+    rivalHp: 22,
+    rivalVariant: "cold",
+    clearLine: "Coldmarshal Vesk's command tank is scrap. The bridge to the Glacier Throne groans open.",
+    total: 9,
+    maxActive: 3,
+    spawnInterval: 1.45,
+    script: ["rival", "scout", "artillery", "heavy", "kamikaze", "scout", "heavy", "artillery", "scout"],
+    spawnPoints: DEFAULT_SPAWNS,
+    playerSpawn: [7, 8],
+    mines: [
+      [4, 5],
+      [10, 5],
+    ],
+    ambientLaser: null,
+    ambientMortar: { first: 6.0, interval: 7.0, damage: 4 },
+    map: [
+      "...............",
+      "....B.....B....",
+      "..C.........C..",
+      "....S.....S....",
+      ".......F.......",
+      "..B..C...C..B..",
+      "....B.....B....",
+      "..C.........C..",
+      "...............",
+      "....B.....B....",
+      "......GGG......",
+    ],
+    palette: {
+      ...RIME_BASE,
+      frame: "#4f648c",
+      accent: "#8fd8ff",
+      floorA: "#141d2c",
+      floorB: "#1c2a3d",
+      floorLine: "#0b111b",
+      floorMark: "#3a5070",
+    },
+  },
+  {
+    world: 3,
+    stage: 3,
+    worldName: "RIME CITADEL",
+    bossName: "RIME LEVIATHAN",
+    bossHp: 46,
+    bossVariant: "rime",
+    name: "GLACIER THRONE",
+    intro: "The Rime Leviathan rises from the Glacier Throne. Shatter its shifting weak vents and claim its frozen core.",
+    clearLine: "The Rime Leviathan shatters. Its frozen core is claimed and the Rime Citadel falls silent.",
+    total: 10,
+    maxActive: 4,
+    spawnInterval: 2.2,
+    script: ["boss", "scout", "heavy", "artillery", "kamikaze", "scout", "heavy", "artillery", "kamikaze", "scout"],
+    spawnPoints: DEFAULT_SPAWNS,
+    playerSpawn: [7, 8],
+    mines: [
+      [4, 5],
+      [10, 5],
+    ],
+    ambientLaser: { first: 3.2, interval: 4.2 },
+    ambientMortar: { first: 4.0, interval: 5.6, damage: 5 },
+    map: [
+      "...............",
+      ".S..B.....B..S.",
+      "..B.........B..",
+      ".....S...S.....",
+      "..C.B.....B.C..",
+      "...............",
+      "..BB.......BB..",
+      ".....B...B.....",
+      "..C..B...B..C..",
+      "....S.....S....",
+      "......GGG......",
+    ],
+    palette: {
+      ...RIME_BASE,
+      frame: "#5a6f9a",
+      accent: "#b6f4ff",
+      floorA: "#101a2b",
+      floorB: "#17263b",
+      floorLine: "#09121e",
+      floorMark: "#3f6090",
+      brickDark: "#24425e",
+      brickMid: "#37658c",
+      brickLight: "#7cc3e6",
+      brickTop: "#c5f1ff",
+    },
+  },
+  {
+    world: 4,
+    stage: 1,
+    worldName: "CRIMSON CITADEL",
+    name: "IRON GAUNTLET",
+    intro: "The Crimson Citadel's outer ramparts unleash a gauntlet of mixed armor. Survive the killing ground and reach the inner gate.",
+    clearLine: "The gauntlet is broken. The inner gate of the Crimson Citadel lies open.",
+    total: 12,
+    maxActive: 3,
+    spawnInterval: 1.3,
+    script: [
+      "scout", "kamikaze", "artillery", "heavy", "scout", "kamikaze",
+      "heavy", "artillery", "scout", "heavy", "artillery", "kamikaze",
+    ],
+    spawnPoints: DEFAULT_SPAWNS,
+    playerSpawn: [7, 8],
+    mines: [
+      [4, 5],
+      [10, 5],
+    ],
+    ambientLaser: { first: 4.5, interval: 7.0 },
+    ambientMortar: { first: 5.5, interval: 8.0, damage: 4 },
+    map: [
+      "...............",
+      "..B..C.C.C..B..",
+      "...............",
+      ".C..B.....B..C.",
+      "...S.......S...",
+      "..B..C...C..B..",
+      "....B.....B....",
+      "..C..B...B..C..",
+      "..F.........F..",
+      ".S..B.....B..S.",
+      "......GGG......",
+    ],
+    palette: {
+      ...CRIMSON_BASE,
+      frame: "#7a3a3a",
+      accent: "#ff8a5a",
+      floorA: "#281215",
+      floorB: "#37191e",
+      floorLine: "#180a0d",
+      floorMark: "#632b28",
+    },
+  },
+  {
+    world: 4,
+    stage: 2,
+    worldName: "CRIMSON CITADEL",
+    name: "FORGE OF ECHOES",
+    intro: "Forgemaster Kraag returns in a reforged siege engine. Settle the rematch before the citadel core wakes.",
+    rivalName: "REFORGED KRAAG",
+    rivalHp: 26,
+    rivalVariant: "reforged",
+    clearLine: "Reforged Kraag burns out for good. Only the Iron Regent stands between Vega and the citadel core.",
+    total: 9,
+    maxActive: 3,
+    spawnInterval: 1.5,
+    script: ["rival", "scout", "heavy", "artillery", "kamikaze", "heavy", "scout", "artillery", "kamikaze"],
+    spawnPoints: DEFAULT_SPAWNS,
+    playerSpawn: [7, 8],
+    mines: [
+      [4, 5],
+      [10, 5],
+    ],
+    ambientLaser: null,
+    ambientMortar: { first: 6.0, interval: 8.0, damage: 4 },
+    map: [
+      "...............",
+      "..B.........B..",
+      "....C.....C....",
+      ".S..B.....B..S.",
+      "....C.F.F.C....",
+      "..B.........B..",
+      "....C.....C....",
+      "..B..B...B..B..",
+      "...............",
+      "..BB.......BB..",
+      "......GGG......",
+    ],
+    palette: {
+      ...CRIMSON_BASE,
+      frame: "#7a3a5e",
+      accent: "#ff6f9a",
+      floorA: "#2a1220",
+      floorB: "#381928",
+      floorLine: "#190a12",
+      floorMark: "#652b48",
+      fuelLight: "#ff8fd0",
+    },
+  },
+  {
+    world: 4,
+    stage: 3,
+    worldName: "CRIMSON CITADEL",
+    bossName: "THE IRON REGENT",
+    bossHp: 48,
+    bossVariant: "regent",
+    name: "HEART OF THE CITADEL",
+    intro: "The Iron Regent guards the citadel core through three escalating phases. End the Legion's war-engine and free the outpost.",
+    clearLine: "The Iron Regent's core fractures. The Crimson Citadel dims and the war-engine falls silent.",
+    total: 12,
+    maxActive: 3,
+    spawnInterval: 2.4,
+    script: [
+      "boss", "heavy", "artillery", "scout", "kamikaze", "heavy",
+      "artillery", "scout", "kamikaze", "heavy", "scout", "artillery",
+    ],
+    spawnPoints: DEFAULT_SPAWNS,
+    playerSpawn: [7, 8],
+    mines: [
+      [4, 5],
+      [10, 5],
+    ],
+    ambientLaser: { first: 3.6, interval: 5.0 },
+    ambientMortar: { first: 4.8, interval: 6.4, damage: 4 },
+    map: [
+      "...............",
+      ".S..B.....B..S.",
+      "..B..C.C.C..B..",
+      ".....S...S.....",
+      "..C.B.....B.C..",
+      "...............",
+      "..BB..C.C..BB..",
+      ".....B...B.....",
+      "..C..B...B..C..",
+      "....S.....S....",
+      "......GGG......",
+    ],
+    palette: {
+      ...CRIMSON_BASE,
+      frame: "#8a2a42",
+      accent: "#ff5a6e",
+      floorA: "#2e0c16",
+      floorB: "#3e111d",
+      floorLine: "#1a060b",
+      floorMark: "#742038",
+      brickDark: "#541020",
+      brickMid: "#8a1830",
+      brickLight: "#d63452",
+      brickTop: "#ff8a96",
+      fuelLight: "#ff5a7a",
+    },
+  },
 ];
 
 // Tiny original 5x7 pixel glyphs for the title logo.
@@ -551,6 +908,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     screenFlash: 0,
     aegisCd: 0,
     aegisPulse: 0,
+    breakerCd: 0,
     verbPromptTimer: 0,
     winCheckpoint: null,
     stageCheckpoint: null,
@@ -587,6 +945,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.screenFlash = 0;
     s.aegisCd = 0;
     s.aegisPulse = 0;
+    s.breakerCd = 0;
     s.verbPromptTimer = 0;
   }
 
@@ -790,6 +1149,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.screenFlash = 0;
     s.aegisCd = 0;
     s.aegisPulse = 0;
+    s.breakerCd = 0;
     s.verbPromptTimer = lv.verbHint ? 11 : 0;
     s.laserTimer = lv.ambientLaser ? lv.ambientLaser.first / s.tuning.pressureMul : 0;
     s.mortarTimer = lv.ambientMortar ? lv.ambientMortar.first / s.tuning.pressureMul : 0;
@@ -945,13 +1305,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function defeatExplain(kind) {
     const lv = LEVELS[s.levelIndex];
     if (kind === "generator") {
-      return lv.world === 2
-        ? "GENERATOR DOWN — Kestrel-9 falls and the Ashen Foundry's siege breaks the outpost."
-        : "GENERATOR DOWN — Kestrel-9 falls to the Rustclaw Legion.";
+      if (lv.world === 2) return "GENERATOR DOWN — Kestrel-9 falls and the Ashen Foundry's siege breaks the outpost.";
+      if (lv.world === 3) return "GENERATOR DOWN — the Rime Citadel's frost guns freeze Kestrel-9.";
+      if (lv.world === 4) return "GENERATOR DOWN — the Iron Regent's citadel breaks Kestrel-9.";
+      return "GENERATOR DOWN — Kestrel-9 falls to the Rustclaw Legion.";
     }
-    return lv.world === 2
-      ? "TANK LOST — Cmdr. Vega's tank is wrecked in the Ashen Foundry."
-      : "TANK LOST — Cmdr. Vega's tank is destroyed defending Kestrel-9.";
+    if (lv.world === 2) return "TANK LOST — Cmdr. Vega's tank is wrecked in the Ashen Foundry.";
+    if (lv.world === 3) return "TANK LOST — Cmdr. Vega's tank is shattered in the Rime Citadel.";
+    if (lv.world === 4) return "TANK LOST — Cmdr. Vega's tank falls inside the Crimson Citadel.";
+    return "TANK LOST — Cmdr. Vega's tank is destroyed defending Kestrel-9.";
   }
 
   function startPlayerBeat(kind, final, cause, callout, explain, x, y) {
@@ -1273,6 +1635,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       s.armor = Math.min(3, s.armor + 1);
       dropPickup(b.x, b.y + 12, "pierce");
       dropPickup(b.x - 16, b.y - 10, "rapid");
+    } else if (b.variant === "rime") {
+      s.armor = Math.min(3, s.armor + 1);
+      dropPickup(b.x, b.y + 12, "pierce");
+      dropPickup(b.x - 16, b.y - 10, "rapid");
+      dropPickup(b.x + 16, b.y + 10, "shield");
+    } else if (b.variant === "regent") {
+      s.armor = Math.min(3, s.armor + 1);
+      dropPickup(b.x, b.y + 12, "pierce");
+      dropPickup(b.x - 16, b.y - 10, "rapid");
+      dropPickup(b.x + 16, b.y + 10, "x2");
     }
     for (const sh of s.shells) {
       if (sh.owner !== "player") sh.dead = true;
@@ -1447,7 +1819,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       mortarCd: 3.2 / s.tuning.pressureMul,
       flash: 0,
       pulse: 0,
+      phase: 1,
+      phases: (lv.bossVariant === "regent") ? 3 : 2,
       phase2: false,
+      phase3: false,
     };
     s.boss = b;
     s.spawnTimer = lv.spawnInterval / s.tuning.pressureMul;
@@ -1462,6 +1837,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const r = {
       alive: true,
       name: lv.rivalName || "FORGEMASTER KRAAG",
+      variant: lv.rivalVariant || "kraag",
       hp,
       maxHp: hp,
       x: PLAY_X + PLAY_W / 2,
@@ -1906,16 +2282,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     b.weakTimer -= dt;
     if (b.weakTimer <= 0) {
       b.weakSlot = 1 - b.weakSlot;
-      b.weakTimer = b.phase2 ? 1.9 : 2.4;
+      b.weakTimer = b.phase3 ? 1.25 : b.phase2 ? 1.9 : 2.4;
       const w = bossWeakPoint(b);
       burst(w.x, w.y, "#ffe27a", 4, 30);
     }
 
-    if (!b.phase2 && b.hp <= b.maxHp * 0.5) {
-      b.phase2 = true;
-      b.vx = b.vx > 0 ? 48 : -48;
-      setFlash(`${b.name || "COLOSSUS"} ENRAGED!`, 1.1);
-      burst(b.x, b.y, "#ff5a4d", 16, 95);
+    const frac = b.hp / b.maxHp;
+    let wantPhase = 1;
+    if ((b.phases || 2) >= 3) {
+      if (frac <= 0.34) wantPhase = 3;
+      else if (frac <= 0.67) wantPhase = 2;
+    } else if (frac <= 0.5) {
+      wantPhase = 2;
+    }
+    if (wantPhase > (b.phase || 1)) {
+      b.phase = wantPhase;
+      b.phase2 = b.phase >= 2;
+      b.phase3 = b.phase >= 3;
+      const dirSign = b.vx >= 0 ? 1 : -1;
+      b.vx = dirSign * (b.phase >= 3 ? 58 : 48);
+      setFlash(`${b.name || "COLOSSUS"} ${b.phase >= 3 ? "CORE MELTDOWN!" : "ENRAGED!"}`, 1.1);
+      burst(b.x, b.y, b.phase >= 3 ? "#ff3a5a" : "#ff5a4d", 16, 95);
+      if (b.phase >= 3) burst(b.x, b.y, "#ffe27a", 10, 70);
     }
 
     b.cannonCd -= dt;
@@ -1924,20 +2312,29 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const g = genCenter();
       const target =
         p && p.alive && s.rng.chance(0.65) ? { x: p.px, y: p.py } : { x: g.x, y: g.y };
-      fireBossShell(b, target, b.phase2 ? 88 : 78);
+      const shotSpeed = b.phase3 ? 98 : b.phase2 ? 88 : 78;
+      fireBossShell(b, target, shotSpeed);
       if (b.phase2) {
+        const off = b.phase3 ? 24 : 22;
         fireBossShell(
           b,
-          { x: target.x + (s.rng.chance(0.5) ? -22 : 22), y: target.y },
-          84
+          { x: target.x + (s.rng.chance(0.5) ? -off : off), y: target.y },
+          shotSpeed - 4
         );
       }
-      b.cannonCd = (b.phase2 ? 1.75 : 2.15) / s.tuning.pressureMul;
+      if (b.phase3) {
+        fireBossShell(
+          b,
+          { x: target.x + (s.rng.chance(0.5) ? -36 : 36), y: target.y - 8 },
+          shotSpeed - 6
+        );
+      }
+      b.cannonCd = (b.phase3 ? 1.5 : b.phase2 ? 1.75 : 2.15) / s.tuning.pressureMul;
     }
 
     b.mortarCd -= dt;
     if (b.mortarCd <= 0) {
-      const shots = b.phase2 ? 3 : 2;
+      const shots = b.phase3 ? 4 : b.phase2 ? 3 : 2;
       const p = s.player;
       const g = genCenter();
       for (let i = 0; i < shots; i++) {
@@ -1945,6 +2342,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           spawnMortar(g.x + s.rng.int(-16, 16), g.y + s.rng.int(-3, 3), 6, 1.25, 17);
         } else if (i === 1 && p && p.alive) {
           spawnMortar(p.px + s.rng.int(-10, 10), p.py + s.rng.int(-10, 10), 6, 1.3, 16);
+        } else if (i === 3 && p && p.alive) {
+          spawnMortar(p.px + s.rng.int(-14, 14), p.py + s.rng.int(-14, 14), 6, 1.35, 16);
         } else {
           spawnMortar(
             PLAY_X + 40 + s.rng.int(0, PLAY_W - 80),
@@ -1955,7 +2354,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           );
         }
       }
-      b.mortarCd = (b.phase2 ? 4.0 : 5.0) / s.tuning.pressureMul;
+      b.mortarCd = (b.phase3 ? 3.5 : b.phase2 ? 4.0 : 5.0) / s.tuning.pressureMul;
     }
   }
 
@@ -1980,7 +2379,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return;
     }
     r.pulse += dt;
-    const speed = (r.phase2 ? 66 : 48) * Math.min(1.5, s.tuning.pressureMul);
+    const rv = r.variant || "kraag";
+    const baseSpeed = rv === "reforged"
+      ? (r.phase2 ? 72 : 54)
+      : rv === "cold"
+        ? (r.phase2 ? 70 : 52)
+        : (r.phase2 ? 66 : 48);
+    const speed = baseSpeed * Math.min(1.5, s.tuning.pressureMul);
     r.x += Math.sign(r.vx || 1) * speed * dt;
     const minX = PLAY_X + 34;
     const maxX = PLAY_X + PLAY_W - 34;
@@ -2013,7 +2418,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           96,
         );
       }
-      r.fireCd = (r.phase2 ? 1.15 : 1.55) / s.tuning.pressureMul;
+      const fireBase = rv === "reforged"
+        ? (r.phase2 ? 1.05 : 1.4)
+        : rv === "cold"
+          ? (r.phase2 ? 1.08 : 1.45)
+          : (r.phase2 ? 1.15 : 1.55);
+      r.fireCd = fireBase / s.tuning.pressureMul;
     }
 
     r.mortarCd -= dt;
@@ -2098,9 +2508,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       s.laserTimer -= dt;
       if (s.laserTimer <= 0) {
         spawnLaser();
-        const fast = s.boss && s.boss.alive && s.boss.phase2;
+        const fast = s.boss && s.boss.alive
+          ? (s.boss.phase3 ? 0.55 : s.boss.phase2 ? 0.7 : 1)
+          : 1;
         s.laserTimer =
-          (lv.ambientLaser.interval * (fast ? 0.7 : 1) + s.rng.next() * 0.4) / s.tuning.pressureMul;
+          (lv.ambientLaser.interval * fast + s.rng.next() * 0.4) / s.tuning.pressureMul;
       }
     }
 
@@ -2217,7 +2629,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           const dx = sh.x - w.x;
           const dy = sh.y - w.y;
           const weak = dx * dx + dy * dy < 10 * 10;
-          const dmg = weak ? 3 : 1;
+          const dmg = sh.breaker ? (weak ? 4 : 3) : weak ? 3 : 1;
           b.hp -= dmg;
           b.flash = 0.15;
           sh.hits.push("boss");
@@ -2247,8 +2659,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           Math.abs(sh.y - r.y) < 16
         ) {
           sh.hits.push("rival");
-          hurtRival(1);
-          burst(sh.x, sh.y, "#ffcf5a", 4, 45);
+          hurtRival(sh.breaker ? BREAKER_DAMAGE : 1);
+          burst(sh.x, sh.y, sh.breaker ? "#8ff2ff" : "#ffcf5a", 4, 45);
           if (sh.pierce > 0 && s.rival && s.rival.alive) {
             sh.pierce -= 1;
           } else {
@@ -2264,7 +2676,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           if (Math.abs(e.px - sh.x) < 11 && Math.abs(e.py - sh.y) < 11) {
             if (sh.hits.includes(e.id)) continue;
             sh.hits.push(e.id);
-            if (e.kind === "heavy" && sh.pierce <= 0) {
+            if (e.kind === "heavy" && !sh.breaker && sh.pierce <= 0) {
               const f = DIR_VECS[e.dir];
               const dot = sh.vx * f[0] + sh.vy * f[1];
               if (dot < -1) {
@@ -2274,7 +2686,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
                 continue;
               }
             }
-            hurtEnemy(e, 1, true);
+            hurtEnemy(e, sh.breaker ? BREAKER_DAMAGE : 1, true);
             if (sh.pierce > 0) {
               sh.pierce -= 1;
             } else {
@@ -2314,9 +2726,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const lv = LEVELS[s.levelIndex];
     if (s.scriptIdx < lv.script.length) return;
     if (activeCount() > 0) return;
-    if (s.levelIndex >= WORLD2_LAST_INDEX) {
+    if (s.levelIndex >= WORLD4_LAST_INDEX) {
       startCampaignClear();
-    } else if (s.levelIndex === WORLD1_LAST_INDEX) {
+    } else if (
+      s.levelIndex === WORLD1_LAST_INDEX ||
+      s.levelIndex === WORLD2_LAST_INDEX ||
+      s.levelIndex === WORLD3_LAST_INDEX
+    ) {
       startWorldClear();
     } else {
       startStageClear();
@@ -2346,8 +2762,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   function startWorldClear() {
+    const lv = LEVELS[s.levelIndex];
     const hpBonus = Math.floor(s.genHp) * 3;
-    const bonus = stageClearBonus(500 + hpBonus * 2);
+    const worldBonus = lv.world === 1 ? 500 : lv.world === 2 ? 650 : 850;
+    const bonus = stageClearBonus(worldBonus + hpBonus * 2);
     s.clearBonus = bonus;
     s.score += bonus;
     s.clearKind = "world";
@@ -2355,8 +2773,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.clearDuration = WORLD_CLEAR_TIME;
     s.clearTimer = WORLD_CLEAR_TIME;
     s.clearSkipDelay = CLEAR_SKIP_DELAY;
-    s.pendingLevel = WORLD1_LAST_INDEX + 1;
-    s.message = WORLD1_CLEAR_TEXT;
+    s.pendingLevel = s.levelIndex + 1;
+    s.message = WORLD_CLEAR_TEXT[lv.world] || WORLD1_CLEAR_TEXT;
     s.enemies = [];
     s.shells = [];
     s.strikes = [];
@@ -2403,6 +2821,33 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.mode = "won";
     s.phase = "won";
     s.message = ENDING_TEXT;
+  }
+
+  function applyBreakerShot() {
+    const p = s.player;
+    if (!p || !p.alive) return false;
+    s.breakerCd = BREAKER_COOLDOWN;
+    const d = DIR_VECS[p.dir];
+    const mx = p.px + d[0] * 11;
+    const my = p.py + d[1] * 11;
+    s.shells.push({
+      x: mx,
+      y: my,
+      vx: d[0] * BREAKER_SPEED,
+      vy: d[1] * BREAKER_SPEED,
+      owner: "player",
+      dmg: BREAKER_DAMAGE,
+      pierce: 3,
+      hits: [],
+      heavy: false,
+      breaker: true,
+      dead: false,
+    });
+    burst(mx, my, "#8ff2ff", 10, 70);
+    burst(mx, my, "#fff3c4", 6, 50);
+    s.shakeTimer = Math.max(s.shakeTimer, 0.12);
+    setFlash("X BREAKER SHOT!", 0.8);
+    return true;
   }
 
   function updateClearPhase(input, dt) {
@@ -2509,6 +2954,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (s.screenFlash > 0) s.screenFlash = Math.max(0, s.screenFlash - step);
     if (s.aegisCd > 0) s.aegisCd = Math.max(0, s.aegisCd - step);
     if (s.aegisPulse > 0) s.aegisPulse = Math.max(0, s.aegisPulse - step);
+    if (s.breakerCd > 0) s.breakerCd = Math.max(0, s.breakerCd - step);
     if (s.verbPromptTimer > 0) s.verbPromptTimer = Math.max(0, s.verbPromptTimer - step);
     updateParticles(step);
 
@@ -2554,8 +3000,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     updatePlayer(input, step);
     if (s.phase !== "combat") return;
-    if (lv.world === 2 && isHit(input, BUTTON_BITS.B) && s.aegisCd <= 0) {
+    if (lv.world >= 2 && isHit(input, BUTTON_BITS.B) && s.aegisCd <= 0) {
       applyAegisPulse();
+    }
+    if (lv.world >= 3 && isHit(input, BUTTON_BITS.X) && s.breakerCd <= 0) {
+      applyBreakerShot();
     }
     updateEnemies(step);
     if (s.phase !== "combat") return;
@@ -2628,7 +3077,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         fill(ctx, x + 16, PLAY_Y + 112, 4, 4, pal.accent);
         fill(ctx, x, PLAY_Y + 172, 4, 4, pal.accent);
       }
-    } else if (s.levelIndex >= 3) {
+    } else if (lv.world === 2) {
       // Ashen Foundry slag runs and cooling grates.
       for (let lane = 0; lane < 3; lane++) {
         const ly = PLAY_Y + 46 + lane * 60;
@@ -2643,6 +3092,44 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const gx = PLAY_X + 28 + i * 58;
         fill(ctx, gx, PLAY_Y + 24, 10, 3, pal.steelDark);
         fill(ctx, gx + 2, PLAY_Y + 25, 6, 1, pal.fuelLight);
+      }
+    } else if (lv.world === 3) {
+      // Rime Citadel frost rails, ice diamonds and frozen vents.
+      for (let lane = 0; lane < 3; lane++) {
+        const ly = PLAY_Y + 40 + lane * 62;
+        fill(ctx, PLAY_X + 6, ly, PLAY_W - 12, 1, pal.floorMark);
+        fill(ctx, PLAY_X + 6, ly + 1, PLAY_W - 12, 1, pal.floorLine);
+        for (let i = 0; i < 9; i++) {
+          const x = PLAY_X + 14 + i * 31;
+          fill(ctx, x + 2, ly - 2, 2, 2, pal.fuelLight);
+          fill(ctx, x, ly, 2, 4, pal.brickLight);
+          fill(ctx, x + 2, ly + 2, 2, 2, pal.brickLight);
+        }
+      }
+      for (let i = 0; i < 6; i++) {
+        const gx = PLAY_X + 18 + i * 48;
+        fill(ctx, gx, PLAY_Y + 18, 8, 2, pal.steelMid);
+        fill(ctx, gx + 1, PLAY_Y + 20, 1, 5, pal.fuelLight);
+        fill(ctx, gx + 6, PLAY_Y + 20, 1, 5, pal.fuelLight);
+      }
+    } else if (lv.world >= 4) {
+      // Crimson Citadel obsidian lanes with furnace seams.
+      for (let lane = 0; lane < 3; lane++) {
+        const ly = PLAY_Y + 44 + lane * 60;
+        fill(ctx, PLAY_X + 6, ly, PLAY_W - 12, 2, pal.floorMark);
+        fill(ctx, PLAY_X + 6, ly + 2, PLAY_W - 12, 1, pal.floorLine);
+        for (let i = 0; i < 11; i++) {
+          const x = PLAY_X + 8 + i * 26;
+          const hot = i % 3 === 0;
+          fill(ctx, x, ly, 9, 2, hot ? pal.accent : pal.fuelMid);
+          if (hot) fill(ctx, x + 3, ly, 3, 2, pal.fuelLight);
+        }
+      }
+      for (let i = 0; i < 5; i++) {
+        const gx = PLAY_X + 30 + i * 56;
+        fill(ctx, gx, PLAY_Y + 22, 8, 8, pal.steelDark);
+        fill(ctx, gx + 2, PLAY_Y + 24, 4, 4, pal.danger);
+        fill(ctx, gx + 3, PLAY_Y + 25, 2, 2, pal.fuelLight);
       }
     }
 
@@ -2956,9 +3443,24 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const x = Math.round(r.x);
     const y = Math.round(r.y);
     const flash = r.flash > 0;
-    const body = flash ? "#ffe0ea" : r.phase2 ? "#a8325c" : "#7a2f56";
-    const dark = "#3a1630";
-    const light = r.phase2 ? "#ff9ab8" : "#d478a0";
+    const rv = r.variant || "kraag";
+    let body, dark, light, stripe;
+    if (rv === "cold") {
+      body = flash ? "#e0f8ff" : r.phase2 ? "#2f6c9a" : "#274f78";
+      dark = "#0f2538";
+      light = r.phase2 ? "#c8f6ff" : "#8fd8ff";
+      stripe = "#7fe8ff";
+    } else if (rv === "reforged") {
+      body = flash ? "#ffe0d0" : r.phase2 ? "#9a1f2e" : "#6a1626";
+      dark = "#240a12";
+      light = r.phase2 ? "#ff9a7a" : "#ff7a6a";
+      stripe = "#ff6f7a";
+    } else {
+      body = flash ? "#ffe0ea" : r.phase2 ? "#a8325c" : "#7a2f56";
+      dark = "#3a1630";
+      light = r.phase2 ? "#ff9ab8" : "#d478a0";
+      stripe = "#ffcf5a";
+    }
     const pulse = Math.floor(s.time * 6) % 2 === 0;
     fill(ctx, x - 20, y + 12, 40, 4, "rgba(0,0,0,0.4)");
     // treads
@@ -2972,11 +3474,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     fill(ctx, x - 17, y - 12, 34, 23, body);
     fill(ctx, x - 15, y - 14, 30, 4, light);
     fill(ctx, x - 16, y + 7, 32, 4, dark);
-    fill(ctx, x - 14, y - 4, 28, 3, "#ffcf5a");
-    fill(ctx, x - 14, y + 2, 28, 2, "#ffcf5a");
+    fill(ctx, x - 14, y - 4, 28, 3, stripe);
+    fill(ctx, x - 14, y + 2, 28, 2, stripe);
     for (let i = 0; i < 4; i++) {
       fill(ctx, x - 14 + i * 8, y - 4, 2, 3, dark);
       fill(ctx, x - 11 + i * 8, y + 2, 2, 2, dark);
+    }
+    if (rv === "cold") {
+      // frost ridge along the prow
+      fill(ctx, x - 18, y - 8, 4, 8, "#8fd8ff");
+      fill(ctx, x + 14, y - 8, 4, 8, "#8fd8ff");
+      fill(ctx, x - 2, y - 17, 4, 5, "#d6f7ff");
+    } else if (rv === "reforged") {
+      // heavier forged shoulder armor
+      fill(ctx, x - 21, y - 6, 5, 12, "#b3404a");
+      fill(ctx, x + 16, y - 6, 5, 12, "#b3404a");
+      fill(ctx, x - 19, y - 3, 2, 6, "#ff9a7a");
+      fill(ctx, x + 17, y - 3, 2, 6, "#ff9a7a");
     }
     // twin cannons pointing down
     fill(ctx, x - 12, y + 7, 5, 13, dark);
@@ -2986,7 +3500,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     // turret
     fill(ctx, x - 8, y - 7, 16, 12, body);
     fill(ctx, x - 6, y - 5, 12, 8, dark);
-    fill(ctx, x - 4, y - 3, 8, 4, r.phase2 ? "#ff5a4d" : "#ffb347");
+    fill(ctx, x - 4, y - 3, 8, 4, r.phase2 ? "#ff5a4d" : rv === "cold" ? "#7fe8ff" : "#ffb347");
     fill(ctx, x - 2, y - 2, 4, 2, pulse ? "#fff8d8" : "#ffe27a");
     if (r.stunTimer > 0) {
       fill(ctx, x - 12, y - 17, 4, 2, "#8ff2ff");
@@ -3001,15 +3515,46 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const y = Math.round(b.y);
     const flash = b.flash > 0;
     const slag = b.variant === "slag";
-    const body = flash
-      ? "#ffd9b0"
-      : slag
-        ? b.phase2 ? "#6e2a86" : "#45265e"
-        : b.phase2 ? "#9a3426" : "#862f22";
-    const dark = slag ? "#21102c" : "#4a1a14";
-    const light = slag
-      ? b.phase2 ? "#ff9ae8" : "#d08cff"
-      : b.phase2 ? "#ffb06a" : "#d87850";
+    const rime = b.variant === "rime";
+    const regent = b.variant === "regent";
+    let body, dark, light, stripe, ventDark, ventMid, ventFrame, ventGlow;
+    if (rime) {
+      body = flash ? "#e6fcff" : b.phase2 ? "#2c6f9e" : "#234f76";
+      dark = "#0d2233";
+      light = b.phase2 ? "#c8f6ff" : "#8fd8ff";
+      stripe = "#3f86b0";
+      ventDark = "#102a3c";
+      ventMid = "#2a5b7a";
+      ventFrame = "#376f92";
+      ventGlow = "#7fe8ff";
+    } else if (regent) {
+      body = flash ? "#ffe0d0" : b.phase3 ? "#a0102e" : b.phase2 ? "#7a1630" : "#561028";
+      dark = "#1e0810";
+      light = b.phase3 ? "#ffb08a" : b.phase2 ? "#ff8a7a" : "#d65a6a";
+      stripe = "#7a1c30";
+      ventDark = "#22070e";
+      ventMid = "#6a1424";
+      ventFrame = "#8a2034";
+      ventGlow = "#ff7a6a";
+    } else if (slag) {
+      body = flash ? "#ffd9b0" : b.phase2 ? "#6e2a86" : "#45265e";
+      dark = "#21102c";
+      light = b.phase2 ? "#ff9ae8" : "#d08cff";
+      stripe = "#8a5ab0";
+      ventDark = "#24102e";
+      ventMid = "#5c2a70";
+      ventFrame = "#6e2e8a";
+      ventGlow = "#d08cff";
+    } else {
+      body = flash ? "#ffd9b0" : b.phase2 ? "#9a3426" : "#862f22";
+      dark = "#4a1a14";
+      light = b.phase2 ? "#ffb06a" : "#d87850";
+      stripe = "#b5553a";
+      ventDark = "#3a1410";
+      ventMid = "#7a3020";
+      ventFrame = "#8a3a1e";
+      ventGlow = "#ffe27a";
+    }
     fill(ctx, x - 22, y + 12, 44, 4, "rgba(0,0,0,0.4)");
     // treads
     fill(ctx, x - 24, y - 14, 6, 28, dark);
@@ -3021,34 +3566,58 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     // hull
     fill(ctx, x - 18, y - 13, 36, 26, body);
     fill(ctx, x - 16, y - 15, 32, 4, light);
-    fill(ctx, x - 15, y - 12, 30, 3, slag ? "#8a5ab0" : "#b5553a");
+    fill(ctx, x - 15, y - 12, 30, 3, stripe);
     fill(ctx, x - 18, y + 8, 36, 5, dark);
-    fill(ctx, x - 14, y - 4, 28, 10, slag ? "#2e1840" : "#6b261c");
+    fill(ctx, x - 14, y - 4, 28, 10, ventDark);
     fill(ctx, x - 10, y - 9, 20, 6, light);
+    if (rime) {
+      // jagged ice crown
+      fill(ctx, x - 18, y - 20, 4, 8, "#8fd8ff");
+      fill(ctx, x - 10, y - 22, 4, 10, "#d6f7ff");
+      fill(ctx, x + 6, y - 22, 4, 10, "#d6f7ff");
+      fill(ctx, x + 14, y - 20, 4, 8, "#8fd8ff");
+      fill(ctx, x - 4, y - 18, 8, 5, "#5fb2d8");
+    } else if (regent) {
+      // iron crown and phase cores
+      fill(ctx, x - 16, y - 21, 32, 5, dark);
+      fill(ctx, x - 14, y - 24, 4, 8, light);
+      fill(ctx, x - 4, y - 26, 4, 10, b.phase3 ? "#ffdd55" : light);
+      fill(ctx, x + 10, y - 24, 4, 8, light);
+      fill(ctx, x - 20, y - 6, 4, 12, dark);
+      fill(ctx, x + 16, y - 6, 4, 12, dark);
+      if (b.phase3) {
+        fill(ctx, x - 12, y - 10, 24, 2, "#ffdd55");
+        fill(ctx, x - 2, y + 11, 4, 4, "#ff5a4d");
+      }
+    }
     // twin siege cannons pointing down
     fill(ctx, x - 12, y + 8, 6, 11, dark);
     fill(ctx, x + 6, y + 8, 6, 11, dark);
     fill(ctx, x - 11, y + 14, 4, 4, light);
     fill(ctx, x + 7, y + 14, 4, 4, light);
+    if (regent && b.phase3) {
+      fill(ctx, x - 4, y + 9, 8, 8, dark);
+      fill(ctx, x - 2, y + 11, 4, 4, "#ffdd55");
+    }
     // turret core
     const pulse = Math.floor(s.time * 6) % 2 === 0;
     fill(ctx, x - 8, y - 6, 16, 12, body);
     fill(ctx, x - 6, y - 4, 12, 8, dark);
-    fill(ctx, x - 4, y - 2, 8, 4, b.phase2 ? "#ff5a4d" : slag ? "#d08cff" : "#ffb347");
+    fill(ctx, x - 4, y - 2, 8, 4, b.phase3 ? "#ffdd55" : b.phase2 ? "#ff5a4d" : rime ? "#7fe8ff" : slag ? "#d08cff" : "#ffb347");
     fill(ctx, x - 2, y - 1, 4, 2, pulse ? "#fff8d8" : "#ffe27a");
     // weak vents
     const w = bossWeakPoint(b);
-    const active = pulse ? "#fff8c4" : slag ? "#ffb6f0" : "#ffe27a";
+    const active = pulse ? "#fff8c4" : rime ? "#c8f6ff" : slag ? "#ffb6f0" : regent ? "#ffb08a" : "#ffe27a";
     const wx = Math.round(w.x);
     const wy = Math.round(w.y);
     const otherX = Math.round(b.x + (b.weakSlot === 0 ? 11 : -11));
-    fill(ctx, otherX - 4, wy - 4, 8, 8, slag ? "#24102e" : "#3a1410");
-    fill(ctx, otherX - 2, wy - 2, 4, 4, slag ? "#5c2a70" : "#7a3020");
-    fill(ctx, wx - 6, wy - 6, 12, 12, slag ? "#6e2e8a" : "#8a3a1e");
+    fill(ctx, otherX - 4, wy - 4, 8, 8, ventDark);
+    fill(ctx, otherX - 2, wy - 2, 4, 4, ventMid);
+    fill(ctx, wx - 6, wy - 6, 12, 12, ventFrame);
     fill(ctx, wx - 4, wy - 4, 8, 8, active);
     fill(ctx, wx - 2, wy - 2, 4, 4, "#ffffff");
-    fill(ctx, wx - 7, wy - 1, 1, 3, slag ? "#d08cff" : "#ffe27a");
-    fill(ctx, wx + 6, wy - 1, 1, 3, slag ? "#d08cff" : "#ffe27a");
+    fill(ctx, wx - 7, wy - 1, 1, 3, ventGlow);
+    fill(ctx, wx + 6, wy - 1, 1, 3, ventGlow);
   }
 
   function drawMine(ctx, m) {
@@ -3108,6 +3677,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const x = Math.round(sh.x);
       const y = Math.round(sh.y);
       const enemy = sh.owner !== "player";
+      if (sh.breaker) {
+        fill(ctx, x - 6, y - 6, 12, 12, "rgba(143,242,255,0.35)");
+        if (Math.abs(sh.vx) > Math.abs(sh.vy)) {
+          fill(ctx, x - 7, y - 3, 14, 6, "#8ff2ff");
+          fill(ctx, x - 4, y - 1, 8, 2, "#ffffff");
+        } else {
+          fill(ctx, x - 3, y - 7, 6, 14, "#8ff2ff");
+          fill(ctx, x - 1, y - 4, 2, 8, "#ffffff");
+        }
+        continue;
+      }
       if (sh.pierce > 0) {
         fill(ctx, x - 4, y - 4, 8, 8, "rgba(102,240,255,0.35)");
       }
@@ -3240,7 +3820,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (badges.length === 0) {
       label(ctx, `W${lv.world}-${lv.stage} ${lv.name}`, 4, 12, pal.accent, 6, "left", true);
     } else {
-      const limit = lv.world === 2 ? W - 86 : W - 4;
+      const limit = lv.world >= 2 ? W - 86 : W - 4;
       for (const [txt, col] of badges) {
         const w = txt.length * 4 + 5;
         if (bx + w > limit) break;
@@ -3254,13 +3834,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const ready = s.aegisCd <= 0;
       const txt = ready ? "B AEGIS READY" : `B AEGIS ${s.aegisCd.toFixed(1)}s`;
       label(ctx, txt, W - 4, 12, ready ? "#8ff2ff" : "#6f8ba3", 6, "right", true);
+    } else if (lv.world >= 3) {
+      const bReady = s.aegisCd <= 0;
+      const xReady = s.breakerCd <= 0;
+      const bTxt = bReady ? "B RDY" : `B ${s.aegisCd.toFixed(1)}s`;
+      const xTxt = xReady ? "X RDY" : `X ${s.breakerCd.toFixed(1)}s`;
+      label(
+        ctx,
+        `${bTxt} · ${xTxt}`,
+        W - 4,
+        12,
+        bReady && xReady ? "#8ff2ff" : bReady || xReady ? "#a9d8e8" : "#6f8ba3",
+        6,
+        "right",
+        true,
+      );
     }
     if (s.boss && s.boss.alive) {
       const b = s.boss;
       label(ctx, b.name || "RUSTCLAW COLOSSUS", W / 2, 12, "#ff9a7a", 6, "center", true);
       fill(ctx, W / 2 - 46, 19, 92, 4, "#2a1418");
       fill(ctx, W / 2 - 45, 20, Math.round(90 * Math.max(0, b.hp / b.maxHp)), 2,
-        b.phase2 ? "#ff5a4d" : "#ffb347");
+        b.phase3 ? "#ff3a5a" : b.phase2 ? "#ff5a4d" : "#ffb347");
     } else if (s.rival && s.rival.alive) {
       const r = s.rival;
       label(ctx, r.name || "FORGEMASTER KRAAG", W / 2, 12, "#ff9ab8", 6, "center", true);
@@ -3333,8 +3928,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const blink = Math.floor(s.time * 4) % 2 === 0;
       fill(ctx, 26, 184, 268, 30, "rgba(8,14,24,0.86)");
       frame(ctx, 26, 184, 268, 30, "#8ff2ff", 1);
-      label(ctx, "NEW: B AEGIS PULSE", W / 2, 188, blink ? "#e8fdff" : "#8ff2ff", 8, "center", true);
-      label(ctx, "CLEARS SHELLS · STUNS TANKS · SWEEPS MINES — A ALONE CLEARS", W / 2, 200, "#9fc8d8", 6, "center");
+      label(ctx, lv.verbHint, W / 2, 188, blink ? "#e8fdff" : "#8ff2ff", 8, "center", true);
+      label(
+        ctx,
+        lv.verbSub || "CLEARS SHELLS · STUNS TANKS · SWEEPS MINES — A ALONE CLEARS",
+        W / 2,
+        200,
+        "#9fc8d8",
+        6,
+        "center",
+      );
     }
   }
 
@@ -3399,49 +4002,50 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ctx.globalAlpha = 1;
       frame(ctx, 12, 14, 296, 208, "#ffdd55", 2);
       label(ctx, `CYCLE ${s.cycle} CLEAR`, W / 2, 24, "#ffdd55", 16, "center", true);
-      label(ctx, "ASHEN FOUNDRY SECURED — OUTPOST HELD", W / 2, 44, "#8ff2ff", 7, "center", true);
+      label(ctx, "CAMPAIGN EPILOGUE — IRON REGENT DEFEATED", W / 2, 44, "#8ff2ff", 7, "center", true);
       fill(ctx, 40, 54, 240, 1, pal.frame);
-      for (let i = 0; i < Math.min(4, story.length); i++) {
-        label(ctx, story[i], W / 2, 62 + i * 10, i === story.length - 1 ? "#d08cff" : "#e2edf5", 7, "center");
+      for (let i = 0; i < Math.min(5, story.length); i++) {
+        label(ctx, story[i], W / 2, 60 + i * 9, i === story.length - 1 ? "#d08cff" : "#e2edf5", 7, "center");
       }
       label(
         ctx,
         `SCORE ${Math.floor(s.score)} · TIME ${Math.floor(s.time)}s · LIVES ${s.lives} · GEN ${Math.ceil(s.genHp)}%`,
         W / 2,
-        110,
+        108,
         "#ffffff",
         8,
         "center",
         true,
       );
       label(ctx, `CLEAR BONUS +${s.clearBonus} · REWARD: ARMOR +1`, W / 2, 124, "#ffdd55", 7, "center", true);
-      label(ctx, `NEXT: CYCLE ${next} — ENEMY HP x${fmtMul(nextTune.enemyHpMul)}`, W / 2, 142, "#8ff2ff", 7, "center", true);
+      label(ctx, `NEXT: CYCLE ${next} — ENEMY HP x${fmtMul(nextTune.enemyHpMul)}`, W / 2, 140, "#8ff2ff", 7, "center", true);
       label(
         ctx,
         `BONUS x${fmtMul(nextTune.bonusMul)} · SCORE x${fmtMul(nextTune.scoreMul)} · FIRE x${fmtMul(nextTune.pressureMul)}`,
         W / 2,
-        154,
+        152,
         "#9fb7c9",
         6,
         "center",
       );
+      label(ctx, "The Iron Outpost stands. A new cycle begins at W1-1.", W / 2, 170, "#ffcf5a", 7, "center", true);
       if (elapsed >= s.clearSkipDelay) {
         const blink = Math.floor(s.time * 4) % 2 === 0;
         label(ctx, `A / B SKIP — BEGIN CYCLE ${next}`, W / 2, 194, blink ? "#e8fdff" : "#5f8098", 8, "center", true);
       } else {
-        label(ctx, "FORGE-FIRES COOLING — VICTORY CONFIRMED", W / 2, 194, "#7f9cc4", 7, "center");
+        label(ctx, "VICTORY CONFIRMED — CITADEL CORE COOLING", W / 2, 194, "#7f9cc4", 7, "center");
       }
     } else if (s.clearKind === "world") {
-      const story = wrapLines(WORLD1_CLEAR_TEXT, 50);
+      const story = wrapLines(WORLD_CLEAR_TEXT[lv.world] || WORLD1_CLEAR_TEXT, 50);
       ctx.globalAlpha = 0.9;
       fill(ctx, 12, 26, 296, 190, "#080d14");
       ctx.globalAlpha = 1;
       frame(ctx, 12, 26, 296, 190, "#ffdd55", 2);
-      label(ctx, "WORLD 1 CLEAR", W / 2, 36, "#ffdd55", 18, "center", true);
-      label(ctx, `RUSTCLAW FRONT SECURED · W1-3 ${lv.name}`, W / 2, 58, "#8ff2ff", 7, "center", true);
+      label(ctx, `WORLD ${lv.world} CLEAR`, W / 2, 36, "#ffdd55", 18, "center", true);
+      label(ctx, `${lv.worldName} SECURED · W${lv.world}-${lv.stage} ${lv.name}`, W / 2, 58, "#8ff2ff", 7, "center", true);
       fill(ctx, 40, 68, 240, 1, pal.frame);
-      for (let i = 0; i < Math.min(4, story.length); i++) {
-        label(ctx, story[i], W / 2, 76 + i * 10, i === story.length - 1 ? "#ffcf5a" : "#e2edf5", 7, "center");
+      for (let i = 0; i < Math.min(5, story.length); i++) {
+        label(ctx, story[i], W / 2, 74 + i * 9, i === story.length - 1 ? "#ffcf5a" : "#e2edf5", 7, "center");
       }
       label(
         ctx,
@@ -3453,16 +4057,36 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         "center",
         true,
       );
+      let infoY = 132;
       if (s.cycle > 1) {
-        label(ctx, `CYCLE ${s.cycle}`, W / 2, 134, "#ffdd55", 8, "center", true);
+        label(ctx, `CYCLE ${s.cycle}`, W / 2, infoY, "#ffdd55", 8, "center", true);
+        infoY += 10;
       }
-      const nextWorld = nextDef ? `WORLD ${nextDef.world} — ${nextDef.worldName}` : "WORLD 2 — ASHEN FOUNDRY";
-      label(ctx, `NEXT: ${nextWorld}`, W / 2, 148, "#ff9a3d", 8, "center", true);
-      label(ctx, nextDef ? `W${nextDef.world}-${nextDef.stage} ${nextDef.name}` : "W2-1 SLAG GATE", W / 2, 160, "#cfe0ef", 7, "center");
-      label(ctx, "NEW VERB IN WORLD 2: B AEGIS PULSE", W / 2, 172, "#8ff2ff", 6, "center", true);
+      label(ctx, `REWARD: ${WORLD_REWARDS[lv.world] || "OUTPOST SECURED"}`, W / 2, infoY, "#ffcf5a", 7, "center", true);
+      infoY += 12;
+      const nextWorld = nextDef ? `WORLD ${nextDef.world} — ${nextDef.worldName}` : "NEXT FRONTIER";
+      label(ctx, `NEXT: ${nextWorld}`, W / 2, infoY, "#ff9a3d", 8, "center", true);
+      infoY += 12;
+      label(
+        ctx,
+        nextDef ? `W${nextDef.world}-${nextDef.stage} ${nextDef.name}` : "NEXT STAGE",
+        W / 2,
+        infoY,
+        "#cfe0ef",
+        7,
+        "center",
+      );
+      infoY += 12;
+      const nextHint = lv.world === 1
+        ? "NEW VERB IN WORLD 2: B AEGIS PULSE"
+        : lv.world === 2
+          ? "NEW VERB IN WORLD 3: X BREAKER SHOT"
+          : "WORLD 4: GAUNTLET · REMATCH · FINAL CITADEL";
+      label(ctx, nextHint, W / 2, infoY, "#8ff2ff", 6, "center", true);
       if (elapsed >= s.clearSkipDelay) {
         const blink = Math.floor(s.time * 4) % 2 === 0;
-        label(ctx, "A / B SKIP — DEPLOY TO W2-1 SLAG GATE", W / 2, 194, blink ? "#e8fdff" : "#5f8098", 8, "center", true);
+        const skipTarget = nextDef ? `W${nextDef.world}-${nextDef.stage} ${nextDef.name}` : "NEXT WORLD";
+        label(ctx, `A / B SKIP — DEPLOY TO ${skipTarget}`, W / 2, 194, blink ? "#e8fdff" : "#5f8098", 8, "center", true);
       } else {
         label(ctx, "CONVOY ROLLING OUT...", W / 2, 194, "#7f9cc4", 7, "center");
       }
@@ -3472,11 +4096,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       fill(ctx, 18, 52, 284, 146, "#080d14");
       ctx.globalAlpha = 1;
       frame(ctx, 18, 52, 284, 146, "#69f0ae", 2);
-      const rivalDown = s.levelIndex === 4;
+      const rivalDown = Boolean(lv.rivalName);
       label(ctx, rivalDown ? "RIVAL DOWN" : "STAGE CLEAR", W / 2, 62, "#69f0ae", 15, "center", true);
       label(ctx, `W${lv.world}-${lv.stage} · ${lv.name}`, W / 2, 82, pal.accent, 9, "center", true);
       if (rivalDown) {
-        label(ctx, "FORGEMASTER KRAAG'S ENGINE IS SCRAP", W / 2, 94, "#ff9ab8", 6, "center", true);
+        const rivalLine = lv.rivalName === "FORGEMASTER KRAAG"
+          ? "FORGEMASTER KRAAG'S ENGINE IS SCRAP"
+          : `${lv.rivalName} IS SCRAPPED`;
+        label(ctx, rivalLine, W / 2, 94, "#ff9ab8", 6, "center", true);
       }
       fill(ctx, 40, rivalDown ? 102 : 92, 240, 1, pal.frame);
       const storyY = rivalDown ? 108 : 100;
@@ -3498,7 +4125,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       const nextText = nextDef
         ? `NEXT: W${nextDef.world}-${nextDef.stage} ${nextDef.name}`
-        : "NEXT: SLAG THRONE";
+        : "NEXT STAGE";
       label(ctx, nextText, W / 2, 170, pal.accent, 7, "center", true);
       if (elapsed >= s.clearSkipDelay) {
         const blink = Math.floor(s.time * 4) % 2 === 0;
@@ -3596,7 +4223,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     fill(ctx, 0, 0, W, 14, "#060a10");
     fill(ctx, 0, 14, W, 1, "#2c3d52");
     label(ctx, "KESTREL-9 DEFENSE", 6, 4, "#9fb7c9", 7, "left", true);
-    label(ctx, s.cycle > 1 ? `CYCLE ${s.cycle} · 6 STAGES` : "6 STAGES · 2 WORLDS", W - 6, 4, "#ffb347", 7, "right", true);
+    label(ctx, s.cycle > 1 ? `CYCLE ${s.cycle} · 12 STAGES` : "12 STAGES · 4 WORLDS", W - 6, 4, "#ffb347", 7, "right", true);
 
     // Logo flanking mini tanks.
     const flankBob = Math.round(Math.sin(t * 1.8) * 1);
@@ -3694,50 +4321,54 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         "center",
         true,
       );
-      label(ctx, "D-PAD DRIVE · A FIRE · B AEGIS PULSE (WORLD 2)", W / 2, 203, "#9fe1ff", 7, "center");
+      label(ctx, "D-PAD · A FIRE · B AEGIS (W2+) · X BREAKER (W3+)", W / 2, 203, "#9fe1ff", 6, "center");
       label(ctx, "PRESS A / START  ·  D-PAD SELECT", W / 2, 215, promptCol, 8, "center", true);
-      label(ctx, "6 STAGES  /  2 WORLDS  /  6 POWER-UPS", W / 2, 229, "#6f8ba3", 6, "center", true);
+      label(ctx, "12 STAGES  /  4 WORLDS  /  6 POWER-UPS", W / 2, 229, "#6f8ba3", 6, "center", true);
       return;
     }
 
     // Story lines.
-    label(ctx, "The Rustclaw Legion surrounds generator Kestrel-9.", W / 2, 156, "#e2edf5", 8, "center");
-    label(ctx, "Cmdr. Vega must hold 6 stages across two worlds", W / 2, 167, "#e2edf5", 8, "center");
+    label(ctx, "The Rustclaw Legion surrounds generator Kestrel-9.", W / 2, 153, "#e2edf5", 7, "center");
+    label(ctx, "Cmdr. Vega must hold 12 stages across four worlds", W / 2, 163, "#e2edf5", 7, "center");
+    label(ctx, "and topple the Rustclaw Colossus, the Ashen Foundry,", W / 2, 173, "#e2edf5", 7, "center");
     if (s.cycle > 1) {
       label(
         ctx,
         `CYCLE ${s.cycle}: ENEMY HP x${fmtMul(s.tuning.enemyHpMul)} · FIRE x${fmtMul(s.tuning.pressureMul)} · BONUS x${fmtMul(s.tuning.bonusMul)}`,
         W / 2,
-        178,
+        184,
         "#ffdd55",
         6,
         "center",
         true,
       );
     } else {
-      label(ctx, "and topple the Rustclaw Colossus — then the Ashen Foundry.", W / 2, 178, "#e2edf5", 8, "center");
+      label(ctx, "the Rime Citadel — and the Iron Regent's Crimson Citadel.", W / 2, 183, "#e2edf5", 7, "center");
     }
 
     // Controls strip.
-    const cy = 190;
-    fill(ctx, 12, cy, 94, 14, "#0d1620");
-    frame(ctx, 12, cy, 94, 14, "#46586e", 1);
-    label(ctx, "D-PAD DRIVE", 59, cy + 4, "#cfe0ef", 7, "center", true);
-    fill(ctx, 112, cy, 94, 14, "#0d1620");
-    frame(ctx, 112, cy, 94, 14, "#46586e", 1);
-    label(ctx, "A  FIRE", 159, cy + 4, "#ffcf5a", 7, "center", true);
-    fill(ctx, 212, cy, 96, 14, "#0d1620");
-    frame(ctx, 212, cy, 96, 14, "#46586e", 1);
-    label(ctx, "B  AEGIS (W2)", 260, cy + 4, "#8ff2ff", 7, "center", true);
+    const cy = 193;
+    fill(ctx, 8, cy, 68, 13, "#0d1620");
+    frame(ctx, 8, cy, 68, 13, "#46586e", 1);
+    label(ctx, "D-PAD", 42, cy + 4, "#cfe0ef", 6, "center", true);
+    fill(ctx, 80, cy, 52, 13, "#0d1620");
+    frame(ctx, 80, cy, 52, 13, "#46586e", 1);
+    label(ctx, "A FIRE", 106, cy + 4, "#ffcf5a", 6, "center", true);
+    fill(ctx, 136, cy, 86, 13, "#0d1620");
+    frame(ctx, 136, cy, 86, 13, "#46586e", 1);
+    label(ctx, "B AEGIS W2+", 179, cy + 4, "#8ff2ff", 6, "center", true);
+    fill(ctx, 226, cy, 86, 13, "#0d1620");
+    frame(ctx, 226, cy, 86, 13, "#46586e", 1);
+    label(ctx, "X BREAKER W3+", 269, cy + 4, "#8ff2ff", 6, "center", true);
 
     // Prompt.
-    label(ctx, "PRESS A / START", W / 2, 209, promptCol, 11, "center", true);
-    fill(ctx, 90, 215, 6, 2, promptCol);
-    fill(ctx, 86, 213, 2, 6, promptCol);
-    fill(ctx, 224, 215, 6, 2, promptCol);
-    fill(ctx, 232, 213, 2, 6, promptCol);
+    label(ctx, "PRESS A / START", W / 2, 210, promptCol, 10, "center", true);
+    fill(ctx, 90, 216, 6, 2, promptCol);
+    fill(ctx, 86, 214, 2, 6, promptCol);
+    fill(ctx, 224, 216, 6, 2, promptCol);
+    fill(ctx, 232, 214, 2, 6, promptCol);
 
-    label(ctx, "6 STAGES  /  2 WORLDS  /  6 POWER-UPS  /  ONE GENERATOR", W / 2, 228, "#6f8ba3", 6, "center", true);
+    label(ctx, "12 STAGES  /  4 WORLDS  /  6 POWER-UPS  /  ONE GENERATOR", W / 2, 229, "#6f8ba3", 6, "center", true);
   }
 
   // ---------- End screens ----------
@@ -3769,7 +4400,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     label(
       ctx,
       won
-        ? "ASHEN FOUNDRY SECURED · WORLD 2 CLEAR"
+        ? "CRIMSON CITADEL SECURED · CAMPAIGN COMPLETE"
         : `DEFEAT · W${LEVELS[s.levelIndex].world}-${LEVELS[s.levelIndex].stage}`,
       W / 2,
       py + 31,
@@ -3780,21 +4411,36 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     );
     fill(ctx, px + 24, py + 43, pw - 48, 1, "#34465a");
 
+    const defeatWorld = LEVELS[s.levelIndex].world;
     const story = won
-      ? wrapLines(ENDING_TEXT, 52).slice(0, 4)
-      : LEVELS[s.levelIndex].world === 2
+      ? wrapLines(ENDING_TEXT, 52).slice(0, 5)
+      : defeatWorld === 2
         ? [
             "The Ashen Foundry overruns the outpost.",
             "Kestrel-9 goes dark beneath the slag.",
             "Cmdr. Vega vows to rebuild the line",
             "and reclaim the foundry another day.",
           ]
-        : [
-            "Kestrel-9 goes dark as the Rustclaw",
-            "Legion overruns the Iron Outpost.",
-            "Cmdr. Vega vows to rebuild the line",
-            "and reclaim the outpost another day.",
-          ];
+        : defeatWorld === 3
+          ? [
+              "The Rime Citadel's guns freeze the line.",
+              "Kestrel-9 goes dark beneath the ice.",
+              "Cmdr. Vega vows to rebuild the tank",
+              "and reclaim the frozen throne another day.",
+            ]
+          : defeatWorld === 4
+            ? [
+                "The Iron Regent's citadel holds fast.",
+                "Kestrel-9 falls beneath the crimson core.",
+                "Cmdr. Vega vows to rebuild the line",
+                "and break the Regent in another cycle.",
+              ]
+            : [
+                "Kestrel-9 goes dark as the Rustclaw",
+                "Legion overruns the Iron Outpost.",
+                "Cmdr. Vega vows to rebuild the line",
+                "and reclaim the outpost another day.",
+              ];
     for (let i = 0; i < story.length; i++) {
       label(ctx, story[i], W / 2, py + 52 + i * 10, "#cfe0ef", 7, "center");
     }
@@ -3890,7 +4536,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else if (s.phase === "defeat") {
       status = s.playerBeat && s.playerBeat.kind === "generator" ? "GENERATOR DOWN" : "TANK LOST";
     } else if (s.phase === "worldclear") {
-      status = "WORLD 1 CLEAR";
+      status = `WORLD ${lv.world} CLEAR`;
     } else if (s.phase === "campaignclear") {
       status = `CYCLE ${s.cycle} CLEAR`;
     } else if (s.phase === "clear") {
@@ -3920,7 +4566,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       message: s.message,
       phase: s.phase,
       cycle: s.cycle,
-      verbReady: lv.world === 2 ? s.aegisCd <= 0 : null,
+      verbReady: lv.world >= 2 ? s.aegisCd <= 0 : null,
+      breakerReady: lv.world >= 3 ? s.breakerCd <= 0 : null,
+      bossHp: s.boss && s.boss.alive ? Math.max(0, Math.ceil(s.boss.hp)) : null,
+      bossMaxHp: s.boss && s.boss.alive ? s.boss.maxHp : null,
+      bossPhase: s.boss && s.boss.alive ? s.boss.phase || 1 : null,
+      rivalHp: s.rival && s.rival.alive ? Math.max(0, Math.ceil(s.rival.hp)) : null,
+      rivalMaxHp: s.rival && s.rival.alive ? s.rival.maxHp : null,
       checkpointAvailable: Boolean(
         s.mode === "title"
           ? s.restoredCheckpoint

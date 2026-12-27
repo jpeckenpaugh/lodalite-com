@@ -1,6 +1,7 @@
 // LDL-006 Marsh Crossing
-// Marsh Crossing - Pip's journey across Sunmarsh and into storm-lashed Thundermarsh.
-// Controls: D-pad hops one grid cell. B triggers Ripple (optional mastery verb).
+// Marsh Crossing - Pip's journey across four marsh worlds in twelve stages.
+// Controls: D-pad hops one grid cell. B Ripple parries hazards. A Echo (World 3
+// mastery verb) pauses hazard timers briefly and chips rival/boss resolve.
 //
 // World 1 (Sunmarsh) - existing three stretches preserved as 1-1/1-2/1-3:
 //   1-1 Lily Run        - classic drifting leaves and logs, 2 crossings.
@@ -10,16 +11,32 @@
 //   2-1 Tidebreak Landing - storm tide, surge lanes, safe beat teaching B Ripple.
 //   2-2 Blackwing Toll    - rival Old Blackwing (heron mini-boss), bolts + crossing duel.
 //   2-3 Stormcrown Deep   - boss Tidewarden Mireclaw, lightning storm, escape + Storm Lotus reward.
+// World 3 (Glasswater) - mirror-water chapter:
+//   3-1 Glasswater Gate   - shimmering glass rafts, safe beat teaching A Echo.
+//   3-2 Glasswing Gorge   - rival Glasswing Sable, glass rain and shard lanes.
+//   3-3 Prismere Spire    - two-phase boss Prismarch Lumen, Prism Lotus reward.
+// World 4 (Duskstar Fen) - twilight finale:
+//   4-1 Starlit Causeway  - all-hazard gauntlet under starfall.
+//   4-2 Blackwing Eclipse - rematch rival Eclipse Blackwing under aurora.
+//   4-3 Duskstar Nexus    - three-phase final boss Duskmaw Nyxara, epilogue,
+//                           Duskstar Lotus reward and next-cycle handoff.
 //
 // Bonuses: lotus (score + multiplier), firefly (timed shield), feather (time),
 // egg (extra life). Hazards: heron/rival swoops, pike strikes, surge currents,
 // thorned logs and storm bolts. B = Ripple scares nearby hazards and parries them
 // for bonus score; every stage remains clearable with D-pad alone.
+// Cycles scale enemy/rival/boss resolve, hazard pressure, bonuses and score.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 import { createRng } from "../engine/rng.js";
 import { clear, rect, text, drawPixelArt } from "../engine/draw.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+} from "../engine/progression.js";
 
 const UP = BUTTON_BITS.UP;
 const DOWN = BUTTON_BITS.DOWN;
@@ -33,7 +50,7 @@ const Y = BUTTON_BITS.Y;
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
 
-const LEVELS_TOTAL = 6;
+const LEVELS_TOTAL = 12;
 const CHECKPOINT_VERSION = 1;
 const STAGE_SEED_MIX = 0x9e3779b9;
 
@@ -60,6 +77,9 @@ const FEATHER_TIME = 8;
 const MAX_TIME = 99;
 const RIPPLE_COOLDOWN = 1.15;
 const RIPPLE_PULSE_DURATION = 0.55;
+const ECHO_COOLDOWN = 3.6;
+const ECHO_PULSE_DURATION = 0.7;
+const ECHO_FREEZE_DURATION = 2.2;
 
 // Dramatic beat timings (seconds).
 const HIT_STOP_DURATION = 0.2;
@@ -70,7 +90,7 @@ const CLEAR_PRE_DELAY = 0.28;
 const CLEAR_BANNER_DURATION = 2.6;
 const WORLD_CLEAR_BANNER_DURATION = 2.8;
 const CLEAR_SKIP_DELAY = 0.4;
-const COMPLETE_BEAT_DURATION = 3.4;
+const COMPLETE_BEAT_DURATION = 3.6;
 const COMPLETE_SKIP_DELAY = 0.8;
 
 function stageSeed(runSeed, lvl) {
@@ -81,6 +101,17 @@ function stageSeed(runSeed, lvl) {
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
   h ^= h >>> 16;
   return (h >>> 0) || 1;
+}
+
+function mixedStageSeed(runSeed, lvl, cycle) {
+  return mixCycleSeed(stageSeed(runSeed, lvl), cycle);
+}
+
+function parseCheckpointCycle(value) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 99) {
+    return 1;
+  }
+  return normalizeCycle(value, 1);
 }
 
 function sanitizeCheckpoint(cp) {
@@ -96,12 +127,15 @@ function sanitizeCheckpoint(cp) {
   if (!Number.isFinite(livesNum) || livesNum < 1) return null;
   const elapsedNum = Number(cp.elapsed);
   const cfg = LEVELS[lvl - 1];
+  if (cp.world !== undefined && cp.world !== cfg.world) return null;
+  if (cp.stage !== undefined && cp.stage !== cfg.stage) return null;
   return {
     v: CHECKPOINT_VERSION,
     seed: Math.floor(seedNum) >>> 0,
     level: lvl,
     world: cfg.world,
     stage: cfg.stage,
+    cycle: parseCheckpointCycle(cp.cycle),
     score: Math.floor(scoreNum),
     lives: Math.max(1, Math.min(MAX_LIVES, Math.floor(livesNum))),
     elapsed: Number.isFinite(elapsedNum) ? Math.max(0, Math.round(elapsedNum * 100) / 100) : 0,
@@ -436,6 +470,309 @@ const STORMCROWN_PALETTE = {
   ambient: "#ffe27a",
   heart: "#ff8aa0",
 };
+
+function paletteVariant(base, overrides) {
+  return { ...base, ...overrides };
+}
+
+const GLASSWATER_PALETTE = paletteVariant(DAY_PALETTE, {
+  hudBg: "#0c2a30",
+  hudLine: "#2f6f78",
+  hudAccent: "#b8f8ff",
+  hudText: "#f0ffff",
+  hudWarn: "#ff9a7a",
+  hudDim: "#86b8c0",
+  bankBase: "#2f6b6a",
+  bankTop: "#4b9a94",
+  bankShade: "#1c4648",
+  bankLight: "#c8f4ee",
+  bankMark: "#e8ffff",
+  waterA: "#0e5a6a",
+  waterB: "#0b4c5e",
+  waterHazard: "#144e62",
+  waterDeep: "#083a48",
+  streak: "#5fd0e0",
+  surgeStreak: "#d8ffff",
+  farBase: "#356f70",
+  farTop: "#519e98",
+  farEdge: "#d8ffff",
+  farDetail: "#1f4a4c",
+  farLight: "#7ac8c0",
+  leafDark: "#1e5c68",
+  leafMid: "#2f8490",
+  leafLight: "#49aeb8",
+  leafHighlight: "#a8f0f4",
+  leafVein: "#e0ffff",
+  logDark: "#3a4a58",
+  logMid: "#5a7284",
+  logLight: "#7e9aac",
+  logHighlight: "#c8e4f0",
+  logEnd: "#e8f8ff",
+  logBark: "#4a5e6c",
+  turtleShell: "#3c7a84",
+  turtleDark: "#224c58",
+  turtleLight: "#8ac8d0",
+  turtleSkin: "#7aa89a",
+  heronShadow: "#06222a",
+  heronBody: "#a8dce0",
+  heronWing: "#5c98a0",
+  heronBeak: "#ffe27a",
+  pikeBody: "#3a8a94",
+  pikeLight: "#c8f8ff",
+  pikeFin: "#e07a9a",
+  pikeEye: "#fff38a",
+  thorn: "#e07a8a",
+  thornLight: "#ffc0c8",
+  ambient: "#e8ffff",
+  heart: "#ff8a9a",
+});
+
+const GLASS_DUSK_PALETTE = paletteVariant(GLASSWATER_PALETTE, {
+  hudBg: "#101a3a",
+  hudLine: "#394a80",
+  hudAccent: "#9fe8ff",
+  hudText: "#f0f4ff",
+  hudWarn: "#ff9a9a",
+  hudDim: "#8898c8",
+  bankBase: "#2a3a6a",
+  bankTop: "#3e5490",
+  bankShade: "#182448",
+  bankLight: "#c0e0ff",
+  bankMark: "#b8f8ff",
+  waterA: "#142a5a",
+  waterB: "#101f4a",
+  waterHazard: "#1a2a60",
+  waterDeep: "#0a1636",
+  streak: "#4a7ad0",
+  surgeStreak: "#c8f4ff",
+  farBase: "#2c3a6c",
+  farTop: "#445698",
+  farEdge: "#d0e8ff",
+  farDetail: "#18224a",
+  farLight: "#6a88c8",
+  leafDark: "#243e6c",
+  leafMid: "#3560a0",
+  leafLight: "#4f86cc",
+  leafHighlight: "#a8d8ff",
+  leafVein: "#e0f4ff",
+  turtleShell: "#355a8a",
+  turtleDark: "#1e365c",
+  turtleLight: "#8ab4e8",
+  turtleSkin: "#6a9ab0",
+  heronBody: "#c0d0f0",
+  heronWing: "#6070a8",
+  pikeBody: "#3a7ab0",
+  pikeLight: "#d0f0ff",
+  pikeFin: "#e06aa0",
+  thorn: "#ff7ab0",
+  thornLight: "#ffc0dc",
+  ambient: "#d8f0ff",
+  heart: "#ff8ab0",
+});
+
+const PRISMERE_PALETTE = paletteVariant(GLASS_DUSK_PALETTE, {
+  hudBg: "#24103a",
+  hudLine: "#5a2f7a",
+  hudAccent: "#ffd8ff",
+  hudText: "#fff4ff",
+  hudWarn: "#ff9a6b",
+  hudDim: "#b898d0",
+  bankBase: "#4a2a6a",
+  bankTop: "#6a4090",
+  bankShade: "#2c1848",
+  bankLight: "#f0c8ff",
+  bankMark: "#ffe27a",
+  waterA: "#2a1a6a",
+  waterB: "#22145a",
+  waterHazard: "#3a1a70",
+  waterDeep: "#160c3a",
+  streak: "#8a5ad8",
+  surgeStreak: "#ffd8ff",
+  farBase: "#4a2a6a",
+  farTop: "#6a4090",
+  farEdge: "#ffd8ff",
+  farDetail: "#2a1648",
+  farLight: "#a06ad0",
+  leafDark: "#3a2a6a",
+  leafMid: "#5c3a9a",
+  leafLight: "#8658cc",
+  leafHighlight: "#ffd8ff",
+  leafVein: "#fff4ff",
+  logDark: "#3a2a50",
+  logMid: "#5c447a",
+  logLight: "#7e5ea4",
+  logHighlight: "#d8b4ff",
+  logEnd: "#ffe8ff",
+  logBark: "#4a365e",
+  turtleShell: "#4a4488",
+  turtleDark: "#2a2458",
+  turtleLight: "#b0a0f0",
+  turtleSkin: "#9a7ab8",
+  heronBody: "#f0c8ff",
+  heronWing: "#8a5ac0",
+  heronBeak: "#ffe27a",
+  pikeBody: "#6a4ab0",
+  pikeLight: "#ffd8ff",
+  pikeFin: "#ff7ab0",
+  pikeEye: "#fff38a",
+  thorn: "#ff7ab0",
+  thornLight: "#ffc8e8",
+  ambient: "#ffe8ff",
+  heart: "#ff8ac0",
+});
+
+const DUSKSTAR_PALETTE = paletteVariant(NIGHT_PALETTE, {
+  hudBg: "#0c1026",
+  hudLine: "#2a3466",
+  hudAccent: "#a8ffd8",
+  hudText: "#f0f4ff",
+  hudWarn: "#ff8aae",
+  hudDim: "#8890c0",
+  bankBase: "#1e2a4e",
+  bankTop: "#2e4068",
+  bankShade: "#121a36",
+  bankLight: "#b8e8e0",
+  bankMark: "#ffe6a8",
+  waterA: "#101a48",
+  waterB: "#0c143c",
+  waterHazard: "#182056",
+  waterDeep: "#080e2a",
+  streak: "#3e5aa8",
+  surgeStreak: "#a8ffe0",
+  farBase: "#1e2a4e",
+  farTop: "#2e4068",
+  farEdge: "#b8f0e8",
+  farDetail: "#10182e",
+  farLight: "#5a78b4",
+  leafDark: "#1e4a56",
+  leafMid: "#2c6a7c",
+  leafLight: "#3e8ea4",
+  leafHighlight: "#9ff0e0",
+  leafVein: "#d0fff4",
+  logDark: "#2a2840",
+  logMid: "#443e5e",
+  logLight: "#5e5680",
+  logHighlight: "#a89cc8",
+  logEnd: "#d8d0f0",
+  logBark: "#362e4c",
+  turtleShell: "#3a4a80",
+  turtleDark: "#222c58",
+  turtleLight: "#8a9ce8",
+  turtleSkin: "#6a8a9a",
+  heronBody: "#b8c8f4",
+  heronWing: "#6070b0",
+  heronBeak: "#ffe27a",
+  pikeBody: "#3f7aa4",
+  pikeLight: "#b8f0ff",
+  pikeFin: "#c05ab0",
+  pikeEye: "#fff38a",
+  thorn: "#e06aa8",
+  thornLight: "#ffb0d4",
+  ambient: "#c8fff0",
+  heart: "#ff8aa8",
+});
+
+const GAUNTLET_PALETTE = paletteVariant(DUSKSTAR_PALETTE, {
+  hudBg: "#1a0e24",
+  hudLine: "#4a2a4e",
+  hudAccent: "#ffd08a",
+  hudText: "#fff0e8",
+  hudWarn: "#ff6b8a",
+  hudDim: "#b08aa0",
+  bankBase: "#3a2244",
+  bankTop: "#55325e",
+  bankShade: "#24142c",
+  bankLight: "#e8b8c8",
+  bankMark: "#ffd08a",
+  waterA: "#24163a",
+  waterB: "#1c1030",
+  waterHazard: "#2e1a44",
+  waterDeep: "#120a20",
+  streak: "#6a3a8a",
+  surgeStreak: "#ffd08a",
+  farBase: "#3a2244",
+  farTop: "#55325e",
+  farEdge: "#ffd0b0",
+  farDetail: "#22122e",
+  farLight: "#8a5a9a",
+  leafDark: "#3a2a50",
+  leafMid: "#5c3e78",
+  leafLight: "#7e58a0",
+  leafHighlight: "#ffc0d8",
+  leafVein: "#ffe8f0",
+  logDark: "#3a2030",
+  logMid: "#5e3448",
+  logLight: "#7e4860",
+  logHighlight: "#d090a8",
+  logEnd: "#ffe0e8",
+  logBark: "#4a2838",
+  turtleShell: "#5a3a70",
+  turtleDark: "#342048",
+  turtleLight: "#c090d8",
+  turtleSkin: "#a07a98",
+  heronBody: "#e0b8c8",
+  heronWing: "#7a4a70",
+  heronBeak: "#ffd08a",
+  pikeBody: "#7a4a90",
+  pikeLight: "#ffe0e8",
+  pikeFin: "#ff6b8a",
+  pikeEye: "#ffe27a",
+  thorn: "#ff6b8a",
+  thornLight: "#ffb0c0",
+  ambient: "#ffe0c0",
+  heart: "#ff7a98",
+});
+
+const NEXUS_PALETTE = paletteVariant(DUSKSTAR_PALETTE, {
+  hudBg: "#0a0c1c",
+  hudLine: "#2c3a68",
+  hudAccent: "#ffe9a8",
+  hudText: "#f4f8ff",
+  hudWarn: "#ff8a9a",
+  hudDim: "#8a9ac8",
+  bankBase: "#1a2040",
+  bankTop: "#2c3860",
+  bankShade: "#0e1228",
+  bankLight: "#c8d8ff",
+  bankMark: "#ffe9a8",
+  waterA: "#0c1436",
+  waterB: "#09102c",
+  waterHazard: "#141c48",
+  waterDeep: "#05081c",
+  streak: "#4058b0",
+  surgeStreak: "#9ff0ff",
+  farBase: "#1a2040",
+  farTop: "#2c3860",
+  farEdge: "#ffe9a8",
+  farDetail: "#0c1028",
+  farLight: "#5668b0",
+  leafDark: "#1a3458",
+  leafMid: "#2a4e80",
+  leafLight: "#3e6ca8",
+  leafHighlight: "#9fd8ff",
+  leafVein: "#d8f8ff",
+  logDark: "#2a2440",
+  logMid: "#443860",
+  logLight: "#5e4e84",
+  logHighlight: "#b0a0e0",
+  logEnd: "#e4d8ff",
+  logBark: "#362e50",
+  turtleShell: "#344078",
+  turtleDark: "#1e2854",
+  turtleLight: "#8a9ce8",
+  turtleSkin: "#6a8098",
+  heronBody: "#c8d0f4",
+  heronWing: "#5a64a8",
+  heronBeak: "#ffe9a8",
+  pikeBody: "#3a6ca8",
+  pikeLight: "#c8f4ff",
+  pikeFin: "#c05aa8",
+  pikeEye: "#fff38a",
+  thorn: "#ff7aa8",
+  thornLight: "#ffc0d8",
+  ambient: "#fff0c0",
+  heart: "#ff8a9a",
+});
 
 // Lane order is top (row 1, next to far bank) to bottom (row 7, next to start bank).
 const LEVELS = [
@@ -950,6 +1287,633 @@ const LEVELS = [
       { type: "egg", lane: 0 },
     ],
   },
+  {
+    id: "glasswater-gate",
+    name: "Glasswater Gate",
+    world: 3,
+    stage: 1,
+    worldName: "Glasswater",
+    stageName: "Glasswater Gate",
+    tagline: "Mirror shallows - safe beat teaching A Echo",
+    timeLimit: 85,
+    quota: 3,
+    palette: GLASSWATER_PALETTE,
+    weather: "shimmer",
+    teachEcho: true,
+    lanes: [
+      { dir: 1, speed: 28, count: 4, wMin: 44, wMax: 54, type: "glass" },
+      {
+        dir: -1,
+        speed: 24,
+        count: 4,
+        wMin: 40,
+        wMax: 50,
+        type: "leaf",
+        hazard: "heron",
+        period: 8.6,
+        warnDuration: 1.1,
+        strikeDuration: 0.45,
+      },
+      { dir: 1, speed: 34, count: 5, wMin: 38, wMax: 48, type: "log" },
+      {
+        dir: -1,
+        speed: 30,
+        count: 4,
+        wMin: 42,
+        wMax: 52,
+        type: "turtle",
+        hazard: "surge",
+        period: 9.0,
+        warnDuration: 0.9,
+        surgeDuration: 1.5,
+        surgeMult: 1.5,
+      },
+      { dir: 1, speed: 40, count: 5, wMin: 36, wMax: 46, type: "glass" },
+      {
+        dir: -1,
+        speed: 28,
+        count: 4,
+        wMin: 40,
+        wMax: 50,
+        type: "turtle",
+        hazard: "pike",
+        period: 8.4,
+        warnDuration: 1.0,
+        strikeDuration: 0.32,
+      },
+      { dir: 1, speed: 34, count: 4, wMin: 40, wMax: 52, type: "leaf" },
+    ],
+    pickups: [
+      { type: "lotus", lane: 6 },
+      { type: "firefly", lane: 5 },
+      { type: "lotus", lane: 3 },
+      { type: "feather", lane: 2 },
+      { type: "egg", lane: 0 },
+    ],
+  },
+  {
+    id: "glasswing-gorge",
+    name: "Glasswing Gorge",
+    world: 3,
+    stage: 2,
+    worldName: "Glasswater",
+    stageName: "Glasswing Gorge",
+    tagline: "Rival Glasswing Sable rules the shard gorge",
+    timeLimit: 95,
+    quota: 3,
+    palette: GLASS_DUSK_PALETTE,
+    weather: "glassrain",
+    rivalName: "Glasswing Sable",
+    rivalQuota: 3,
+    lanes: [
+      {
+        dir: 1,
+        speed: 38,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "glass",
+        hazard: "heron",
+        period: 7.0,
+        warnDuration: 0.95,
+        strikeDuration: 0.48,
+      },
+      {
+        dir: -1,
+        speed: 34,
+        count: 4,
+        wMin: 36,
+        wMax: 46,
+        type: "turtle",
+        hazard: "pike",
+        period: 6.6,
+        warnDuration: 0.85,
+        strikeDuration: 0.34,
+      },
+      {
+        dir: 1,
+        speed: 50,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "log",
+        thorns: 1,
+        hazard: "surge",
+        period: 7.4,
+        warnDuration: 0.8,
+        surgeDuration: 1.7,
+        surgeMult: 1.7,
+      },
+      {
+        dir: -1,
+        speed: 42,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "leaf",
+        hazard: "bolt",
+        period: 7.2,
+        warnDuration: 0.95,
+        strikeDuration: 0.28,
+      },
+      {
+        dir: 1,
+        speed: 44,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "glass",
+        hazard: "heron",
+        period: 7.4,
+        warnDuration: 0.95,
+        strikeDuration: 0.48,
+      },
+      {
+        dir: -1,
+        speed: 40,
+        count: 4,
+        wMin: 36,
+        wMax: 46,
+        type: "turtle",
+        hazard: "surge",
+        period: 7.8,
+        warnDuration: 0.8,
+        surgeDuration: 1.7,
+        surgeMult: 1.75,
+      },
+      {
+        dir: 1,
+        speed: 42,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "leaf",
+        hazard: "pike",
+        period: 6.8,
+        warnDuration: 0.85,
+        strikeDuration: 0.34,
+      },
+    ],
+    pickups: [
+      { type: "lotus", lane: 6 },
+      { type: "lotus", lane: 4 },
+      { type: "lotus", lane: 3 },
+      { type: "firefly", lane: 2 },
+      { type: "feather", lane: 1 },
+      { type: "egg", lane: 0 },
+    ],
+  },
+  {
+    id: "prismere-spire",
+    name: "Prismere Spire",
+    world: 3,
+    stage: 3,
+    worldName: "Glasswater",
+    stageName: "Prismere Spire",
+    tagline: "Boss Prismarch Lumen refracts the storm",
+    timeLimit: 100,
+    quota: 3,
+    palette: PRISMERE_PALETTE,
+    weather: "prismstorm",
+    bossName: "Prismarch Lumen",
+    bossQuota: 4,
+    bossPhases: 2,
+    bossReward: "Prism Lotus",
+    lanes: [
+      {
+        dir: 1,
+        speed: 42,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "glass",
+        hazard: "bolt",
+        period: 6.8,
+        warnDuration: 0.9,
+        strikeDuration: 0.28,
+      },
+      {
+        dir: -1,
+        speed: 36,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "turtle",
+        hazard: "heron",
+        period: 6.4,
+        warnDuration: 0.9,
+        strikeDuration: 0.46,
+      },
+      {
+        dir: 1,
+        speed: 56,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "log",
+        thorns: 1,
+        hazard: "surge",
+        period: 7.0,
+        warnDuration: 0.75,
+        surgeDuration: 1.7,
+        surgeMult: 1.75,
+      },
+      {
+        dir: -1,
+        speed: 44,
+        count: 5,
+        wMin: 32,
+        wMax: 42,
+        type: "leaf",
+        hazard: "pike",
+        period: 6.0,
+        warnDuration: 0.8,
+        strikeDuration: 0.34,
+      },
+      {
+        dir: 1,
+        speed: 40,
+        count: 4,
+        wMin: 36,
+        wMax: 46,
+        type: "glass",
+        hazard: "bolt",
+        period: 6.6,
+        warnDuration: 0.9,
+        strikeDuration: 0.28,
+      },
+      {
+        dir: -1,
+        speed: 52,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "log",
+        hazard: "surge",
+        period: 7.2,
+        warnDuration: 0.75,
+        surgeDuration: 1.7,
+        surgeMult: 1.75,
+      },
+      {
+        dir: 1,
+        speed: 44,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "leaf",
+        hazard: "heron",
+        period: 6.6,
+        warnDuration: 0.9,
+        strikeDuration: 0.46,
+      },
+    ],
+    pickups: [
+      { type: "lotus", lane: 6 },
+      { type: "firefly", lane: 5 },
+      { type: "lotus", lane: 4 },
+      { type: "lotus", lane: 2 },
+      { type: "feather", lane: 1 },
+      { type: "egg", lane: 0 },
+    ],
+  },
+  {
+    id: "starlit-causeway",
+    name: "Starlit Causeway",
+    world: 4,
+    stage: 1,
+    worldName: "Duskstar Fen",
+    stageName: "Starlit Causeway",
+    tagline: "All-hazard gauntlet beneath falling stars",
+    timeLimit: 95,
+    quota: 3,
+    palette: DUSKSTAR_PALETTE,
+    weather: "starfall",
+    lanes: [
+      {
+        dir: 1,
+        speed: 44,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "log",
+        hazard: "bolt",
+        period: 6.5,
+        warnDuration: 0.88,
+        strikeDuration: 0.28,
+      },
+      {
+        dir: -1,
+        speed: 38,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "turtle",
+        hazard: "heron",
+        period: 6.4,
+        warnDuration: 0.88,
+        strikeDuration: 0.46,
+      },
+      {
+        dir: 1,
+        speed: 56,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "log",
+        thorns: 1,
+        hazard: "surge",
+        period: 6.8,
+        warnDuration: 0.74,
+        surgeDuration: 1.6,
+        surgeMult: 1.75,
+      },
+      {
+        dir: -1,
+        speed: 46,
+        count: 5,
+        wMin: 32,
+        wMax: 42,
+        type: "leaf",
+        hazard: "pike",
+        period: 6.0,
+        warnDuration: 0.8,
+        strikeDuration: 0.34,
+      },
+      {
+        dir: 1,
+        speed: 44,
+        count: 4,
+        wMin: 36,
+        wMax: 46,
+        type: "glass",
+        hazard: "heron",
+        period: 6.6,
+        warnDuration: 0.88,
+        strikeDuration: 0.46,
+      },
+      {
+        dir: -1,
+        speed: 52,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "log",
+        hazard: "surge",
+        period: 7.0,
+        warnDuration: 0.74,
+        surgeDuration: 1.6,
+        surgeMult: 1.75,
+      },
+      {
+        dir: 1,
+        speed: 46,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "leaf",
+        hazard: "bolt",
+        period: 6.6,
+        warnDuration: 0.88,
+        strikeDuration: 0.28,
+      },
+    ],
+    pickups: [
+      { type: "lotus", lane: 6 },
+      { type: "firefly", lane: 5 },
+      { type: "lotus", lane: 4 },
+      { type: "lotus", lane: 2 },
+      { type: "feather", lane: 1 },
+      { type: "egg", lane: 0 },
+    ],
+  },
+  {
+    id: "blackwing-eclipse",
+    name: "Blackwing Eclipse",
+    world: 4,
+    stage: 2,
+    worldName: "Duskstar Fen",
+    stageName: "Blackwing Eclipse",
+    tagline: "Rematch - Eclipse Blackwing shadows the fen",
+    timeLimit: 100,
+    quota: 3,
+    palette: GAUNTLET_PALETTE,
+    weather: "aurora",
+    rivalName: "Eclipse Blackwing",
+    rivalQuota: 4,
+    lanes: [
+      {
+        dir: -1,
+        speed: 42,
+        count: 5,
+        wMin: 36,
+        wMax: 46,
+        type: "leaf",
+        hazard: "heron",
+        period: 6.2,
+        warnDuration: 0.86,
+        strikeDuration: 0.45,
+      },
+      {
+        dir: 1,
+        speed: 38,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "turtle",
+        hazard: "surge",
+        period: 7.0,
+        warnDuration: 0.75,
+        surgeDuration: 1.6,
+        surgeMult: 1.75,
+      },
+      {
+        dir: -1,
+        speed: 46,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "log",
+        thorns: 1,
+        hazard: "bolt",
+        period: 6.4,
+        warnDuration: 0.86,
+        strikeDuration: 0.27,
+      },
+      {
+        dir: 1,
+        speed: 54,
+        count: 5,
+        wMin: 32,
+        wMax: 42,
+        type: "glass",
+        hazard: "heron",
+        period: 6.6,
+        warnDuration: 0.86,
+        strikeDuration: 0.45,
+      },
+      {
+        dir: -1,
+        speed: 40,
+        count: 4,
+        wMin: 36,
+        wMax: 46,
+        type: "turtle",
+        hazard: "pike",
+        period: 5.8,
+        warnDuration: 0.78,
+        strikeDuration: 0.32,
+      },
+      {
+        dir: 1,
+        speed: 50,
+        count: 5,
+        wMin: 32,
+        wMax: 42,
+        type: "log",
+        hazard: "surge",
+        period: 6.8,
+        warnDuration: 0.74,
+        surgeDuration: 1.6,
+        surgeMult: 1.8,
+      },
+      {
+        dir: -1,
+        speed: 44,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "leaf",
+        hazard: "bolt",
+        period: 6.4,
+        warnDuration: 0.86,
+        strikeDuration: 0.27,
+      },
+    ],
+    pickups: [
+      { type: "lotus", lane: 6 },
+      { type: "firefly", lane: 5 },
+      { type: "lotus", lane: 4 },
+      { type: "lotus", lane: 3 },
+      { type: "feather", lane: 1 },
+      { type: "egg", lane: 0 },
+    ],
+  },
+  {
+    id: "duskstar-nexus",
+    name: "Duskstar Nexus",
+    world: 4,
+    stage: 3,
+    worldName: "Duskstar Fen",
+    stageName: "Duskstar Nexus",
+    tagline: "Final boss Duskmaw Nyxara - three phases",
+    timeLimit: 115,
+    quota: 4,
+    palette: NEXUS_PALETTE,
+    weather: "eclipse",
+    bossName: "Duskmaw Nyxara",
+    bossQuota: 5,
+    bossPhases: 3,
+    bossReward: "Duskstar Lotus",
+    finalCampaign: true,
+    lanes: [
+      {
+        dir: 1,
+        speed: 46,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "glass",
+        hazard: "bolt",
+        period: 6.0,
+        warnDuration: 0.84,
+        strikeDuration: 0.27,
+      },
+      {
+        dir: -1,
+        speed: 40,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "turtle",
+        hazard: "heron",
+        period: 5.8,
+        warnDuration: 0.84,
+        strikeDuration: 0.44,
+      },
+      {
+        dir: 1,
+        speed: 58,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "log",
+        thorns: 1,
+        hazard: "surge",
+        period: 6.4,
+        warnDuration: 0.72,
+        surgeDuration: 1.55,
+        surgeMult: 1.8,
+      },
+      {
+        dir: -1,
+        speed: 48,
+        count: 5,
+        wMin: 32,
+        wMax: 42,
+        type: "leaf",
+        hazard: "pike",
+        period: 5.6,
+        warnDuration: 0.76,
+        strikeDuration: 0.32,
+      },
+      {
+        dir: 1,
+        speed: 44,
+        count: 4,
+        wMin: 36,
+        wMax: 46,
+        type: "glass",
+        hazard: "bolt",
+        period: 6.0,
+        warnDuration: 0.84,
+        strikeDuration: 0.27,
+      },
+      {
+        dir: -1,
+        speed: 54,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "log",
+        hazard: "surge",
+        period: 6.6,
+        warnDuration: 0.72,
+        surgeDuration: 1.55,
+        surgeMult: 1.8,
+      },
+      {
+        dir: 1,
+        speed: 46,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "leaf",
+        hazard: "heron",
+        period: 6.0,
+        warnDuration: 0.84,
+        strikeDuration: 0.44,
+      },
+    ],
+    pickups: [
+      { type: "lotus", lane: 6 },
+      { type: "firefly", lane: 5 },
+      { type: "lotus", lane: 4 },
+      { type: "lotus", lane: 2 },
+      { type: "feather", lane: 1 },
+      { type: "egg", lane: 0 },
+    ],
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1039,6 +2003,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let currentSeed = seed;
   let rng;
   let state = "title";
+  let cycle = 1;
+  let tuning = cycleTuning(1);
+  let postWinCheckpoint = null;
   let level = 1;
   const levels = LEVELS_TOTAL;
   let levelName = LEVELS[0].name;
@@ -1071,9 +2038,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let completeBeat = null;
   let shakeTime = 0;
   let rivalHp = 0;
+  let rivalMaxHp = 0;
   let rivalEnraged = false;
+  let bossPhase = 1;
+  let bossPhaseCount = 1;
   let rippleCooldown = 0;
   let ripplePulse = 0;
+  let echoCooldown = 0;
+  let echoPulse = 0;
+  let echoFreeze = 0;
   let titleTime = 0;
   let titleCheckpoint = null;
   let titleChoice = "new";
@@ -1085,6 +2058,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const buildLanes = (def) => {
     const built = [];
     const pal = def.palette;
+    const pressure = tuning.pressureMul;
+    const timerScale = 1 / pressure;
+    const warnScale = 1 / Math.min(1.5, pressure);
 
     for (let i = 0; i < WATER_ROWS; i++) {
       const laneDef = def.lanes[i];
@@ -1117,7 +2093,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           x,
           w,
           y,
-          vx: laneDef.dir * laneDef.speed,
+          vx: laneDef.dir * laneDef.speed * pressure,
           type: laneDef.type,
           thorny,
           pickup: null,
@@ -1131,9 +2107,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         hazardState = {
           type: kind,
           phase: "idle",
-          timer: 2.6 + rng.next() * 1.7 + (6 - i) * 0.08,
-          period: laneDef.period ?? 6.8,
-          warnDuration: laneDef.warnDuration ?? 0.85,
+          timer: (2.6 + rng.next() * 1.7 + (6 - i) * 0.08) * Math.max(0.55, timerScale),
+          period: (laneDef.period ?? 6.8) * timerScale,
+          warnDuration: (laneDef.warnDuration ?? 0.85) * warnScale,
           strikeDuration: laneDef.strikeDuration ?? 0.5,
           surgeDuration: laneDef.surgeDuration ?? 1.8,
           surgeMult: laneDef.surgeMult ?? 1.7,
@@ -1150,7 +2126,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         platforms,
         phase: lanePhase,
         index: i,
-        curSpeed: laneDef.speed,
+        speed: laneDef.speed * pressure,
+        curSpeed: laneDef.speed * pressure,
         hazardState,
         palette: pal,
       });
@@ -1178,6 +2155,42 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return [
         "NEW: B RIPPLE scares nearby hazards for bonus!",
         "D-pad hops alone still clear every stretch.",
+      ];
+    }
+    if (def.teachEcho) {
+      return [
+        "NEW: A ECHO pauses hazard timers and reveals lifts!",
+        "D-pad hops alone still clear every stretch.",
+      ];
+    }
+    if (def.id === "glasswing-gorge") {
+      return [
+        `Rival ${def.rivalName} guards the gorge. Cross ${def.quota} times.`,
+        "A Echo chips the rival and freezes hazards; D-pad clears.",
+      ];
+    }
+    if (def.id === "prismere-spire") {
+      return [
+        `Boss ${def.bossName} refracts the storm. Cross ${def.quota} times.`,
+        "Break both phases and claim the Prism Lotus.",
+      ];
+    }
+    if (def.id === "starlit-causeway") {
+      return [
+        "All hazards return beneath the falling stars.",
+        "Use A Echo and B Ripple when lanes crowd; D-pad clears.",
+      ];
+    }
+    if (def.id === "blackwing-eclipse") {
+      return [
+        `Rematch: ${def.rivalName} shadows the fen. Cross ${def.quota} times.`,
+        "A Echo and B Ripple chip the rival; D-pad alone clears.",
+      ];
+    }
+    if (def.finalCampaign) {
+      return [
+        `Final boss ${def.bossName} unfolds three phases. Cross ${def.quota} times.`,
+        "Claim the Duskstar Lotus and finish the campaign.",
       ];
     }
     if (def.rivalName) {
@@ -1226,8 +2239,26 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (def.id === "blackwing-toll") {
       return "Old Blackwing yields the stormgate; the toll is broken.";
     }
-    if (def.bossName) {
-      return `${def.bossName}'s Stormcrown cracks as the tempest breaks.`;
+    if (def.id === "stormcrown-deep") {
+      return "Tidewarden Mireclaw's Stormcrown cracks as the tempest breaks.";
+    }
+    if (def.id === "glasswater-gate") {
+      return "Pip learns Echo on Glasswater and glides across the mirror shallows.";
+    }
+    if (def.id === "glasswing-gorge") {
+      return "Glasswing Sable yields the gorge; the shard rain clears.";
+    }
+    if (def.id === "prismere-spire") {
+      return "Prismarch Lumen shatters into light; the Prism Lotus blooms.";
+    }
+    if (def.id === "starlit-causeway") {
+      return "Pip runs the starlit gauntlet as falling stars hiss on the water.";
+    }
+    if (def.id === "blackwing-eclipse") {
+      return "Eclipse Blackwing bows; the rematch ends under the aurora.";
+    }
+    if (def.finalCampaign) {
+      return "Duskmaw Nyxara folds through three phases and falls silent.";
     }
     return "Pip crosses the marsh before the light fades.";
   };
@@ -1240,6 +2271,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       level,
       world: cfg.world,
       stage: cfg.stage,
+      cycle,
       score,
       lives,
       elapsed: Math.round(elapsed * 100) / 100,
@@ -1271,20 +2303,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     hitBeat = null;
     completeBeat = null;
     shakeTime = 0;
-    rivalHp = def.rivalQuota || def.bossQuota || 0;
+    const baseRivalHp = def.rivalQuota || def.bossQuota || 0;
+    rivalMaxHp = baseRivalHp > 0 ? Math.max(1, Math.ceil(baseRivalHp * tuning.enemyHpMul)) : 0;
+    rivalHp = rivalMaxHp;
+    bossPhaseCount = def.bossPhases || 1;
+    bossPhase = 1;
     rivalEnraged = false;
     rippleCooldown = 0;
     ripplePulse = 0;
+    echoCooldown = 0;
+    echoPulse = 0;
+    echoFreeze = 0;
     player = { row: BOTTOM_ROW, x: W / 2 };
-    rng = createRng(stageSeed(currentSeed, level));
+    rng = createRng(mixedStageSeed(currentSeed, level, cycle));
     lanes = buildLanes(def);
 
     if (opts.showIntro) {
-      const tutorial = def.id === "tidebreak-landing";
+      const tutorial = def.id === "tidebreak-landing" || def.teachEcho === true;
       const duration = tutorial ? 2.9 : 2.4;
+      const cycleTag = cycle > 1 ? `  CYCLE ${cycle}` : "";
       banner = {
         kind: "intro",
-        kicker: `STAGE ${def.world}-${def.stage} / ${LEVELS_TOTAL}  ${def.worldName.toUpperCase()}`,
+        kicker: `STAGE ${def.world}-${def.stage} / ${LEVELS_TOTAL}  ${def.worldName.toUpperCase()}${cycleTag}`,
         title: def.name.toUpperCase(),
         subtitle: def.tagline,
         lines: introLinesFor(def),
@@ -1302,17 +2342,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const restoreCheckpoint = (cp, showIntro) => {
     currentSeed = cp.seed;
+    cycle = parseCheckpointCycle(cp.cycle);
+    tuning = cycleTuning(cycle);
     score = cp.score;
     lives = cp.lives;
     elapsed = cp.elapsed;
     overReason = "";
     message = "";
+    postWinCheckpoint = null;
     state = "playing";
     enterLevel(cp.level, { showIntro });
   };
 
-  const beginRun = (showIntro, runSeed = baseSeed) => {
+  const beginRun = (showIntro, runSeed = baseSeed, startCycle = 1) => {
     currentSeed = runSeed;
+    cycle = normalizeCycle(startCycle);
+    tuning = cycleTuning(cycle);
+    postWinCheckpoint = null;
     rng = createRng(currentSeed);
     score = 0;
     lives = START_LIVES;
@@ -1333,9 +2379,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     completeBeat = null;
     shakeTime = 0;
     rivalHp = 0;
+    rivalMaxHp = 0;
+    bossPhase = 1;
+    bossPhaseCount = 1;
     rivalEnraged = false;
     rippleCooldown = 0;
     ripplePulse = 0;
+    echoCooldown = 0;
+    echoPulse = 0;
+    echoFreeze = 0;
     state = "playing";
     enterLevel(1, { showIntro });
   };
@@ -1348,9 +2400,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (Object.prototype.hasOwnProperty.call(opts, "checkpoint")) {
       cp = sanitizeCheckpoint(opts.checkpoint);
     } else if (opts.skipTitle === true) {
-      cp = sanitizeCheckpoint(stageCheckpoint);
+      cp = sanitizeCheckpoint(stageCheckpoint || postWinCheckpoint);
     }
     currentSeed = cp ? cp.seed : baseSeed;
+    cycle = cp ? parseCheckpointCycle(cp.cycle) : 1;
+    tuning = cycleTuning(cycle);
+    postWinCheckpoint = null;
     rng = createRng(currentSeed);
     state = "title";
     level = cp ? cp.level : 1;
@@ -1383,9 +2438,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     completeBeat = null;
     shakeTime = 0;
     rivalHp = 0;
+    rivalMaxHp = 0;
+    bossPhase = 1;
+    bossPhaseCount = 1;
     rivalEnraged = false;
     rippleCooldown = 0;
     ripplePulse = 0;
+    echoCooldown = 0;
+    echoPulse = 0;
+    echoFreeze = 0;
     titleTime = 0;
     titleCheckpoint = cp;
     titleChoice = cp ? "continue" : "new";
@@ -1393,7 +2454,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (opts.skipTitle === true) {
       if (cp) restoreCheckpoint(cp, false);
-      else beginRun(false, baseSeed);
+      else beginRun(false, baseSeed, 1);
     }
   };
 
@@ -1401,13 +2462,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (titleCheckpoint && titleChoice === "continue") {
       restoreCheckpoint(titleCheckpoint, true);
     } else {
-      beginRun(true, baseSeed);
+      beginRun(true, baseSeed, 1);
     }
     titleCheckpoint = null;
   };
 
   // -------------------------------------------------------------------------
   // Gameplay helpers
+
+  const scaledScore = (base, withBonus = false) => {
+    const raw = base * mult * tuning.scoreMul * (withBonus ? tuning.bonusMul : 1);
+    return Math.max(0, Math.round(raw));
+  };
+
+  const bonusDuration = (seconds, cap = 3) =>
+    seconds * Math.min(cap, Math.max(1, tuning.bonusMul));
 
   const addFloater = (x, y, label, color, life = 1.05) => {
     floaters.push({
@@ -1626,29 +2695,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const cy = lane.y - 12;
 
     if (pickup.type === "lotus") {
-      const pts = 50 * mult;
+      const pts = scaledScore(50, true);
       score += pts;
       mult = Math.min(5, mult + 1);
-      multTime = MULT_DURATION;
+      multTime = bonusDuration(MULT_DURATION, 2.5);
       addFloater(cx, cy, `+${pts} LOTUS`, PICKUP_COLORS.lotusLight);
       showFlash(mult > 1 ? `LOTUS! SCORE x${mult}` : "LOTUS!", PICKUP_COLORS.lotusLight);
     } else if (pickup.type === "firefly") {
-      shieldTime = SHIELD_DURATION;
-      score += 25 * mult;
+      shieldTime = bonusDuration(SHIELD_DURATION, 2.5);
+      score += scaledScore(25, true);
       addFloater(cx, cy, "SHIELD!", PICKUP_COLORS.firefly);
       showFlash("FIREFLY SHIELD!", PICKUP_COLORS.firefly);
     } else if (pickup.type === "feather") {
-      timeLeft = Math.min(MAX_TIME, timeLeft + FEATHER_TIME);
-      score += 25 * mult;
-      addFloater(cx, cy, `+${FEATHER_TIME}s`, PICKUP_COLORS.feather);
-      showFlash(`FEATHER +${FEATHER_TIME}s`, PICKUP_COLORS.feather);
+      const bonusTime = Math.round(bonusDuration(FEATHER_TIME, 3));
+      timeLeft = Math.min(MAX_TIME, timeLeft + bonusTime);
+      score += scaledScore(25, true);
+      addFloater(cx, cy, `+${bonusTime}s`, PICKUP_COLORS.feather);
+      showFlash(`FEATHER +${bonusTime}s`, PICKUP_COLORS.feather);
     } else if (pickup.type === "egg") {
       if (lives < MAX_LIVES) {
         lives += 1;
         addFloater(cx, cy, "+1 LIFE", PICKUP_COLORS.egg);
         showFlash("LUCKY EGG: +1 LIFE", PICKUP_COLORS.egg);
       } else {
-        const pts = 200 * mult;
+        const pts = scaledScore(200, true);
         score += pts;
         addFloater(cx, cy, `+${pts} EGG`, PICKUP_COLORS.egg);
         showFlash("LUCKY EGG BONUS!", PICKUP_COLORS.egg);
@@ -1677,26 +2747,50 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     return particles;
   };
 
+  const hitRival = (amount = 1, label = "HIT") => {
+    const def = LEVELS[level - 1];
+    const pal = def.palette;
+    const name = def.rivalName || def.bossName || "";
+    if (!name || rivalHp <= 0) return;
+    rivalHp = Math.max(0, rivalHp - Math.max(1, amount));
+    const pct = rivalMaxHp > 0 ? rivalHp / rivalMaxHp : 0;
+    const nextPhase =
+      rivalHp <= 0
+        ? bossPhaseCount
+        : Math.min(bossPhaseCount, 1 + Math.floor((1 - pct) * bossPhaseCount));
+    if (bossPhaseCount > 1 && nextPhase > bossPhase && rivalHp > 0) {
+      bossPhase = nextPhase;
+      addFloater(
+        W / 2,
+        FAR_Y + 36,
+        `${name.toUpperCase()} PHASE ${bossPhase}!`,
+        pal.hudWarn,
+        1.45
+      );
+      showFlash(`${name.toUpperCase()} PHASE ${bossPhase}/${bossPhaseCount}`, pal.hudWarn);
+    }
+    rivalEnraged = rivalHp > 0 && (pct <= 0.4 || rivalHp === 1);
+    const bonus = scaledScore(120, true);
+    score += bonus;
+    addFloater(W / 2, FAR_Y + 24, `${name.toUpperCase()} ${label}! +${bonus}`, pal.hudAccent, 1.2);
+    showFlash(
+      rivalHp > 0
+        ? `${name.toUpperCase()} ${rivalHp}/${rivalMaxHp}`
+        : `${name.toUpperCase()} BROKEN!`,
+      pal.hudAccent
+    );
+  };
+
   const completeCrossing = () => {
     crossings += 1;
     const def = LEVELS[level - 1];
     const pal = def.palette;
     const rivalName = def.rivalName || def.bossName || "";
     if (rivalHp > 0 && rivalName) {
-      rivalHp = Math.max(0, rivalHp - 1);
-      rivalEnraged = rivalHp === 1;
-      const bonus = 120 * mult;
-      score += bonus;
-      addFloater(W / 2, FAR_Y + 24, `${rivalName.toUpperCase()} HIT! +${bonus}`, pal.hudAccent, 1.2);
-      showFlash(
-        rivalHp > 0
-          ? `${rivalName.toUpperCase()} ${rivalHp}/${def.rivalQuota || def.bossQuota}`
-          : `${rivalName.toUpperCase()} BROKEN!`,
-        pal.hudAccent
-      );
+      hitRival(1, "HIT");
     }
 
-    const pts = 100 * mult;
+    const pts = scaledScore(100, false);
     score += pts;
     addFloater(W / 2, FAR_Y + 12, `+${pts}`, pal.hudAccent);
 
@@ -1710,33 +2804,53 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const clearedLevel = level;
       const clearedDef = LEVELS[clearedLevel - 1];
       const clearBonus = 200 * clearedLevel;
-      score += clearBonus * mult;
+      const clearAward = scaledScore(clearBonus, false);
+      score += clearAward;
 
       if (clearedLevel >= LEVELS_TOTAL) {
-        const finalBonus = 2000 + 500 * mult;
+        const finalBonus = Math.round((4000 + 1000 * mult) * tuning.scoreMul * tuning.bonusMul);
         score += finalBonus;
         lives = Math.min(MAX_LIVES, lives + 1);
+        const upcoming = nextCycle(cycle);
+        postWinCheckpoint = {
+          v: CHECKPOINT_VERSION,
+          seed: currentSeed,
+          level: 1,
+          world: 1,
+          stage: 1,
+          cycle: upcoming,
+          score: 0,
+          lives: START_LIVES,
+          elapsed: 0,
+        };
         stageCheckpoint = null;
         pendingLevel = 0;
         message =
-          `Pip breaks ${clearedDef.bossName || "the Stormcrown"} as the tide falls! ` +
-          "The Storm Lotus grants +1 life and +2000. Far beyond Thundermarsh, " +
-          "the glasswater horizon glows... World 3 awaits!";
-        addFloater(W / 2, BANK_Y + 10, `+${finalBonus} STORM LOTUS`, "#ffe27a", 1.5);
+          `Pip defeats ${clearedDef.bossName || "the final boss"} and the ${clearedDef.bossReward || "Duskstar Lotus"} blooms! ` +
+          `All four worlds settle: Sunmarsh, Thundermarsh, Glasswater and Duskstar Fen. ` +
+          `The ${clearedDef.bossReward || "Duskstar Lotus"} grants +1 life and +${finalBonus}. ` +
+          `Cycle ${cycle} complete - Cycle ${upcoming} awaits at 1-1 ${LEVELS[0].name}.`;
+        addFloater(
+          W / 2,
+          BANK_Y + 10,
+          `+${finalBonus} ${(clearedDef.bossReward || "DUSKSTAR LOTUS").toUpperCase()}`,
+          "#ffe27a",
+          1.5
+        );
         completeBeat = {
           timer: COMPLETE_BEAT_DURATION,
           duration: COMPLETE_BEAT_DURATION,
           age: 0,
           skipDelay: COMPLETE_SKIP_DELAY,
-          kicker: "WORLD 2 CLEAR - STORMCROWN CALMED",
-          title: "STORMCROWN CALMED",
+          kicker: `CAMPAIGN COMPLETE  -  CYCLE ${cycle}  -  WORLD 4 CLEAR`,
+          title: (clearedDef.bossReward || "DUSKSTAR LOTUS").toUpperCase(),
           subtitle: clearedDef.bossName
-            ? `Pip breaks ${clearedDef.bossName}'s Stormcrown as the tide falls.`
-            : "Pip breaks the Stormcrown as the storm tide falls.",
+            ? `Pip defeats ${clearedDef.bossName} and claims the ${clearedDef.bossReward || "Duskstar Lotus"}.`
+            : "Pip calms the Duskstar Nexus and claims the Duskstar Lotus.",
           lines: [
-            "The Storm Lotus rewards +1 life and +2000 as storm clouds part.",
-            `SCORE ${score}  |  STAGES ${LEVELS_TOTAL}/${LEVELS_TOTAL}  |  LIVES ${lives}  |  TIME ${Math.round(elapsed)}s`,
-            "CAMPAIGN CLEAR - ALL SIX STRETCHES CALMED",
+            "EPILOGUE: Pip's Warden light restores all four marsh worlds.",
+            `STATS: SCORE ${score} - LIVES ${lives} - TIME ${Math.round(elapsed)}s - ${LEVELS_TOTAL}/${LEVELS_TOTAL} STAGES`,
+            `NEXT: CYCLE ${upcoming} AT 1-1 ${LEVELS[0].name.toUpperCase()} - HARDER HAZARDS + BOSSES`,
           ],
           finalBonus,
           finalScore: score,
@@ -1744,38 +2858,84 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           finalElapsed: elapsed,
           particles: spawnCompleteFx(),
           pal,
+          rewardColors: ["#ffe9a8", "#a8ffd8", "#ffd8ff"],
+          rewardCaption: "THE DUSKSTAR BLOOM OPENS...",
         };
         return;
       }
 
       pendingLevel = clearedLevel + 1;
       const nextDef = LEVELS[clearedLevel];
-      if (clearedLevel === 3) {
-        // The original Moonlit Grove ending becomes the World 1 clear beat.
+      if (clearedDef.stage === 3) {
+        const worldClear =
+          clearedDef.world === 1
+            ? {
+                title: "MOONLIT GROVE REACHED",
+                kicker: `WORLD 1 CLEAR  -  STAGE ${clearedDef.world}-${clearedDef.stage}`,
+                story: [
+                  "The fireflies crown Pip Warden of Sunmarsh.",
+                  "A new lantern glows beside the grove.",
+                  "Storm clouds gather over Thundermarsh - 2-1 Tidebreak Landing next!",
+                ],
+                rewardBonus: 0,
+                rewardLabel: "",
+              }
+            : clearedDef.world === 2
+              ? {
+                  title: "STORMCROWN CALMED",
+                  kicker: `WORLD 2 CLEAR  -  STAGE ${clearedDef.world}-${clearedDef.stage}`,
+                  story: [
+                    "Pip breaks Tidewarden Mireclaw's Stormcrown as the tide falls.",
+                    "The Storm Lotus grants +1 life and a storm-clearing bonus.",
+                    "Beyond Thundermarsh, the glasswater horizon glows - 3-1 Glasswater Gate next!",
+                  ],
+                  rewardBonus: Math.round((2000 + 500 * mult) * tuning.scoreMul * tuning.bonusMul),
+                  rewardLabel: "STORM LOTUS",
+                }
+              : {
+                  title: "PRISM LOTUS BLOOMS",
+                  kicker: `WORLD 3 CLEAR  -  STAGE ${clearedDef.world}-${clearedDef.stage}`,
+                  story: [
+                    "Prismarch Lumen shatters into rainbow light; Glasswater stills.",
+                    "The Prism Lotus grants +1 life and a prism-bright bonus.",
+                    "Aurora ribbons rise over Duskstar Fen - 4-1 Starlit Causeway awaits!",
+                  ],
+                  rewardBonus: Math.round((3000 + 500 * mult) * tuning.scoreMul * tuning.bonusMul),
+                  rewardLabel: "PRISM LOTUS",
+                };
+        if (worldClear.rewardBonus > 0) {
+          score += worldClear.rewardBonus;
+          lives = Math.min(MAX_LIVES, lives + 1);
+          addFloater(
+            W / 2,
+            BANK_Y + 10,
+            `+${worldClear.rewardBonus} ${worldClear.rewardLabel}`,
+            "#ffe27a",
+            1.5
+          );
+        }
         banner = {
           kind: "clear",
-          kicker: `WORLD 1 CLEAR  -  STAGE ${clearedDef.world}-${clearedDef.stage}`,
-          title: "MOONLIT GROVE REACHED",
-          subtitle: `QUOTA ${quota}/${quota}  |  SCORE ${score}  |  BONUS +${clearBonus * mult}`,
-          lines: [
-            "The fireflies crown Pip Warden of Sunmarsh.",
-            "A new lantern glows beside the grove.",
-            "Storm clouds gather over Thundermarsh - 2-1 Tidebreak Landing next!",
-          ],
+          kicker: worldClear.kicker,
+          title: worldClear.title,
+          subtitle: `QUOTA ${quota}/${quota}  |  SCORE ${score}  |  BONUS +${clearAward}${
+            worldClear.rewardBonus > 0 ? `  |  ${worldClear.rewardLabel} +${worldClear.rewardBonus}` : ""
+          }`,
+          lines: worldClear.story,
           timer: WORLD_CLEAR_BANNER_DURATION,
           duration: WORLD_CLEAR_BANNER_DURATION,
           skippable: true,
           skipDelay: CLEAR_SKIP_DELAY,
           delay: CLEAR_PRE_DELAY,
           age: 0,
-          nextIntro: true,
+          nextIntro: clearedDef.world === 1,
         };
       } else {
         banner = {
           kind: "clear",
           kicker: `STRETCH CLEAR  -  STAGE ${clearedDef.world}-${clearedDef.stage}`,
           title: clearedDef.name.toUpperCase(),
-          subtitle: `QUOTA ${quota}/${quota}  |  SCORE ${score}  |  BONUS +${clearBonus * mult}`,
+          subtitle: `QUOTA ${quota}/${quota}  |  SCORE ${score}  |  BONUS +${clearAward}`,
           lines: [
             clearStoryFor(clearedDef),
             `NEXT: ${nextDef.world}-${nextDef.stage} ${nextDef.name.toUpperCase()}`,
@@ -1857,6 +3017,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       lane.curSpeed = lane.speed;
       const h = lane.hazardState;
       if (!h) continue;
+      if (echoFreeze > 0) {
+        if (h.type === "surge" && h.phase === "surge") {
+          lane.curSpeed = lane.speed * h.surgeMult;
+        }
+        continue;
+      }
 
       if (h.type === "surge") {
         if (h.phase === "idle") {
@@ -1989,7 +3155,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       lane.curSpeed = lane.speed;
     }
     if (parried > 0) {
-      const bonus = parried * 25 * mult;
+      const bonus = scaledScore(parried * 25, true);
       score += bonus;
       addFloater(player.x, rowCenterY(player.row) - 26, `RIPPLE PARRY +${bonus}`, pal.hudAccent, 1.0);
       showFlash(`RIPPLE PARRY! +${bonus}`, "#9ff0ff");
@@ -1999,7 +3165,29 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     return true;
   };
 
+  const triggerEcho = () => {
+    if (state !== "playing" || echoCooldown > 0) return false;
+    echoCooldown = ECHO_COOLDOWN;
+    echoPulse = ECHO_PULSE_DURATION;
+    echoFreeze = bonusDuration(ECHO_FREEZE_DURATION, 2.2);
+    const def = LEVELS[level - 1];
+    const pal = def.palette;
+    const name = def.rivalName || def.bossName || "";
+    if (name && rivalHp > 0) {
+      hitRival(1, "ECHO");
+    }
+    addFloater(
+      player.x,
+      rowCenterY(player.row) - 24,
+      `ECHO! ${echoFreeze.toFixed(1)}s`,
+      pal.hudAccent,
+      0.85
+    );
+    return true;
+  };
+
   const processInput = (input) => {
+    if (isHit(input, A)) triggerEcho();
     if (isHit(input, B)) triggerRipple();
     const dir = readDir(input);
     if (dir) {
@@ -2130,6 +3318,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (hopPulse > 0) hopPulse = Math.max(0, hopPulse - dt);
     if (rippleCooldown > 0) rippleCooldown = Math.max(0, rippleCooldown - dt);
     if (ripplePulse > 0) ripplePulse = Math.max(0, ripplePulse - dt);
+    if (echoCooldown > 0) echoCooldown = Math.max(0, echoCooldown - dt);
+    if (echoPulse > 0) echoPulse = Math.max(0, echoPulse - dt);
+    if (echoFreeze > 0) echoFreeze = Math.max(0, echoFreeze - dt);
     tickFeedback(dt);
 
     if (shieldTime > 0) {
@@ -2163,15 +3354,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (timeLeft <= 0) {
       timeLeft = 0;
       const def = LEVELS[level - 1];
-      let reason = "The storm tide swept the landing clean.";
+      let reason = `The ${def.worldName} tide swept the crossing clean.`;
       if (def.id === "lily-run") {
         reason = "Daylight faded over Sunmarsh.";
       } else if (def.id === "driftwood-bend") {
         reason = "Dusk turned to dark over Driftwood Bend.";
       } else if (def.id === "moonlit-marsh") {
         reason = "The moon slipped behind the clouds.";
+      } else if (def.id === "stormcrown-deep") {
+        reason = `${def.bossName}'s tempest swallowed the marsh.`;
+      } else if (def.id === "tidebreak-landing") {
+        reason = "The storm tide swept the landing clean.";
+      } else if (def.id === "glasswater-gate") {
+        reason = "The mirror tide closed over Glasswater Gate.";
+      } else if (def.id === "prismere-spire") {
+        reason = `${def.bossName}'s prism storm swallowed Glasswater.`;
+      } else if (def.finalCampaign) {
+        reason = `${def.bossName}'s eclipse sealed the Duskstar Nexus.`;
       } else if (def.rivalName) {
-        reason = `${def.rivalName} kept the toll gate through the storm.`;
+        reason = `${def.rivalName} held the crossing through the storm.`;
       } else if (def.bossName) {
         reason = `${def.bossName}'s tempest swallowed the marsh.`;
       }
@@ -2254,6 +3455,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         rect(ctx, sx, py + 7, 2, 2, pal.thornLight);
         rect(ctx, sx + 2, py + 6, 2, 2, pal.thorn);
       }
+    }
+  };
+
+  const drawGlassRaft = (ctx, x, y, w, pal, animateSeed) => {
+    const px = Math.round(x);
+    const py = Math.round(y);
+    rect(ctx, px + 2, py - 5, Math.max(2, w - 4), 10, pal.leafDark);
+    rect(ctx, px, py - 3, w, 6, pal.leafMid);
+    rect(ctx, px + 2, py - 4, Math.max(2, w - 4), 2, pal.leafHighlight);
+    rect(ctx, px + 5, py - 1, Math.max(2, w - 10), 1, pal.leafVein);
+    rect(ctx, px, py - 4, 2, 8, pal.leafLight);
+    rect(ctx, px + w - 2, py - 4, 2, 8, pal.leafLight);
+    const glint = Math.floor(elapsed * 5 + animateSeed) % 4;
+    const gx = px + 4 + glint * Math.max(3, Math.floor(w / 5));
+    if (gx < px + w - 3) {
+      rect(ctx, gx, py - 4, 2, 2, "#ffffff");
+      rect(ctx, gx + 1, py + 2, 1, 1, pal.leafHighlight);
+    }
+    // Echo-revealed bonus glint.
+    if (echoFreeze > 0 && Math.floor(elapsed * 8 + animateSeed) % 2 === 0) {
+      rect(ctx, px + Math.floor(w / 2) - 2, py - 6, 4, 1, "#ffffff");
     }
   };
 
@@ -2529,7 +3751,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         rect(ctx, cx, FAR_Y + 5, 22, 5, pal.farLight);
         rect(ctx, cx + 5, FAR_Y + 3, 12, 3, pal.farEdge);
       }
-    } else {
+    } else if (def.id === "stormcrown-deep") {
       // Stormcrown Deep: electric crown sigil and tempest rain.
       const cx = W - 66;
       rect(ctx, cx - 12, FAR_Y + 17, 24, 3, pal.hudAccent);
@@ -2548,6 +3770,94 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const clx = 18 + k * 48;
         rect(ctx, clx, FAR_Y + 4, 28, 5, pal.farLight);
         rect(ctx, clx + 6, FAR_Y + 2, 16, 3, pal.farEdge);
+      }
+    } else if (def.id === "glasswater-gate") {
+      // Glasswater Gate: low mirror glints and reeded glass banks.
+      for (let k = 0; k < 9; k++) {
+        const gx = 14 + ((k * 43 + Math.floor(elapsed * 6 + k) * 3) % 288);
+        rect(ctx, gx, FAR_Y + 9 + (k % 4) * 3, 8, 1, pal.farEdge);
+        rect(ctx, gx + 2, FAR_Y + 8 + (k % 4) * 3, 2, 1, "#ffffff");
+      }
+      rect(ctx, 42, FAR_Y + 6, 10, 10, pal.farEdge);
+      rect(ctx, 46, FAR_Y + 4, 2, 14, pal.farLight);
+      for (let k = 0; k < 5; k++) {
+        rect(ctx, 18 + k * 62, FAR_Y + 4, 26, 4, pal.farLight);
+        rect(ctx, 24 + k * 62, FAR_Y + 2, 12, 2, pal.farEdge);
+      }
+    } else if (def.id === "glasswing-gorge") {
+      // Glasswing Gorge: twin crystal wings over cold shard rain.
+      const bx = 48;
+      rect(ctx, bx + 16, FAR_Y + 7, 12, 5, pal.heronBody);
+      rect(ctx, bx, FAR_Y + 3, 18, 3, pal.heronWing);
+      rect(ctx, bx + 26, FAR_Y + 3, 18, 3, pal.heronWing);
+      rect(ctx, bx + 4, FAR_Y + 8, 12, 2, pal.farEdge);
+      rect(ctx, bx + 28, FAR_Y + 8, 12, 2, pal.farEdge);
+      rect(ctx, bx + 26, FAR_Y + 5, 4, 2, pal.heronBeak);
+      for (let k = 0; k < 12; k++) {
+        const rx = 18 + ((k * 29 + 7) % 284);
+        rect(ctx, rx, FAR_Y + 11 + (k % 3) * 3, 1, 3, k % 2 ? pal.surgeStreak : pal.farEdge);
+      }
+    } else if (def.id === "prismere-spire") {
+      // Prismere Spire: stacked prism pillars refracting the sky.
+      for (let k = 0; k < 4; k++) {
+        const px = 30 + k * 76;
+        const ph = 6 + (k % 2) * 4;
+        rect(ctx, px + 5, FAR_Y + 17 - ph, 6, ph, pal.farLight);
+        rect(ctx, px + 7, FAR_Y + 15 - ph, 2, ph, "#ffd8ff");
+        rect(ctx, px, FAR_Y + 17, 16, 2, pal.hudAccent);
+        rect(ctx, px + 2, FAR_Y + 4, 12, 2, k % 2 ? pal.farEdge : pal.surgeStreak);
+      }
+      for (let k = 0; k < 10; k++) {
+        const rx = 12 + ((k * 37 + 9) % 296);
+        rect(ctx, rx, FAR_Y + 8 + (k % 4) * 2, 2, 2, k % 3 === 0 ? "#ffd8ff" : pal.farEdge);
+      }
+    } else if (def.id === "starlit-causeway") {
+      // Starlit Causeway: starfield with a bright falling star.
+      for (let k = 0; k < 24; k++) {
+        const sx = 8 + ((k * 53 + 13) % 304);
+        const sy = FAR_Y + 3 + ((k * 17) % 18);
+        const tw = Math.floor(elapsed * 4 + k) % 3 === 0;
+        rect(ctx, sx, sy, tw ? 2 : 1, tw ? 2 : 1, k % 3 === 0 ? pal.hudAccent : pal.farEdge);
+      }
+      const fall = (elapsed * 26) % 60;
+      rect(ctx, 236 - Math.round(fall * 0.6), FAR_Y + 2 + Math.round(fall * 0.25), 3, 3, "#fff7c2");
+      rect(ctx, 230 - Math.round(fall * 0.6), FAR_Y + 3 + Math.round(fall * 0.25), 5, 1, pal.hudAccent);
+    } else if (def.id === "blackwing-eclipse") {
+      // Blackwing Eclipse: eclipsed moon ringed in amber with spread wings.
+      const ex = W - 64;
+      rect(ctx, ex - 8, FAR_Y + 8, 20, 10, pal.hudAccent);
+      rect(ctx, ex - 5, FAR_Y + 6, 14, 14, pal.hudAccent);
+      rect(ctx, ex - 4, FAR_Y + 8, 12, 10, "#1a0e24");
+      rect(ctx, ex - 2, FAR_Y + 10, 8, 6, pal.farEdge);
+      const bx = 42;
+      rect(ctx, bx + 14, FAR_Y + 7, 12, 5, pal.heronBody);
+      rect(ctx, bx, FAR_Y + 3, 16, 3, pal.heronWing);
+      rect(ctx, bx + 24, FAR_Y + 3, 16, 3, pal.heronWing);
+      for (let k = 0; k < 8; k++) {
+        const rx = 96 + ((k * 31 + 5) % 140);
+        rect(ctx, rx, FAR_Y + 8 + (k % 4) * 2, 1, 3, pal.surgeStreak);
+      }
+    } else if (def.id === "duskstar-nexus") {
+      // Duskstar Nexus: nested star rings around a blooming lotus core.
+      const cx = W - 70;
+      const cy = FAR_Y + 14;
+      for (let k = 0; k < 10; k++) {
+        const a = (k / 10) * Math.PI * 2 + elapsed * 0.4;
+        const rr = 11 + (k % 2) * 4;
+        rect(ctx, Math.round(cx + Math.cos(a) * rr), Math.round(cy + Math.sin(a) * rr * 0.5), 2, 2, k % 2 ? pal.hudAccent : pal.surgeStreak);
+      }
+      rect(ctx, cx - 3, cy - 3, 6, 6, pal.hudAccent);
+      rect(ctx, cx - 1, cy - 5, 2, 10, "#fff7c2");
+      rect(ctx, cx - 5, cy - 1, 10, 2, "#fff7c2");
+      for (let k = 0; k < 18; k++) {
+        const sx = 8 + ((k * 41 + 7) % 304);
+        const sy = FAR_Y + 3 + ((k * 13 + Math.floor(elapsed * 3 + k)) % 18);
+        rect(ctx, sx, sy, 1, 1, k % 3 === 0 ? pal.hudAccent : pal.farEdge);
+      }
+    } else {
+      for (let k = 0; k < 16; k++) {
+        const rx = 10 + ((k * 33 + 7) % 300);
+        rect(ctx, rx, FAR_Y + 5 + (k % 6) * 2, 2, 1, pal.farLight);
       }
     }
     // Goal marker.
@@ -2727,7 +4037,91 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const drawWeather = (ctx, def, pal) => {
     if (!def.weather) return;
-    const intense = def.weather === "tempest";
+    const kind = def.weather;
+    const waterSpan = WATER_ROWS * ROW_H + 4;
+
+    if (kind === "shimmer" || kind === "glassrain" || kind === "prismstorm") {
+      const intense = kind === "prismstorm";
+      const count = kind === "glassrain" ? 32 : intense ? 42 : 20;
+      for (let k = 0; k < count; k++) {
+        const speed = 96 + (k % 5) * 22;
+        const span = W + 48;
+        let sx = (k * 47 + 9 - elapsed * speed * 0.34) % span;
+        if (sx < 0) sx += span;
+        sx -= 24;
+        const sy = WATER_Y + ((k * 31 + elapsed * speed) % waterSpan);
+        const col =
+          intense && k % 3 === 0
+            ? k % 2
+              ? "#ffd8ff"
+              : "#a8ffd8"
+            : k % 4 === 0
+              ? pal.surgeStreak
+              : pal.pikeLight;
+        rect(ctx, Math.round(sx), Math.round(sy), 1, kind === "shimmer" ? 3 : 4, col);
+      }
+      for (let k = 0; k < 8; k++) {
+        const gx = Math.round((k * 47 + elapsed * (k % 2 ? 14 : -10)) % (W + 20));
+        const gy = WATER_Y + 8 + ((k * 23) % (waterSpan - 16));
+        const tw = Math.floor(elapsed * 7 + k) % 2 === 0;
+        rect(ctx, gx < 0 ? gx + W + 20 : gx, gy, tw ? 7 : 4, 1, pal.surgeStreak);
+      }
+      const cycle = intense ? 1.9 : 4.4;
+      if (elapsed % cycle < 0.09) {
+        rect(ctx, 0, FAR_Y, W, H - FAR_Y, intense ? "rgba(255,216,255,0.12)" : "rgba(184,248,255,0.10)");
+      }
+      return;
+    }
+
+    if (kind === "starfall" || kind === "aurora" || kind === "eclipse") {
+      if (kind === "aurora") {
+        for (let k = 0; k < 3; k++) {
+          const baseY = FAR_Y + 4 + k * 6;
+          const col = k === 0 ? "rgba(168,255,216,0.20)" : k === 1 ? "rgba(190,170,255,0.18)" : "rgba(255,216,160,0.14)";
+          for (let x = 0; x < W; x += 8) {
+            const wave = Math.round(Math.sin(x * 0.045 + elapsed * (0.8 + k * 0.25) + k) * 4);
+            rect(ctx, x, baseY + wave, 8, 2, col);
+          }
+        }
+        for (let k = 0; k < 18; k++) {
+          const sx = (k * 41 + 7 + elapsed * (k % 2 ? 8 : -5)) % (W + 16);
+          const sy = WATER_Y + 6 + ((k * 29 + elapsed * (10 + (k % 3) * 4)) % (waterSpan - 12));
+          rect(ctx, Math.round(sx < 0 ? sx + W + 16 : sx), Math.round(sy), 1, 2, pal.pikeLight);
+        }
+        return;
+      }
+      const eclipse = kind === "eclipse";
+      const count = eclipse ? 34 : 28;
+      for (let k = 0; k < count; k++) {
+        const speed = 72 + (k % 5) * 26;
+        const span = W + 64;
+        let sx = (k * 59 + 13 - elapsed * speed * 0.42) % span;
+        if (sx < 0) sx += span;
+        sx -= 32;
+        const sy = WATER_Y + ((k * 27 + elapsed * speed * 1.35) % waterSpan);
+        const len = k % 3 === 0 ? 7 : 4;
+        const col = eclipse
+          ? k % 4 === 0
+            ? pal.hudAccent
+            : pal.pikeLight
+          : k % 3 === 0
+            ? "#ffe6a8"
+            : k % 3 === 1
+              ? "#b8b0ff"
+              : pal.surgeStreak;
+        rect(ctx, Math.round(sx), Math.round(sy), 1, len, col);
+        if (k % 4 === 0) rect(ctx, Math.round(sx) - 1, Math.round(sy) + len, 3, 1, col);
+      }
+      if (eclipse) {
+        rect(ctx, 0, FAR_Y, W, WATER_Y + WATER_ROWS * ROW_H - FAR_Y, "rgba(6,8,22,0.22)");
+        if (elapsed % 2.6 < 0.12) {
+          rect(ctx, 0, FAR_Y, W, H - FAR_Y, "rgba(255,233,168,0.10)");
+        }
+      }
+      return;
+    }
+
+    const intense = kind === "tempest";
     const count = intense ? 44 : 26;
     for (let k = 0; k < count; k++) {
       const speed = 105 + (k % 5) * 24;
@@ -2735,7 +4129,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       let sx = (k * 53 + 11 - elapsed * speed * 0.32) % span;
       if (sx < 0) sx += span;
       sx -= 24;
-      const sy = WATER_Y + ((k * 29 + elapsed * speed) % (WATER_ROWS * ROW_H + 4));
+      const sy = WATER_Y + ((k * 29 + elapsed * speed) % waterSpan);
       rect(ctx, Math.round(sx), Math.round(sy), 1, intense ? 5 : 4, k % 4 === 0 ? pal.surgeStreak : pal.pikeLight);
     }
     const cycle = intense ? 2.3 : 4.1;
@@ -2761,6 +4155,29 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, cx + r2 - 3, cy - 1, 3, 2, col);
     rect(ctx, cx - 1, cy - r2, 2, 3, col);
     rect(ctx, cx - 1, cy + r2 - 3, 2, 3, col);
+  };
+
+  const drawEchoPulse = (ctx, pal) => {
+    if (echoPulse <= 0) return;
+    const p = clamp(1 - echoPulse / ECHO_PULSE_DURATION, 0, 1);
+    const cx = Math.round(player.x);
+    const cy = Math.round(rowCenterY(player.row));
+    for (let ring = 0; ring < 2; ring++) {
+      const rad = Math.round(10 + p * (34 + ring * 18));
+      const col = ring === 0 ? "#d8ffff" : p < 0.5 ? "#b8f8ff" : pal.hudAccent;
+      const dash = 6;
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2 + p * 0.6 + ring * 0.2;
+        rect(
+          ctx,
+          Math.round(cx + Math.cos(a) * rad) - 1,
+          Math.round(cy + Math.sin(a) * rad * 0.72) - 1,
+          dash,
+          dash,
+          col
+        );
+      }
+    }
   };
 
   const drawHitParticles = (ctx, beat) => {
@@ -2870,17 +4287,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, 0, 0, W, H, `rgba(255,226,122,${light.toFixed(3)})`);
     }
 
-    // Storm Lotus bloom over the far bank.
+    // Reward lotus bloom over the far bank.
     const bloom = clamp(age / 1.2, 0, 1);
     const lx = W / 2;
     const ly = 34;
+    const bloomCols = beat.rewardColors || ["#ff8fb3", "#ffd1e0", "#ffe27a"];
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * Math.PI * 2 + 0.3;
       const r = 3 + bloom * 11;
       const px = Math.round(lx + Math.cos(a) * r);
       const py = Math.round(ly + Math.sin(a) * r * 0.62);
-      rect(ctx, px - 2, py - 1, 4, 2, k % 2 ? "#ff8fb3" : "#ffd1e0");
-      rect(ctx, px - 1, py - 2, 2, 4, k % 2 ? "#ffe27a" : "#ffd1e0");
+      rect(ctx, px - 2, py - 1, 4, 2, k % 2 ? bloomCols[0] : bloomCols[1]);
+      rect(ctx, px - 1, py - 2, 2, 4, k % 2 ? bloomCols[2] : bloomCols[1]);
     }
     rect(ctx, lx - 2, ly - 2, 4, 4, "#ffe27a");
     if (Math.floor(age * 6) % 2 === 0) {
@@ -2945,7 +4363,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         align: "center",
       });
     } else {
-      text(ctx, "THE STORM BREAKS...", W / 2, 154, {
+      text(ctx, beat.rewardCaption || "THE STORM BREAKS...", W / 2, 154, {
         color: pal.hudDim,
         size: 6,
         align: "center",
@@ -2968,10 +4386,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           drawLog(ctx, p.x, lane.y, p.w, pal, p.thorny);
         } else if (p.type === "turtle") {
           drawTurtle(ctx, p.x, lane.y, p.w, pal, lane.dir);
+        } else if (p.type === "glass") {
+          drawGlassRaft(ctx, p.x, lane.y, p.w, pal, lane.index + p.x * 0.02);
         } else {
           drawLeaf(ctx, p.x, lane.y, p.w, pal, lane.index + p.x * 0.02);
         }
         if (p.pickup && !p.pickup.collected) {
+          if (echoFreeze > 0) {
+            const pcx = Math.round(p.x + p.w / 2);
+            const pcy = Math.round(lane.y - 12);
+            rect(ctx, pcx - 7, pcy - 1, 14, 1, "#ffffff");
+            rect(ctx, pcx - 7, pcy + 1, 14, 1, "#ffffff");
+          }
           drawPickup(ctx, p.pickup, p.x + p.w / 2, lane.y - 12);
         }
       }
@@ -2981,6 +4407,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     for (const lane of lanes) drawPikeStrike(ctx, lane, pal);
     drawPlayer(ctx, pal);
     drawRipplePulse(ctx, pal);
+    drawEchoPulse(ctx, pal);
     for (const lane of lanes) drawBoltStrike(ctx, lane, pal);
     for (const lane of lanes) drawHeronStrike(ctx, lane, pal);
     drawWeather(ctx, def, pal);
@@ -3023,7 +4450,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const rivalName = def.rivalName || def.bossName || "";
     if (rivalName) {
       const shortRival = rivalName.split(" ").pop().toUpperCase();
-      crossLabel += `  ${shortRival} ${rivalHp}/${def.rivalQuota || def.bossQuota}`;
+      crossLabel += `  ${shortRival} ${rivalHp}/${rivalMaxHp}`;
+      if (bossPhaseCount > 1) crossLabel += ` P${bossPhase}/${bossPhaseCount}`;
     }
     text(ctx, crossLabel, 6, 13, {
       color: rivalEnraged ? pal.hudWarn : pal.hudAccent,
@@ -3050,7 +4478,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, 0, HUD_H, W, 2, pal.hudWarn);
     }
 
-    // B Ripple readiness marker on the start bank.
+    // B Ripple and A Echo readiness markers on the start bank.
     const rippleReady = rippleCooldown <= 0;
     rect(ctx, 4, BANK_Y + 2, 76, 9, "rgba(0,0,0,0.42)");
     text(
@@ -3060,6 +4488,24 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       BANK_Y + 4,
       { color: rippleReady ? pal.hudAccent : pal.hudDim, size: 6, align: "left" }
     );
+    const echoReady = echoCooldown <= 0;
+    rect(ctx, 84, BANK_Y + 2, 72, 9, "rgba(0,0,0,0.42)");
+    text(
+      ctx,
+      echoFreeze > 0
+        ? `A ECHO ${echoFreeze.toFixed(1)}s`
+        : echoReady
+          ? "A ECHO READY"
+          : `A ECHO ${echoCooldown.toFixed(1)}s`,
+      88,
+      BANK_Y + 4,
+      { color: echoFreeze > 0 || echoReady ? pal.hudAccent : pal.hudDim, size: 6, align: "left" }
+    );
+    text(ctx, `CYCLE ${cycle}`, W - 6, BANK_Y + 4, {
+      color: pal.hudText,
+      size: 6,
+      align: "right",
+    });
 
     if (flashTime > 0 && state === "playing" && flashText) {
       const plateW = Math.min(W - 12, Math.max(80, flashText.length * 5 + 12));
@@ -3213,13 +4659,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       drawPixelArt(ctx, LOGO_CROSSING, { "#": "#b8f0c8" }, 89, 42, 3);
     }
 
-    text(ctx, "PIP'S JOURNEY ACROSS SUNMARSH TO STORMCROWN DEEP", W / 2, 66, {
+    text(ctx, "PIP'S JOURNEY ACROSS FOUR MARSH WORLDS TO DUSKSTAR NEXUS", W / 2, 64, {
       color: "#d8e88c",
       size: 7,
       align: "center",
     });
-    text(ctx, "6 STAGES  |  SUNMARSH  -  THUNDERMARSH STORM CHAPTER", W / 2, 78, {
+    text(ctx, "12 STAGES  |  SUNMARSH - THUNDERMARSH - GLASSWATER - DUSKSTAR", W / 2, 75, {
       color: "#9ff0ff",
+      size: 6,
+      align: "center",
+    });
+    text(ctx, `CYCLE ${cycle}  |  A ECHO  |  B RIPPLE`, W / 2, 86, {
+      color: cycle > 1 ? "#ffe27a" : "#a8e6a0",
       size: 7,
       align: "center",
     });
@@ -3228,23 +4679,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 14, 136, W - 28, 42, "rgba(5,14,18,0.58)");
     rect(ctx, 14, 136, W - 28, 1, "#2c5f66");
     rect(ctx, 14, 177, W - 28, 1, "#2c5f66");
-    text(ctx, "Pip the frog crosses Sunmarsh to Moonlit Grove, then", W / 2, 141, {
+    text(ctx, "Pip the frog crosses Sunmarsh, stormy Thundermarsh,", W / 2, 141, {
       color: "#f4f1d0",
       size: 7,
       align: "center",
     });
-    text(ctx, "storm tides rise over Thundermarsh. Hop leaves, logs and", W / 2, 152, {
+    text(ctx, "mirror-bright Glasswater and twilight Duskstar Fen.", W / 2, 152, {
       color: "#e8e6c8",
       size: 7,
       align: "center",
     });
-    text(ctx, "turtles. B Ripple scares hazards; D-pad alone still clears!", W / 2, 163, {
+    text(ctx, "A Echo pauses hazards; B Ripple parries. D-pad alone clears!", W / 2, 163, {
       color: "#e8e6c8",
       size: 7,
       align: "center",
     });
 
-    text(ctx, "D-PAD HOP   B RIPPLE   START PAUSE", W / 2, 183, {
+    text(ctx, "D-PAD HOP   A ECHO   B RIPPLE   START PAUSE", W / 2, 183, {
       color: "#a8e6a0",
       size: 7,
       align: "center",
@@ -3336,38 +4787,43 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, Math.round(fx), Math.round(fy), 2, 2, glow ? "#fff38a" : "#c8ff7a");
     }
 
-    // Ending story panel (World 2 clear / reward / next-world hook).
+    // Campaign epilogue panel (World 4 clear / reward / next-cycle hook).
     rect(ctx, 20, 9, W - 40, 94, "rgba(6,10,24,0.84)");
-    rect(ctx, 20, 9, W - 40, 2, "#9ff0ff");
-    rect(ctx, 20, 101, W - 40, 2, "#9ff0ff");
-    rect(ctx, 20, 9, 2, 94, "#9ff0ff");
-    rect(ctx, W - 22, 9, 2, 94, "#9ff0ff");
-    text(ctx, "STORMCROWN CALMED", W / 2, 16, { color: "#e8ecff", size: 14, align: "center" });
-    text(ctx, "CHAPTER COMPLETE - WORLD 2 CLEAR", W / 2, 34, { color: "#9ff0ff", size: 8, align: "center" });
-    text(ctx, "Pip breaks Tidewarden Mireclaw's Stormcrown as the tide falls.", W / 2, 48, {
+    rect(ctx, 20, 9, W - 40, 2, "#ffe9a8");
+    rect(ctx, 20, 101, W - 40, 2, "#ffe9a8");
+    rect(ctx, 20, 9, 2, 94, "#ffe9a8");
+    rect(ctx, W - 22, 9, 2, 94, "#ffe9a8");
+    text(ctx, "DUSKSTAR NEXUS RESTORED", W / 2, 16, { color: "#f4f8ff", size: 13, align: "center" });
+    text(ctx, `CAMPAIGN COMPLETE - CYCLE ${cycle}`, W / 2, 34, { color: "#ffe9a8", size: 8, align: "center" });
+    text(ctx, "Pip defeats Duskmaw Nyxara and claims the Duskstar Lotus.", W / 2, 48, {
       color: "#f4f1d0",
       size: 7,
       align: "center",
     });
-    text(ctx, "The Storm Lotus reward grants +1 life and +2000 bonus.", W / 2, 60, {
+    text(ctx, "EPILOGUE: Sunmarsh, Thundermarsh, Glasswater and Duskstar Fen", W / 2, 60, {
       color: "#f4f1d0",
       size: 7,
       align: "center",
     });
-    text(ctx, "Beyond Thundermarsh, the glasswater horizon glows... World 3!", W / 2, 72, {
+    text(ctx, "sing as one. Pip's Warden light returns to Moonlit Grove.", W / 2, 72, {
       color: "#e8e6c8",
       size: 7,
       align: "center",
     });
-    text(ctx, `REWARD: STORM LOTUS  |  BONUS +2000  |  FINAL SCORE ${score}`, W / 2, 88, {
+    text(ctx, `REWARD: DUSKSTAR LOTUS  |  LIVES ${lives}  |  FINAL SCORE ${score}`, W / 2, 88, {
       color: "#ffe27a",
-      size: 7,
+      size: 6,
       align: "center",
     });
 
-    text(ctx, `FINAL SCORE ${score}`, W / 2, 222, {
+    text(ctx, `CYCLE ${cycle} CLEAR - NEXT: CYCLE ${nextCycle(cycle)} AT 1-1`, W / 2, 213, {
+      color: "#a8ffd8",
+      size: 7,
+      align: "center",
+    });
+    text(ctx, `FINAL SCORE ${score}`, W / 2, 225, {
       color: "#ffe27a",
-      size: 10,
+      size: 9,
       align: "center",
     });
   };
@@ -3410,7 +4866,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           ? `CONTINUE ${cfg.world}-${cfg.stage}`
           : `STAGE 1-1/${LEVELS_TOTAL}`;
     } else if (state === "won") {
-      label = "WORLD 2 CLEAR";
+      label = `CAMPAIGN CLEAR - CYCLE ${cycle}`;
     } else if (state === "over") {
       label = `STAGE ${cfg.world}-${cfg.stage}`;
     } else {
@@ -3418,7 +4874,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const rivalName = cfg.rivalName || cfg.bossName || "";
       if (rivalName) {
         const shortRival = rivalName.split(" ").pop().toUpperCase();
-        label += ` ${shortRival} ${rivalHp}/${cfg.rivalQuota || cfg.bossQuota}`;
+        label += ` ${shortRival} ${rivalHp}/${rivalMaxHp}`;
+        if (bossPhaseCount > 1) label += ` P${bossPhase}/${bossPhaseCount}`;
       }
     }
     return {
@@ -3430,6 +4887,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       stage: cfg.stage,
       worldName: cfg.worldName,
       stageName: cfg.stageName,
+      cycle,
       lives,
       time: Math.max(0, Math.round(timeLeft * 10) / 10),
       label,
@@ -3441,8 +4899,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state === "title") {
       return titleCheckpoint ? { ...titleCheckpoint } : null;
     }
-    if (state === "won") return null;
-    if (!stageCheckpoint) return null;
+    if (state === "won") {
+      return postWinCheckpoint ? { ...postWinCheckpoint } : null;
+    }
+    if (!stageCheckpoint) {
+      return postWinCheckpoint ? { ...postWinCheckpoint } : null;
+    }
     return { ...stageCheckpoint };
   };
 

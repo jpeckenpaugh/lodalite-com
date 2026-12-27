@@ -1,16 +1,21 @@
 // LDL-015 Sky Lancers
 // "Sky Lancers — wind-rider Kestrel dueling the Clockwork Aviary."
 //
-// Six skies across two worlds: World 1 (Sunlit Cliffs, Storm Spire, Eclipse
-// Roost) and World 2 Monsoon Reach (Jade Terraces, Cyclone Gate, Sovereign
-// Rookery). World 2 introduces the X Talon Dash mastery verb for aerial duels.
+// Twelve skies across four worlds: World 1 Clockwork Skies (Sunlit Cliffs,
+// Storm Spire, Eclipse Roost), World 2 Monsoon Reach (Jade Terraces, Cyclone
+// Gate, Sovereign Rookery), World 3 Aurora Stratosphere (Frostline Ridge,
+// Rimefall Aerie, Aurora Throne) and World 4 Zenith Stronghold (Thunder
+// Gauntlet, Sable's Last Stand, Zenith Rookery). World 2 introduces the X Talon
+// Dash mastery verb; World 3 adds Y Talon Ward. Both are optional; D-pad + A/B
+// clears the full campaign. Clear all twelve stages to advance Cycles.
 //
 // Controls: D-pad Left/Right lean, A flaps (tap/hold), B dives as a strike,
-// X talons forward as a short dueling dash (World 2; optional mastery verb).
-// Fly above a rival and hit it while descending or diving to knock it out of
-// the sky. Touching a rival/hazard/cloud from the side or below, or falling
-// into the spike bank, costs a life (three lives; Feather Shield absorbs one
-// hit). Collect floating feather orbs for powers. Clear all six stages to win.
+// X talons forward as a short dueling dash (World 2+; optional mastery),
+// Y raises Talon Ward (World 3+; guarded pulse, optional mastery). Fly above a
+// rival and hit it while descending or diving to knock it out of the sky.
+// Touching a rival/hazard/cloud from the side or below, or falling into the
+// spike bank, costs a life (three lives; Feather Shield absorbs one hit).
+// Collect floating feather orbs for powers.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
@@ -30,6 +35,7 @@ const DOWN = BUTTON_BITS.DOWN;
 const A = BUTTON_BITS.A;
 const B = BUTTON_BITS.B;
 const X = BUTTON_BITS.X;
+const Y = BUTTON_BITS.Y;
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
@@ -55,10 +61,14 @@ const TALON_TIME = 0.22;
 const TALON_COOLDOWN = 0.95;
 const TALON_RANGE_X = 52;
 const TALON_RANGE_Y = 20;
+const WARD_TIME = 0.5;
+const WARD_COOLDOWN = 2.4;
+const WARD_RADIUS = 48;
+const WARD_INVULN = 0.8;
 
 const START_LIVES = 3;
 const MAX_LIVES = 9;
-const TOTAL_LEVELS = 6;
+const TOTAL_LEVELS = 12;
 const PLAYER_HH = 6;
 
 const HIT_HOLD_TIME = 1.35;
@@ -72,6 +82,57 @@ const CAMPAIGN_SKIP_DELAY = 0.8;
 const WORLD_NAMES = {
   1: "CLOCKWORK SKIES",
   2: "MONSOON REACH",
+  3: "AURORA STRATOSPHERE",
+  4: "ZENITH STRONGHOLD",
+};
+
+// World-clear cards for Worlds 1-3. World 4 ends in the campaign beat.
+const WORLD_CLEARS = {
+  1: {
+    title: "WORLD 1 CLEAR",
+    subtitle: "CLOCKWORK SKIES FREED",
+    lines: [
+      "The Clockwork Aviary falls silent on all three winds.",
+      "Kestrel frees Sunlit Cliffs, Storm Spire and Eclipse Roost.",
+      "Far south, storm clouds gather over Monsoon Reach.",
+    ],
+    nextLine: "NEXT: WORLD 2 — MONSOON REACH · 2-1 JADE TERRACES",
+    verbLine: "NEW VERB: X TALON DASH",
+    accent: "#a8f0c4",
+    prompt: "A / B / X  FLY SOUTH",
+    wait: "THE STORM GATHERS...",
+    message: "World 1 clear — the Clockwork Aviary falls silent.",
+  },
+  2: {
+    title: "WORLD 2 CLEAR",
+    subtitle: "MONSOON REACH CLEARED",
+    lines: [
+      "The Monsoon Matriarch falls and the storm eye closes.",
+      "Jade Terraces, Cyclone Gate and Sovereign Rookery breathe free.",
+      "Beyond the monsoon, the air thins into the Aurora Stratosphere.",
+    ],
+    nextLine: "NEXT: WORLD 3 — AURORA STRATOSPHERE · 3-1 FROSTLINE RIDGE",
+    verbLine: "NEW VERB: Y TALON WARD",
+    accent: "#c9f0ff",
+    prompt: "A / B / X / Y  ASCEND",
+    wait: "THE AIR THINS...",
+    message: "World 2 clear — the storm eye closes; the monsoon winds bow to Kestrel.",
+  },
+  3: {
+    title: "WORLD 3 CLEAR",
+    subtitle: "AURORA STRATOSPHERE CLEARED",
+    lines: [
+      "The Aurora Archon falls; her Aurora Key opens the storm stair.",
+      "Frostline Ridge, Rimefall Aerie and Aurora Throne shine clear.",
+      "Ahead waits the Zenith Stronghold — the Aviary's final rookery.",
+    ],
+    nextLine: "NEXT: WORLD 4 — ZENITH STRONGHOLD · 4-1 THUNDER GAUNTLET",
+    verbLine: "GAUNTLET, REMATCH & THE CLOCKWORK SOVEREIGN",
+    accent: "#ffb86b",
+    prompt: "A / B / X / Y  ENTER THE STRONGHOLD",
+    wait: "THE STRONGHOLD LOOMS...",
+    message: "World 3 clear — the Aurora Archon falls and the Aurora Key opens the storm stair.",
+  },
 };
 
 const SPAWN_X = 56;
@@ -84,7 +145,7 @@ const X2_TIME = 12;
 const SLOW_TIME = 8;
 
 const ENDING_MESSAGE =
-  "The Monsoon Matriarch falls; the Clockwork Aviary and the monsoon storms bow to Kestrel.";
+  "The Clockwork Sovereign falls; the Aviary's cage breaks and four skies open to Kestrel.";
 const OVER_MESSAGE =
   "Wings clipped — the storm still cages the clouds.";
 
@@ -310,6 +371,179 @@ const PAL_W2_ESCORT = {
   e: "#ff8f6b",
   o: "#c99444",
 };
+const PAL_FROST_SCOUT = {
+  g: "#0f2a45",
+  G: "#bfefff",
+  W: "#e8fbff",
+  w: "#8fc9e8",
+  e: "#ffe17a",
+  o: "#7fd0ff",
+};
+const PAL_FROST_SCOUT_2 = {
+  g: "#1a2a5a",
+  G: "#ffe4a8",
+  W: "#d6e8ff",
+  w: "#7fa0e0",
+  e: "#fff1a8",
+  o: "#a8c8ff",
+};
+const PAL_FROST_VULTURE = {
+  a: "#12243c",
+  A: "#5a86a8",
+  W: "#d8f2ff",
+  w: "#8fc0dc",
+  e: "#ffd447",
+  o: "#9fd8f0",
+};
+const PAL_FROST_VULTURE_HURT = {
+  a: "#f2fbff",
+  A: "#ffffff",
+  W: "#ffffff",
+  w: "#e2f4ff",
+  e: "#ffffff",
+  o: "#fff4e0",
+};
+const PAL_VESPER = {
+  a: "#10203c",
+  A: "#2f5f8a",
+  W: "#bfeaff",
+  w: "#4f8ab8",
+  g: "#ffe17a",
+  G: "#fff6d8",
+  e: "#ff7fa8",
+  o: "#ffcf6b",
+};
+const PAL_VESPER_HURT = {
+  a: "#f2fbff",
+  A: "#ffffff",
+  W: "#ffffff",
+  w: "#d8f0ff",
+  g: "#ffffff",
+  G: "#ffffff",
+  e: "#ffffff",
+  o: "#fff4e0",
+};
+const PAL_ARCHON = {
+  a: "#14143a",
+  A: "#3f4fa8",
+  W: "#9fe8ff",
+  w: "#4f6fc8",
+  g: "#ffe17a",
+  G: "#fff6d8",
+  e: "#ff7fb0",
+  o: "#ffcf6b",
+};
+const PAL_ARCHON_HURT = {
+  a: "#f2fbff",
+  A: "#ffffff",
+  W: "#ffffff",
+  w: "#d8ecff",
+  g: "#ffffff",
+  G: "#ffffff",
+  e: "#ffffff",
+  o: "#fff4e0",
+};
+const PAL_GATE_SCOUT = {
+  g: "#2a1a2e",
+  G: "#ffb86b",
+  W: "#e8c0d8",
+  w: "#8a5a8a",
+  e: "#ffd76b",
+  o: "#ff9f43",
+};
+const PAL_GATE_VULTURE = {
+  a: "#241826",
+  A: "#6a4a5a",
+  W: "#d8b8c8",
+  w: "#8a6878",
+  e: "#ffd447",
+  o: "#c98a6a",
+};
+const PAL_GATE_BOMBER = {
+  a: "#3a1620",
+  A: "#b84a3a",
+  W: "#ffb07a",
+  w: "#ff8a5a",
+  e: "#fff1a8",
+  o: "#ffe27a",
+  g: "#ffd447",
+  G: "#fff1a8",
+};
+const PAL_SABLE_STORM = {
+  a: "#12222c",
+  A: "#1f5a66",
+  W: "#ffe17a",
+  w: "#2f8a8a",
+  g: "#ff9f5a",
+  G: "#fff1c4",
+  e: "#ff6b4a",
+  o: "#ffb347",
+};
+const PAL_SABLE_ESCORT = {
+  a: "#1a2630",
+  A: "#3f6a78",
+  W: "#ffd76b",
+  w: "#8a8a5a",
+  e: "#ff8f5a",
+  o: "#d9b04a",
+};
+const PAL_SOVEREIGN = {
+  a: "#1a0c2a",
+  A: "#5a2a7a",
+  W: "#ffd76b",
+  w: "#b07a2a",
+  g: "#ff6b4a",
+  G: "#fff1c4",
+  e: "#ff5d7a",
+  o: "#ffb347",
+};
+const PAL_SOVEREIGN_HURT = {
+  a: "#fff6e8",
+  A: "#ffffff",
+  W: "#ffffff",
+  w: "#fff0d0",
+  g: "#ffffff",
+  G: "#ffffff",
+  e: "#ffffff",
+  o: "#fff4e0",
+};
+const PAL_ZENITH_ESCORT = {
+  g: "#1a1028",
+  G: "#ffd76b",
+  W: "#c9a7ff",
+  w: "#7a5aa8",
+  e: "#ff6b4a",
+  o: "#c98a5a",
+};
+
+const SPR_SOVEREIGN_A = [
+  "..gg........gg..",
+  ".gGGg..aa..gGGg.",
+  "gGWWGgaAAagGWWGg",
+  ".gWWWWWWWWWWWWg.",
+  "..gWWWWWWWWWWg..",
+  "..agWWWWWWWWga..",
+  "...agWWWWWWga...",
+  "....aWWWWWWa....",
+  "....agWWWWga....",
+  "....oo.aa.oo....",
+  "...oo..aa..oo...",
+  "..oo...gg...oo..",
+];
+const SPR_SOVEREIGN_B = [
+  "...gg......gg...",
+  "..gGGg.aa.gGGg..",
+  ".gGWWGgAAgGWWGg.",
+  "..gWWWWWWWWWWg..",
+  "...gWWWWWWWWg...",
+  "..agWWWWWWWWga..",
+  "..agWWWWWWWWga..",
+  "....gWWWWWWg....",
+  "....agWWWWga....",
+  "....oo.aa.oo....",
+  "...oo..aa..oo...",
+  "..oo...gg...oo..",
+];
 
 const PLAYER_COLORS = ["#bfe4ff", "#f7f3e3", "#ffd76b", "#ff9f43"];
 
@@ -756,6 +990,417 @@ const LEVELS = [
       },
     ],
   },
+  {
+    world: 3,
+    stage: 1,
+    key: "frost",
+    kind: "ridge",
+    weather: "frost",
+    name: "FROSTLINE RIDGE",
+    subtitle: "Thin air, keen ice, a new ward",
+    introStory: "Icy ridge scouts guard the climb; try Y TALON WARD on the ward wisp.",
+    clearStory: "The frost scouts wheel away and the ridge falls quiet.",
+    objective: "DEFEAT 3 FROST SCOUTS · TRY Y WARD",
+    tutorialWard: true,
+    skyBands: ["#173b5e", "#22547a", "#327196", "#4a94b0", "#74b8c9", "#a7d6dd", "#d6ecea", "#f4f6ee"],
+    accent: "#a8e6ff",
+    hudBg: "#0a1d32",
+    hudLine: "#3f6f96",
+    floorMain: "#5f8ca3",
+    floorDark: "#122235",
+    spikeA: "#7fb3c8",
+    spikeB: "#b6e0ec",
+    peakColors: ["#2f5f7c", "#3f7a96", "#244a64", "#5c9ab2"],
+    peakShade: "#163348",
+    cloudColor: "#e8f6ff",
+    cloudDark: "#8fb8d0",
+    cloudHighlight: "#ffffff",
+    updraftTint: "rgba(168,230,255,0.10)",
+    updraftEdge: "rgba(168,230,255,0.38)",
+    updraftStreak: "#d8f4ff",
+    warnColor: "#ffe36b",
+    boltGlow: "rgba(168,230,255,0.55)",
+    shadow: "rgba(8,22,38,0.30)",
+    pickupInterval: 4.4,
+    dropChance: 0.50,
+    updrafts: [
+      { x: 42, w: 40, top: 100, bottom: FLOOR_Y, lift: 445 },
+      { x: 140, w: 42, top: 112, bottom: FLOOR_Y, lift: 450 },
+      { x: 238, w: 44, top: 98, bottom: FLOOR_Y, lift: 462 },
+    ],
+    clouds: [
+      { x: 100, baseY: 92, w: 42, h: 15, vx: 24, phase: 0.7 },
+    ],
+    lightning: null,
+    gusts: { interval: 5.6, strength: 74, duration: 1.3 },
+    startOrbs: [
+      { x: 150, y: 86, type: "shield" },
+      { x: 244, y: 112, type: "rapid" },
+      { x: 88, y: 146, type: "twin" },
+    ],
+    enemies: [
+      {
+        type: "scout", homeX: 226, center: 86, amp: 24, omega: 1.5, phase: 0.4,
+        speed: 72, dir: -1, palette: PAL_FROST_SCOUT,
+        colors: ["#bfefff", "#8fc9e8", "#e8fbff", "#7fd0ff"],
+      },
+      {
+        type: "scout", homeX: 252, center: 134, amp: 20, omega: 1.3, phase: 1.8,
+        speed: 54, dir: 1, palette: PAL_FROST_SCOUT_2,
+        colors: ["#d6e8ff", "#7fa0e0", "#ffe4a8", "#a8c8ff"],
+      },
+      {
+        type: "scout", homeX: 204, center: 112, amp: 26, omega: 1.7, phase: 3.1,
+        speed: 80, dir: -1, palette: PAL_FROST_SCOUT,
+        colors: ["#bfefff", "#8fc9e8", "#e8fbff", "#7fd0ff"],
+      },
+    ],
+  },
+  {
+    world: 3,
+    stage: 2,
+    key: "aerie",
+    kind: "aerie",
+    weather: "blizzard",
+    name: "RIMEFALL AERIE",
+    subtitle: "Rime-Captain Vesper bars the climb",
+    introStory: "Rime-Captain Vesper and her frost vultures guard the frozen aerie.",
+    clearStory: "Vesper's ice banner shatters; Rimefall Aerie opens to the stratosphere.",
+    objective: "DEFEAT RIME-CAPTAIN VESPER & HER VULTURES",
+    skyBands: ["#101a36", "#172648", "#20345c", "#2c4672", "#3d5d88", "#567a9e", "#7ea0b8", "#b6ced8"],
+    accent: "#c9f0ff",
+    hudBg: "#081124",
+    hudLine: "#3c5a86",
+    floorMain: "#4a6a8a",
+    floorDark: "#0b1528",
+    spikeA: "#6f96b8",
+    spikeB: "#a9cde2",
+    peakColors: ["#1f3354", "#2a4368", "#182a48", "#36547c"],
+    peakShade: "#0c1830",
+    cloudColor: "#cfe0f2",
+    cloudDark: "#6f86a6",
+    cloudHighlight: "#ffffff",
+    updraftTint: "rgba(201,240,255,0.10)",
+    updraftEdge: "rgba(201,240,255,0.38)",
+    updraftStreak: "#e8fbff",
+    warnColor: "#ffe36b",
+    boltGlow: "rgba(201,240,255,0.6)",
+    shadow: "rgba(4,10,24,0.36)",
+    pickupInterval: 4.0,
+    dropChance: 0.54,
+    updrafts: [
+      { x: 42, w: 42, top: 96, bottom: FLOOR_Y, lift: 465 },
+      { x: 140, w: 40, top: 108, bottom: FLOOR_Y, lift: 455 },
+      { x: 244, w: 44, top: 100, bottom: FLOOR_Y, lift: 470 },
+    ],
+    clouds: [
+      { x: 72, baseY: 108, w: 46, h: 17, vx: 34, phase: 1.0 },
+      { x: 212, baseY: 70, w: 48, h: 18, vx: -30, phase: 2.8 },
+    ],
+    lightning: { interval: 5.0, warn: 0.82, active: 0.22, count: 1 },
+    gusts: { interval: 5.2, strength: 86, duration: 1.4 },
+    startOrbs: [
+      { x: 150, y: 92, type: "shield" },
+      { x: 92, y: 146, type: "twin" },
+      { x: 246, y: 110, type: "slow" },
+    ],
+    enemies: [
+      {
+        type: "rival", homeX: 232, homeY: 88, speed: 44, dir: -1,
+        hp: 10, phase: 0.4, name: "VESPER", hudName: "VESPER",
+        defeatToast: "VESPER DOWN!", phase2Msg: "VESPER: RIME EDGE!", phase3Msg: "VESPER: WHITEOUT!",
+        palette: PAL_VESPER, hurtPalette: PAL_VESPER_HURT,
+        colors: ["#bfeaff", "#4f8ab8", "#ffe17a", "#ffffff"],
+      },
+      {
+        type: "vulture", homeX: 170, center: 118, amp: 18, omega: 1.3, phase: 0.8,
+        speed: 54, dir: 1, hp: 2, palette: PAL_FROST_VULTURE, hurtPalette: PAL_FROST_VULTURE_HURT,
+        colors: ["#d8f2ff", "#8fc0dc", "#9fd8f0", "#ffd447"],
+      },
+      {
+        type: "vulture", homeX: 272, center: 138, amp: 20, omega: 1.45, phase: 2.5,
+        speed: 58, dir: -1, hp: 2, palette: PAL_FROST_VULTURE, hurtPalette: PAL_FROST_VULTURE_HURT,
+        colors: ["#d8f2ff", "#8fc0dc", "#9fd8f0", "#ffd447"],
+      },
+    ],
+  },
+  {
+    world: 3,
+    stage: 3,
+    key: "throne",
+    kind: "throne",
+    weather: "stratosphere",
+    name: "AURORA THRONE",
+    subtitle: "Crown of the Aurora Archon",
+    introStory: "The Aurora Archon unfolds her ice-crystal wings above the stratosphere throne.",
+    clearStory: "The Archon's crown cracks; her Aurora Key falls to Kestrel, opening the way to the Zenith Stronghold.",
+    objective: "DEFEAT THE AURORA ARCHON",
+    skyBands: ["#0a0c2c", "#111840", "#1a2458", "#253474", "#354a92", "#4e6bb0", "#7b94c8", "#c4d6e8"],
+    accent: "#8fe8ff",
+    hudBg: "#070a22",
+    hudLine: "#3a4a88",
+    floorMain: "#2f3f7a",
+    floorDark: "#080b20",
+    spikeA: "#4c60a8",
+    spikeB: "#7c94d8",
+    peakColors: ["#141a44", "#1d2860", "#10143a", "#2a3878"],
+    peakShade: "#080c24",
+    cloudColor: "#8fa4d8",
+    cloudDark: "#3c4a82",
+    cloudHighlight: "#d8e8ff",
+    updraftTint: "rgba(143,232,255,0.10)",
+    updraftEdge: "rgba(143,232,255,0.38)",
+    updraftStreak: "#c8f4ff",
+    warnColor: "#ffe17a",
+    boltGlow: "rgba(143,232,255,0.6)",
+    shadow: "rgba(3,4,18,0.42)",
+    pickupInterval: 3.9,
+    dropChance: 0.56,
+    updrafts: [
+      { x: 44, w: 42, top: 100, bottom: FLOOR_Y, lift: 455 },
+      { x: 234, w: 42, top: 108, bottom: FLOOR_Y, lift: 460 },
+    ],
+    clouds: [
+      { x: 72, baseY: 114, w: 46, h: 18, vx: 32, phase: 1.2 },
+      { x: 206, baseY: 66, w: 50, h: 19, vx: -26, phase: 3.0 },
+    ],
+    lightning: null,
+    gusts: { interval: 5.4, strength: 86, duration: 1.4 },
+    startOrbs: [
+      { x: 150, y: 96, type: "shield" },
+      { x: 92, y: 148, type: "twin" },
+      { x: 244, y: 110, type: "slow" },
+    ],
+    enemies: [
+      {
+        type: "boss", homeX: 238, homeY: 90, speed: 40, dir: -1,
+        hp: 16, phase: 0.3, name: "AURORA ARCHON", hudName: "ARCHON",
+        defeatToast: "ARCHON DOWN!", phase2Msg: "FROST CROWN OPENS!", phase3Msg: "AURORA FURY!",
+        palette: PAL_ARCHON, hurtPalette: PAL_ARCHON_HURT,
+        colors: ["#9fe8ff", "#3f4fa8", "#ffe17a", "#ff7fb0"],
+      },
+      {
+        type: "scout", homeX: 164, center: 74, amp: 18, omega: 1.85, phase: 0.7,
+        speed: 70, dir: 1, palette: PAL_FROST_SCOUT,
+        colors: ["#bfefff", "#8fc9e8", "#e8fbff", "#7fd0ff"],
+      },
+      {
+        type: "scout", homeX: 272, center: 132, amp: 20, omega: 1.65, phase: 2.6,
+        speed: 76, dir: -1, palette: PAL_FROST_SCOUT_2,
+        colors: ["#d6e8ff", "#7fa0e0", "#ffe4a8", "#a8c8ff"],
+      },
+    ],
+  },
+  {
+    world: 4,
+    stage: 1,
+    key: "gauntlet",
+    kind: "gauntlet",
+    weather: "tempest",
+    name: "THUNDER GAUNTLET",
+    subtitle: "Storm the Zenith Stronghold gate",
+    introStory: "The Stronghold gate spits sentinels and dive-bombers through the storm wall.",
+    clearStory: "The gate sentinels fall; the inner ramparts lie ahead.",
+    objective: "RUN THE GAUNTLET · DEFEAT 5 SENTINELS",
+    skyBands: ["#1a1426", "#241a34", "#332242", "#473050", "#5e415e", "#7a5568", "#9b6f72", "#c7987e"],
+    accent: "#ffb86b",
+    hudBg: "#0d0a18",
+    hudLine: "#5a436c",
+    floorMain: "#5a4650",
+    floorDark: "#120e1c",
+    spikeA: "#7a5e66",
+    spikeB: "#b08a80",
+    peakColors: ["#2a2238", "#392e4c", "#1e182c", "#4b3c5e"],
+    peakShade: "#120e1e",
+    cloudColor: "#7a688c",
+    cloudDark: "#3b304c",
+    cloudHighlight: "#b6a0c8",
+    updraftTint: "rgba(255,184,107,0.10)",
+    updraftEdge: "rgba(255,184,107,0.38)",
+    updraftStreak: "#ffe0b8",
+    warnColor: "#ffe36b",
+    boltGlow: "rgba(255,200,140,0.6)",
+    shadow: "rgba(6,4,14,0.40)",
+    pickupInterval: 3.8,
+    dropChance: 0.58,
+    updrafts: [
+      { x: 44, w: 42, top: 98, bottom: FLOOR_Y, lift: 465 },
+      { x: 224, w: 44, top: 102, bottom: FLOOR_Y, lift: 470 },
+    ],
+    clouds: [
+      { x: 86, baseY: 70, w: 48, h: 18, vx: 30, phase: 0.8 },
+      { x: 208, baseY: 128, w: 44, h: 17, vx: -32, phase: 2.4 },
+    ],
+    lightning: { interval: 4.6, warn: 0.82, active: 0.22, count: 1 },
+    gusts: { interval: 5.6, strength: 86, duration: 1.4 },
+    startOrbs: [
+      { x: 150, y: 90, type: "shield" },
+      { x: 92, y: 146, type: "twin" },
+      { x: 244, y: 108, type: "rapid" },
+    ],
+    enemies: [
+      {
+        type: "scout", homeX: 228, center: 88, amp: 22, omega: 1.6, phase: 0.4,
+        speed: 76, dir: -1, palette: PAL_GATE_SCOUT,
+        colors: ["#e8c0d8", "#8a5a8a", "#ffb86b", "#ff9f43"],
+      },
+      {
+        type: "vulture", homeX: 196, center: 132, amp: 18, omega: 1.3, phase: 1.1,
+        speed: 56, dir: 1, hp: 2, palette: PAL_GATE_VULTURE,
+        colors: ["#d8b8c8", "#8a6878", "#c98a6a", "#ffd447"],
+      },
+      {
+        type: "bomber", homeX: 256, baseY: 70, amp: 7, speed: 78, dir: -1,
+        bombTimer: 1.9, phase: 0.8, palette: PAL_GATE_BOMBER,
+        colors: ["#ffb07a", "#b84a3a", "#ffd447", "#fff1a8"],
+      },
+      {
+        type: "scout", homeX: 264, center: 116, amp: 20, omega: 1.7, phase: 3.0,
+        speed: 82, dir: -1, palette: PAL_GATE_SCOUT,
+        colors: ["#e8c0d8", "#8a5a8a", "#ffb86b", "#ff9f43"],
+      },
+      {
+        type: "vulture", homeX: 178, center: 84, amp: 20, omega: 1.4, phase: 2.2,
+        speed: 58, dir: 1, hp: 2, palette: PAL_GATE_VULTURE,
+        colors: ["#d8b8c8", "#8a6878", "#c98a6a", "#ffd447"],
+      },
+    ],
+  },
+  {
+    world: 4,
+    stage: 2,
+    key: "rematch",
+    kind: "rampart",
+    weather: "gale",
+    name: "SABLE'S LAST STAND",
+    subtitle: "Rematch on the storm ramparts",
+    introStory: "Sable the Gale returns with storm-forged wings and two honor vultures.",
+    clearStory: "Sable yields the ramparts; only the Zenith Rookery's crown remains.",
+    objective: "REMATCH: DEFEAT SABLE THE GALE",
+    skyBands: ["#0a1c2a", "#102c3a", "#183e4c", "#225460", "#307078", "#4a9094", "#78b2aa", "#bad8c6"],
+    accent: "#ffd76b",
+    hudBg: "#081820",
+    hudLine: "#2f6a72",
+    floorMain: "#2c5a62",
+    floorDark: "#08141c",
+    spikeA: "#3f6f78",
+    spikeB: "#6fa6a2",
+    peakColors: ["#12303c", "#1a404c", "#0c2430", "#24525c"],
+    peakShade: "#081820",
+    cloudColor: "#8fb8b4",
+    cloudDark: "#3a5f66",
+    cloudHighlight: "#d8f0e8",
+    updraftTint: "rgba(255,215,107,0.10)",
+    updraftEdge: "rgba(255,215,107,0.38)",
+    updraftStreak: "#ffe9b8",
+    warnColor: "#ffe36b",
+    boltGlow: "rgba(255,215,107,0.55)",
+    shadow: "rgba(4,14,18,0.40)",
+    pickupInterval: 3.8,
+    dropChance: 0.58,
+    updrafts: [
+      { x: 42, w: 42, top: 96, bottom: FLOOR_Y, lift: 470 },
+      { x: 240, w: 44, top: 104, bottom: FLOOR_Y, lift: 475 },
+    ],
+    clouds: [
+      { x: 76, baseY: 112, w: 46, h: 17, vx: 32, phase: 1.0 },
+      { x: 212, baseY: 68, w: 48, h: 18, vx: -30, phase: 2.8 },
+    ],
+    lightning: { interval: 5.2, warn: 0.82, active: 0.22, count: 1 },
+    gusts: { interval: 5.0, strength: 92, duration: 1.5 },
+    startOrbs: [
+      { x: 150, y: 92, type: "shield" },
+      { x: 92, y: 148, type: "twin" },
+      { x: 246, y: 110, type: "slow" },
+    ],
+    enemies: [
+      {
+        type: "rival", homeX: 232, homeY: 86, speed: 46, dir: -1,
+        hp: 12, phase: 0.4, name: "SABLE", hudName: "SABLE",
+        defeatToast: "SABLE YIELDS!", phase2Msg: "SABLE: GALE STORM!", phase3Msg: "SABLE: LAST STAND!",
+        palette: PAL_SABLE_STORM, hurtPalette: PAL_SABLE_HURT,
+        colors: ["#ffe17a", "#2f6b7a", "#fff1c4", "#ff8f5a"],
+      },
+      {
+        type: "vulture", homeX: 172, center: 116, amp: 18, omega: 1.3, phase: 0.9,
+        speed: 54, dir: 1, hp: 2, palette: PAL_W2_ESCORT,
+        colors: ["#a8e6d8", "#4f9aa8", "#ffd76b", "#ff8f6b"],
+      },
+      {
+        type: "vulture", homeX: 274, center: 138, amp: 20, omega: 1.45, phase: 2.5,
+        speed: 58, dir: -1, hp: 2, palette: PAL_SABLE_ESCORT,
+        colors: ["#ffd76b", "#8a8a5a", "#d9b04a", "#ff8f5a"],
+      },
+    ],
+  },
+  {
+    world: 4,
+    stage: 3,
+    key: "zenith",
+    kind: "stronghold",
+    weather: "zenith",
+    name: "ZENITH ROOKERY",
+    subtitle: "Crown of the Clockwork Sovereign",
+    introStory: "The Clockwork Sovereign rises over the final rookery, its three-phase crown wheeling.",
+    clearStory: "The Sovereign's great gear-heart stops; the Aviary's cage of storms breaks open.",
+    objective: "DEFEAT THE CLOCKWORK SOVEREIGN",
+    skyBands: ["#08060f", "#110b1c", "#1b1029", "#28163a", "#3c1e4e", "#582a62", "#7e3c72", "#b8667a"],
+    accent: "#ffd76b",
+    hudBg: "#080512",
+    hudLine: "#4a3460",
+    floorMain: "#3a2548",
+    floorDark: "#080510",
+    spikeA: "#5a3668",
+    spikeB: "#8a5a94",
+    peakColors: ["#1a1230", "#251a40", "#120c22", "#332350"],
+    peakShade: "#080512",
+    cloudColor: "#6a4a80",
+    cloudDark: "#332048",
+    cloudHighlight: "#a888c0",
+    updraftTint: "rgba(255,215,107,0.10)",
+    updraftEdge: "rgba(255,215,107,0.38)",
+    updraftStreak: "#ffe6c0",
+    warnColor: "#ffe36b",
+    boltGlow: "rgba(255,200,140,0.65)",
+    shadow: "rgba(2,2,10,0.46)",
+    pickupInterval: 3.6,
+    dropChance: 0.60,
+    updrafts: [
+      { x: 44, w: 42, top: 100, bottom: FLOOR_Y, lift: 455 },
+      { x: 234, w: 42, top: 108, bottom: FLOOR_Y, lift: 460 },
+    ],
+    clouds: [
+      { x: 72, baseY: 114, w: 46, h: 18, vx: 32, phase: 1.2 },
+      { x: 206, baseY: 66, w: 50, h: 19, vx: -26, phase: 3.0 },
+    ],
+    lightning: { interval: 5.0, warn: 0.8, active: 0.22, count: 1 },
+    gusts: { interval: 5.2, strength: 90, duration: 1.5 },
+    startOrbs: [
+      { x: 150, y: 96, type: "shield" },
+      { x: 92, y: 148, type: "twin" },
+      { x: 244, y: 110, type: "slow" },
+    ],
+    enemies: [
+      {
+        type: "boss", homeX: 240, homeY: 88, speed: 42, dir: -1,
+        hp: 22, phase: 0.3, name: "CLOCKWORK SOVEREIGN", hudName: "SOVEREIGN",
+        defeatToast: "SOVEREIGN FALLS!", phase2Msg: "CROWN II: GEARS OF STORM!", phase3Msg: "CROWN III: LAST CAGE!",
+        palette: PAL_SOVEREIGN, hurtPalette: PAL_SOVEREIGN_HURT,
+        spriteA: SPR_SOVEREIGN_A, spriteB: SPR_SOVEREIGN_B,
+        colors: ["#ffd76b", "#5a2a7a", "#fff1c4", "#ff6b4a"],
+      },
+      {
+        type: "scout", homeX: 164, center: 74, amp: 18, omega: 1.85, phase: 0.7,
+        speed: 74, dir: 1, palette: PAL_ZENITH_ESCORT,
+        colors: ["#c9a7ff", "#7a5aa8", "#ffd76b", "#ff6b4a"],
+      },
+      {
+        type: "scout", homeX: 272, center: 132, amp: 20, omega: 1.65, phase: 2.6,
+        speed: 80, dir: -1, palette: PAL_ZENITH_ESCORT,
+        colors: ["#c9a7ff", "#7a5aa8", "#ffd76b", "#ff6b4a"],
+      },
+    ],
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -886,6 +1531,9 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
   let talonCooldown = 0;
   let talonTimer = 0;
   let talonStamp = 0;
+  let wardCooldown = 0;
+  let wardTimer = 0;
+  let wardStamp = 0;
   let tutorialTarget = null;
   let tutorialDone = false;
 
@@ -1066,6 +1714,8 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
 
   const makeEscort = (boss) => {
     const n = boss.escortsSpawned + 1;
+    const w4 = world >= 4;
+    const w3 = world === 3;
     const w2 = world === 2;
     const def = {
       type: "scout",
@@ -1077,10 +1727,14 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       phase: rng.next() * 6.283,
       speed: 70 + n * 6,
       dir: boss.x < W / 2 ? 1 : -1,
-      palette: w2 ? PAL_W2_ESCORT : PAL_ESCORT,
-      colors: w2
-        ? ["#a8e6d8", "#4f9aa8", "#ffd76b", "#ff8f6b"]
-        : ["#8b74c4", "#594391", "#ffb86b", "#ff6b4a"],
+      palette: w4 ? PAL_ZENITH_ESCORT : w3 ? PAL_FROST_SCOUT : w2 ? PAL_W2_ESCORT : PAL_ESCORT,
+      colors: w4
+        ? ["#c9a7ff", "#7a5aa8", "#ffd76b", "#ff6b4a"]
+        : w3
+          ? ["#bfefff", "#8fc9e8", "#e8fbff", "#7fd0ff"]
+          : w2
+            ? ["#a8e6d8", "#4f9aa8", "#ffd76b", "#ff8f6b"]
+            : ["#8b74c4", "#594391", "#ffb86b", "#ff6b4a"],
     };
     const e = makeEnemy(def, enemies.length);
     e.x = clamp(boss.x + (boss.x < W / 2 ? 42 : -42), 34, W - 34);
@@ -1101,6 +1755,8 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     diveHoldLock = 0;
     talonCooldown = 0;
     talonTimer = 0;
+    wardCooldown = 0;
+    wardTimer = 0;
   };
 
   const startLevel = (n) => {
@@ -1110,7 +1766,7 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     stage = cfg.stage;
     tuning = cycleTuning(cycle);
     phase = "intro";
-    introTimer = level === 4 ? 2.2 : 1.7;
+    introTimer = level === 4 || level === 7 ? 2.2 : 1.7;
     phaseTimer = 0;
     beatTotal = 0;
     clearBonus = 0;
@@ -1134,16 +1790,23 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     particles = [];
     floatTexts = [];
 
-    if (cfg.tutorialTalon) {
+    if (cfg.tutorialTalon || cfg.tutorialWard) {
+      const isWard = Boolean(cfg.tutorialWard);
       tutorialTarget = {
         x: 176,
         y: 98,
         t: 0,
-        timer: 11,
+        timer: isWard ? 13 : 11,
         alive: true,
         radius: 15,
+        verb: isWard ? "Y" : "X",
+        label: isWard ? "WARD WISP" : "TRAINING WISP",
       };
-      showNotice("NEW VERB: X TALON DASH — SLASH THE TRAINING WISP", "#a8f0c4", 4.2);
+      if (isWard) {
+        showNotice("NEW VERB: Y TALON WARD — PULSE THE WARD WISP", "#ffe17a", 4.2);
+      } else {
+        showNotice("NEW VERB: X TALON DASH — SLASH THE TRAINING WISP", "#a8f0c4", 4.2);
+      }
     }
 
     pickupTimer = cfg.pickupInterval;
@@ -1254,6 +1917,9 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     talonCooldown = 0;
     talonTimer = 0;
     talonStamp = 0;
+    wardCooldown = 0;
+    wardTimer = 0;
+    wardStamp = 0;
     tutorialTarget = null;
     tutorialDone = false;
     player = makePlayer();
@@ -1399,6 +2065,8 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     flapAnim = 0;
     diveHoldLock = 0;
     talonCooldown = Math.min(talonCooldown, 0.4);
+    wardTimer = 0;
+    wardCooldown = Math.max(wardCooldown, 0.6);
     strikes = [];
     gustActive = 0;
     for (const e of enemies) {
@@ -1543,11 +2211,16 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     if (!tutorialTarget || !tutorialTarget.alive) return;
     tutorialTarget.alive = false;
     tutorialDone = true;
-    const pts = Math.round(120 * scoreMult() * tuning.scoreMul);
+    const isWard = tutorialTarget.verb === "Y";
+    const pts = Math.round((isWard ? 140 : 120) * scoreMult() * tuning.scoreMul);
     score += pts;
-    spawnExplosion(tutorialTarget.x, tutorialTarget.y, ["#a8f0c4", "#e8fff0", "#ffd76b"], 14, 88);
-    addFloat(tutorialTarget.x, tutorialTarget.y - 16, `TALON MASTERED! +${pts}`, "#a8f0c4");
-    showToast("TALON MASTERED!", "#a8f0c4");
+    const colors = isWard
+      ? ["#ffe17a", "#fff6d8", "#8fe8ff"]
+      : ["#a8f0c4", "#e8fff0", "#ffd76b"];
+    spawnExplosion(tutorialTarget.x, tutorialTarget.y, colors, 14, 88);
+    const msg = isWard ? "WARD MASTERED!" : "TALON MASTERED!";
+    addFloat(tutorialTarget.x, tutorialTarget.y - 16, `${msg} +${pts}`, isWard ? "#ffe17a" : "#a8f0c4");
+    showToast(msg, isWard ? "#ffe17a" : "#a8f0c4");
   };
 
   // -- Hazards --------------------------------------------------------------
@@ -1604,6 +2277,8 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     if (noticeTimer > 0) noticeTimer -= dt;
     if (screenShake > 0) screenShake = Math.max(0, screenShake - dt);
     if (talonCooldown > 0) talonCooldown -= dt;
+    if (wardCooldown > 0) wardCooldown -= dt;
+    if (wardTimer > 0) wardTimer -= dt;
     if (talonTimer > 0) {
       talonTimer -= dt;
       if (talonTimer <= 0) {
@@ -1932,6 +2607,36 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       );
     }
 
+    // Y: Talon Ward (World 3 mastery verb) — guarded pulse that deflects a hit
+    // and batters nearby rivals. Optional; A/B alone still clears the campaign.
+    if (world >= 3 && isHit(input, Y) && wardCooldown <= 0 && wardTimer <= 0) {
+      wardTimer = WARD_TIME;
+      wardCooldown = WARD_COOLDOWN;
+      wardStamp += 1;
+      invuln = Math.max(invuln, WARD_INVULN);
+      player.diving = false;
+      player.diveTimer = 0;
+      addFloat(player.x, player.y - 20, "WARD!", "#ffe17a");
+      spawnFeathers(player.x, player.y, ["#ffe17a", "#fff6d8", "#8fe8ff"], 12, 70);
+      for (const e of enemies) {
+        if (!e.alive || e.wardStamp === wardStamp) continue;
+        if ((e.type === "boss" || e.type === "rival") && e.invuln > 0) continue;
+        const ex = e.x - player.x;
+        const ey = e.y - player.y;
+        if (Math.sqrt(ex * ex + ey * ey) <= WARD_RADIUS) {
+          e.wardStamp = wardStamp;
+          damageEnemy(e, false, false);
+        }
+      }
+      if (tutorialTarget && tutorialTarget.alive && tutorialTarget.verb === "Y") {
+        const tx = tutorialTarget.x - player.x;
+        const ty = tutorialTarget.y - player.y;
+        if (Math.sqrt(tx * tx + ty * ty) <= WARD_RADIUS + 18) {
+          slashTutorialTarget();
+        }
+      }
+    }
+
     // Vertical motion.
     if (player.talon) {
       player.vx = player.facing * TALON_SPEED;
@@ -1985,7 +2690,7 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
           damageEnemy(e, false, true);
         }
       }
-      if (tutorialTarget && tutorialTarget.alive) {
+      if (tutorialTarget && tutorialTarget.alive && tutorialTarget.verb !== "Y") {
         const dx = (tutorialTarget.x - player.x) * player.facing;
         const dy = tutorialTarget.y - player.y;
         if (dx >= -10 && dx <= 46 && Math.abs(dy) <= 24) {
@@ -2081,13 +2786,7 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       clearBonus = clearBonusFor(150 + level * 100 + lives * 50);
       score += clearBonus;
       beatTotal = 0;
-      if (level === 3) {
-        phase = "worldclear";
-        phaseTimer = WORLD_CLEAR_TIME;
-        beatTotal = WORLD_CLEAR_TIME;
-        message = "World 1 clear — the Clockwork Aviary falls silent.";
-        showToast(`WORLD 1 CLEAR +${clearBonus}`, cfg.accent);
-      } else if (level === TOTAL_LEVELS) {
+      if (level === TOTAL_LEVELS) {
         phase = "campaignclear";
         phaseTimer = CAMPAIGN_CLEAR_TIME;
         beatTotal = CAMPAIGN_CLEAR_TIME;
@@ -2104,6 +2803,13 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
         };
         message = `Cycle ${cycle} clear — ${cfg.clearStory}`;
         showToast(`CAMPAIGN CLEAR +${clearBonus}`, cfg.accent);
+      } else if (stage === 3) {
+        const clearInfo = WORLD_CLEARS[world];
+        phase = "worldclear";
+        phaseTimer = WORLD_CLEAR_TIME;
+        beatTotal = WORLD_CLEAR_TIME;
+        message = (clearInfo && clearInfo.message) || `World ${world} clear — ${cfg.clearStory}`;
+        showToast(`WORLD ${world} CLEAR +${clearBonus}`, cfg.accent);
       } else {
         phase = "clear";
         phaseTimer = STAGE_CLEAR_TIME;
@@ -2140,7 +2846,8 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
           isHit(input, DOWN) ||
           isHit(input, LEFT) ||
           isHit(input, RIGHT) ||
-          isHit(input, X);
+          isHit(input, X) ||
+          isHit(input, Y);
         if (toggle) {
           titleMenuSel = titleMenuSel === "continue" ? "new" : "continue";
         }
@@ -2189,7 +2896,7 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       phaseTimer -= dt;
       const beatElapsed = beatTotal - phaseTimer;
       const hitAny =
-        isHit(input, A) || isHit(input, B) || isHit(input, X);
+        isHit(input, A) || isHit(input, B) || isHit(input, X) || isHit(input, Y);
       const skipDelay = phase === "campaignclear" ? CAMPAIGN_SKIP_DELAY : CLEAR_SKIP_DELAY;
       const skip = hitAny && beatElapsed >= skipDelay;
       if (phaseTimer <= 0 || skip) {
@@ -2341,6 +3048,141 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
         const x = mod(i * 151 + elapsed * (14 + i * 5), W + 140) - 60;
         drawCloudPuff(ctx, x, 52 + i * 28, w, 18, theme.cloudColor, theme.cloudDark, theme.cloudHighlight);
       }
+    } else if (theme.weather === "frost") {
+      // High-altitude frost haze, pale sun dog and drifting snow.
+      drawDisc(ctx, 62, 54, 18, "rgba(232,246,255,0.16)");
+      drawDisc(ctx, 62, 54, 10, "#e8fbff");
+      drawDisc(ctx, 62, 54, 5, "#ffffff");
+      for (let i = 0; i < 38; i++) {
+        const sp = 16 + (i % 5) * 7;
+        const yy = HUD_H + mod(i * 47 + elapsed * sp, H - HUD_H + 10);
+        const xx = mod(i * 83 + Math.sin(elapsed * 0.6 + i) * 14, W + 20) - 10;
+        const sz = i % 4 === 0 ? 2 : 1;
+        rect(ctx, xx, yy, sz, sz, i % 3 === 0 ? "rgba(255,255,255,0.55)" : "rgba(200,235,255,0.32)");
+      }
+      for (let i = 0; i < 3; i++) {
+        const w = 72 - i * 12;
+        const x = mod(i * 139 + elapsed * (6 + i * 3), W + 140) - 60;
+        drawCloudPuff(ctx, x, 58 + i * 32, w, 16, theme.cloudColor, theme.cloudDark, theme.cloudHighlight);
+      }
+      for (let i = 0; i < 5; i++) {
+        const wy = 52 + i * 28;
+        const wx = mod(i * 71 + elapsed * (18 + i * 4), W + 60) - 30;
+        rect(ctx, wx, wy, 38 + (i % 3) * 10, 1, "rgba(232,250,255,0.14)");
+      }
+    } else if (theme.weather === "blizzard") {
+      // Driving whiteout snow and pale aurora bands.
+      for (let band = 0; band < 2; band++) {
+        for (let x = 0; x < W; x += 6) {
+          const yy = 46 + band * 22 + Math.sin(x * 0.03 + elapsed * (0.5 + band * 0.2) + band * 2.1) * 10;
+          rect(ctx, x, yy, 6, 4, band === 0 ? "rgba(201,240,255,0.13)" : "rgba(168,200,255,0.10)");
+        }
+      }
+      for (let i = 0; i < 30; i++) {
+        const sp = 70 + (i % 6) * 16;
+        const yy = HUD_H + mod(i * 43 + elapsed * sp, H - HUD_H + 20);
+        const xx = mod(i * 91 - elapsed * sp * 1.7 - yy * 0.4, W + 60) - 30;
+        rect(ctx, xx, yy, 1, 4, i % 4 === 0 ? "rgba(240,252,255,0.50)" : "rgba(201,232,255,0.28)");
+      }
+      for (let i = 0; i < 4; i++) {
+        const w = 96 - i * 10;
+        const x = mod(i * 127 + elapsed * (26 + i * 6), W + 160) - 80;
+        drawCloudPuff(ctx, x, 50 + i * 26, w, 18, theme.cloudColor, theme.cloudDark, theme.cloudHighlight);
+      }
+      for (let i = 0; i < 18; i++) {
+        const yy = HUD_H + mod(i * 53 + elapsed * 150, H - HUD_H + 12);
+        const xx = mod(i * 103 - elapsed * 190 - yy * 0.5, W + 40) - 20;
+        rect(ctx, xx, yy, 8, 1, "rgba(240,252,255,0.18)");
+      }
+    } else if (theme.weather === "stratosphere") {
+      // Edge of space: high stars, planet-limb glow and crystal wisps.
+      for (let i = 0; i < 58; i++) {
+        const sx = (i * 67 + 11) % W;
+        const sy = HUD_H + 2 + ((i * 43 + 9) % 128);
+        const tw = Math.floor(elapsed * 2 + i * 0.5) % 6 === 0;
+        const sz = tw ? 2 : 1;
+        rect(ctx, sx, sy, sz, sz, i % 6 === 0 ? "#ffe17a" : tw ? "#ffffff" : "#9fb0e8");
+      }
+      drawDisc(ctx, 250, 64, 30, "rgba(143,232,255,0.12)");
+      drawDisc(ctx, 250, 64, 18, "rgba(180,240,255,0.35)");
+      drawDisc(ctx, 250, 64, 12, "#d8f8ff");
+      for (let i = 0; i < 12; i++) {
+        const yy = 150 + i * 5;
+        const half = 80 + i * 12;
+        rect(ctx, 160 - half, yy, half * 2, 4, i % 2 === 0 ? "rgba(123,148,200,0.13)" : "rgba(196,214,232,0.10)");
+      }
+      for (let i = 0; i < 3; i++) {
+        const w = 58 - i * 8;
+        const x = mod(i * 157 + elapsed * (8 + i * 3), W + 120) - 60;
+        drawCloudPuff(ctx, x, 82 + i * 30, w, 13, theme.cloudColor, theme.cloudDark, theme.cloudHighlight);
+      }
+      const mete = mod(elapsed * 55, 420) - 80;
+      rect(ctx, 290 - mete, 38 + mete * 0.22, 12, 1, "rgba(255,255,255,0.55)");
+      rect(ctx, 302 - mete, 41 + mete * 0.22, 8, 1, "rgba(200,235,255,0.30)");
+    } else if (theme.weather === "tempest") {
+      // Stronghold storm wall: rolling smoke, lightning flash, slanting rain.
+      const flash = Math.pow(Math.max(0, Math.sin(elapsed * 0.8 + 1.1)), 32);
+      if (flash > 0.02) rect(ctx, 0, 0, W, H, `rgba(255,214,170,${(0.10 * flash).toFixed(3)})`);
+      for (let i = 0; i < 5; i++) {
+        const cx = mod(i * 97 + elapsed * (5 + i * 3), W + 140) - 70;
+        drawCloudPuff(ctx, cx, HUD_H + 2 + (i % 2) * 12, 96, 26, "#4a3c5c", "#2c2238", "#7a688c");
+      }
+      for (let i = 0; i < 38; i++) {
+        const sp = 190 + (i % 5) * 26;
+        const yy = HUD_H + mod(i * 57 + elapsed * sp, H - HUD_H + 20);
+        const xx = mod(i * 83 - elapsed * 78 - yy * 0.3, W + 30) - 15;
+        rect(ctx, xx, yy, 1, 5, i % 3 === 0 ? "rgba(255,214,170,0.34)" : "rgba(200,170,220,0.20)");
+      }
+      for (let i = 0; i < 2; i++) {
+        const w = 84 - i * 14;
+        const x = mod(i * 173 + elapsed * (16 + i * 5), W + 120) - 60;
+        drawCloudPuff(ctx, x, 92 + i * 34, w, 20, theme.cloudColor, theme.cloudDark, theme.cloudHighlight);
+      }
+    } else if (theme.weather === "gale") {
+      // Rampart gale: fast wind ribbons and torn cloud banks.
+      for (let i = 0; i < 26; i++) {
+        const sp = 120 + (i % 5) * 34;
+        const yy = HUD_H + 6 + ((i * 37) % 150);
+        const xx = mod(i * 67 + elapsed * sp, W + 100) - 50;
+        rect(ctx, xx, yy, 20 + (i % 4) * 9, 1, i % 3 === 0 ? "rgba(255,215,107,0.30)" : "rgba(216,240,232,0.20)");
+        if (i % 4 === 0) rect(ctx, xx + 8, yy + 3, 12, 1, "rgba(216,240,232,0.12)");
+      }
+      for (let i = 0; i < 4; i++) {
+        const w = 84 - i * 10;
+        const x = mod(i * 131 + elapsed * (22 + i * 6), W + 150) - 70;
+        drawCloudPuff(ctx, x, 54 + i * 28, w, 16, theme.cloudColor, theme.cloudDark, theme.cloudHighlight);
+      }
+      for (let ring = 0; ring < 3; ring++) {
+        const r = 28 + ring * 17;
+        for (let k = 0; k < 18; k++) {
+          const a = (k / 18) * Math.PI * 2 - elapsed * (0.5 + ring * 0.12);
+          rect(ctx, 160 + Math.cos(a) * r, 128 + Math.sin(a) * r * 0.42, 5, 2, ring % 2 === 0 ? "rgba(255,215,107,0.16)" : "rgba(168,220,208,0.16)");
+        }
+      }
+    } else if (theme.weather === "zenith") {
+      // Final stronghold night: crimson-gold storm halo and clockwork stars.
+      const flash = Math.pow(Math.max(0, Math.sin(elapsed * 0.9 + 0.3)), 40);
+      if (flash > 0.02) rect(ctx, 0, 0, W, H, `rgba(255,200,140,${(0.10 * flash).toFixed(3)})`);
+      for (let i = 0; i < 44; i++) {
+        const sx = (i * 71 + 13) % W;
+        const sy = HUD_H + 2 + ((i * 39 + 7) % 112);
+        const tw = Math.floor(elapsed * 2 + i * 0.6) % 5 === 0;
+        const sz = tw ? 2 : 1;
+        rect(ctx, sx, sy, sz, sz, i % 5 === 0 ? "#ffd76b" : tw ? "#fff4d8" : "#a878b8");
+      }
+      drawDisc(ctx, 160, 72, 42, "rgba(255,107,74,0.12)");
+      drawDisc(ctx, 160, 72, 30, "rgba(255,170,100,0.20)");
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 + elapsed * 0.08;
+        rect(ctx, 160 + Math.cos(a) * 35 - 2, 72 + Math.sin(a) * 35 - 2, 4, 4, "rgba(255,215,107,0.34)");
+      }
+      drawDisc(ctx, 160, 72, 14, "#3c1e4e");
+      drawDisc(ctx, 160, 72, 7, "#ffd76b");
+      for (let i = 0; i < 4; i++) {
+        const w = 92 - i * 14;
+        const x = mod(i * 149 + elapsed * (12 + i * 5), W + 150) - 70;
+        drawCloudPuff(ctx, x, 90 + i * 24, w, 17, theme.cloudColor, theme.cloudDark, theme.cloudHighlight);
+      }
     } else {
       // Eclipse night: stars + dark eclipse ring.
       for (let i = 0; i < 48; i++) {
@@ -2465,6 +3307,158 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       const glow = Math.floor(elapsed * 3) % 2 === 0;
       rect(ctx, 135, FLOOR_Y - 62, 8, 4, glow ? theme.accent : "#2f2a5c");
       rect(ctx, 177, FLOOR_Y - 62, 8, 4, glow ? theme.accent : "#2f2a5c");
+    } else if (theme.kind === "ridge") {
+      // Frostline Ridge: icy sawtooth peaks and a frozen wind arch.
+      const cols = theme.peakColors;
+      drawTriangle(ctx, 38, FLOOR_Y, 74, 42, cols[2]);
+      drawTriangle(ctx, 104, FLOOR_Y, 104, 52, cols[0]);
+      drawTriangle(ctx, 176, FLOOR_Y, 68, 44, cols[3]);
+      drawTriangle(ctx, 250, FLOOR_Y, 92, 50, cols[1]);
+      drawTriangle(ctx, 300, FLOOR_Y, 58, 34, cols[2]);
+      drawTriangle(ctx, 104, FLOOR_Y - 78, 26, 30, "#e8f6ff");
+      drawTriangle(ctx, 250, FLOOR_Y - 70, 22, 24, "#e8f6ff");
+      drawTriangle(ctx, 176, FLOOR_Y - 50, 18, 18, "#e8f6ff");
+      rect(ctx, 132, FLOOR_Y - 58, 8, 58, cols[1]);
+      rect(ctx, 180, FLOOR_Y - 58, 8, 58, cols[1]);
+      rect(ctx, 132, FLOOR_Y - 66, 56, 8, cols[3]);
+      rect(ctx, 140, FLOOR_Y - 58, 4, 10, "#d8f4ff");
+      rect(ctx, 176, FLOOR_Y - 58, 4, 10, "#d8f4ff");
+      const shimmer = Math.floor(elapsed * 3) % 2 === 0;
+      rect(ctx, 156, FLOOR_Y - 64, 8, 3, shimmer ? theme.accent : "#8fc9e8");
+    } else if (theme.kind === "aerie") {
+      // Rimefall Aerie: frozen crags, icicle pillars and an aurora halo.
+      const cols = theme.peakColors;
+      drawTriangle(ctx, 42, FLOOR_Y, 88, 46, cols[2]);
+      drawTriangle(ctx, 92, FLOOR_Y, 60, 38, cols[0]);
+      drawTriangle(ctx, 236, FLOOR_Y, 70, 42, cols[1]);
+      drawTriangle(ctx, 286, FLOOR_Y, 98, 48, cols[3]);
+      for (let k = 0; k < 5; k++) {
+        const px = 124 + k * 18;
+        const ph = 42 + (k % 3) * 16;
+        rect(ctx, px, FLOOR_Y - ph, 12, ph, cols[3]);
+        drawTriangle(ctx, px + 6, FLOOR_Y - ph, 16, 10, cols[1]);
+        rect(ctx, px + 3, FLOOR_Y - ph + 8, 3, 8, "rgba(201,240,255,0.55)");
+      }
+      for (let k = 0; k < 9; k++) {
+        const ix = 112 + k * 12;
+        const ih = 8 + ((k * 7) % 12);
+        for (let dy = 0; dy < ih; dy++) {
+          const hw = Math.max(1, Math.round((1 - dy / ih) * 4));
+          rect(ctx, ix - hw, 60 + dy, hw * 2, 1, "rgba(232,251,255,0.45)");
+        }
+      }
+      drawDisc(ctx, 160, 54, 22, "rgba(201,240,255,0.18)");
+      drawDisc(ctx, 160, 54, 12, "rgba(232,251,255,0.36)");
+    } else if (theme.kind === "throne") {
+      // Aurora Throne: crystal crown dais and orbiting ice rings.
+      const cols = theme.peakColors;
+      drawDisc(ctx, 160, FLOOR_Y - 42, 52, cols[0]);
+      drawDisc(ctx, 160, FLOOR_Y - 42, 38, theme.skyBands[4]);
+      drawDisc(ctx, 160, FLOOR_Y - 42, 22, cols[1]);
+      for (let ring = 0; ring < 2; ring++) {
+        const r = 44 + ring * 16;
+        for (let k = 0; k < 18; k++) {
+          const a = (k / 18) * Math.PI * 2 + elapsed * (0.18 - ring * 0.05);
+          rect(
+            ctx,
+            160 + Math.cos(a) * r,
+            FLOOR_Y - 42 + Math.sin(a) * r * 0.35,
+            4,
+            2,
+            ring === 0 ? "rgba(143,232,255,0.42)" : "rgba(255,225,122,0.28)"
+          );
+        }
+      }
+      for (let k = 0; k < 5; k++) {
+        const h = 40 + (k === 2 ? 30 : k === 1 || k === 3 ? 16 : 0);
+        const x = 132 + k * 12;
+        rect(ctx, x, FLOOR_Y - h, 8, h, cols[3]);
+        drawTriangle(ctx, x + 4, FLOOR_Y - h, 10, 7, cols[1]);
+        rect(ctx, x + 3, FLOOR_Y - h + 6, 2, 6, theme.accent);
+      }
+      drawTriangle(ctx, 40, FLOOR_Y, 58, 36, cols[2]);
+      drawTriangle(ctx, 282, FLOOR_Y, 64, 38, cols[2]);
+    } else if (theme.kind === "gauntlet") {
+      // Thunder Gauntlet: chained stronghold gate pylons and braziers.
+      const cols = theme.peakColors;
+      const px1 = 76;
+      const px2 = 222;
+      rect(ctx, px1, FLOOR_Y - 114, 22, 114, cols[1]);
+      rect(ctx, px2, FLOOR_Y - 114, 22, 114, cols[1]);
+      rect(ctx, px1 - 4, FLOOR_Y - 124, 30, 10, cols[3]);
+      rect(ctx, px2 - 4, FLOOR_Y - 124, 30, 10, cols[3]);
+      rect(ctx, px1 + 2, FLOOR_Y - 136, 18, 12, cols[0]);
+      rect(ctx, px2 + 2, FLOOR_Y - 136, 18, 12, cols[0]);
+      for (let k = 0; k < 5; k++) {
+        const gx = 112 + k * 20;
+        const gh = 30 + (k % 2) * 10;
+        rect(ctx, gx, HUD_H + 30, 8, gh, cols[2]);
+        drawTriangle(ctx, gx + 4, HUD_H + 30 + gh + 8, 8, 4, cols[2]);
+      }
+      rect(ctx, 100, HUD_H + 24, 120, 6, cols[3]);
+      const flame = Math.floor(elapsed * 8) % 2 === 0;
+      rect(ctx, px1 + 7, FLOOR_Y - 156, 8, 8, flame ? "#ffb86b" : "#ffd76b");
+      rect(ctx, px1 + 9, FLOOR_Y - 162, 4, 6, "#fff1c4");
+      rect(ctx, px2 + 7, FLOOR_Y - 156, 8, 8, flame ? "#ffd76b" : "#ffb86b");
+      rect(ctx, px2 + 9, FLOOR_Y - 162, 4, 6, "#fff1c4");
+      for (let k = 0; k < 6; k++) {
+        rect(ctx, 100 + k * 18, HUD_H + 36 + (k % 2) * 3, 12, 2, "rgba(255,184,107,0.35)");
+      }
+      drawTriangle(ctx, 38, FLOOR_Y, 54, 34, cols[2]);
+      drawTriangle(ctx, 284, FLOOR_Y, 60, 36, cols[2]);
+    } else if (theme.kind === "rampart") {
+      // Sable's rampart: battlement wall with wind-vane spires.
+      const cols = theme.peakColors;
+      rect(ctx, 22, FLOOR_Y - 62, W - 44, 62, cols[1]);
+      for (let k = 0; k < 12; k++) {
+        rect(ctx, 24 + k * 23, FLOOR_Y - 72, 14, 12, cols[3]);
+      }
+      rect(ctx, 22, FLOOR_Y - 54, W - 44, 4, cols[2]);
+      rect(ctx, 22, FLOOR_Y - 34, W - 44, 3, theme.peakShade);
+      for (const gx of [86, 160, 234]) {
+        rect(ctx, gx - 16, FLOOR_Y - 34, 32, 34, cols[2]);
+        drawDisc(ctx, gx, FLOOR_Y - 34, 16, cols[2]);
+        rect(ctx, gx - 9, FLOOR_Y - 26, 18, 26, theme.peakShade);
+      }
+      rect(ctx, 146, FLOOR_Y - 96, 10, 26, cols[3]);
+      rect(ctx, 164, FLOOR_Y - 96, 10, 26, cols[3]);
+      drawTriangle(ctx, 151, FLOOR_Y - 96, 12, 7, cols[3]);
+      drawTriangle(ctx, 169, FLOOR_Y - 96, 12, 7, cols[3]);
+      rect(ctx, 149, FLOOR_Y - 110, 22, 2, theme.accent);
+      const sway = Math.floor(elapsed * 4) % 2 === 0 ? 1 : -1;
+      rect(ctx, 159 + sway, FLOOR_Y - 118, 4, 8, theme.accent);
+      drawTriangle(ctx, 46, FLOOR_Y - 62, 28, 18, cols[0]);
+      drawTriangle(ctx, 280, FLOOR_Y - 62, 30, 18, cols[0]);
+    } else if (theme.kind === "stronghold") {
+      // Zenith Stronghold: gear-winged rookery crown over the final cage.
+      const cols = theme.peakColors;
+      const gx = 160;
+      const gy = FLOOR_Y - 58;
+      drawDisc(ctx, gx, gy, 64, cols[0]);
+      for (let i = 0; i < 14; i++) {
+        const ang = (i / 14) * Math.PI * 2 + elapsed * 0.04;
+        rect(ctx, gx + Math.cos(ang) * 68 - 4, gy + Math.sin(ang) * 68 - 4, 8, 8, cols[1]);
+      }
+      drawDisc(ctx, gx, gy, 46, theme.skyBands[4]);
+      drawDisc(ctx, gx, gy, 31, cols[2]);
+      drawDisc(ctx, gx, gy, 17, theme.accent);
+      drawDisc(ctx, gx, gy, 9, theme.skyBands[0]);
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 - elapsed * 0.12;
+        rect(ctx, gx + Math.cos(ang) * 19, gy + Math.sin(ang) * 19, 3, 3, cols[3]);
+      }
+      rect(ctx, 120, FLOOR_Y - 108, 14, 50, cols[3]);
+      rect(ctx, 186, FLOOR_Y - 108, 14, 50, cols[3]);
+      drawTriangle(ctx, 127, FLOOR_Y - 108, 20, 12, cols[1]);
+      drawTriangle(ctx, 193, FLOOR_Y - 108, 20, 12, cols[1]);
+      rect(ctx, 124, FLOOR_Y - 94, 6, 8, "rgba(255,215,107,0.55)");
+      rect(ctx, 190, FLOOR_Y - 94, 6, 8, "rgba(255,215,107,0.55)");
+      drawTriangle(ctx, 38, FLOOR_Y, 82, 42, cols[1]);
+      drawTriangle(ctx, 88, FLOOR_Y, 50, 34, cols[2]);
+      drawTriangle(ctx, 234, FLOOR_Y, 56, 36, cols[2]);
+      drawTriangle(ctx, 286, FLOOR_Y, 86, 44, cols[1]);
+      const pulse = Math.floor(elapsed * 3) % 2 === 0;
+      rect(ctx, 152, FLOOR_Y - 80, 16, 3, pulse ? theme.accent : "#7e3c72");
     } else {
       // Eclipse Roost: giant clockwork gear rising behind obsidian spires.
       const gx = 160;
@@ -2606,15 +3600,21 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       const tx = Math.round(tutorialTarget.x);
       const ty = Math.round(tutorialTarget.y);
       const pulse = Math.floor(elapsed * 6) % 2;
-      rect(ctx, tx - 18, ty - pulse, 36, 1, "rgba(168,240,196,0.5)");
-      rect(ctx, tx - 18, ty + pulse, 36, 1, "rgba(168,240,196,0.5)");
-      rect(ctx, tx - pulse, ty - 18, 1, 36, "rgba(168,240,196,0.5)");
-      rect(ctx, tx + pulse, ty - 18, 1, 36, "rgba(168,240,196,0.5)");
-      drawDisc(ctx, tx, ty, 9, "#1f6d72");
-      drawDisc(ctx, tx, ty, 7, "#a8f0c4");
+      const isWard = tutorialTarget.verb === "Y";
+      const halo = isWard ? "rgba(255,225,122,0.55)" : "rgba(168,240,196,0.5)";
+      rect(ctx, tx - 18, ty - pulse, 36, 1, halo);
+      rect(ctx, tx - 18, ty + pulse, 36, 1, halo);
+      rect(ctx, tx - pulse, ty - 18, 1, 36, halo);
+      rect(ctx, tx + pulse, ty - 18, 1, 36, halo);
+      drawDisc(ctx, tx, ty, 9, isWard ? "#8a6a2a" : "#1f6d72");
+      drawDisc(ctx, tx, ty, 7, isWard ? "#ffd76b" : "#a8f0c4");
       drawDisc(ctx, tx, ty, 3, "#f4fff8");
-      text(ctx, "X", tx, ty - 4, { color: "#0c2030", size: 8, align: "center" });
-      text(ctx, "TRAINING WISP", tx, ty - 26, { color: "#a8f0c4", size: 6, align: "center" });
+      text(ctx, tutorialTarget.verb || "X", tx, ty - 4, { color: isWard ? "#3a2410" : "#0c2030", size: 8, align: "center" });
+      text(ctx, tutorialTarget.label || "TRAINING WISP", tx, ty - 26, {
+        color: isWard ? "#ffe17a" : "#a8f0c4",
+        size: 6,
+        align: "center",
+      });
     }
   };
 
@@ -2634,7 +3634,7 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
         const px = Math.round(e.x) - 14;
         const py = Math.round(e.y) - 10;
         rect(ctx, e.x - 7, shadowY, 14, 2, theme.shadow);
-        const pal = e.hurt > 0 && Math.floor(e.hurt * 24) % 2 === 0 ? PAL_VULTURE_HURT : e.palette;
+        const pal = e.hurt > 0 && Math.floor(e.hurt * 24) % 2 === 0 ? e.hurtPalette || PAL_VULTURE_HURT : e.palette;
         drawSprite(ctx, SPR_VULTURE, pal, px, py, 2, e.dir < 0);
         if (e.hp > 1) {
           // Remaining armor bubble.
@@ -2653,7 +3653,7 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
         const px = Math.round(e.x) - 14;
         const py = Math.round(e.y) - 10;
         rect(ctx, e.x - 7, shadowY, 14, 2, theme.shadow);
-        const pal = e.hurt > 0 && Math.floor(e.hurt * 24) % 2 === 0 ? PAL_BOMBER_HURT : e.palette;
+        const pal = e.hurt > 0 && Math.floor(e.hurt * 24) % 2 === 0 ? e.hurtPalette || PAL_BOMBER_HURT : e.palette;
         drawSprite(ctx, SPR_BOMBER, pal, px, py, 2, e.dir < 0);
         // Engine flame while swooping.
         if (e.swoopState === "down") {
@@ -2670,7 +3670,9 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       } else if (e.type === "boss" || e.type === "rival") {
         const px = Math.round(e.x) - 16;
         const py = Math.round(e.y) - 12;
-        const frame = Math.floor(e.t * 5 + (e.swoop ? 3 : 0)) % 2 === 0 ? SPR_BOSS_A : SPR_BOSS_B;
+        const frameA = e.spriteA || SPR_BOSS_A;
+        const frameB = e.spriteB || SPR_BOSS_B;
+        const frame = Math.floor(e.t * 5 + (e.swoop ? 3 : 0)) % 2 === 0 ? frameA : frameB;
         const hurtFlash = e.hitFlash > 0 && Math.floor(e.hitFlash * 24) % 2 === 0;
         const pal = hurtFlash
           ? e.hurtPalette || (e.type === "rival" ? PAL_SABLE_HURT : PAL_BOSS_HURT)
@@ -2755,6 +3757,24 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       }
     }
 
+    // Talon Ward pulse ring.
+    if (wardTimer > 0) {
+      const k = clamp(1 - wardTimer / WARD_TIME, 0, 1);
+      const r = 14 + k * 30;
+      const col = k < 0.5 ? "#ffe17a" : "#8fe8ff";
+      const segs = 12;
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2 + elapsed * 2.4;
+        rect(ctx, player.x + Math.cos(a) * r - 2, player.y + Math.sin(a) * r * 0.8 - 2, 4, 4, col);
+        if (i % 2 === 0) {
+          const r2 = r + 5;
+          rect(ctx, player.x + Math.cos(a + 0.4) * r2 - 1, player.y + Math.sin(a + 0.4) * r2 * 0.8 - 1, 2, 2, "#fff6d8");
+        }
+      }
+      rect(ctx, player.x - r, player.y - 1, r * 2, 2, "rgba(255,225,122,0.22)");
+      rect(ctx, player.x - 1, player.y - r * 0.8, 2, r * 1.6, "rgba(143,232,255,0.22)");
+    }
+
     // Feather Shield bubble.
     if (shieldTime > 0) {
       const pulse = Math.floor(elapsed * 6) % 2;
@@ -2830,6 +3850,12 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     if (twinTime > 0) chips.push([PICKUP_DEFS.twin.color, `TWIN ${Math.ceil(twinTime)}`]);
     if (x2Time > 0) chips.push([PICKUP_DEFS.x2.color, `x2 ${Math.ceil(x2Time)}`]);
     if (slowTime > 0) chips.push([PICKUP_DEFS.slow.color, `SLOW ${Math.ceil(slowTime)}`]);
+    if (world >= 3) {
+      chips.push([
+        wardCooldown <= 0 ? "#ffe17a" : "#9a94b8",
+        wardCooldown <= 0 ? "Y WARD" : `Y WARD ${Math.ceil(wardCooldown)}`,
+      ]);
+    }
     if (chips.length > 0) {
       let cx = 5;
       rect(ctx, 0, HUD_H, W, 11, "rgba(8,10,24,0.36)");
@@ -2987,6 +4013,12 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
         size: 7,
         align: "center",
       });
+    } else if (level === 7) {
+      text(ctx, "NEW VERB: Y TALON WARD — OPTIONAL DUEL MASTERY", W / 2, 150, {
+        color: "#ffe17a",
+        size: 7,
+        align: "center",
+      });
     } else if (cycle > 1) {
       text(ctx, `CYCLE ${cycle}: ENEMY HP x${fmtMul(tuning.enemyHpMul)} BONUS x${fmtMul(tuning.bonusMul)}`, W / 2, 150, {
         color: "#ffd76b",
@@ -3024,11 +4056,7 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       size: 8,
       align: "center",
     });
-    const hint = canSkip
-      ? Math.floor(elapsed * 4) % 2 === 0
-        ? "A / B / X  NEXT"
-        : "A / B / X  NEXT"
-      : "FINAL EXPLOSIONS...";
+    const hint = canSkip ? "A / B / X / Y  NEXT" : "FINAL EXPLOSIONS...";
     text(ctx, hint, W / 2, 172, {
       color: canSkip ? "#fff1a8" : "#7f9cc4",
       size: 8,
@@ -3038,29 +4066,18 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
 
   const drawWorldClearBanner = (ctx) => {
     const theme = cfg;
+    const info = WORLD_CLEARS[world] || WORLD_CLEARS[1];
     const beatElapsed = beatTotal - phaseTimer;
     const canSkip = beatElapsed >= CLEAR_SKIP_DELAY;
     rect(ctx, 0, HUD_H, W, H - HUD_H, "rgba(6,8,20,0.58)");
     rect(ctx, 18, 38, W - 36, 164, "rgba(12,16,34,0.94)");
     rect(ctx, 18, 38, W - 36, 2, theme.accent);
     rect(ctx, 18, 200, W - 36, 2, theme.accent);
-    text(ctx, "WORLD 1 CLEAR", W / 2, 48, { color: "#ffd76b", size: 17, align: "center" });
-    text(ctx, "CLOCKWORK SKIES FREED", W / 2, 70, { color: theme.accent, size: 10, align: "center" });
-    text(ctx, "The Clockwork Aviary falls silent on all three winds.", W / 2, 90, {
-      color: "#f2e6ff",
-      size: 7,
-      align: "center",
-    });
-    text(ctx, "Kestrel frees Sunlit Cliffs, Storm Spire and Eclipse Roost.", W / 2, 103, {
-      color: "#f2e6ff",
-      size: 7,
-      align: "center",
-    });
-    text(ctx, "Far south, storm clouds gather over Monsoon Reach.", W / 2, 116, {
-      color: "#ffd6a0",
-      size: 7,
-      align: "center",
-    });
+    text(ctx, info.title, W / 2, 48, { color: "#ffd76b", size: 17, align: "center" });
+    text(ctx, info.subtitle, W / 2, 70, { color: theme.accent, size: 10, align: "center" });
+    text(ctx, info.lines[0], W / 2, 90, { color: "#f2e6ff", size: 7, align: "center" });
+    text(ctx, info.lines[1], W / 2, 103, { color: "#f2e6ff", size: 7, align: "center" });
+    text(ctx, info.lines[2], W / 2, 116, { color: "#ffd6a0", size: 7, align: "center" });
     text(ctx, `SCORE ${score}  ·  BONUS +${clearBonus}  ·  LIVES ${lives}`, W / 2, 134, {
       color: "#ffd76b",
       size: 8,
@@ -3069,13 +4086,13 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     if (cycle > 1) {
       text(ctx, `CYCLE ${cycle}`, W / 2, 148, { color: "#ffb86b", size: 8, align: "center" });
     }
-    text(ctx, "NEXT: WORLD 2 — MONSOON REACH · 2-1 JADE TERRACES", W / 2, 162, {
-      color: "#a8f0c4",
+    text(ctx, info.nextLine, W / 2, 162, {
+      color: info.accent,
       size: 8,
       align: "center",
     });
-    text(ctx, "NEW VERB: X TALON DASH", W / 2, 175, { color: "#dfe7ff", size: 7, align: "center" });
-    text(ctx, canSkip ? "A / B / X  FLY SOUTH" : "THE STORM GATHERS...", W / 2, 189, {
+    text(ctx, info.verbLine, W / 2, 175, { color: "#dfe7ff", size: 7, align: "center" });
+    text(ctx, canSkip ? info.prompt : info.wait, W / 2, 189, {
       color: canSkip ? "#fff1a8" : "#7f9cc4",
       size: 8,
       align: "center",
@@ -3092,28 +4109,28 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     rect(ctx, 16, 34, W - 32, 2, "#ffd76b");
     rect(ctx, 16, 204, W - 32, 2, "#ffd76b");
     text(ctx, `CYCLE ${cycle} CLEAR`, W / 2, 44, { color: "#ffd76b", size: 16, align: "center" });
-    text(ctx, "TWO WORLDS FREED — THE WINDS ANSWER", W / 2, 66, { color: "#7fe7ff", size: 9, align: "center" });
-    text(ctx, "The Monsoon Matriarch falls and the storm eye closes.", W / 2, 86, {
+    text(ctx, "FOUR WORLDS FREED — THE WINDS ANSWER", W / 2, 64, { color: "#7fe7ff", size: 9, align: "center" });
+    text(ctx, "The Clockwork Sovereign falls and the Aviary's cage breaks.", W / 2, 84, {
       color: "#f2e6ff",
       size: 7,
       align: "center",
     });
-    text(ctx, "Kestrel frees the clockwork skies and the monsoon winds.", W / 2, 99, {
+    text(ctx, "Kestrel frees all four worlds, from Sunlit Cliffs to the Zenith.", W / 2, 97, {
       color: "#f2e6ff",
       size: 7,
       align: "center",
     });
-    text(ctx, "The four winds breathe dawn — yet far storms stir again.", W / 2, 112, {
+    text(ctx, "The four winds breathe dawn — yet far storms stir again.", W / 2, 110, {
       color: "#ffd6a0",
       size: 7,
       align: "center",
     });
-    text(ctx, `SCORE ${score}  ·  LIVES ${lives}  ·  STAGES ${TOTAL_LEVELS}/${TOTAL_LEVELS}`, W / 2, 130, {
+    text(ctx, `SCORE ${score} · LIVES ${lives} · WORLDS 4/4 · STAGES ${TOTAL_LEVELS}/${TOTAL_LEVELS}`, W / 2, 128, {
       color: "#ffd76b",
-      size: 8,
+      size: 7,
       align: "center",
     });
-    text(ctx, `CYCLE ${cycle} CLEAR  //  NEXT: CYCLE ${next}`, W / 2, 146, {
+    text(ctx, `CYCLE ${cycle} CLEAR  //  NEXT: CYCLE ${next}`, W / 2, 142, {
       color: "#8ff0c4",
       size: 8,
       align: "center",
@@ -3122,17 +4139,17 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       ctx,
       `NEXT CYCLE ${next}: ENEMY HP x${fmtMul(nextTune.enemyHpMul)} · PRESSURE x${fmtMul(nextTune.pressureMul)}`,
       W / 2,
-      160,
+      158,
       { color: "#ffb86b", size: 7, align: "center" }
     );
     text(
       ctx,
       `BONUS x${fmtMul(nextTune.bonusMul)} · SCORE x${fmtMul(nextTune.scoreMul)}`,
       W / 2,
-      172,
+      170,
       { color: "#ffb86b", size: 7, align: "center" }
     );
-    text(ctx, canSkip ? "A / B / X  CONTINUE" : "KESTREL RESTS ON THE DAWN...", W / 2, 190, {
+    text(ctx, canSkip ? "A / B / X / Y  CONTINUE" : "KESTREL RESTS ON THE DAWN...", W / 2, 188, {
       color: canSkip ? "#fff1a8" : "#7f9cc4",
       size: 8,
       align: "center",
@@ -3244,9 +4261,9 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       size: 7,
       align: "center",
     });
-    text(ctx, "Free World 1, then ride Monsoon Reach in World 2!", W / 2, 118, {
+    text(ctx, "Free W1-2, climb Aurora Stratosphere, storm the Zenith Stronghold!", W / 2, 118, {
       color: "#e6e6ff",
-      size: 7,
+      size: 6,
       align: "center",
     });
 
@@ -3277,12 +4294,12 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     rect(ctx, 24, 172, W - 48, 24, "rgba(12,10,32,0.78)");
     rect(ctx, 24, 172, W - 48, 1, "#ffd76b");
     rect(ctx, 24, 195, W - 48, 1, "#ffd76b");
-    text(ctx, "D-PAD LEAN   A FLAP   B DIVE   X TALON", W / 2, 175, {
+    text(ctx, "D-PAD LEAN  A FLAP  B DIVE  X TALON  Y WARD", W / 2, 175, {
       color: "#fff4d8",
-      size: 8,
+      size: 7,
       align: "center",
     });
-    text(ctx, "TALON joins in World 2 · strike from above · power orbs", W / 2, 185, {
+    text(ctx, "X TALON in W2 · Y TALON WARD in W3 · optional mastery", W / 2, 185, {
       color: "#bfc9f0",
       size: 6,
       align: "center",
@@ -3310,12 +4327,12 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
         size: 7,
         align: "center",
       });
-      text(ctx, "PRESS A / START · D-PAD/X SELECT", W / 2, 226, {
+      text(ctx, "PRESS A / START · D-PAD/X/Y SELECT", W / 2, 226, {
         color: promptOn ? "#fff1a8" : "#b98a5a",
         size: 8,
         align: "center",
       });
-      text(ctx, "6 STAGES · TWO WORLDS · MONSOON REACH", W / 2, 235, {
+      text(ctx, "12 STAGES · FOUR WORLDS · ZENITH STRONGHOLD", W / 2, 235, {
         color: "#9f9bd0",
         size: 5,
         align: "center",
@@ -3333,7 +4350,7 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
         rect(ctx, W - 62, 209, 6, 2, "#ffd76b");
         rect(ctx, W - 63, 207, 4, 6, "#ffd76b");
       }
-      text(ctx, "6 STAGES · 2 WORLDS · SUNLIT CLIFFS TO SOVEREIGN ROOKERY", W / 2, 227, {
+      text(ctx, "12 STAGES · 4 WORLDS · SUNLIT CLIFFS TO ZENITH STRONGHOLD", W / 2, 227, {
         color: "#9f9bd0",
         size: 6,
         align: "center",
@@ -3372,32 +4389,40 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     rect(ctx, 24, 16, W - 48, 2, "#ffd76b");
     rect(ctx, 24, 216, W - 48, 2, "#ffd76b");
     text(ctx, "VICTORY", W / 2, 24, { color: "#ffd76b", size: 11, align: "center" });
-    text(ctx, "TWO WORLDS FREED", W / 2, 40, { color: "#fff6dc", size: 20, align: "center" });
-    text(ctx, "The Clockwork Aviary falls silent.", W / 2, 108, {
+    text(ctx, "FOUR WORLDS FREED", W / 2, 40, { color: "#fff6dc", size: 20, align: "center" });
+    text(ctx, "The Clockwork Aviary's storm cage breaks open.", W / 2, 108, {
       color: "#ffe9c4",
-      size: 9,
+      size: 8,
       align: "center",
     });
-    text(ctx, "The Monsoon Matriarch is beaten and the eye closes.", W / 2, 124, {
+    text(ctx, "The Clockwork Sovereign falls; the Aurora Key turns free.", W / 2, 122, {
       color: "#f2e6ff",
       size: 8,
       align: "center",
     });
-    text(ctx, "Kestrel rides the dawn wind home; the winds breathe free.", W / 2, 138, {
+    text(ctx, "Kestrel rides the dawn wind home; four skies breathe again.", W / 2, 136, {
       color: "#f2e6ff",
       size: 8,
       align: "center",
     });
-    text(ctx, `FINAL SCORE ${score}`, W / 2, 158, { color: "#ffd76b", size: 11, align: "center" });
+    text(ctx, `FINAL SCORE ${score}`, W / 2, 154, { color: "#ffd76b", size: 11, align: "center" });
     const next = nextCycle(cycle);
+    const nextTune = cycleTuning(next);
     text(
       ctx,
-      `LIVES ${lives} · 6 STAGES · CYCLE ${cycle} CLEAR · NEXT CYCLE ${next}`,
+      `LIVES ${lives} · ${TOTAL_LEVELS} STAGES · WORLDS 4/4 · CYCLE ${cycle} CLEAR`,
       W / 2,
-      176,
+      170,
       { color: "#dbe4ff", size: 7, align: "center" }
     );
-    text(ctx, "SKY LANCERS — Kestrel's oath kept.", W / 2, 196, {
+    text(
+      ctx,
+      `NEXT CYCLE ${next}: ENEMY HP x${fmtMul(nextTune.enemyHpMul)} · BONUS x${fmtMul(nextTune.bonusMul)} · SCORE x${fmtMul(nextTune.scoreMul)}`,
+      W / 2,
+      183,
+      { color: "#ffb86b", size: 6, align: "center" }
+    );
+    text(ctx, "SKY LANCERS — Kestrel's oath kept.", W / 2, 197, {
       color: "#ffb86b",
       size: 8,
       align: "center",
@@ -3465,7 +4490,7 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
     else if (phase === "hit") label = "WING HIT";
     else if (phase === "dying") label = "KESTREL DOWN";
     else if (phase === "clear") label = "STAGE CLEAR";
-    else if (phase === "worldclear") label = "WORLD 1 CLEAR";
+    else if (phase === "worldclear") label = `WORLD ${world} CLEAR`;
     else if (phase === "campaignclear") label = `CYCLE ${cycle} CLEAR`;
     else if (boss) label = `${boss.hudName || "ROOST"} ${boss.hp}/${boss.maxHp}`;
     else label = `FOES ${aliveCount()}`;
@@ -3485,7 +4510,8 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
       message: message || "",
       phase,
       verbReady: world >= 2 ? "talon" : null,
-      tutorialDone: cfg && cfg.tutorialTalon ? tutorialDone : null,
+      wardReady: world >= 3 ? "ward" : null,
+      tutorialDone: cfg && (cfg.tutorialTalon || cfg.tutorialWard) ? tutorialDone : null,
       checkpointAvailable: Boolean(
         state === "title"
           ? restoredCheckpoint
@@ -3500,6 +4526,8 @@ export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = 
         x2: Math.round(x2Time * 100) / 100,
         slow: Math.round(slowTime * 100) / 100,
         talonCooldown: Math.round(talonCooldown * 100) / 100,
+        wardCooldown: Math.round(wardCooldown * 100) / 100,
+        wardTimer: Math.round(wardTimer * 100) / 100,
       },
     };
   };

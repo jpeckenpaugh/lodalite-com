@@ -3,12 +3,16 @@
 // the Brassworks factory and descends into the Deepforge, freeing trapped
 // workers, shutting down the Furnace Heart, and toppling the Cinder Crown.
 //
-// Wave 3 slice: two worlds x three stages (6 stages total).
+// Wave 3 full campaign: four worlds x three stages (12 stages total).
 //   1-1 Boiler Hall / 1-2 Conveyor Maze / 1-3 Core Furnace
 //   2-1 Slag Vault  / 2-2 Rig Yard      / 2-3 Cinder Pit
+//   3-1 Ratchet Row / 3-2 Flywheel Gallery / 3-3 Mainspring Vault
+//   4-1 Gatehouse Gauntlet / 4-2 Ascender Ring / 4-3 Iron Heart
 // Controls profile: D-pad moves, A places a timed charge, B remotely detonates
-// all live charges early (safe mastery tutorial in 2-1). Title screen waits
-// for the shell to call startRun(); gameplay never reads START/Home.
+// all live charges early (safe mastery tutorial in 2-1). Worlds 3-4 deepen the
+// verbs with blast relays/gates, arc coils, plasma vents, and a three-phase
+// final boss; no extra face buttons are required. Title screen waits for the
+// shell to call startRun(); gameplay never reads START/Home.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
@@ -69,6 +73,8 @@ const HAZARD_DEFS = {
   s: { period: 3.2, idle: 1.9, warn: 0.65, hit: "SCALDED BY STEAM!" },
   f: { period: 2.8, idle: 1.35, warn: 0.55, hit: "BURNED BY A FURNACE JET!" },
   p: { period: 3.6, idle: 2.1, warn: 0.85, hit: "CRUSHED BY THE PRESS!" },
+  e: { period: 2.7, idle: 1.25, warn: 0.6, hit: "ZAPPED BY AN ARC COIL!" },
+  z: { period: 3.0, idle: 1.5, warn: 0.65, hit: "SEARED BY A PLASMA VENT!" },
 };
 
 const PICKUP_DEFS = {
@@ -558,13 +564,565 @@ const LEVELS = [
       crusherHi: "#e0cce8",
     }),
   },
+  {
+    id: "ratchet",
+    world: 3,
+    stage: 1,
+    worldName: "THE GEARWORKS",
+    stageName: "Ratchet Row",
+    name: "Ratchet Row",
+    short: "RATCHET",
+    kicker: "WORLD 3 / STAGE 1",
+    introLines: [
+      "Beyond the Deepforge, the Gearworks ticks toward lock-down.",
+      "Sparky: \"Blast the relay nodes to raise the gear gates!\"",
+    ],
+    hint: "BLAST ALL RELAYS TO OPEN GATES - AVOID ARC COILS",
+    map: [
+      "#############",
+      "#S....#...gE#",
+      "#.c#..#..#.g#",
+      "#..e..c..#.c#",
+      "#.##..#.r#..#",
+      "#..c.....#c.#",
+      "#.#..r#..#..#",
+      "#....c....w.#",
+      "#############",
+    ],
+    bots: [{ x: 7, y: 1, axis: "x", min: 7, max: 9, dir: 1 }],
+    boss: null,
+    crateScore: 110,
+    clearBonus: 700,
+    guaranteedDrops: ["radius", "fuse", "shield", "boots", "x2"],
+    extraDropChance: 0.45,
+    palette: palette({
+      bg: "#0b1516",
+      floorA: "#233a36",
+      floorB: "#1d312e",
+      floorEdge: "#121f1d",
+      floorMark: "#30504a",
+      wall: "#41605a",
+      wallHi: "#83b6a6",
+      wallLo: "#223531",
+      rivet: "#0e1a18",
+      pipe: "#b07a3c",
+      pipeHi: "#e6b56b",
+      accent: "#ffca5a",
+      accentDim: "#8a6424",
+      hudBg: "#081112",
+      hudLine: "#2f4c47",
+      hudText: "#e6f7ef",
+      hudDim: "#7fa39a",
+      exitFrame: "#2d6a63",
+      exitFrameHi: "#7dffe0",
+      exitDoor: "#0d1f1d",
+      exitArrow: "#ffe27a",
+      exitLocked: "#7a3a4a",
+      belt: "#131e1d",
+      beltRail: "#3a5651",
+      beltMark: "#7dffe0",
+      steam: "#d8fbff",
+      steamDim: "#7bc4d8",
+      furnace: "#ff8a4a",
+      furnaceHi: "#ffe89a",
+      crusher: "#93a8a0",
+      crusherHi: "#d6e8df",
+    }),
+  },
+  {
+    id: "flywheel",
+    world: 3,
+    stage: 2,
+    worldName: "THE GEARWORKS",
+    stageName: "Flywheel Gallery",
+    name: "Flywheel Gallery",
+    short: "FLYWHEEL",
+    kicker: "WORLD 3 / STAGE 2",
+    introLines: [
+      "Gearworks Governor GRINDSPUR spins the great flywheels as armor.",
+      "Snap the relay, break the shield, and blast the core!",
+    ],
+    hint: "RIVAL: GOVERNOR GRINDSPUR - RELAY OPENS THE GATE",
+    map: [
+      "#############",
+      "#..c..#..c..#",
+      "#.##..BB.#..#",
+      "#..#c.BB.#c.#",
+      "#..e.....p..#",
+      "#.#.r#..#.g.#",
+      "#..>..c..#.g#",
+      "#S..w.....gE#",
+      "#############",
+    ],
+    bots: [{ x: 8, y: 1, axis: "x", min: 7, max: 9, dir: 1 }],
+    boss: {
+      name: "GOVERNOR GRINDSPUR",
+      mini: true,
+      maxHp: 4,
+      maxShield: 1,
+      exposeTime: 5.0,
+      attackInterval: 3.0,
+      warn: 0.8,
+      active: 0.45,
+      attackPattern: [
+        [4, 4],
+        [5, 4],
+        [6, 4],
+        [7, 4],
+        [8, 4],
+        [4, 1],
+        [5, 1],
+        [10, 4],
+        [11, 4],
+        [2, 7],
+        [8, 7],
+      ],
+    },
+    crateScore: 120,
+    clearBonus: 900,
+    guaranteedDrops: ["radius", "fuse", "shield", "x2", "magnet"],
+    extraDropChance: 0.5,
+    palette: palette({
+      bg: "#11120b",
+      floorA: "#35331f",
+      floorB: "#2c2a1a",
+      floorEdge: "#1c1b10",
+      floorMark: "#4d482a",
+      wall: "#5e5633",
+      wallHi: "#aa9a5c",
+      wallLo: "#302b17",
+      rivet: "#151209",
+      pipe: "#bf7a36",
+      pipeHi: "#ffc070",
+      accent: "#ffd166",
+      accentDim: "#8a6424",
+      hudBg: "#0d0e08",
+      hudLine: "#544a28",
+      hudText: "#fff4d6",
+      hudDim: "#b3a273",
+      exitFrame: "#4f6a3a",
+      exitFrameHi: "#b8ff6a",
+      exitDoor: "#141f0c",
+      exitArrow: "#fff2a8",
+      exitLocked: "#a3392c",
+      belt: "#18170f",
+      beltRail: "#5a4a2a",
+      beltMark: "#ffd166",
+      steam: "#fff0c8",
+      steamDim: "#c9a066",
+      furnace: "#ff7a3d",
+      furnaceHi: "#ffe27a",
+      crusher: "#9a947c",
+      crusherHi: "#e0d8b8",
+    }),
+  },
+  {
+    id: "mainspring",
+    world: 3,
+    stage: 3,
+    worldName: "THE GEARWORKS",
+    stageName: "Mainspring Vault",
+    name: "Mainspring Vault",
+    short: "MAINSPRING",
+    kicker: "WORLD 3 / STAGE 3",
+    introLines: [
+      "The MAINSPRING COLOSSUS winds the vault shut around its core.",
+      "Break its shield, blast the core, and claim the Golden Escapement!",
+    ],
+    hint: "BOSS: MAINSPRING COLOSSUS - BREAK SHIELD, BLAST CORE, B DETONATES",
+    map: [
+      "#############",
+      "#..e.....e..#",
+      "#..c.BB..c..#",
+      "#....BB.....#",
+      "#.c..s..s..c#",
+      "#..#..c..#..#",
+      "#..>..p...w.#",
+      "#S....c....E#",
+      "#############",
+    ],
+    bots: [{ x: 8, y: 2, axis: "x", min: 7, max: 11, dir: 1 }],
+    boss: {
+      name: "MAINSPRING COLOSSUS",
+      maxHp: 7,
+      maxShield: 2,
+      exposeTime: 5.5,
+      attackInterval: 2.4,
+      warn: 0.85,
+      active: 0.5,
+      attackPattern: [
+        [3, 4],
+        [4, 4],
+        [6, 4],
+        [7, 4],
+        [8, 4],
+        [7, 2],
+        [10, 2],
+        [11, 2],
+        [2, 7],
+        [4, 7],
+        [8, 7],
+        [10, 4],
+      ],
+    },
+    crateScore: 140,
+    clearBonus: 1400,
+    rewardName: "GOLDEN ESCAPEMENT",
+    rewardBonus: 3000,
+    guaranteedDrops: ["radius", "fuse", "x2", "magnet", "shield", "boots"],
+    extraDropChance: 0.55,
+    palette: palette({
+      bg: "#0b1218",
+      floorA: "#213747",
+      floorB: "#1b2d3b",
+      floorEdge: "#111d27",
+      floorMark: "#2d4c60",
+      wall: "#3c5a70",
+      wallHi: "#7fb2cc",
+      wallLo: "#203342",
+      rivet: "#0d1721",
+      pipe: "#c47a3c",
+      pipeHi: "#ffb069",
+      accent: "#6fe0c8",
+      accentDim: "#2a756b",
+      hudBg: "#081017",
+      hudLine: "#2c4a5e",
+      hudText: "#e2f4fb",
+      hudDim: "#7d9eb2",
+      exitFrame: "#3a6a7a",
+      exitFrameHi: "#7df0ff",
+      exitDoor: "#0e1e24",
+      exitArrow: "#ffe27a",
+      exitLocked: "#7a3a4a",
+      belt: "#121b24",
+      beltRail: "#33546a",
+      beltMark: "#6fe0c8",
+      steam: "#d8f6ff",
+      steamDim: "#7bc4d8",
+      furnace: "#ff7a4a",
+      furnaceHi: "#ffe89a",
+      crusher: "#8ea8b6",
+      crusherHi: "#d0e6f2",
+    }),
+  },
+  {
+    id: "gatehouse",
+    world: 4,
+    stage: 1,
+    worldName: "THE IRON SPIRE",
+    stageName: "Gatehouse Gauntlet",
+    name: "Gatehouse Gauntlet",
+    short: "GATEHOUSE",
+    kicker: "WORLD 4 / STAGE 1",
+    introLines: [
+      "The Iron Spire's gatehouse locks down with relays and sentries.",
+      "New plasma vents burn on a rhythm - blast every relay to enter.",
+    ],
+    hint: "GAUNTLET: BLAST RELAYS, READ PLASMA VENTS, B FOR SNAP COMBO",
+    map: [
+      "#############",
+      "#S...e...c..#",
+      "#.#c.#.#r#..#",
+      "#..r...z..c.#",
+      "#.##..#.##..#",
+      "#.c..r....#.#",
+      "#..#..s..#.g#",
+      "#....c....gE#",
+      "#############",
+    ],
+    bots: [
+      { x: 1, y: 5, axis: "x", min: 1, max: 4, dir: 1 },
+      { x: 6, y: 1, axis: "x", min: 6, max: 8, dir: -1 },
+    ],
+    boss: null,
+    crateScore: 150,
+    clearBonus: 1000,
+    guaranteedDrops: ["radius", "fuse", "shield", "boots", "x2", "magnet"],
+    extraDropChance: 0.55,
+    palette: palette({
+      bg: "#0d1018",
+      floorA: "#2a2f42",
+      floorB: "#232738",
+      floorEdge: "#151824",
+      floorMark: "#3a4160",
+      wall: "#4d5474",
+      wallHi: "#949cc8",
+      wallLo: "#282d43",
+      rivet: "#131522",
+      pipe: "#a87a4a",
+      pipeHi: "#e8bc82",
+      accent: "#ff9f6a",
+      accentDim: "#8a4a2a",
+      hudBg: "#090b12",
+      hudLine: "#3c4360",
+      hudText: "#e9edff",
+      hudDim: "#8a92b5",
+      exitFrame: "#3a5a7a",
+      exitFrameHi: "#7de0ff",
+      exitDoor: "#0e1826",
+      exitArrow: "#ffe27a",
+      exitLocked: "#8a3a4a",
+      belt: "#141826",
+      beltRail: "#424a6a",
+      beltMark: "#ff9f6a",
+      steam: "#ffe8dc",
+      steamDim: "#c98a72",
+      furnace: "#ff6a4a",
+      furnaceHi: "#ffe89a",
+      crusher: "#9ca6c0",
+      crusherHi: "#e2e8ff",
+    }),
+  },
+  {
+    id: "ascender",
+    world: 4,
+    stage: 2,
+    worldName: "THE IRON SPIRE",
+    stageName: "Ascender Ring",
+    name: "Ascender Ring",
+    short: "ASCENDER",
+    kicker: "WORLD 4 / STAGE 2",
+    introLines: [
+      "The Cinder Crown rekindles on the Spire's ascender ring!",
+      "Rematch the old rival, snap both relays, and clear the lift.",
+    ],
+    hint: "REMATCH: CINDER CROWN REKINDLED - RELAYS UNSEAL THE LIFT",
+    map: [
+      "#############",
+      "#..z.....z..#",
+      "#..c.BB..c..#",
+      "#....BB.....#",
+      "#.c..r..r..c#",
+      "#..#..c..#..#",
+      "#..e..p...w.#",
+      "#S....c....E#",
+      "#############",
+    ],
+    bots: [{ x: 8, y: 2, axis: "x", min: 7, max: 11, dir: 1 }],
+    boss: {
+      name: "CINDER CROWN REKINDLED",
+      maxHp: 5,
+      maxShield: 2,
+      exposeTime: 5.2,
+      attackInterval: 2.3,
+      warn: 0.8,
+      active: 0.5,
+      attackPattern: [
+        [3, 4],
+        [4, 4],
+        [6, 4],
+        [7, 4],
+        [8, 4],
+        [7, 2],
+        [10, 2],
+        [11, 2],
+        [2, 7],
+        [4, 7],
+        [8, 7],
+        [10, 4],
+      ],
+    },
+    crateScore: 170,
+    clearBonus: 1600,
+    guaranteedDrops: ["radius", "fuse", "x2", "magnet", "shield", "boots"],
+    extraDropChance: 0.55,
+    palette: palette({
+      bg: "#150c12",
+      floorA: "#38202f",
+      floorB: "#2e1a27",
+      floorEdge: "#1d1019",
+      floorMark: "#522b42",
+      wall: "#653352",
+      wallHi: "#b86a9a",
+      wallLo: "#331a2a",
+      rivet: "#160b12",
+      pipe: "#c06a40",
+      pipeHi: "#ff9a7a",
+      accent: "#ff7ad9",
+      accentDim: "#7a2a68",
+      hudBg: "#110810",
+      hudLine: "#5c2a50",
+      hudText: "#ffe4f8",
+      hudDim: "#b07aa8",
+      exitFrame: "#2a6a6a",
+      exitFrameHi: "#7affd6",
+      exitDoor: "#0d1f1f",
+      exitArrow: "#fff2a8",
+      exitLocked: "#a3395c",
+      belt: "#1b1019",
+      beltRail: "#5c2c4c",
+      beltMark: "#ff7ad9",
+      steam: "#ffd8f4",
+      steamDim: "#c070b0",
+      furnace: "#ff4a8a",
+      furnaceHi: "#fff0c0",
+      crusher: "#a086a8",
+      crusherHi: "#e0cce8",
+    }),
+  },
+  {
+    id: "ironheart",
+    world: 4,
+    stage: 3,
+    worldName: "THE IRON SPIRE",
+    stageName: "Iron Heart",
+    name: "Iron Heart",
+    short: "IRON HEART",
+    kicker: "WORLD 4 / STAGE 3",
+    introLines: [
+      "At the Spire's summit, the IRON MONARCH guards the Spire Heart.",
+      "Three phases, three shields - break through and wake the foundry!",
+    ],
+    hint: "FINAL BOSS: IRON MONARCH - 3 PHASES, BREAK SHIELD, B DETONATES",
+    map: [
+      "#############",
+      "#..z.....z..#",
+      "#..c.BB..c..#",
+      "#....BB.....#",
+      "#.c..z.z..c.#",
+      "#..#..e..#..#",
+      "#..s..p...w.#",
+      "#S....c....E#",
+      "#############",
+    ],
+    bots: [{ x: 8, y: 2, axis: "x", min: 7, max: 11, dir: 1 }],
+    boss: {
+      name: "IRON MONARCH",
+      maxHp: 4,
+      maxShield: 2,
+      exposeTime: 5.0,
+      attackInterval: 2.6,
+      warn: 0.85,
+      active: 0.5,
+      attackPattern: [
+        [3, 4],
+        [4, 4],
+        [6, 4],
+        [7, 4],
+        [8, 4],
+        [6, 2],
+        [7, 2],
+        [10, 2],
+      ],
+      phases: [
+        {
+          name: "IRON MONARCH",
+          maxHp: 4,
+          maxShield: 2,
+          exposeTime: 5.0,
+          attackInterval: 2.6,
+          warn: 0.85,
+          active: 0.5,
+          attackPattern: [
+            [3, 4],
+            [4, 4],
+            [6, 4],
+            [7, 4],
+            [8, 4],
+            [7, 2],
+            [10, 2],
+            [11, 2],
+          ],
+        },
+        {
+          name: "IRON MONARCH - CROWN PHASE",
+          maxHp: 5,
+          maxShield: 3,
+          exposeTime: 4.6,
+          attackInterval: 2.2,
+          warn: 0.75,
+          active: 0.5,
+          attackPattern: [
+            [2, 4],
+            [4, 4],
+            [6, 4],
+            [8, 4],
+            [10, 4],
+            [5, 1],
+            [9, 1],
+            [2, 7],
+            [4, 7],
+            [8, 7],
+            [10, 7],
+          ],
+        },
+        {
+          name: "IRON MONARCH - CORE PHASE",
+          maxHp: 6,
+          maxShield: 3,
+          exposeTime: 4.2,
+          attackInterval: 1.85,
+          warn: 0.68,
+          active: 0.5,
+          attackPattern: [
+            [1, 4],
+            [2, 4],
+            [4, 4],
+            [6, 4],
+            [8, 4],
+            [10, 4],
+            [11, 4],
+            [2, 7],
+            [4, 7],
+            [6, 7],
+            [8, 7],
+            [10, 7],
+            [5, 1],
+            [7, 1],
+            [9, 1],
+            [7, 2],
+            [10, 2],
+          ],
+        },
+      ],
+    },
+    crateScore: 200,
+    clearBonus: 2000,
+    rewardName: "SPIRE HEART",
+    rewardBonus: 5000,
+    guaranteedDrops: ["radius", "fuse", "x2", "magnet", "shield", "boots"],
+    extraDropChance: 0.6,
+    palette: palette({
+      bg: "#100a14",
+      floorA: "#32243c",
+      floorB: "#291d31",
+      floorEdge: "#1a1120",
+      floorMark: "#4b345e",
+      wall: "#5c3d72",
+      wallHi: "#b384d6",
+      wallLo: "#2e1d3d",
+      rivet: "#140b1a",
+      pipe: "#b86a48",
+      pipeHi: "#ffa278",
+      accent: "#ffd166",
+      accentDim: "#8a5c24",
+      hudBg: "#0c0710",
+      hudLine: "#5a3468",
+      hudText: "#fbe6ff",
+      hudDim: "#ae86b8",
+      exitFrame: "#6a3a6a",
+      exitFrameHi: "#ff9af0",
+      exitDoor: "#1e0e20",
+      exitArrow: "#fff2a8",
+      exitLocked: "#a3395c",
+      belt: "#1a101f",
+      beltRail: "#5a2a5a",
+      beltMark: "#ffd166",
+      steam: "#ffd8f4",
+      steamDim: "#c070b0",
+      furnace: "#ff4a6a",
+      furnaceHi: "#fff0c0",
+      crusher: "#a890b8",
+      crusherHi: "#e6d4f4",
+    }),
+  },
 ];
 
 const LEVEL_COUNT = LEVELS.length;
 const TITLE_STORY = [
   "The Brassworks locks down with the night crew trapped inside!",
-  "Sparky blasts through 3 wings - then drops into the Deepforge,",
-  "where the Cinder Crown hoards the Eternal Ember.",
+  "Sparky blasts through the Deepforge, the Gearworks, and the",
+  "Iron Spire - where the Iron Monarch hoards the Spire Heart.",
 ];
 
 const CLEAR_STORY = {
@@ -574,6 +1132,12 @@ const CLEAR_STORY = {
   4: "Slag Vault cleared; Sparky snaps charges with B like a pro.",
   5: "Rivet Marshal yields the lift; the Deepforge foreman backs off.",
   6: "Cinder Crown dims; the Eternal Ember warms Sparky's core.",
+  7: "Ratchet Row unlocked; the Gearworks relays answer Sparky's charges.",
+  8: "Governor Grindspur jams; the flywheel gallery spins free again.",
+  9: "Mainspring Colossus unwinds; the Golden Escapement opens the Iron Spire!",
+  10: "Gatehouse Gauntlet breached; every relay hums and the Spire lifts rise.",
+  11: "Cinder Crown rekindled and doused; the Ascender Ring reaches the summit.",
+  12: "Iron Monarch falls; the Spire Heart restarts and the foundry wakes to dawn.",
 };
 
 const fmtMul = (value) => {
@@ -656,6 +1220,12 @@ function sanitizeCheckpoint(cp) {
   if (cp.v !== CHECKPOINT_VERSION) return null;
   const lvl = cp.level;
   if (!Number.isInteger(lvl) || lvl < 1 || lvl > LEVEL_COUNT) return null;
+  if (cp.world !== undefined) {
+    if (!Number.isInteger(cp.world) || cp.world < 1 || cp.world > 4) return null;
+  }
+  if (cp.stage !== undefined) {
+    if (!Number.isInteger(cp.stage) || cp.stage < 1 || cp.stage > 3) return null;
+  }
   const seedNum = Number(cp.seed);
   if (!Number.isFinite(seedNum)) return null;
   const scoreNum = Number(cp.score);
@@ -729,6 +1299,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     cratesCleared: 0,
     cagesTotal: 0,
     cagesFreed: 0,
+    relaysTotal: 0,
+    relaysDone: 0,
+    gatesOpen: true,
     levelWorkersFreed: 0,
     crateScore: 50,
     clearBonusEarned: 0,
@@ -830,8 +1403,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     return s.bots.find((b) => !b.dead && b.cx === cx && b.cy === cy) || null;
   }
 
+  function baseBlocks(cx, cy) {
+    const b = baseAt(cx, cy);
+    return b === "#" || (b === "g" && !s.gatesOpen);
+  }
+
   function isWalkableBase(cx, cy) {
-    return baseAt(cx, cy) !== "#";
+    return !baseBlocks(cx, cy);
   }
 
   function canPlayerEnter(cx, cy) {
@@ -915,6 +1493,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const drops = [];
     const crates = [];
     const cages = [];
+    const relays = [];
     const bossCells = [];
     let spawn = { x: 1, y: 7 };
     let exit = { x: 11, y: 1 };
@@ -945,7 +1524,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         } else if (ch === "B") {
           o = "boss";
           bossCells.push({ x, y });
-        } else if (ch === "<" || ch === ">" || ch === "^" || ch === "v" || ch === "s" || ch === "f" || ch === "p") {
+        } else if (ch === "r") {
+          o = "relay";
+          relays.push({ x, y });
+        } else if (ch === "g") {
+          b = "g";
+        } else if (
+          ch === "<" ||
+          ch === ">" ||
+          ch === "^" ||
+          ch === "v" ||
+          ch === "s" ||
+          ch === "f" ||
+          ch === "p" ||
+          ch === "e" ||
+          ch === "z"
+        ) {
           b = ch;
         }
         base[y][x] = b;
@@ -962,7 +1556,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       else if (s.rng.chance(cfg.extraDropChance ?? 0.35)) type = s.rng.pick(PICKUP_KEYS);
       if (type) drops[cr.y][cr.x] = type;
     }
-    return { base, objs, drops, spawn, exit, crates, cages, bossCells };
+    return { base, objs, drops, spawn, exit, crates, cages, relays, bossCells };
   }
 
   function makePlayer(spawn) {
@@ -1007,6 +1601,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     });
   }
 
+  function bossPhaseDefs(cfg) {
+    if (!cfg) return [];
+    if (Array.isArray(cfg.phases) && cfg.phases.length > 0) return cfg.phases;
+    return [cfg];
+  }
+
+  function scaledBossStats(def) {
+    const base = def || {};
+    return {
+      maxHp: Math.max(1, Math.ceil((base.maxHp ?? 1) * s.tuning.enemyHpMul)),
+      maxShield: Math.max(1, Math.ceil((base.maxShield ?? 1) * s.tuning.enemyHpMul)),
+    };
+  }
+
+  function bossPhaseDef(b) {
+    const cfg = currentLevel().boss;
+    if (!cfg) return {};
+    const phase = Math.max(0, Math.min(b.phase || 0, (b.phaseCount || 1) - 1));
+    return bossPhaseDefs(cfg)[phase] || cfg;
+  }
+
   function startLevel(n) {
     s.level = clamp(n, 1, LEVEL_COUNT);
     const levelCfg = currentLevel();
@@ -1021,6 +1636,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.cratesCleared = 0;
     s.cagesTotal = grid.cages.length;
     s.cagesFreed = 0;
+    s.relaysTotal = grid.relays.length;
+    s.relaysDone = 0;
+    s.gatesOpen = s.relaysTotal === 0;
     s.levelWorkersFreed = 0;
     s.crateScore = levelCfg.crateScore;
     s.clearBonusEarned = 0;
@@ -1048,17 +1666,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (levelCfg.boss && grid.bossCells.length) {
       const xs = grid.bossCells.map((c) => c.x);
       const ys = grid.bossCells.map((c) => c.y);
-      const maxHp = Math.max(1, Math.ceil(levelCfg.boss.maxHp * s.tuning.enemyHpMul));
-      const maxShield = Math.max(1, Math.ceil(levelCfg.boss.maxShield * s.tuning.enemyHpMul));
+      const defs = bossPhaseDefs(levelCfg.boss);
+      const stats = scaledBossStats(defs[0]);
       s.boss = {
-        name: levelCfg.boss.name || "CORE",
+        name: levelCfg.boss.name || defs[0].name || "CORE",
         cells: grid.bossCells,
         minX: Math.min.apply(null, xs),
         minY: Math.min.apply(null, ys),
-        hp: maxHp,
-        maxHp,
-        shield: maxShield,
-        maxShield,
+        hp: stats.maxHp,
+        maxHp: stats.maxHp,
+        shield: stats.maxShield,
+        maxShield: stats.maxShield,
+        phase: 0,
+        phaseCount: defs.length,
         exposed: false,
         exposeTimer: 0,
         attackTimer: 1.6 / s.tuning.pressureMul,
@@ -1068,7 +1688,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         dead: false,
       };
     }
-    s.exitOpen = !(s.boss !== null);
+    s.exitOpen = !(s.boss !== null) && s.gatesOpen;
     s.exitFlashCd = 0;
     s.beltTimer = BELT_INTERVAL;
     s.placeCd = 0;
@@ -1315,6 +1935,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     void cfg;
   }
 
+  function destroyRelay(cx, cy) {
+    if (objAt(cx, cy) !== "relay") return;
+    const cfg = currentLevel();
+    const pal = cfg.palette;
+    s.objs[cy][cx] = null;
+    s.relaysDone += 1;
+    const gained = addScore(300);
+    const c = cellCenter(cx, cy);
+    addFloater(c.x, c.y - 8, `RELAY LIVE +${gained}`, pal.accent, 1.2);
+    burstCell(cx, cy, pal.accent, 11, 82);
+    spawnCoinsAtCell(cx, cy, 3);
+    if (s.relaysDone >= s.relaysTotal) {
+      s.gatesOpen = true;
+      setFlash("ALL RELAYS LIVE - GEAR GATES OPEN!", 1.6);
+      s.shakeTimer = SHAKE_TIME;
+      s.shakeDuration = SHAKE_TIME;
+      if (!s.boss || s.boss.dead) s.exitOpen = true;
+    } else {
+      setFlash(`RELAY ${s.relaysDone}/${s.relaysTotal} LIVE`, 0.9);
+    }
+  }
+
   function damageBoss() {
     const b = s.boss;
     if (!b || b.dead) return;
@@ -1329,7 +1971,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       burstCell(b.minX + 1, b.minY, "#ff9f43", 8, 70);
       if (b.hp <= 0) {
         b.hp = 0;
-        defeatBoss();
+        if (b.phase + 1 < b.phaseCount) {
+          advanceBossPhase(b);
+        } else {
+          defeatBoss();
+        }
       } else {
         setFlash(`CORE HIT! HP ${b.hp}/${b.maxHp}`, 0.9);
       }
@@ -1340,12 +1986,37 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       burstCell(b.minX, b.minY, "#5ad1ff", 8, 68);
       if (b.shield <= 0) {
         b.exposed = true;
-        b.exposeTimer = currentLevel().boss.exposeTime;
+        b.exposeTimer = bossPhaseDef(b).exposeTime || 5.0;
         setFlash("SHIELD BROKEN - CORE EXPOSED!", 1.4);
       } else {
         setFlash(`SHIELD STILL UP (${b.shield})`, 0.9);
       }
     }
+  }
+
+  function advanceBossPhase(b) {
+    b.phase += 1;
+    const def = bossPhaseDef(b);
+    const stats = scaledBossStats(def);
+    b.maxHp = stats.maxHp;
+    b.hp = stats.maxHp;
+    b.maxShield = stats.maxShield;
+    b.shield = stats.maxShield;
+    b.exposed = false;
+    b.exposeTimer = 0;
+    b.attackTimer = 1.25 / s.tuning.pressureMul;
+    b.attackIndex = 0;
+    b.hitFlash = 0.5;
+    s.bossAttacks = [];
+    const gained = addScore(500);
+    for (const c of b.cells) burstCell(c.x, c.y, "#ffd166", 12, 95);
+    const center = cellCenter(b.minX + 1, b.minY + 1);
+    const phaseName = def.name || `PHASE ${b.phase + 1}`;
+    addFloater(center.x, center.y - 18, `PHASE ${b.phase + 1}/${b.phaseCount} +${gained}`, "#ffe27a", 1.7);
+    setFlash(`PHASE ${b.phase + 1}/${b.phaseCount}: ${phaseName.toUpperCase()}!`, 1.6);
+    s.shakeTimer = SHAKE_TIME;
+    s.shakeDuration = SHAKE_TIME;
+    s.impactFlash = IMPACT_FLASH_TIME;
   }
 
   function defeatBoss() {
@@ -1357,7 +2028,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     for (const c of b.cells) {
       if (s.objs[c.y][c.x] === "boss") s.objs[c.y][c.x] = null;
     }
-    s.exitOpen = true;
+    s.exitOpen = s.gatesOpen;
     s.bossAttacks = [];
     const gained = addScore(1000);
     for (const c of b.cells) burstCell(c.x, c.y, "#ff7a3d", 10, 95);
@@ -1389,7 +2060,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         for (let r = 1; r <= range; r += 1) {
           const nx = ch.cx + dx * r;
           const ny = ch.cy + dy * r;
-          if (!inBounds(nx, ny) || baseAt(nx, ny) === "#") break;
+          if (!inBounds(nx, ny) || baseBlocks(nx, ny)) break;
           addBlastCell(nx, ny, touched, seen);
           destroyBotsAt(nx, ny);
           const obj = objAt(nx, ny);
@@ -1399,6 +2070,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           }
           if (obj === "cage") {
             destroyCage(nx, ny);
+            break;
+          }
+          if (obj === "relay") {
+            destroyRelay(nx, ny);
             break;
           }
           if (obj === "boss") {
@@ -1637,7 +2312,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function checkHazards() {
     const pc = playerCellFromPixel();
     const b = baseAt(pc.cx, pc.cy);
-    if (b === "s" || b === "f" || b === "p") {
+    if (b === "s" || b === "f" || b === "p" || b === "e" || b === "z") {
       if (hazardStateAt(pc.cx, pc.cy, b) === "active") {
         hitPlayer(HAZARD_DEFS[b].hit);
       }
@@ -1663,7 +2338,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const ny = r + dir[1];
         if (!inBounds(nx, ny)) continue;
         const nkey = `${nx},${ny}`;
-        if (baseAt(nx, ny) === "#" || baseAt(nx, ny) === "E") continue;
+        if (baseBlocks(nx, ny) || baseAt(nx, ny) === "E") continue;
         if (objAt(nx, ny) !== null) continue;
         if (chargeAt(nx, ny)) continue;
         if (botAt(nx, ny)) continue;
@@ -1708,7 +2383,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     let guard = 0;
     while ((x !== tx || y !== ty) && guard < 20) {
       guard += 1;
-      if (baseAt(x, y) === "#" || objAt(x, y) !== null) return false;
+      if (baseBlocks(x, y) || objAt(x, y) !== null) return false;
       x += dx;
       y += dy;
     }
@@ -1752,7 +2427,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           b.axis === "x" ? nx >= b.min && nx <= b.max : ny >= b.min && ny <= b.max;
         const blocked =
           !inRange ||
-          baseAt(nx, ny) === "#" ||
+          baseBlocks(nx, ny) ||
           objAt(nx, ny) !== null ||
           Boolean(chargeAt(nx, ny)) ||
           (nx === pc.cx && ny === pc.cy) ||
@@ -1793,7 +2468,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           const dy = b.axis === "y" ? b.dir : 0;
           const nx = b.cx + dx;
           const ny = b.cy + dy;
-          if (baseAt(nx, ny) !== "#" && objAt(nx, ny) === null) {
+          if (!baseBlocks(nx, ny) && objAt(nx, ny) === null) {
             fireBotShot(b, dx, dy);
             b.fireTimer = Math.max(0.5, (2.3 + s.rng.next() * 0.5) / pressure);
             fired = true;
@@ -1811,12 +2486,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       shot.x += shot.vx * dt;
       shot.y += shot.vy * dt;
       const pc = pixelCell(shot.x, shot.y);
-      if (!inBounds(pc.cx, pc.cy) || baseAt(pc.cx, pc.cy) === "#") {
+      if (!inBounds(pc.cx, pc.cy) || baseBlocks(pc.cx, pc.cy)) {
         shot.dead = true;
         continue;
       }
       const obj = objAt(pc.cx, pc.cy);
-      if (obj === "crate" || obj === "cage" || obj === "boss") {
+      if (obj === "crate" || obj === "cage" || obj === "relay" || obj === "boss") {
         shot.dead = true;
         continue;
       }
@@ -1863,11 +2538,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       });
     }
 
-    const cfg = currentLevel().boss;
+    const cfg = bossPhaseDef(b);
     const pressure = s.tuning.pressureMul;
     b.attackTimer -= dt;
     if (b.attackTimer <= 0) {
-      b.attackTimer = Math.max(0.85, cfg.attackInterval / pressure);
+      b.attackTimer = Math.max(0.85, (cfg.attackInterval || 2.6) / pressure);
       // Telegraphed furnace bursts sweep a fixed pattern of floor cells around
       // the core so the fight stays learnable and fair.
       let target = null;
@@ -1875,21 +2550,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (Array.isArray(pattern) && pattern.length > 0) {
         const pick = pattern[b.attackIndex % pattern.length];
         b.attackIndex += 1;
-        if (pick && inBounds(pick[0], pick[1]) && baseAt(pick[0], pick[1]) !== "#") {
+        if (pick && inBounds(pick[0], pick[1]) && !baseBlocks(pick[0], pick[1])) {
           target = { cx: pick[0], cy: pick[1] };
         }
       }
       if (!target) {
         const pc = playerCellFromPixel();
-        if (inBounds(pc.cx, pc.cy) && baseAt(pc.cx, pc.cy) !== "#") target = pc;
+        if (inBounds(pc.cx, pc.cy) && !baseBlocks(pc.cx, pc.cy)) target = pc;
       }
       if (target) {
         s.bossAttacks.push({
           cx: target.cx,
           cy: target.cy,
           t: 0,
-          warn: Math.max(0.32, cfg.warn / pressure),
-          active: Math.max(0.28, cfg.active / Math.sqrt(pressure)),
+          warn: Math.max(0.32, (cfg.warn || 0.85) / pressure),
+          active: Math.max(0.28, (cfg.active || 0.5) / Math.sqrt(pressure)),
         });
       }
     }
@@ -2031,8 +2706,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const nextC = beat ? beat.nextCycle : nextCycle(s.cycle);
     const maxed = cycleNow >= 99;
     return maxed
-      ? `CINDER CROWN DIMS! Sparky frees ${crew} worker${crew === 1 ? "" : "s"} and claims the Eternal Ember. Cycle 99 mastered!`
-      : `CINDER CROWN DIMS! Sparky frees ${crew} worker${crew === 1 ? "" : "s"} and claims the Eternal Ember. Cycle ${cycleNow} cleared - Cycle ${nextC} awaits!`;
+      ? `IRON MONARCH FALLS! Sparky frees ${crew} worker${crew === 1 ? "" : "s"}, claims the Spire Heart and wakes all four factory worlds. Cycle 99 mastered!`
+      : `IRON MONARCH FALLS! Sparky frees ${crew} worker${crew === 1 ? "" : "s"}, claims the Spire Heart and wakes the foundry. Cycle ${cycleNow} cleared - Cycle ${nextC} awaits!`;
   }
 
   function levelClear() {
@@ -2138,7 +2813,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (p.cx !== s.exit.x || p.cy !== s.exit.y) return;
     if (!s.exitOpen) {
       if (s.exitFlashCd <= 0) {
-        setFlash(`SEALED - SHUT DOWN ${bossDisplayName()}!`, 1.2);
+        if (s.boss && !s.boss.dead) setFlash(`SEALED - SHUT DOWN ${bossDisplayName()}!`, 1.2);
+        else if (!s.gatesOpen) setFlash(`SEALED - BLAST THE RELAYS (${s.relaysDone}/${s.relaysTotal})!`, 1.2);
+        else setFlash("SEALED - FIND ANOTHER WAY!", 1.2);
         s.exitFlashCd = 1.4;
       }
       return;
@@ -2187,6 +2864,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         s.phaseAge = 0;
         if (s.level === 4 && !s.tutorialDone) {
           setFlash("NEW: PRESS B TO DETONATE ALL LIVE CHARGES!", 2.1);
+        } else if (s.level === 7) {
+          setFlash("NEW: BLAST EVERY RELAY NODE TO OPEN THE GEAR GATES!", 2.4);
+        } else if (s.level === 10) {
+          setFlash("NEW: PLASMA VENTS BURN ON A RHYTHM - READ THE WARNING!", 2.4);
         }
       }
       return;
@@ -2259,7 +2940,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const c = pixelCell(s.player.px, s.player.py);
       if (
         inBounds(c.cx, c.cy) &&
-        baseAt(c.cx, c.cy) !== "#" &&
+        !baseBlocks(c.cx, c.cy) &&
         objAt(c.cx, c.cy) === null &&
         !chargeAt(c.cx, c.cy) &&
         !botAt(c.cx, c.cy)
@@ -2270,6 +2951,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         if (s.level === 4 && !s.tutorialDone) {
           s.tutorialDone = true;
           setFlash("PRESS B TO SNAP THE FUSE EARLY!", 1.6);
+        } else if (s.level === 7 && !s.tutorialDone) {
+          s.tutorialDone = true;
+          setFlash("BLAST THE RELAY NODES TO UNLOCK THE GATES!", 1.8);
         }
       }
     }
@@ -2376,6 +3060,37 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       fr(ctx, x + 10, y + 6, 4, 3, pal.accent);
       fr(ctx, x + 11, y + 7, 2, 1, pal.furnaceHi);
       fr(ctx, x + 10, y + 15, 4, 2, pal.wallLo);
+    } else if (cfg.id === "ratchet" && (cx + cy) % 2 === 0) {
+      fr(ctx, x + 7, y + 7, 10, 10, pal.wallLo);
+      fr(ctx, x + 10, y + 10, 4, 4, pal.accentDim);
+      fr(ctx, x + 11, y + 4, 2, 6, pal.pipe);
+      fr(ctx, x + 6, y + 11, 12, 2, pal.pipeHi);
+    } else if (cfg.id === "flywheel" && (cx * 3 + cy) % 3 === 0) {
+      fr(ctx, x + 6, y + 6, 12, 12, pal.wallLo);
+      fr(ctx, x + 9, y + 9, 6, 6, pal.accentDim);
+      fr(ctx, x + 11, y + 8, 2, 8, pal.pipe);
+      fr(ctx, x + 8, y + 11, 8, 2, pal.pipeHi);
+    } else if (cfg.id === "mainspring" && (cx + cy) % 2 === 1) {
+      fr(ctx, x + 5, y + 6, 14, 2, pal.wallLo);
+      fr(ctx, x + 5, y + 10, 14, 2, pal.pipe);
+      fr(ctx, x + 5, y + 14, 14, 2, pal.wallLo);
+      fr(ctx, x + 16, y + 7, 2, 8, pal.accent);
+    } else if (cfg.id === "gatehouse" && (cx + cy) % 2 === 0) {
+      fr(ctx, x + 4, y + 5, TILE - 8, TILE - 10, pal.wallLo);
+      fr(ctx, x + 6, y + 7, TILE - 12, 2, pal.wallHi);
+      fr(ctx, x + 10, y + 8, 4, 8, pal.wallLo);
+      fr(ctx, x + 11, y + 6, 2, 12, pal.pipe);
+    } else if (cfg.id === "ascender" && (cx * 5 + cy * 3) % 3 === 0) {
+      fr(ctx, x + 6, y + 6, 12, 12, pal.wallLo);
+      fr(ctx, x + 11, y + 4, 2, 16, pal.pipeHi);
+      fr(ctx, x + 7, y + 11, 10, 2, pal.accent);
+      fr(ctx, x + 9, y + 8, 2, 8, pal.accentDim);
+    } else if (cfg.id === "ironheart" && (cx + cy) % 2 === 1) {
+      fr(ctx, x + 5, y + 5, 14, 14, pal.wallLo);
+      fr(ctx, x + 8, y + 8, 8, 8, pal.accentDim);
+      fr(ctx, x + 10, y + 10, 4, 4, pal.accent);
+      fr(ctx, x + 11, y + 11, 2, 2, pal.furnaceHi);
+      fr(ctx, x + 4, y + 11, 16, 2, pal.wallLo);
     }
   }
 
@@ -2470,6 +3185,40 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         fr(ctx, x + 15, y + TILE - 5, 2, 3, pal.crusherHi);
         fr(ctx, x + 4, y + 12, TILE - 8, 2, pal.accent);
       }
+    } else if (type === "e") {
+      // Arc coil: twin brass prongs with a waiting spark gap.
+      fr(ctx, x + 5, y + 5, 3, 12, pal.pipe);
+      fr(ctx, x + TILE - 8, y + 5, 3, 12, pal.pipe);
+      fr(ctx, x + 6, y + 4, 2, 3, pal.pipeHi);
+      fr(ctx, x + TILE - 8, y + 4, 2, 3, pal.pipeHi);
+      fr(ctx, x + 5, y + TILE - 7, TILE - 10, 3, pal.floorEdge);
+      if (state === "warn") {
+        fr(ctx, x + 2, y + 2, TILE - 4, 2, pulse ? pal.steam : pal.accent);
+        fr(ctx, x + 11, y + 9, 2, 5, pulse ? pal.accent : pal.steam);
+      } else if (state === "active") {
+        const zig = Math.floor(s.clock * 24) % 2;
+        fr(ctx, x + 7, y + 2, 2, 4, pal.steam);
+        fr(ctx, x + 9 + zig, y + 6, 4, 2, "#ffffff");
+        fr(ctx, x + (zig ? 13 : 7), y + 8, 2, 4, pal.steam);
+        fr(ctx, x + 10, y + 12, 3, 3, pal.steamDim);
+        fr(ctx, x + 5, y + 1, TILE - 10, 2, pal.steam);
+      }
+    } else if (type === "z") {
+      // Plasma vent: dark emitter ring with a magenta-white flare.
+      fr(ctx, x + 4, y + TILE - 8, TILE - 8, 4, pal.floorEdge);
+      fr(ctx, x + 7, y + TILE - 10, TILE - 14, 3, pal.accentDim);
+      fr(ctx, x + 9, y + 10, 6, 4, pal.accentDim);
+      if (state === "warn") {
+        fr(ctx, x + 2, y + 2, TILE - 4, 2, pulse ? pal.accent : pal.furnaceHi);
+        fr(ctx, x + 2, y + TILE - 4, TILE - 4, 2, pulse ? pal.furnaceHi : pal.accent);
+        fr(ctx, x + 10, y + 8, 4, 4, pal.accent);
+      } else if (state === "active") {
+        const wob = Math.floor(s.clock * 20) % 3;
+        fr(ctx, x + 8, y + 1 + wob, 8, TILE - 3, pal.accent);
+        fr(ctx, x + 10, y + 3, 4, TILE - 10, "#fff0ff");
+        fr(ctx, x + 6, y + 4 + wob, 2, 6, pal.furnaceHi);
+        fr(ctx, x + 16, y + 11, 2, 5, pal.furnaceHi);
+      }
     }
   }
 
@@ -2516,6 +3265,43 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     // lock
     fr(ctx, x + 10, y + 12, 5, 5, "#ffcf5a");
     fr(ctx, x + 11, y + 13, 2, 2, "#5a3a12");
+  }
+
+  function drawRelay(ctx, x, y, pal) {
+    const pulse = Math.floor(s.clock * 6) % 2 === 0;
+    fr(ctx, x + 2, y + 2, TILE - 4, TILE - 4, pal.floorEdge);
+    fr(ctx, x + 4, y + 4, TILE - 8, TILE - 8, "#16202a");
+    fr(ctx, x + 6, y + 15, TILE - 12, 5, pal.pipe);
+    fr(ctx, x + 7, y + 16, TILE - 14, 2, pal.pipeHi);
+    fr(ctx, x + 9, y + 5, 6, 10, pal.accentDim);
+    fr(ctx, x + 10, y + 6, 4, 8, pal.accent);
+    fr(ctx, x + 11, y + 7, 2, 3, pulse ? "#ffffff" : pal.accentDim);
+    fr(ctx, x + 7, y + 9, 2, 2, pal.pipe);
+    fr(ctx, x + TILE - 9, y + 9, 2, 2, pal.pipe);
+    // little lightning bolt emblem
+    fr(ctx, x + 12, y + 9, 2, 3, "#ffffff");
+    fr(ctx, x + 10, y + 11, 2, 2, "#ffffff");
+  }
+
+  function drawGate(ctx, x, y, pal) {
+    if (s.gatesOpen) {
+      drawFloor(ctx, x, y, Math.floor((x - GRID_X) / TILE), Math.floor((y - GRID_Y) / TILE), pal);
+      fr(ctx, x + 1, y + 2, 3, TILE - 4, pal.wallLo);
+      fr(ctx, x + TILE - 4, y + 2, 3, TILE - 4, pal.wallLo);
+      fr(ctx, x + 2, y + 4, 2, 2, pal.accent);
+      fr(ctx, x + TILE - 4, y + 4, 2, 2, pal.accent);
+      return;
+    }
+    fr(ctx, x, y, TILE, TILE, pal.wallLo);
+    fr(ctx, x, y, TILE, 3, pal.wall);
+    fr(ctx, x, y + TILE - 3, TILE, 3, pal.wallLo);
+    for (let i = 4; i < TILE - 3; i += 5) {
+      fr(ctx, x + i, y + 3, 2, TILE - 6, pal.wallHi);
+      fr(ctx, x + i, y + 3, 1, TILE - 6, pal.accent);
+    }
+    fr(ctx, x + 3, y + TILE / 2 - 1, TILE - 6, 2, pal.accentDim);
+    fr(ctx, x + 10, y + 10, 4, 4, pal.accent);
+    fr(ctx, x + 11, y + 11, 2, 2, pal.rivet);
   }
 
   function drawExit(ctx, x, y, pal, open) {
@@ -2824,6 +3610,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else {
       fr(ctx, bx + 2, by + 6, w - 8, 2, "rgba(255,226,122,0.5)");
     }
+    if (b.phaseCount > 1) {
+      for (let i = 0; i < b.phaseCount; i += 1) {
+        fr(ctx, bx + 2 + i * 9, by + 10, 6, 2, i <= b.phase ? "#ffe27a" : "#3a2a3a");
+      }
+    }
     void cfg;
   }
 
@@ -2919,9 +3710,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (s.boss) {
       const b = s.boss;
       const bn = (b.name || "CORE").toUpperCase();
-      if (b.dead) status = `${bn} OFFLINE - EXIT OPEN`;
-      else if (b.exposed) status = `${bn} ${b.hp}/${b.maxHp} EXPOSED ${Math.ceil(b.exposeTimer)}s`;
-      else status = `${bn} ${b.hp}/${b.maxHp} SHIELD ${b.shield}/${b.maxShield}`;
+      const pTag = b.phaseCount > 1 ? ` P${b.phase + 1}/${b.phaseCount}` : "";
+      if (b.dead) status = `${bn} OFFLINE - EXIT ${s.exitOpen ? "OPEN" : "SEALED"}`;
+      else if (b.exposed) status = `${bn}${pTag} ${b.hp}/${b.maxHp} EXPOSED ${Math.ceil(b.exposeTimer)}s`;
+      else status = `${bn}${pTag} ${b.hp}/${b.maxHp} SHIELD ${b.shield}/${b.maxShield}`;
+    } else if (s.relaysTotal > 0 && !s.gatesOpen) {
+      status = `CRATES ${s.cratesCleared}/${s.cratesTotal} RELAYS ${s.relaysDone}/${s.relaysTotal}`;
     } else if (s.bots.length > 0) {
       status = `CRATES ${s.cratesCleared}/${s.cratesTotal} SENTRIES ${s.bots.length}`;
     } else {
@@ -3106,7 +3900,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       txt(ctx, beat.story, W / 2, y + 44, "#e8f0f4", 7, "center", true);
       if (isWorld) {
         const desc = beat.nextWorld
-          ? `BRASSWORKS SAFE - THE STAIRWAY OPENS INTO ${beat.nextWorld}`
+          ? `${beat.worldName} SAFE - THE WAY OPENS INTO ${beat.nextWorld}`
           : "";
         if (desc) txt(ctx, desc, W / 2, y + 55, pal.exitFrameHi, 6, "center", true);
       }
@@ -3173,7 +3967,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       txt(ctx, heading, W / 2, y + 8, "#ffe27a", 15, "center", true);
       txt(
         ctx,
-        `CINDER CROWN DIMS  ·  ${beat.rewardName} CLAIMED`,
+        `IRON MONARCH OFFLINE  ·  ${beat.rewardName} CLAIMED`,
         W / 2,
         y + 27,
         pal.accent,
@@ -3184,7 +3978,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       fr(ctx, W / 2 - 100, y + 39, 200, 1, "#4a2a46");
       txt(
         ctx,
-        "The Cinder Crown cools. Sparky claims the Eternal Ember and",
+        "The Iron Monarch falls. Sparky claims the Spire Heart and",
         W / 2,
         y + 45,
         "#e8eef5",
@@ -3194,7 +3988,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       );
       txt(
         ctx,
-        "the freed crew rides the lift home as both factories glow warm.",
+        "all four factory worlds wake to dawn as the freed crews ride home.",
         W / 2,
         y + 56,
         "#e8eef5",
@@ -3293,12 +4087,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     const nextC = nextCycle(s.cycle);
     const nextT = cycleTuning(nextC);
-    const heading = s.cycle > 1 ? `CYCLE ${s.cycle} CLEARED!` : "BRASSWORKS & DEEPFORGE FREE!";
+    const heading = s.cycle > 1 ? `CYCLE ${s.cycle} CLEARED!` : "ALL FOUR FACTORY WORLDS FREE!";
     txt(ctx, heading, W / 2, y + 8, pal.exitFrameHi, 14, "center", true);
-    txt(ctx, "CINDER CROWN DIMS - ETERNAL EMBER CLAIMED", W / 2, y + 27, pal.accent, 7, "center", true);
-    txt(ctx, "The Furnace Heart cools and the Cinder Crown dims.", W / 2, y + 42, pal.hudText, 7, "center", true);
-    txt(ctx, "Sparky claims the Eternal Ember and rides the lift", W / 2, y + 53, pal.hudText, 7, "center", true);
-    txt(ctx, "home with the freed crew as both factories glow warm.", W / 2, y + 64, pal.hudText, 7, "center", true);
+    txt(ctx, "IRON MONARCH FALLS - SPIRE HEART RESTORED", W / 2, y + 27, pal.accent, 7, "center", true);
+    txt(ctx, "The Iron Monarch falls and the Spire Heart restarts.", W / 2, y + 42, pal.hudText, 7, "center", true);
+    txt(ctx, "Brassworks, Deepforge, Gearworks and Spire wake to dawn", W / 2, y + 53, pal.hudText, 7, "center", true);
+    txt(ctx, "as Sparky and the freed crews ride the lifts home together.", W / 2, y + 64, pal.hudText, 7, "center", true);
 
     txt(
       ctx,
@@ -3380,8 +4174,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       "center",
       true
     );
-    txt(ctx, "TIP: back off blast rays, watch hazard warnings,", W / 2, y + 46, pal.hudDim, 7, "center", true);
-    txt(ctx, "use B to snap charges early, and grab Shield/Boots.", W / 2, y + 57, pal.hudDim, 7, "center", true);
+    txt(ctx, "TIP: back off blast rays, read hazard warnings, blast", W / 2, y + 46, pal.hudDim, 7, "center", true);
+    txt(ctx, "relays to open gates, and use B to snap charges early.", W / 2, y + 57, pal.hudDim, 7, "center", true);
     txt(
       ctx,
       `STAGE ${cfg.world}-${cfg.stage} ${cfg.stageName.toUpperCase()}  ${s.cycle > 1 ? `CYCLE ${s.cycle}  ` : ""}SCORE ${String(Math.floor(s.score)).padStart(7, "0")}`,
@@ -3572,7 +4366,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         true
       );
     } else {
-      txt(ctx, "6 STAGES  ·  2 WORLDS  ·  3 LIVES  ·  6 POWER-UPS", W / 2, 185, "#7fe3d4", 6, "center", true);
+      txt(ctx, "12 STAGES  ·  4 WORLDS  ·  3 LIVES  ·  6 POWER-UPS", W / 2, 185, "#7fe3d4", 6, "center", true);
     }
 
     // Press start prompt or Continue/New Run menu
@@ -3601,7 +4395,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       txt(ctx, "PRESS A / START", W / 2, 208, on ? "#241308" : "#ffc247", 11, "center", true);
     }
 
-    txt(ctx, "SPARKY  ·  THE BRASSWORKS > THE DEEPFORGE", W / 2, 230, "#5b7f83", 6, "center", true);
+    txt(ctx, "SPARKY  ·  BRASSWORKS > DEEPFORGE > GEARWORKS > IRON SPIRE", W / 2, 230, "#5b7f83", 6, "center", true);
   }
 
   function render(ctx, alpha) {
@@ -3656,9 +4450,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           drawExit(ctx, x, y, pal, s.exitOpen);
           continue;
         }
-        if (DIR_VEC[b]) {
+        if (b === "g") {
+          drawGate(ctx, x, y, pal);
+        } else if (DIR_VEC[b]) {
           drawBelt(ctx, x, y, b, pal);
-        } else if (b === "s" || b === "f" || b === "p") {
+        } else if (b === "s" || b === "f" || b === "p" || b === "e" || b === "z") {
           drawFloor(ctx, x, y, c, r, pal);
           drawHazard(ctx, x, y, c, r, b, pal);
         } else {
@@ -3667,6 +4463,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const o = objAt(c, r);
         if (o === "crate") drawCrate(ctx, x, y, pal);
         else if (o === "cage") drawCage(ctx, x, y);
+        else if (o === "relay") drawRelay(ctx, x, y, pal);
       }
     }
 
@@ -3752,10 +4549,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const cpC = normalizeCycle(s.titleCheckpoint.cycle, 1);
         return `CONTINUE ${cpCfg.world}-${cpCfg.stage}${cpC > 1 ? ` C${cpC}` : ""}`;
       }
-      return "STAGE 1-1/6";
+      return "STAGE 1-1/12";
     }
     if (s.mode === "won") {
-      return s.cycle > 1 ? `CAMPAIGN COMPLETE CYCLE ${s.cycle}` : "BRASSWORKS & DEEPFORGE FREE";
+      return s.cycle > 1 ? `CAMPAIGN COMPLETE CYCLE ${s.cycle}` : "ALL FOUR WORLDS FREE";
     }
     if (s.mode === "over") return "SPARKY SCRAPPED";
     if (s.phase === "respawn") return `SPARKY DOWN - ${s.lives} ${s.lives === 1 ? "LIFE" : "LIVES"} LEFT`;
@@ -3765,14 +4562,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (s.boss) {
       const b = s.boss;
       const bn = (b.name || "CORE").toUpperCase();
-      if (b.dead) label = `${bn} OFFLINE - EXIT OPEN`;
-      else if (b.exposed) label = `${bn} ${b.hp}/${b.maxHp} EXPOSED`;
-      else label = `${bn} ${b.hp}/${b.maxHp} SHIELD ${b.shield}/${b.maxShield}`;
+      const pTag = b.phaseCount > 1 ? ` P${b.phase + 1}/${b.phaseCount}` : "";
+      if (b.dead) label = `${bn} OFFLINE - EXIT ${s.exitOpen ? "OPEN" : "SEALED"}`;
+      else if (b.exposed) label = `${bn}${pTag} ${b.hp}/${b.maxHp} EXPOSED`;
+      else label = `${bn}${pTag} ${b.hp}/${b.maxHp} SHIELD ${b.shield}/${b.maxShield}`;
     } else if (s.phase === "clear" || s.phase === "complete") {
       label = `${cfg.stageName.toUpperCase()} CLEAR`;
     } else {
       label = `${cfg.short} CRATES ${s.cratesCleared}/${s.cratesTotal} CREW ${s.levelWorkersFreed}/${s.cagesTotal}`;
-      if (s.bots.length > 0) label = `${cfg.short} CRATES ${s.cratesCleared}/${s.cratesTotal} SENTRIES ${s.bots.length}`;
+      if (s.relaysTotal > 0 && !s.gatesOpen) {
+        label = `${cfg.short} RELAYS ${s.relaysDone}/${s.relaysTotal} CRATES ${s.cratesCleared}/${s.cratesTotal}`;
+      } else if (s.bots.length > 0) label = `${cfg.short} CRATES ${s.cratesCleared}/${s.cratesTotal} SENTRIES ${s.bots.length}`;
     }
     if (s.cycle > 1) label += ` CYCLE ${s.cycle}`;
     return label;

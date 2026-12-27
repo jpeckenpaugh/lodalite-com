@@ -1,16 +1,25 @@
 // LDL-019 Dust Circuit
-// Outlaw racer Rivet rides the Cinder Dirt Circuit (World 1) and chases
-// Baron Slag into the Copper Mesa Grand Prix (World 2): soil, heat, jumps,
-// weather, rivals, and the optional B Clutch verb.
+// Outlaw racer Rivet rides the Cinder Dirt Circuit (World 1), chases Baron
+// Slag through the Copper Mesa Grand Prix (World 2), battles Baroness Rime in
+// the frozen Aurora Ice Rally (World 3), and faces a storm-soaked rematch in
+// the Tempest Coast Grand Prix (World 4). Includes optional B Clutch and X
+// Aero Tuck verbs plus endless Cycles.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+} from "../engine/progression.js";
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
 const SAMPLE_STEP = 2;
 const START_X = 60;
-const LEVELS = 6;
+const LEVELS = 12;
+const MAX_CYCLES = 99;
 const GRAVITY = 560;
 const BASE_MAX_SPEED = 152;
 const BOOST_MAX_SPEED = 234;
@@ -27,8 +36,8 @@ const CLEAR_BEAT_TIME = 2.6;
 const CLEAR_SKIP_DELAY = 0.4;
 const WORLD_CLEAR_BEAT_TIME = 3.2;
 const WORLD_CLEAR_SKIP_DELAY = 0.45;
-const CHAMPION_BEAT_TIME = 3.4;
-const CHAMPION_SKIP_DELAY = 0.8;
+const CHAMPION_BEAT_TIME = 3.8;
+const CHAMPION_SKIP_DELAY = 0.9;
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const wrap = (v, span) => ((v % span) + span) % span;
@@ -58,6 +67,22 @@ function makeTerrain(segments, terrainMax) {
 
 function defineCourse(def) {
   return { ...def, terrain: makeTerrain(def.segments, def.terrainMax) };
+}
+
+function courseSegments(nodes) {
+  const segs = [];
+  for (let i = 0; i < nodes.length - 1; i += 1) {
+    const a = nodes[i];
+    const b = nodes[i + 1];
+    segs.push({
+      type: b[2] || "smooth",
+      x0: a[0],
+      x1: b[0],
+      y0: a[1],
+      y1: b[1],
+    });
+  }
+  return segs;
 }
 
 const COURSES = [
@@ -523,11 +548,437 @@ const COURSES = [
       { name: "BARON SLAG", color: "#ff5a4d", accent: "#2b1a22", speed: 148, start: 225, boss: true },
     ],
   }),
+  defineCourse({
+    id: "polaris",
+    world: 3,
+    stage: 1,
+    name: "POLARIS PASS",
+    tagline: "AURORA LIGHTS, BLACK ICE AND A NEW AERO TUCK",
+    story: "The frozen north opens the Aurora Ice Rally. Learn the aero tuck and hold traction on black ice.",
+    hazardLine: "Snow - Black ice - Jumps - 2 rivals - NEW: X AERO TUCK",
+    tip: "NEW: HOLD X = AERO TUCK (cuts wind, cools engine, steadies jumps)",
+    targetTime: 60,
+    finishX: 4000,
+    terrainMax: 4400,
+    theme: "glacier",
+    weather: { rain: false, storm: false, lightning: false, snow: true, blizzard: false, slick: 0.8, wind: 12 },
+    segments: courseSegments([
+      [0, 190], [260, 190], [460, 204], [640, 176], [820, 200], [940, 200],
+      [1060, 164, "linear"], [1062, 204, "linear"], [1260, 194], [1460, 176],
+      [1640, 204], [1760, 204], [1890, 168, "linear"], [1892, 206, "linear"],
+      [2100, 196], [2300, 178], [2480, 206], [2600, 206],
+      [2740, 170, "linear"], [2742, 208, "linear"], [2960, 198], [3160, 180],
+      [3340, 206], [3460, 206], [3600, 172, "linear"], [3602, 208, "linear"],
+      [3820, 198], [4000, 186], [4400, 186],
+    ]),
+    zones: [
+      { type: "ice", x0: 720, x1: 800 },
+      { type: "snow", x0: 2330, x1: 2420 },
+      { type: "ice", x0: 3210, x1: 3290 },
+      { type: "snow", x0: 3860, x1: 3940 },
+    ],
+    rocks: [
+      { x: 1230, size: 5 },
+      { x: 2000, size: 6 },
+      { x: 2870, size: 5 },
+      { x: 3700, size: 6 },
+    ],
+    pickups: [
+      { x: 860, type: "cool" },
+      { x: 1530, type: "nitro" },
+      { x: 2040, type: "wrench" },
+      { x: 2410, type: "x2" },
+      { x: 2860, type: "cool" },
+      { x: 3130, type: "time" },
+      { x: 3500, type: "nitro" },
+      { x: 3880, type: "time" },
+    ],
+    gates: [{ x: 1350 }, { x: 2250 }, { x: 3050 }, { x: 3730 }],
+    rivals: [
+      { name: "FLURRY", color: "#bde8ff", accent: "#3a6a8a", speed: 106, start: 130 },
+      { name: "SKATE", color: "#8fd4ff", accent: "#2a4a72", speed: 114, start: 180 },
+    ],
+  }),
+  defineCourse({
+    id: "avalanche",
+    world: 3,
+    stage: 2,
+    name: "AVALANCHE ALLEY",
+    tagline: "BLIZZARD DUEL AGAINST THE ELITE HAILSTORM",
+    story: "Baroness Rime sends her enforcer HAILSTORM to bury Rivet in the blizzard.",
+    hazardLine: "Blizzard - Ice - Deep snow - Cliffs - ELITE: HAILSTORM",
+    targetTime: 70,
+    finishX: 4500,
+    terrainMax: 4900,
+    theme: "glacier",
+    weather: { rain: false, storm: true, lightning: false, snow: true, blizzard: true, slick: 0.72, wind: 22 },
+    segments: courseSegments([
+      [0, 188], [230, 188], [430, 204], [600, 162], [780, 200], [900, 200],
+      [1040, 148, "linear"], [1042, 212, "linear"], [1240, 204], [1420, 176],
+      [1580, 204], [1720, 204], [1880, 152, "linear"], [1882, 214, "linear"],
+      [2100, 204], [2280, 178], [2460, 206], [2600, 206],
+      [2760, 154, "linear"], [2762, 214, "linear"], [2980, 202], [3160, 174],
+      [3320, 206], [3480, 206], [3640, 150, "linear"], [3642, 214, "linear"],
+      [3860, 204], [4040, 182], [4200, 206], [4400, 198], [4700, 198], [4900, 198],
+    ]),
+    zones: [
+      { type: "ice", x0: 1080, x1: 1160 },
+      { type: "snow", x0: 1600, x1: 1680 },
+      { type: "ice", x0: 2220, x1: 2300 },
+      { type: "snow", x0: 3000, x1: 3080 },
+      { type: "ice", x0: 3900, x1: 3980 },
+    ],
+    rocks: [
+      { x: 700, size: 6 },
+      { x: 1330, size: 6 },
+      { x: 1950, size: 7 },
+      { x: 2520, size: 6 },
+      { x: 3420, size: 7 },
+      { x: 4050, size: 6 },
+    ],
+    pickups: [
+      { x: 480, type: "cool" },
+      { x: 960, type: "nitro" },
+      { x: 1340, type: "time" },
+      { x: 1840, type: "wrench" },
+      { x: 2400, type: "x2" },
+      { x: 2990, type: "cool" },
+      { x: 3500, type: "nitro" },
+      { x: 4000, type: "time" },
+      { x: 4350, type: "wrench" },
+    ],
+    gates: [{ x: 1200 }, { x: 2000 }, { x: 2900 }, { x: 3750 }],
+    rivals: [
+      { name: "FLURRY", color: "#bde8ff", accent: "#3a6a8a", speed: 112, start: 130 },
+      { name: "SKATE", color: "#8fd4ff", accent: "#2a4a72", speed: 120, start: 170 },
+      {
+        name: "HAILSTORM",
+        color: "#d8f4ff",
+        accent: "#245a86",
+        speed: 142,
+        start: 210,
+        boss: true,
+        mini: true,
+      },
+    ],
+  }),
+  defineCourse({
+    id: "aurora",
+    world: 3,
+    stage: 3,
+    name: "AURORA SUMMIT",
+    tagline: "STORM LIT ICE PEAK SHOWDOWN WITH BARONESS RIME",
+    story: "Baroness Rime guards the Aurora Shard atop the lightning-swept ice summit.",
+    hazardLine: "Aurora lightning - Ice - Blizzard - Snow - BOSS: BARONESS RIME",
+    targetTime: 80,
+    finishX: 5100,
+    terrainMax: 5500,
+    theme: "glacier",
+    weather: { rain: true, storm: true, lightning: true, snow: true, blizzard: true, slick: 0.7, wind: 26 },
+    segments: courseSegments([
+      [0, 188], [220, 188], [400, 202], [560, 156], [740, 200], [880, 200],
+      [1020, 140, "linear"], [1022, 210, "linear"], [1220, 202], [1400, 170],
+      [1560, 206], [1700, 206], [1860, 146, "linear"], [1862, 212, "linear"],
+      [2080, 204], [2260, 176], [2440, 208], [2580, 208],
+      [2740, 150, "linear"], [2742, 214, "linear"], [2960, 202], [3140, 172],
+      [3300, 206], [3440, 206], [3600, 144, "linear"], [3602, 214, "linear"],
+      [3820, 206], [4000, 178], [4180, 208], [4320, 208],
+      [4480, 152, "linear"], [4482, 214, "linear"], [4700, 204], [4880, 184],
+      [5050, 208], [5500, 208],
+    ]),
+    zones: [
+      { type: "ice", x0: 1100, x1: 1180 },
+      { type: "snow", x0: 1620, x1: 1700 },
+      { type: "ice", x0: 2350, x1: 2430 },
+      { type: "snow", x0: 3120, x1: 3200 },
+      { type: "ice", x0: 4040, x1: 4120 },
+      { type: "snow", x0: 4600, x1: 4680 },
+    ],
+    rocks: [
+      { x: 650, size: 6 },
+      { x: 1340, size: 7 },
+      { x: 1950, size: 7 },
+      { x: 2520, size: 7 },
+      { x: 3340, size: 7 },
+      { x: 3920, size: 8 },
+      { x: 4800, size: 6 },
+    ],
+    pickups: [
+      { x: 430, type: "cool" },
+      { x: 900, type: "nitro" },
+      { x: 1300, type: "time" },
+      { x: 1800, type: "wrench" },
+      { x: 2360, type: "x2" },
+      { x: 3040, type: "cool" },
+      { x: 3560, type: "nitro" },
+      { x: 4240, type: "time" },
+      { x: 4630, type: "cool" },
+    ],
+    gates: [{ x: 1080 }, { x: 2060 }, { x: 2920 }, { x: 4360 }],
+    rivals: [
+      { name: "FLURRY", color: "#bde8ff", accent: "#3a6a8a", speed: 120, start: 120 },
+      {
+        name: "HAILSTORM",
+        color: "#d8f4ff",
+        accent: "#245a86",
+        speed: 138,
+        start: 170,
+        boss: true,
+        mini: true,
+      },
+      {
+        name: "BARONESS RIME",
+        color: "#7be0ff",
+        accent: "#1e3a5c",
+        speed: 152,
+        start: 230,
+        boss: true,
+      },
+    ],
+  }),
+  defineCourse({
+    id: "gale",
+    world: 4,
+    stage: 1,
+    name: "GALE HARBOR",
+    tagline: "HURRICANE RAIN, FLOODED DOCKS AND OLD RIVALS",
+    story: "Baron Slag returns with a storm super-rig. Cross Gale Harbor and master the tuck in a hurricane.",
+    hazardLine: "Hurricane rain - Floods - Oil - Lightning - 3 rivals",
+    tip: "MASTERY: X AERO TUCK cuts hurricane wind; B CLUTCH grips floods",
+    targetTime: 66,
+    finishX: 4400,
+    terrainMax: 4800,
+    theme: "tempest",
+    weather: { rain: true, storm: true, lightning: true, hurricane: true, slick: 0.78, wind: 28 },
+    segments: courseSegments([
+      [0, 190], [260, 190], [440, 204], [620, 174], [800, 200], [920, 200],
+      [1060, 162, "linear"], [1062, 204, "linear"], [1260, 196], [1440, 176],
+      [1620, 206], [1760, 206], [1900, 164, "linear"], [1902, 208, "linear"],
+      [2120, 198], [2300, 180], [2480, 208], [2620, 208],
+      [2760, 166, "linear"], [2762, 210, "linear"], [2980, 200], [3160, 182],
+      [3340, 208], [3480, 208], [3620, 168, "linear"], [3622, 210, "linear"],
+      [3840, 200], [4020, 184], [4200, 206], [4400, 194], [4800, 194],
+    ]),
+    zones: [
+      { type: "flood", x0: 720, x1: 800 },
+      { type: "oil", x0: 2360, x1: 2440 },
+      { type: "flood", x0: 3180, x1: 3260 },
+      { type: "puddle", x0: 3920, x1: 4000 },
+      { type: "oil", x0: 4280, x1: 4340 },
+    ],
+    rocks: [
+      { x: 1230, size: 5 },
+      { x: 2010, size: 6 },
+      { x: 2890, size: 5 },
+      { x: 3730, size: 6 },
+    ],
+    pickups: [
+      { x: 830, type: "cool" },
+      { x: 1520, type: "nitro" },
+      { x: 2060, type: "wrench" },
+      { x: 2420, type: "x2" },
+      { x: 2880, type: "cool" },
+      { x: 3440, type: "time" },
+      { x: 4030, type: "nitro" },
+    ],
+    gates: [{ x: 1360 }, { x: 2240 }, { x: 3060 }, { x: 3760 }],
+    rivals: [
+      { name: "GALE", color: "#8fe0ff", accent: "#28506a", speed: 112, start: 140 },
+      { name: "SWELL", color: "#5fc8b8", accent: "#1e5a50", speed: 120, start: 185 },
+      { name: "RIPTIDE", color: "#7b9dff", accent: "#27347a", speed: 128, start: 225 },
+    ],
+  }),
+  defineCourse({
+    id: "quay",
+    world: 4,
+    stage: 2,
+    name: "GAUNTLET QUAY",
+    tagline: "SLAG'S GAUNTLET SQUAD RETURNS FOR A REMATCH",
+    story: "Old rivals VULTURE and HAILSTORM join elite REDLINE on the flooded quay for a gauntlet rematch.",
+    hazardLine: "Floods - Oil - Rain - Lightning - GAUNTLET: VULTURE + REDLINE",
+    targetTime: 76,
+    finishX: 5000,
+    terrainMax: 5400,
+    theme: "tempest",
+    weather: { rain: true, storm: true, lightning: true, hurricane: true, slick: 0.74, wind: 32 },
+    segments: courseSegments([
+      [0, 188], [220, 188], [400, 204], [560, 158], [740, 202], [880, 202],
+      [1020, 148, "linear"], [1022, 212, "linear"], [1220, 204], [1400, 174],
+      [1580, 206], [1720, 206], [1880, 152, "linear"], [1882, 214, "linear"],
+      [2100, 204], [2280, 176], [2460, 208], [2600, 208],
+      [2760, 156, "linear"], [2762, 214, "linear"], [2980, 204], [3160, 174],
+      [3340, 208], [3480, 208], [3640, 152, "linear"], [3642, 214, "linear"],
+      [3860, 204], [4040, 178], [4220, 208], [4360, 208],
+      [4520, 158, "linear"], [4522, 214, "linear"], [4740, 202], [5000, 190],
+      [5400, 190],
+    ]),
+    zones: [
+      { type: "flood", x0: 1090, x1: 1170 },
+      { type: "oil", x0: 1600, x1: 1680 },
+      { type: "puddle", x0: 2320, x1: 2400 },
+      { type: "flood", x0: 3100, x1: 3180 },
+      { type: "oil", x0: 3950, x1: 4030 },
+      { type: "puddle", x0: 4620, x1: 4700 },
+    ],
+    rocks: [
+      { x: 680, size: 6 },
+      { x: 1320, size: 6 },
+      { x: 2000, size: 7 },
+      { x: 2520, size: 7 },
+      { x: 3420, size: 7 },
+      { x: 4100, size: 7 },
+      { x: 4860, size: 6 },
+    ],
+    pickups: [
+      { x: 470, type: "cool" },
+      { x: 940, type: "nitro" },
+      { x: 1280, type: "time" },
+      { x: 1820, type: "wrench" },
+      { x: 2410, type: "x2" },
+      { x: 3020, type: "cool" },
+      { x: 3520, type: "nitro" },
+      { x: 3980, type: "time" },
+      { x: 4680, type: "cool" },
+    ],
+    gates: [{ x: 1120 }, { x: 2040 }, { x: 2880 }, { x: 3740 }, { x: 4560 }],
+    rivals: [
+      { name: "RIPTIDE", color: "#7b9dff", accent: "#27347a", speed: 126, start: 140 },
+      {
+        name: "VULTURE",
+        color: "#ff7a3d",
+        accent: "#5c2a1f",
+        speed: 138,
+        start: 175,
+        boss: true,
+        mini: true,
+      },
+      { name: "HAILSTORM", color: "#d8f4ff", accent: "#245a86", speed: 142, start: 200 },
+      {
+        name: "REDLINE",
+        color: "#ff3d6e",
+        accent: "#4a1024",
+        speed: 150,
+        start: 232,
+        boss: true,
+        mini: true,
+      },
+    ],
+  }),
+  defineCourse({
+    id: "finale",
+    world: 4,
+    stage: 3,
+    name: "TEMPEST FINALE",
+    tagline: "HURRICANE GRAND PRIX - MULTI-PHASE FINAL CHAMPION RACE",
+    story: "Baron Slag's storm super-rig awaits in the eye of the hurricane. Break all three phases to win the Grand Prix!",
+    hazardLine: "Hurricane - Floods - Lightning - Oil - FINAL BOSS: BARON SLAG",
+    targetTime: 90,
+    finishX: 5800,
+    terrainMax: 6200,
+    theme: "tempest",
+    weather: { rain: true, storm: true, lightning: true, hurricane: true, slick: 0.72, wind: 36 },
+    multiPhase: true,
+    segments: courseSegments([
+      [0, 188], [220, 188], [400, 204], [560, 156], [740, 202], [880, 202],
+      [1020, 142, "linear"], [1022, 212, "linear"], [1220, 204], [1400, 172],
+      [1580, 206], [1720, 206], [1880, 148, "linear"], [1882, 214, "linear"],
+      [2100, 204], [2280, 176], [2460, 208], [2600, 208],
+      [2760, 150, "linear"], [2762, 214, "linear"], [2980, 204], [3160, 172],
+      [3340, 208], [3480, 208], [3640, 146, "linear"], [3642, 214, "linear"],
+      [3860, 206], [4040, 178], [4220, 208], [4360, 208],
+      [4520, 152, "linear"], [4522, 216, "linear"], [4740, 204], [4920, 180],
+      [5100, 210], [5240, 210], [5400, 156, "linear"], [5402, 216, "linear"],
+      [5620, 204], [5800, 190], [6200, 190],
+    ]),
+    zones: [
+      { type: "flood", x0: 1080, x1: 1160 },
+      { type: "oil", x0: 1620, x1: 1700 },
+      { type: "puddle", x0: 2320, x1: 2400 },
+      { type: "flood", x0: 3080, x1: 3160 },
+      { type: "oil", x0: 3920, x1: 4000 },
+      { type: "flood", x0: 4620, x1: 4700 },
+      { type: "oil", x0: 5120, x1: 5200 },
+      { type: "sand", x0: 5660, x1: 5740 },
+    ],
+    rocks: [
+      { x: 660, size: 6 },
+      { x: 1320, size: 7 },
+      { x: 1960, size: 7 },
+      { x: 2520, size: 7 },
+      { x: 3380, size: 7 },
+      { x: 4100, size: 8 },
+      { x: 4830, size: 7 },
+      { x: 5540, size: 6 },
+    ],
+    pickups: [
+      { x: 460, type: "cool" },
+      { x: 900, type: "nitro" },
+      { x: 1260, type: "time" },
+      { x: 1780, type: "wrench" },
+      { x: 2380, type: "x2" },
+      { x: 2980, type: "cool" },
+      { x: 3540, type: "nitro" },
+      { x: 4020, type: "time" },
+      { x: 4540, type: "cool" },
+      { x: 5050, type: "nitro" },
+      { x: 5700, type: "time" },
+    ],
+    gates: [{ x: 1100 }, { x: 2040 }, { x: 2880 }, { x: 3740 }, { x: 4600 }],
+    rivals: [
+      {
+        name: "VULTURE",
+        color: "#ff7a3d",
+        accent: "#5c2a1f",
+        speed: 140,
+        start: 170,
+        boss: true,
+        mini: true,
+      },
+      {
+        name: "REDLINE",
+        color: "#ff3d6e",
+        accent: "#4a1024",
+        speed: 152,
+        start: 205,
+        boss: true,
+        mini: true,
+      },
+      {
+        name: "BARON SLAG",
+        color: "#ff5a4d",
+        accent: "#2b1a22",
+        speed: 158,
+        start: 245,
+        boss: true,
+        finalBoss: true,
+      },
+    ],
+  }),
 ];
 
 const WORLD_NAMES = {
   1: "CINDER DIRT CIRCUIT",
   2: "COPPER MESA GRAND PRIX",
+  3: "AURORA ICE RALLY",
+  4: "TEMPEST COAST GRAND PRIX",
+};
+
+const WORLD_TRANSITIONS = {
+  1: {
+    outcome: "Baron Slag's cheating ring is dust. The Cinder Crown is Rivet's!",
+    next: "The Cinder Crown was only the qualifier! Slag flees to Copper Mesa!",
+    banner: "NEXT: COPPER MESA GRAND PRIX",
+  },
+  2: {
+    outcome: "Copper Mesa falls. Baroness Rime seizes the frozen north!",
+    next: "A challenger from the frost waits in the Aurora Ice Rally!",
+    banner: "NEXT: AURORA ICE RALLY",
+  },
+  3: {
+    outcome: "Baroness Rime's aurora rig cracks. The Aurora Shard is Rivet's!",
+    next: "Baron Slag returns with a tempest super-rig at Tempest Coast!",
+    banner: "NEXT: TEMPEST COAST GRAND PRIX",
+  },
 };
 
 const STAGES = COURSES.map((c, i) => ({
@@ -558,7 +1009,19 @@ function clearOutcome(course) {
     case "vulture":
       return "Rivet broke Vulture's canyon ambush and took the pass.";
     case "crown":
-      return "Rivet beat Baron Slag's storm trap and claimed the Crown.";
+      return "Rivet beat Baron Slag's storm trap and claimed the Copper Crown.";
+    case "polaris":
+      return "Rivet learned the aero tuck and crossed the black ice.";
+    case "avalanche":
+      return "Rivet broke Hailstorm's blizzard ambush and held the ridge.";
+    case "aurora":
+      return "Rivet shattered Baroness Rime's aurora rig and claimed the Aurora Shard.";
+    case "gale":
+      return "Rivet mastered the tuck through the flooded harbor storm.";
+    case "quay":
+      return "Rivet survived Slag's gauntlet rematch and broke the blockade.";
+    case "finale":
+      return "Rivet broke all three phases of Slag's storm super-rig.";
     default:
       return "Rivet held the line and cleared the course.";
   }
@@ -580,6 +1043,27 @@ function failureCauseFor(course, state) {
       cause: "CAUSE: OIL SLICK - TRACTION LOST",
     };
   }
+  if (zone && zone.type === "ice") {
+    return {
+      title: "BLACK ICE",
+      line: "The ice stole the final charge.",
+      cause: "CAUSE: BLACK ICE - TRACTION LOST",
+    };
+  }
+  if (zone && zone.type === "snow") {
+    return {
+      title: "BURIED IN SNOW",
+      line: "Deep snow drag stalled the bike.",
+      cause: "CAUSE: SNOWDRIFT - TOO SLOW",
+    };
+  }
+  if (zone && zone.type === "flood") {
+    return {
+      title: "FLOODED OUT",
+      line: "Flood water stalled the final charge.",
+      cause: "CAUSE: FLOOD WATER - TOO SLOW",
+    };
+  }
   if (zone && zone.type === "mud") {
     return {
       title: "BOGGED DOWN",
@@ -592,6 +1076,13 @@ function failureCauseFor(course, state) {
       title: "STRUCK DOWN",
       line: "Lightning stopped the bike cold.",
       cause: "CAUSE: LIGHTNING STRIKE",
+    };
+  }
+  if (course.weather.hurricane) {
+    return {
+      title: "TIME UP",
+      line: "The hurricane beat the race clock.",
+      cause: "CAUSE: HURRICANE CLOCK EXPIRED",
     };
   }
   if (course.weather.storm) {
@@ -628,14 +1119,15 @@ function normalizeCheckpoint(cp) {
   const level = cp.level;
   if (!Number.isInteger(level) || level < 1 || level > LEVELS) return null;
   const def = STAGES[level - 1];
-  if (cp.world !== undefined && cp.world !== def.world) return null;
-  if (cp.stage !== undefined && cp.stage !== def.stage) return null;
+  if (cp.world !== undefined && (cp.world < 1 || cp.world > 4 || cp.world !== def.world)) return null;
+  if (cp.stage !== undefined && (cp.stage < 1 || cp.stage > 3 || cp.stage !== def.stage)) return null;
   const seed = cp.seed;
   if (typeof seed !== "number" || !Number.isFinite(seed)) return null;
   const score = cp.score;
   if (typeof score !== "number" || !Number.isFinite(score) || score < 0) return null;
   const lives = cp.lives;
   if (!Number.isInteger(lives) || lives < 1 || lives > BASE_LIVES) return null;
+  const cycle = cp.cycle === undefined ? 1 : normalizeCycle(cp.cycle);
   return {
     v: 1,
     seed,
@@ -644,6 +1136,7 @@ function normalizeCheckpoint(cp) {
     stage: def.stage,
     score: Math.min(99999999, Math.floor(score)),
     lives,
+    cycle,
   };
 }
 
@@ -684,6 +1177,9 @@ const GLYPHS = {
   L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
   W: ["10001", "10001", "10001", "10101", "10101", "10101", "01010"],
   1: ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+  2: ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
+  3: ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
+  4: ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
 };
 
 function blockWidth(str, scale) {
@@ -787,6 +1283,32 @@ const THEME_PALETTES = {
     accent2: "#ff7a3d",
     panel: "#1c1410",
   },
+  glacier: {
+    base: "#314c66",
+    strata: "#3d5d7a",
+    strata2: "#22384e",
+    surface: "#cfe8f5",
+    top: "#ffffff",
+    ramp: "#a9d8ef",
+    rampTop: "#e8fbff",
+    rampMark: "#5f89a6",
+    accent: "#7be0ff",
+    accent2: "#c9a2ff",
+    panel: "#0b1626",
+  },
+  tempest: {
+    base: "#23364a",
+    strata: "#2c455c",
+    strata2: "#172536",
+    surface: "#6c93a8",
+    top: "#a9d6e8",
+    ramp: "#79a8bd",
+    rampTop: "#d6f2ff",
+    rampMark: "#3d5f74",
+    accent: "#7be0ff",
+    accent2: "#ff9a5a",
+    panel: "#08111c",
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -803,6 +1325,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     levels: LEVELS,
     world: 1,
     stage: 1,
+    cycle: 1,
+    tuning: cycleTuning(1),
+    rivalSpeedMul: 1,
+    extraRacers: 0,
+    timePressure: 1,
+    bossPhase: 1,
     worldName: WORLD_NAMES[1],
     stageName: COURSES[0].name,
     score: 0,
@@ -827,6 +1355,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     maxX: START_X,
     boost: false,
     clutch: false,
+    tuck: false,
     particles: [],
     popups: [],
     rivals: [],
@@ -881,7 +1410,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   function addScore(base) {
-    const gain = Math.max(0, Math.round(base * s.multiplier));
+    const scoreMul = s.tuning ? s.tuning.scoreMul : 1;
+    const gain = Math.max(0, Math.round(base * s.multiplier * scoreMul));
     s.score += gain;
     return gain;
   }
@@ -951,13 +1481,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.stage = c.stage;
     s.worldName = WORLD_NAMES[c.world];
     s.stageName = c.name;
-    s.rng = createRng(stageSeed(s.seed, level));
+    s.tuning = cycleTuning(s.cycle);
+    s.rng = createRng(mixCycleSeed(stageSeed(s.seed, level), s.cycle));
+    const pressure = s.tuning.pressureMul;
+    const hpFactor = Math.min(1.75, Math.pow(Math.max(1, s.tuning.enemyHpMul), 0.12));
+    s.rivalSpeedMul = (1 + (pressure - 1) * 0.42) * hpFactor;
+    s.extraRacers = Math.min(2, Math.floor((pressure - 1) / 0.22));
+    s.timePressure = pressure;
+    const scaledTarget = Math.max(c.targetTime * 0.62, c.targetTime / pressure);
     s.time = 0;
     s.phase = "intro";
     s.phaseAge = 0;
     s.phaseT = options.retry ? 1.15 : 1.45;
-    s.timer = c.targetTime;
-    s.targetTime = c.targetTime;
+    s.timer = scaledTarget;
+    s.targetTime = scaledTarget;
     s.x = START_X;
     s.y = terrainY(c, START_X);
     s.vx = 0;
@@ -975,6 +1512,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.multiplierTimer = 0;
     s.boost = false;
     s.clutch = false;
+    s.tuck = false;
+    s.bossPhase = 1;
     s.accelerating = false;
     s.braking = false;
     s.camX = 0;
@@ -998,27 +1537,42 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.gates = c.gates.map((g, i) => ({ ...g, used: false, bob: i * 0.9 }));
     s.rocks = c.rocks.map((r) => ({ ...r, broken: false }));
     s.zones = c.zones.map((z) => ({ ...z, seen: false }));
-    s.rivals = c.rivals.map((r, i) => {
+    const rivalDefs = c.rivals.map((r) => ({ ...r }));
+    const donorDefs = c.rivals.filter((r) => !r.boss);
+    for (let k = 0; k < s.extraRacers; k += 1) {
+      const donor = donorDefs[k % donorDefs.length] || c.rivals[0];
+      rivalDefs.push({
+        ...donor,
+        name: `ECHO ${k + 1}`,
+        start: (donor.start ?? 140) + 55 + k * 48,
+        speed: donor.speed * 0.95,
+        boss: false,
+        mini: false,
+      });
+    }
+    s.rivals = rivalDefs.map((r, i) => {
       const rx = r.start ?? 120 + i * 34;
+      const tunedSpeed = r.speed * s.rivalSpeedMul;
       return {
         name: r.name,
         color: r.color,
         accent: r.accent,
         isBoss: !!r.boss,
         isMini: !!r.mini,
+        isFinalBoss: !!r.finalBoss,
         x: rx,
         y: terrainY(c, rx),
-        speed: r.speed * 0.4,
-        baseSpeed: r.speed,
+        speed: tunedSpeed * 0.4,
+        baseSpeed: tunedSpeed,
         stun: 0,
         contactCooldown: 0,
         finished: false,
         boost: 0,
-        surgeTimer: r.boss ? 2.6 : 0,
+        surgeTimer: r.boss ? 2.6 / pressure : 0,
         weave: i * 1.9,
       };
     });
-    s.strikeTimer = c.weather.lightning ? 2.6 : Infinity;
+    s.strikeTimer = c.weather.lightning ? 2.6 / pressure : Infinity;
     s.savedCheckpoint = {
       v: 1,
       seed: s.seed,
@@ -1027,6 +1581,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       stage: c.stage,
       score: Math.max(0, Math.floor(s.score)),
       lives: s.lives,
+      cycle: s.cycle,
     };
     if (options.retry) {
       s.message = "TIME UP - RETRYING COURSE";
@@ -1040,6 +1595,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.score = 0;
     s.lives = BASE_LIVES;
     s.level = 1;
+    s.cycle = 1;
+    s.tuning = cycleTuning(1);
     s.time = 0;
     s.particles = [];
     s.popups = [];
@@ -1059,6 +1616,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return;
     }
     s.seed = valid.seed;
+    s.cycle = valid.cycle;
+    s.tuning = cycleTuning(valid.cycle);
     s.score = valid.score;
     s.lives = valid.lives;
     s.level = valid.level;
@@ -1077,7 +1636,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const opts = options && typeof options === "object" ? options : {};
     const safeSeed = typeof newSeed === "number" && Number.isFinite(newSeed) ? newSeed : 1;
     s.seed = safeSeed;
-    s.rng = createRng(stageSeed(safeSeed, 1));
+    s.cycle = 1;
+    s.tuning = cycleTuning(1);
+    s.rivalSpeedMul = 1;
+    s.extraRacers = 0;
+    s.timePressure = 1;
+    s.bossPhase = 1;
+    s.rng = createRng(mixCycleSeed(stageSeed(safeSeed, 1), 1));
     s.mode = "title";
     s.phase = "intro";
     s.level = 1;
@@ -1108,6 +1673,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.maxX = START_X;
     s.boost = false;
     s.clutch = false;
+    s.tuck = false;
     s.accelerating = false;
     s.braking = false;
     s.particles = [];
@@ -1138,6 +1704,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const cp = normalizeCheckpoint(opts.checkpoint);
     if (cp) {
       s.seed = cp.seed;
+      s.cycle = cp.cycle;
+      s.tuning = cycleTuning(cp.cycle);
       s.savedCheckpoint = cp;
     }
     if (opts.skipTitle === true) {
@@ -1171,11 +1739,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function collectPickup(p) {
     p.collected = true;
     const gained = addScore(50 + s.level * 15);
+    const bonusMul = s.tuning ? Math.min(4, s.tuning.bonusMul) : 1;
     const c = s.course;
     const sy = terrainY(c, p.x) - 18;
     switch (p.type) {
       case "nitro":
-        s.nitro = Math.max(s.nitro, 2.5);
+        s.nitro = Math.max(s.nitro, 2.5 * bonusMul);
         setFlash("NITRO CANISTER +" + gained, 0.95);
         addPopup("NITRO!", "#7be0ff", p.x, sy - 14);
         spawnBurst(p.x, sy, "#7be0ff", 12, 85, 10);
@@ -1189,7 +1758,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         break;
       case "wrench":
         if (s.shield) {
-          const extra = addScore(100);
+          const extra = addScore(100 * bonusMul);
           addPopup("+" + extra, "#7df0a0", p.x, sy - 14);
           setFlash("WRENCH BONUS +" + extra, 0.9);
         } else {
@@ -1201,16 +1770,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         break;
       case "x2":
         s.multiplier = 2;
-        s.multiplierTimer = 9;
+        s.multiplierTimer = 9 * Math.min(2, bonusMul);
         setFlash("SCORE x2! +" + gained, 0.95);
         addPopup("x2 SCORE!", "#ffdd55", p.x, sy - 14);
         spawnBurst(p.x, sy, "#ffdd55", 12, 85, 10);
         break;
       case "time":
-        s.timer = Math.min(99, s.timer + 5);
-        setFlash("EXTRA TIME +5s +" + gained, 0.95);
-        addPopup("+5 SEC", "#ff9ecf", p.x, sy - 14);
-        spawnBurst(p.x, sy, "#ff9ecf", 12, 85, 10);
+        {
+          const addTime = Math.round(5 * Math.min(3, bonusMul));
+          s.timer = Math.min(99, s.timer + addTime);
+          setFlash("EXTRA TIME +" + addTime + "s +" + gained, 0.95);
+          addPopup("+" + addTime + " SEC", "#ff9ecf", p.x, sy - 14);
+          spawnBurst(p.x, sy, "#ff9ecf", 12, 85, 10);
+        }
         break;
       default:
         break;
@@ -1311,7 +1883,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         r.surgeTimer -= dt;
         if (r.surgeTimer <= 0) {
           r.boost = 1.4;
-          r.surgeTimer = 3.4 + s.rng.next() * 1.4;
+          const phasePressure = 1 + (s.bossPhase - 1) * 0.12;
+          r.surgeTimer = (3.4 + s.rng.next() * 1.4) / (s.timePressure * phasePressure);
         }
       }
 
@@ -1332,7 +1905,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         target = Math.max(target, Math.min(blockCap, playerPace * 1.03));
         target *= 0.97 + Math.sin(s.time * 5 + r.weave) * 0.03;
       }
-      if (r.boost > 0) target *= 1.22;
+      if (r.boost > 0) {
+        const finalPhase = r.isFinalBoss ? 1 + (s.bossPhase - 1) * 0.045 : 1;
+        target *= Math.min(1.4, 1.22 * finalPhase);
+      }
       if (r.stun > 0) target *= 0.55;
 
       const delta = clamp(target - r.speed, -170 * dt, 130 * dt);
@@ -1366,7 +1942,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (s.strikeTimer <= 0) {
       const tx = clamp(s.x + 100 + s.rng.next() * 160, 90, c.finishX - 40);
       s.strikes.push({ x: tx, warn: 1.0, strike: 0, hit: false, seed: s.rng.next() });
-      s.strikeTimer = 2.4 + s.rng.next() * 1.4;
+      s.strikeTimer = Math.max(0.7, (2.4 + s.rng.next() * 1.4) / s.timePressure);
     }
     for (const st of s.strikes) {
       if (st.warn > 0) {
@@ -1409,7 +1985,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (g.used) continue;
       if (prevX < g.x && s.x >= g.x) {
         g.used = true;
-        s.nitro = Math.max(s.nitro, 1.5);
+        const bonusMul = s.tuning ? Math.min(4, s.tuning.bonusMul) : 1;
+        s.nitro = Math.max(s.nitro, 1.5 * bonusMul);
         const gained = addScore(150);
         setFlash("BOOST GATE +" + gained, 0.85);
         addPopup("BOOST GATE +" + gained, "#7be0ff", g.x, terrainY(c, g.x) - 34);
@@ -1436,9 +2013,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const brakeInput = ax < 0 || ay > 0;
     const boostHeld = input.down(BUTTON_BITS.A) || input.hit(BUTTON_BITS.A);
     const clutchHeld = input.down(BUTTON_BITS.B) || input.hit(BUTTON_BITS.B);
+    const tuckHeld = input.down(BUTTON_BITS.X) || input.hit(BUTTON_BITS.X);
     s.accelerating = accelInput;
     s.braking = brakeInput;
     s.clutch = clutchHeld;
+    s.tuck = tuckHeld;
 
     if (s.contactCooldown > 0) s.contactCooldown -= dt;
     if (s.invuln > 0) s.invuln -= dt;
@@ -1451,7 +2030,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
 
-    const windBase = c.weather.wind || 0;
+    const windPressure = Math.min(1.5, Math.sqrt(s.timePressure || 1));
+    const windBase = (c.weather.wind || 0) * windPressure;
     const wind =
       windBase === 0
         ? 0
@@ -1471,8 +2051,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       s.boost = false;
     } else if (s.onGround && boostHeld && s.heat < 100) {
       s.boost = true;
-      // Holding B while boosting vents heat but trims boost pace.
-      s.heat = Math.min(100, s.heat + (clutchHeld ? 16 : 38) * dt);
+      // Holding B while boosting vents heat but trims boost pace; X Aero Tuck
+      // also trims engine heat while keeping full boost pace.
+      const heatGain = (clutchHeld ? 16 : 38) * (tuckHeld ? 0.65 : 1);
+      s.heat = Math.min(100, s.heat + heatGain * dt);
       if (s.heat >= 100) {
         s.heat = 100;
         s.overheat = 2.6;
@@ -1484,7 +2066,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     } else {
       s.boost = false;
-      s.heat = Math.max(0, s.heat - (clutchHeld ? 44 : 13) * dt);
+      const coolRate = (clutchHeld ? 44 : 13) * (tuckHeld ? 1.3 : 1);
+      s.heat = Math.max(0, s.heat - coolRate * dt);
     }
     if (clutchHeld && s.onGround && s.heat > 4 && s.rng.chance(0.22)) {
       spawnDust("#7be0ff", 1, 22);
@@ -1511,20 +2094,34 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
             addPopup("MUD!", "#c98a5b");
           } else if (zone.type === "puddle") {
             setFlash("PUDDLE!", 0.7);
+          } else if (zone.type === "ice") {
+            setFlash("BLACK ICE!", 0.85);
+            addPopup("ICE!", "#bfeaff");
+          } else if (zone.type === "snow") {
+            setFlash("DEEP SNOW!", 0.8);
+            addPopup("SNOW!", "#e8f6ff");
+          } else if (zone.type === "flood") {
+            setFlash("FLOOD WATER!", 0.8);
+            addPopup("FLOOD!", "#9fd8ef");
           }
         }
         if (zone.type === "oil") grip *= 0.35;
+        else if (zone.type === "ice") grip *= 0.45;
         else if (zone.type === "puddle") grip *= 0.7;
+        else if (zone.type === "flood") grip *= 0.62;
       }
       if (clutchHeld) {
         // Clutch traction control keeps the tires hooked through slick zones.
-        if (zone && zone.type === "oil") grip = Math.max(grip, 0.74);
+        if (zone && (zone.type === "oil" || zone.type === "ice")) grip = Math.max(grip, 0.74);
         else grip = Math.max(grip, 0.95);
       }
       let maxSpd =
         s.overheat > 0 && s.nitro <= 0 ? OVERHEAT_MAX_SPEED : s.boost ? BOOST_MAX_SPEED : BASE_MAX_SPEED;
       if (zone && zone.type === "mud") maxSpd = Math.min(maxSpd, clutchHeld ? 96 : 68);
+      else if (zone && zone.type === "snow") maxSpd = Math.min(maxSpd, clutchHeld ? 104 : 82);
+      else if (zone && zone.type === "flood") maxSpd = Math.min(maxSpd, clutchHeld ? 106 : 88);
       else if (zone && zone.type === "sand") maxSpd = Math.min(maxSpd, 112);
+      if (tuckHeld) maxSpd *= 1.04;
       if (s.wobble > 0) maxSpd *= 0.85;
       if (clutchHeld && s.boost) maxSpd *= 0.9;
 
@@ -1538,6 +2135,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         s.vx -= (zone && zone.type === "oil" ? 10 : 42) * dt;
       }
       if (zone && zone.type === "mud") s.vx = Math.max(0, s.vx - 70 * dt);
+      else if (zone && zone.type === "snow") s.vx = Math.max(0, s.vx - 38 * dt);
+      else if (zone && zone.type === "flood") s.vx = Math.max(0, s.vx - 26 * dt);
       s.vx += slope * 145 * dt;
       if (s.vx < 0) s.vx = 0;
       if (s.vx > maxSpd) s.vx = Math.max(maxSpd, s.vx - 240 * dt);
@@ -1559,6 +2158,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (zone && s.vx > 20) {
         if (zone.type === "mud" && s.rng.chance(0.45)) spawnDust("#4a3423", 1, 30);
         else if (zone.type === "puddle" && s.rng.chance(0.45)) spawnDust("#9fd8ef", 1, 35);
+        else if (zone.type === "ice" && s.rng.chance(0.45)) spawnDust("#dff6ff", 1, 30);
+        else if (zone.type === "snow" && s.rng.chance(0.45)) spawnDust("#f4fbff", 1, 35);
+        else if (zone.type === "flood" && s.rng.chance(0.45)) spawnDust("#9fd8ef", 1, 35);
       }
 
       s.angle = Math.atan(slope);
@@ -1602,18 +2204,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else {
       // Airborne: Right noses down, Left noses up, with forgiving auto-leveling.
       // Holding B (Clutch) is an air brake: faster leveling, floatier fall, drag.
-      if (ax !== 0) s.angle += ax * (clutchHeld ? 0.9 : 2.4) * dt;
-      s.angle += (0 - s.angle) * (clutchHeld ? 9.0 : 4.2) * dt;
+      // X Aero Tuck steadies the bike and cuts wind push.
+      if (ax !== 0) s.angle += ax * (clutchHeld ? 0.9 : tuckHeld ? 1.6 : 2.4) * dt;
+      s.angle += (0 - s.angle) * (clutchHeld ? 9.0 : tuckHeld ? 6.4 : 4.2) * dt;
       s.angle = clamp(s.angle, -1.2, 1.2);
       if (clutchHeld) {
         s.vy += GRAVITY * 0.8 * dt;
         s.vx = Math.max(0, s.vx - s.vx * 0.32 * dt);
         if (s.rng.chance(0.16)) spawnDust("#dff6ff", 1, 20);
+      } else if (tuckHeld) {
+        s.vy += GRAVITY * dt;
+        s.vx = Math.max(0, s.vx - s.vx * 0.03 * dt);
       } else {
         s.vy += GRAVITY * dt;
         s.vx = Math.max(0, s.vx - s.vx * 0.06 * dt);
       }
-      if (wind !== 0) s.vx = clamp(s.vx + wind * 0.45 * dt, 0, BOOST_MAX_SPEED * 1.08);
+      if (wind !== 0) {
+        const windPush = tuckHeld ? 0.16 : 0.45;
+        s.vx = clamp(s.vx + wind * windPush * dt, 0, BOOST_MAX_SPEED * 1.08);
+      }
       s.x += s.vx * dt;
       s.y += s.vy * dt;
       s.airTime += dt;
@@ -1746,14 +2355,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (s.level >= LEVELS) {
       const champ = addScore(2000);
+      const nextC = nextCycle(s.cycle);
       s.phase = "champion";
       s.phaseAge = 0;
       s.phaseT = CHAMPION_BEAT_TIME;
       s.endingPlace = place;
       s.message =
         place === 1
-          ? "RIVET BEATS BARON SLAG AND TAKES THE COPPER CROWN!"
-          : "RIVET TAKES THE COPPER MESA GRAND PRIX!";
+          ? "RIVET SHATTERS BARON SLAG'S STORM RIG AND WINS THE TEMPEST COAST GRAND PRIX!"
+          : "RIVET CONQUERS THE TEMPEST COAST GRAND PRIX!";
       s.clearSummary = {
         place,
         timeBonus,
@@ -1761,17 +2371,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         placeBonus,
         championship: champ,
         total: total + champ,
+        cycle: s.cycle,
+        nextCycle: nextC,
+      };
+      // Preserve the next-cycle checkpoint at 1-1 for the shell to persist.
+      s.savedCheckpoint = {
+        v: 1,
+        seed: s.seed,
+        level: 1,
+        world: 1,
+        stage: 1,
+        score: 0,
+        lives: BASE_LIVES,
+        cycle: nextC,
       };
       setFlash(s.message, 1.6);
-      addPopup(place === 1 ? "COPPER CROWN!" : "GRAND PRIX WIN!", "#ffdd55");
+      addPopup(place === 1 ? "STORM ENGINE BROKEN!" : "GRAND PRIX WIN!", "#ffdd55");
       spawnBurst(s.x, s.y - 20, "#ffdd55", 20, 120, 60);
       spawnBurst(s.x, s.y - 24, "#7be0ff", 10, 95, 30);
       return;
     }
 
-    if (s.level === 3) {
-      // Old Storm Ridge ending becomes the World 1 circuit-clear beat.
-      const worldBonus = addScore(1000);
+    if (s.level % 3 === 0) {
+      const clearedWorld = c.world;
+      const worldBonus = addScore(1000 + clearedWorld * 250);
       s.endingPlace = place;
       s.phase = "worldclear";
       s.phaseAge = 0;
@@ -1783,10 +2406,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         placeBonus,
         worldBonus,
         total: total + worldBonus,
+        worldCleared: clearedWorld,
       };
-      s.message = "WORLD 1 CLEAR - CINDER CROWN CLAIMED!";
-      setFlash("WORLD 1 CLEAR! +" + (total + worldBonus), 1.6);
-      addPopup("WORLD 1 CLEAR!", "#ffdd55");
+      s.message = `WORLD ${clearedWorld} CLEAR - ${WORLD_NAMES[clearedWorld]}!`;
+      setFlash(`WORLD ${clearedWorld} CLEAR! +${total + worldBonus}`, 1.6);
+      addPopup(`WORLD ${clearedWorld} CLEAR!`, "#ffdd55");
       spawnBurst(s.x, s.y - 20, "#ffdd55", 18, 110, 60);
       spawnBurst(s.x, s.y - 26, "#7be0ff", 8, 85, 30);
       return;
@@ -1802,6 +2426,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     spawnBurst(s.x, s.y - 20, "#ffdd55", 16, 100, 60);
   }
 
+  function updateMultiPhaseBoss() {
+    const c = s.course;
+    if (!c || !c.multiPhase) return;
+    const progress = s.x / c.finishX;
+    const want = progress >= 0.68 ? 3 : progress >= 0.35 ? 2 : 1;
+    if (want <= s.bossPhase) return;
+    s.bossPhase = want;
+    const boss = s.rivals.find((r) => r.isFinalBoss);
+    if (boss) {
+      boss.boost = 1.8;
+      boss.surgeTimer = 0.5 / Math.max(1, s.timePressure);
+      boss.speed += 14 + (want - 2) * 7;
+      boss.baseSpeed *= want === 2 ? 1.03 : 1.04;
+    }
+    s.message = want === 2 ? "BARON SLAG PHASE 2 - STORM ENGINE!" : "BARON SLAG PHASE 3 - FINAL SPRINT!";
+    setFlash(want === 2 ? "SLAG PHASE 2 - STORM ENGINE!" : "SLAG PHASE 3 - FINAL SPRINT!", 1.35);
+    addPopup(want === 2 ? "PHASE 2" : "PHASE 3", "#ff5a4d", s.x + 72, s.y - 46);
+    s.lightningFlash = 0.35;
+    spawnBurst(s.x + 72, s.y - 24, "#ff5a4d", 16, 120, 40);
+  }
+
   function updateRace(input, dt) {
     s.timer -= dt;
     if (s.timer <= 0) {
@@ -1809,9 +2454,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       timeoutLevel();
       return;
     }
+    updateMultiPhaseBoss();
     updateWeather(dt);
     updateRivals(dt);
     updatePlayer(input, dt);
+    if (s.phase === "race") updateMultiPhaseBoss();
   }
 
   function update(input, dt) {
@@ -1894,8 +2541,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         s.phaseAge = 0;
         s.message =
           s.endingPlace === 1
-            ? "RIVET BEATS BARON SLAG AND TAKES THE COPPER CROWN!"
-            : "RIVET TAKES THE COPPER MESA GRAND PRIX!";
+            ? "RIVET SHATTERS BARON SLAG'S STORM RIG AND WINS THE TEMPEST COAST GRAND PRIX!"
+            : "RIVET CONQUERS THE TEMPEST COAST GRAND PRIX!";
       }
       return;
     }
@@ -2122,6 +2769,160 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         ctx.fillRect(dx, dy, stormy ? 16 + (i % 3) * 8 : 5 + (i % 2) * 4, stormy ? 2 : 1);
       }
       ctx.globalAlpha = 1;
+    } else if (theme === "glacier") {
+      const blizzard = !!c.weather.blizzard;
+      const sky = blizzard
+        ? ["#0c1628", "#13233c", "#1b3454", "#254a6e", "#3a6788", "#6b96b0"]
+        : ["#071024", "#0d1c3c", "#142b55", "#1e416e", "#2f5f8a", "#79b8cf"];
+      const bands = [0, 30, 60, 90, 120, 148];
+      for (let i = 0; i < bands.length; i += 1) {
+        ctx.fillStyle = sky[i];
+        const y0 = bands[i];
+        const y1 = i + 1 < bands.length ? bands[i + 1] : 190;
+        ctx.fillRect(0, y0, W, y1 - y0);
+      }
+      ctx.fillStyle = blizzard ? "#5c7e96" : "#9fd0e4";
+      ctx.fillRect(0, 190, W, 50);
+
+      // Aurora ribbons.
+      for (let r = 0; r < 3; r += 1) {
+        const colors = ["rgba(123,224,255,0.22)", "rgba(160,255,200,0.18)", "rgba(201,162,255,0.16)"];
+        ctx.fillStyle = colors[r];
+        for (let x = 0; x < W; x += 8) {
+          const wave = Math.sin((x + time * (14 + r * 6) + camX * 0.05) * 0.026 + r * 1.7);
+          const y = 36 + r * 17 + Math.round(wave * 12);
+          ctx.fillRect(x, y, 8, 5 + ((x / 8 + r) % 3));
+        }
+      }
+      // Frost stars.
+      for (let i = 0; i < 28; i += 1) {
+        const sx = Math.round(wrap(i * 59 - camX * 0.05, W));
+        const sy = 14 + ((i * 23) % 74);
+        ctx.fillStyle = i % 3 === 0 ? "#e8fbff" : "#9fd8ef";
+        if (i % 4 !== 0 || Math.floor(time * 2 + i) % 2 === 0) {
+          ctx.fillRect(sx, sy, i % 5 === 0 ? 2 : 1, i % 5 === 0 ? 2 : 1);
+        }
+      }
+      // Distant ice peaks.
+      for (let i = 0; i < 6; i += 1) {
+        const span = 840;
+        const mx = Math.floor(wrap(i * 176 - camX * 0.13, span)) - 120;
+        const peak = 50 + ((i * 29) % 34);
+        ctx.fillStyle = blizzard ? "#223a54" : "#2b4d6e";
+        for (let sIdx = 0; sIdx < 7; sIdx += 1) {
+          const w = 30 - Math.abs(sIdx - 3) * 6;
+          const h = peak - Math.abs(sIdx - 3) * 9;
+          ctx.fillRect(mx + sIdx * 20, 194 - h, Math.max(4, w), h);
+        }
+        ctx.fillStyle = blizzard ? "#7fa6bd" : "#dff6ff";
+        ctx.fillRect(mx + 60, 194 - peak, 13, 3);
+        ctx.fillRect(mx + 65, 194 - peak + 3, 4, 5);
+      }
+      // Near ice shelves and pines.
+      for (let i = 0; i < 8; i += 1) {
+        const span = 680;
+        const mx = Math.floor(wrap(i * 108 - camX * 0.34, span)) - 60;
+        const mh = 14 + ((i * 21) % 26);
+        ctx.fillStyle = blizzard ? "#2c4a62" : "#3c6482";
+        ctx.fillRect(mx, 212 - mh, 78, mh);
+        ctx.fillStyle = blizzard ? "#b8d8e8" : "#e8fbff";
+        ctx.fillRect(mx, 212 - mh, 78, 2);
+        if (i % 2 === 0) {
+          ctx.fillStyle = "#173044";
+          for (let k = 0; k < 3; k += 1) {
+            ctx.fillRect(mx + 46 + k * 2, 212 - mh - 14 + k * 4, 10 - k * 3, 5);
+          }
+        }
+      }
+      // Blowing snow streaks.
+      const snowCount = blizzard ? 46 : 22;
+      for (let i = 0; i < snowCount; i += 1) {
+        const sp = blizzard ? 160 + (i % 4) * 28 : 34 + (i % 3) * 14;
+        const dx = Math.round(wrap(i * 67 + time * sp - camX * 0.55, W + 30)) - 15;
+        const dy = Math.round(wrap(i * 31 + time * (blizzard ? 80 : 42), 196));
+        ctx.globalAlpha = blizzard ? 0.4 : 0.28;
+        ctx.fillStyle = "#e8fbff";
+        ctx.fillRect(dx, dy, blizzard ? 7 : 3, 1);
+      }
+      ctx.globalAlpha = 1;
+    } else if (theme === "tempest") {
+      const hurricane = !!c.weather.hurricane;
+      ctx.fillStyle = flash > 0 ? "#24365a" : "#0a1322";
+      ctx.fillRect(0, 0, W, 38);
+      ctx.fillStyle = flash > 0 ? "#2d4268" : "#101d30";
+      ctx.fillRect(0, 38, W, 38);
+      ctx.fillStyle = flash > 0 ? "#36507a" : "#182a42";
+      ctx.fillRect(0, 76, W, 34);
+      ctx.fillStyle = flash > 0 ? "#41608c" : "#213650";
+      ctx.fillRect(0, 110, W, 28);
+      ctx.fillStyle = flash > 0 ? "#4a6a96" : "#2b4560";
+      ctx.fillRect(0, 138, W, 28);
+      ctx.fillStyle = flash > 0 ? "#587ca6" : "#35526c";
+      ctx.fillRect(0, 166, W, 26);
+      ctx.fillStyle = "#1d3448";
+      ctx.fillRect(0, 192, W, 48);
+
+      // Maelstrom cloud bands.
+      for (let i = 0; i < 9; i += 1) {
+        const span = 440;
+        const cx = Math.floor(wrap(i * 79 - camX * 0.08 - time * (hurricane ? 22 : 8), span)) - 70;
+        const cy = 10 + ((i * 13) % 38);
+        ctx.fillStyle = i % 2 === 0 ? "#0d182a" : "#1a2c46";
+        ctx.fillRect(cx, cy, 96, 12);
+        ctx.fillRect(cx + 16, cy - 6, 52, 8);
+        ctx.fillRect(cx + 30, cy + 12, 40, 5);
+      }
+      // Storm eye glow.
+      const eyeX = Math.round(wrap(236 - camX * 0.03, 460)) - 50;
+      ctx.fillStyle = "rgba(123,224,255,0.16)";
+      ctx.fillRect(eyeX - 14, 62, 62, 44);
+      ctx.fillStyle = "rgba(255,154,90,0.22)";
+      ctx.fillRect(eyeX, 70, 34, 26);
+      ctx.fillStyle = flash > 0 ? "#eaffff" : "#7ba8c4";
+      ctx.fillRect(eyeX + 8, 78, 18, 10);
+
+      // Sea horizon and waves.
+      ctx.fillStyle = hurricane ? "#19344a" : "#1d4058";
+      ctx.fillRect(0, 186, W, 14);
+      for (let i = 0; i < 18; i += 1) {
+        const wx = Math.round(wrap(i * 39 + time * 26 - camX * 0.4, W + 20)) - 10;
+        const wy = 188 + (i % 4) * 3;
+        ctx.fillStyle = i % 2 === 0 ? "#4f88a4" : "#2e5c78";
+        ctx.fillRect(wx, wy, 12 + (i % 3) * 6, 1);
+      }
+      // Lighthouse / harbor cranes.
+      for (let i = 0; i < 5; i += 1) {
+        const span = 780;
+        const mx = Math.floor(wrap(i * 164 - camX * 0.2, span)) - 90;
+        const mh = 34 + ((i * 27) % 30);
+        ctx.fillStyle = "#142738";
+        ctx.fillRect(mx, 188 - mh, 10, mh);
+        ctx.fillRect(mx - 10, 188 - mh, 30, 4);
+        ctx.fillRect(mx + 12, 188 - mh + 4, 3, mh - 4);
+        ctx.fillStyle = Math.floor(time * 2 + i) % 2 === 0 ? "#ff9a5a" : "#7a3a2a";
+        ctx.fillRect(mx + 2, 188 - mh - 5, 6, 5);
+      }
+      // Near wet breakwater.
+      for (let i = 0; i < 8; i += 1) {
+        const span = 660;
+        const mx = Math.floor(wrap(i * 110 - camX * 0.34, span)) - 55;
+        const mh = 12 + ((i * 19) % 24);
+        ctx.fillStyle = "#122436";
+        ctx.fillRect(mx, 214 - mh, 84, mh);
+        ctx.fillStyle = "#2f5870";
+        ctx.fillRect(mx, 214 - mh, 84, 2);
+      }
+      // Hurricane rain sheets.
+      const sheets = hurricane ? 60 : 38;
+      for (let i = 0; i < sheets; i += 1) {
+        const rx = Math.round(wrap(i * 43 + time * (hurricane ? 120 : 75) - camX * 0.7, W + 36)) - 18;
+        const ry = Math.round(wrap(time * (hurricane ? 270 : 210) + i * 37, H + 24)) - 12;
+        ctx.globalAlpha = hurricane ? 0.3 : 0.22;
+        ctx.fillStyle = "#a9d4ef";
+        ctx.fillRect(rx, ry, 1, 10);
+        ctx.fillRect(rx - 3, ry + 10, 1, 6);
+      }
+      ctx.globalAlpha = 1;
     } else {
       ctx.fillStyle = flash > 0 ? "#16213a" : "#070b18";
       ctx.fillRect(0, 0, W, 42);
@@ -2219,7 +3020,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         ctx.fillStyle = pal.rampMark;
         ctx.fillRect(sx, gy + 1, 2, 2);
       }
-      if (c.theme === "storm" && Math.floor(wx / 46) % 3 === 0) {
+      if ((c.theme === "storm" || c.theme === "glacier" || c.theme === "tempest") && Math.floor(wx / 46) % 3 === 0) {
         ctx.fillStyle = pal.accent;
         ctx.globalAlpha = 0.5;
         ctx.fillRect(sx, gy, 2, 1);
@@ -2264,6 +3065,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
             ctx.fillStyle = "#a8e0f0";
             ctx.fillRect(sx + 1, gy, 2, 1);
           }
+        } else if (z.type === "ice") {
+          ctx.fillStyle = "#bfeaff";
+          ctx.fillRect(sx, gy, 4, 3);
+          if (Math.floor(wx / 12) % 2 === 0) {
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(sx + 1, gy, 2, 1);
+          }
+        } else if (z.type === "snow") {
+          ctx.fillStyle = "#e8f6ff";
+          ctx.fillRect(sx, gy, 4, 4);
+          if (Math.floor(wx / 10) % 2 === 0) {
+            ctx.fillStyle = "#b8d8e8";
+            ctx.fillRect(sx, gy + 3, 4, 1);
+          }
+        } else if (z.type === "flood") {
+          ctx.fillStyle = "#2f7fa8";
+          ctx.fillRect(sx, gy, 4, 4);
+          if (Math.floor(wx / 14) % 2 === 0) {
+            ctx.fillStyle = "#9fd8ef";
+            ctx.fillRect(sx + 1, gy, 2, 1);
+          }
         }
       }
       // Zone warning sign.
@@ -2279,7 +3101,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
               ? "#7a4fa8"
               : z.type === "sand"
                 ? "#d9b878"
-                : "#4f97b8";
+                : z.type === "ice"
+                  ? "#bfeaff"
+                  : z.type === "snow"
+                    ? "#e8f6ff"
+                    : z.type === "flood"
+                      ? "#2f7fa8"
+                      : "#4f97b8";
         ctx.fillRect(sx0 - 4, gy - 22, 9, 7);
         ctx.fillStyle = "#14161e";
         ctx.fillRect(sx0 - 1, gy - 20, 3, 3);
@@ -2296,14 +3124,50 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const gy = Math.round(terrainY(c, wx));
       const kind = wrap(k * 3 + s.level, 4);
       if (kind === 0) {
-        ctx.fillStyle = c.theme === "storm" ? "#4c556b" : c.theme === "mesa" ? "#8a4f34" : "#8a6a52";
+        ctx.fillStyle =
+          c.theme === "storm"
+            ? "#4c556b"
+            : c.theme === "mesa"
+              ? "#8a4f34"
+              : c.theme === "glacier"
+                ? "#6f9ab4"
+                : c.theme === "tempest"
+                  ? "#1c3448"
+                  : "#8a6a52";
         ctx.fillRect(sx, gy - 6, 9, 6);
-        ctx.fillStyle = c.theme === "storm" ? "#7e8ca6" : c.theme === "mesa" ? "#c07a4a" : "#b08a6a";
+        ctx.fillStyle =
+          c.theme === "storm"
+            ? "#7e8ca6"
+            : c.theme === "mesa"
+              ? "#c07a4a"
+              : c.theme === "glacier"
+                ? "#dff6ff"
+                : c.theme === "tempest"
+                  ? "#3f6a84"
+                  : "#b08a6a";
         ctx.fillRect(sx + 1, gy - 6, 4, 2);
       } else if (kind === 1) {
-        ctx.fillStyle = c.theme === "gulch" ? "#4e6b4f" : c.theme === "mesa" ? "#5a5a32" : "#6b7a3a";
+        ctx.fillStyle =
+          c.theme === "gulch"
+            ? "#4e6b4f"
+            : c.theme === "mesa"
+              ? "#5a5a32"
+              : c.theme === "glacier"
+                ? "#173a4e"
+                : c.theme === "tempest"
+                  ? "#24566a"
+                  : "#6b7a3a";
         ctx.fillRect(sx, gy - 5, 7, 5);
-        ctx.fillStyle = c.theme === "gulch" ? "#7fa87a" : c.theme === "mesa" ? "#8a8a4a" : "#8f9f4a";
+        ctx.fillStyle =
+          c.theme === "gulch"
+            ? "#7fa87a"
+            : c.theme === "mesa"
+              ? "#8a8a4a"
+              : c.theme === "glacier"
+                ? "#bfeaff"
+                : c.theme === "tempest"
+                  ? "#5fc8b8"
+                  : "#8f9f4a";
         ctx.fillRect(sx + 1, gy - 6, 3, 3);
       } else if (kind === 2) {
         ctx.fillStyle = "#d9e6f2";
@@ -2350,7 +3214,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     ctx.fillStyle = "#d9e6f2";
     ctx.fillRect(sx - 16, gy - 70, 3, 70);
     ctx.fillRect(sx + 8, gy - 70, 3, 70);
-    ctx.fillStyle = c.theme === "storm" ? "#7be0ff" : "#ff5a4d";
+    ctx.fillStyle =
+      c.theme === "storm" || c.theme === "glacier" || c.theme === "tempest" ? "#7be0ff" : "#ff5a4d";
     ctx.fillRect(sx - 18, gy - 76, 31, 10);
     ctx.fillStyle = "#ffe27a";
     ctx.font = "bold 7px monospace";
@@ -2495,7 +3360,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
             ? "#555264"
             : c.theme === "mesa"
               ? "#8a4f34"
-              : "#6d4c3d";
+              : c.theme === "glacier"
+                ? "#4b7390"
+                : c.theme === "tempest"
+                  ? "#22405a"
+                  : "#6d4c3d";
       ctx.fillRect(sx - Math.round(w / 2), gy - h, w, h);
       ctx.fillRect(sx - Math.round(w / 2) + 2, gy - h - 2, w - 4, 2);
       ctx.fillStyle =
@@ -2505,10 +3374,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
             ? "#9a97a8"
             : c.theme === "mesa"
               ? "#c07a4a"
-              : "#b08a6a";
+              : c.theme === "glacier"
+                ? "#dff6ff"
+                : c.theme === "tempest"
+                  ? "#79a8bd"
+                  : "#b08a6a";
       ctx.fillRect(sx - Math.round(w / 2) + 1, gy - h, Math.round(w / 2), 3);
       ctx.fillRect(sx - Math.round(w / 2) + 3, gy - h - 2, 4, 2);
-      ctx.fillStyle = c.theme === "storm" ? "#5c6d8a" : c.theme === "mesa" ? "#5a2e20" : "#5c3e32";
+      ctx.fillStyle =
+        c.theme === "storm"
+          ? "#5c6d8a"
+          : c.theme === "mesa"
+            ? "#5a2e20"
+            : c.theme === "glacier"
+              ? "#7aa8c4"
+              : c.theme === "tempest"
+                ? "#365e78"
+                : "#5c3e32";
       ctx.fillRect(sx - 1, gy - h + 4, 2, h - 5);
       ctx.fillRect(sx + 2, gy - 4, 4, 2);
     }
@@ -2653,6 +3535,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ctx.fillStyle = "#3aa8c8";
       ctx.fillRect(bx - 15, by - 3, 4, 2);
     }
+    if (opts.tuck) {
+      const pulse = Math.floor(time * 14) % 2 === 0;
+      ctx.fillStyle = pulse ? "#c9a2ff" : "#e8f6ff";
+      ctx.fillRect(bx - 24, by - 18, 8, 1);
+      ctx.fillRect(bx - 28, by - 15, 6, 1);
+      ctx.fillStyle = "#7be0ff";
+      ctx.fillRect(bx - 22, by - 3, 7, 1);
+    }
   }
 
   function drawPlayer(ctx, c) {
@@ -2694,6 +3584,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       nitro: s.nitro > 0,
       overheat: s.overheat > 0 && !s.boost,
       clutch: s.clutch,
+      tuck: s.tuck,
     });
     ctx.globalAlpha = 1;
   }
@@ -2896,6 +3787,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     ctx.fillText(`${s.world}-${s.stage}`, 82, 3);
     ctx.fillStyle = "#7be0ff";
     ctx.fillText(`${s.rivals.length}R`, 82, 12);
+    ctx.fillStyle = "#c9a2ff";
+    ctx.fillText(`CYCLE ${s.cycle}`, 104, 4);
+    if (s.cycle > 1) {
+      ctx.fillStyle = "#ff9a5a";
+      ctx.fillText(`C${s.cycle}`, 104, 14);
+    }
 
     ctx.fillStyle = "#ffdd55";
     ctx.font = "bold 9px monospace";
@@ -2947,6 +3844,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ctx.font = "bold 6px monospace";
       ctx.fillText("CLU", bx + 11, 15);
       bx += 29;
+    }
+    if (s.tuck) {
+      ctx.fillStyle = "#c9a2ff";
+      ctx.font = "bold 6px monospace";
+      ctx.fillText("TUCK", bx, 15);
+      bx += 28;
     }
     if (s.shield) {
       ctx.fillStyle = "#57e389";
@@ -3025,12 +3928,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (s.phase === "race" && s.mode === "playing") {
       ctx.fillStyle = "rgba(8,14,24,0.65)";
-      ctx.fillRect(4, H - 20, 196, 16);
+      ctx.fillRect(4, H - 20, 210, 16);
       ctx.fillStyle = "#9fb4c8";
       ctx.font = "bold 7px monospace";
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      ctx.fillText("R/U GAS L/D BRAKE L/R LEAN A BOOST B CLUTCH", 8, H - 17);
+      ctx.fillText("R/U GAS L/D BRK LR LEAN A BOOST B CLUTCH X TUCK", 8, H - 17);
     }
   }
 
@@ -3067,7 +3970,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     ctx.fillText(c.hazardLine, 160, 142);
     ctx.fillStyle = "#9fb4c8";
     ctx.fillText(
-      `TARGET ${c.targetTime}s   RIVALS ${s.rivals.length}${c.weather.lightning ? "   LIGHTNING" : ""}`,
+      `CYCLE ${s.cycle}  TARGET ${Math.round(s.targetTime)}s  RIVALS ${s.rivals.length}${c.weather.lightning ? "  LIGHTNING" : ""}`,
       160,
       157,
     );
@@ -3333,17 +4236,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     ctx.textBaseline = "top";
     ctx.fillStyle = "#ffcf5a";
     ctx.font = "bold 8px monospace";
-    ctx.fillText("CINDER DIRT CIRCUIT CHAMPIONSHIP", 160, 88);
+    ctx.fillText(`CINDER DIRT CHAMPIONSHIP  -  CYCLE ${s.cycle}`, 160, 88);
 
     ctx.fillStyle = "#e8f0f8";
     ctx.font = "7px monospace";
-    ctx.fillText("Outlaw racer RIVET storms the Cinder Dirt Circuit,", 160, 102);
-    ctx.fillText("but champion BARON SLAG rigged all three courses.", 160, 112);
+    ctx.fillText("Outlaw racer RIVET storms 4 worlds to dethrone BARON SLAG.", 160, 102);
+    ctx.fillText("Cinder Dirt, Copper Mesa, Aurora Ice and Tempest Coast.", 160, 112);
     ctx.fillStyle = "#ffe27a";
-    ctx.fillText("Beat Foundry Loop, Gulch Run & Storm Ridge to take the crown!", 160, 121);
+    ctx.fillText("Beat all 12 stages, break the storm rig, then ride next Cycle!", 160, 121);
     ctx.fillStyle = "#7be0ff";
     ctx.font = "6px monospace";
-    ctx.fillText("THEN: WORLD 2 - COPPER MESA GRAND PRIX  (B CLUTCH)", 160, 129);
+    ctx.fillText("VERBS: B CLUTCH (heat/grip)  -  X AERO TUCK (wind/heat)", 160, 129);
 
     // Controls / pickups panel.
     ctx.fillStyle = "rgba(6,10,20,0.78)";
@@ -3355,8 +4258,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     ctx.font = "6px monospace";
     ctx.fillText("RIGHT/UP GAS  LEFT/DOWN BRAKE  LEFT/RIGHT LEAN", 160, 141);
     ctx.fillText("A BOOST - watch heat! B CLUTCH - vent heat & level jumps", 160, 150);
-    ctx.fillStyle = "#9fb4c8";
-    ctx.fillText("Pickups: Nitro / Cooling / Shield / x2 / +Time. Gates refill Nitro.", 160, 159);
+    ctx.fillStyle = "#c9a2ff";
+    ctx.fillText("X AERO TUCK - cuts wind, cools engine, steadies jumps", 160, 159);
 
     // Prompt / continue menu.
     if (s.savedCheckpoint) {
@@ -3369,13 +4272,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ctx.fillRect(56, 172, 208, 1);
       ctx.fillRect(56, 215, 208, 1);
       ctx.fillStyle = "#9fb4c8";
-      ctx.font = "bold 8px monospace";
+      ctx.font = "bold 7px monospace";
       ctx.textAlign = "left";
       ctx.fillStyle = cont ? "#ffdd55" : "#7c8aa0";
-      ctx.fillText(`${cont ? ">" : " "} CONTINUE  ${def.world}-${def.stage} ${def.stageName}`, 64, 177);
+      ctx.fillText(
+        `${cont ? ">" : " "} CONTINUE  ${def.world}-${def.stage} ${def.stageName}  C${cp.cycle || 1}`,
+        64,
+        177,
+      );
       const fresh = s.titleChoice === "new";
       ctx.fillStyle = fresh ? "#ffdd55" : "#7c8aa0";
-      ctx.fillText(`${fresh ? ">" : " "} NEW RUN  START AT 1-1`, 64, 188);
+      ctx.fillText(`${fresh ? ">" : " "} NEW RUN  START AT 1-1 CYCLE 1`, 64, 188);
       ctx.textAlign = "center";
       if (Math.floor(t * 2.2) % 2 === 0) {
         ctx.fillStyle = "#ffe27a";
@@ -3415,32 +4322,41 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function renderEnding(ctx) {
     const beatBoss = s.endingPlace === 1;
     const worldClear = s.phase === "worldclear";
-    const championBeat = s.phase === "champion";
-    // Dawn breaking over the circuit.
-    ctx.fillStyle = "#0b1026";
-    ctx.fillRect(0, 0, W, 34);
-    ctx.fillStyle = "#24204a";
-    ctx.fillRect(0, 34, W, 28);
-    ctx.fillStyle = "#5a2b56";
-    ctx.fillRect(0, 62, W, 24);
-    ctx.fillStyle = "#a34a50";
-    ctx.fillRect(0, 86, W, 22);
-    ctx.fillStyle = "#e8894f";
-    ctx.fillRect(0, 108, W, 22);
-    ctx.fillStyle = "#ffcf5a";
-    ctx.fillRect(0, 130, W, 22);
-    ctx.fillStyle = "#f2a65a";
-    ctx.fillRect(0, 152, W, 34);
-    ctx.fillStyle = "#c98a5b";
+    const championBeat = s.phase === "champion" || s.phase === "ending" || s.mode === "won";
+    const clearedWorld = worldClear
+      ? (s.clearSummary && s.clearSummary.worldCleared) ||
+        (s.course && s.course.world) ||
+        s.world
+      : 4;
+    const nextC = nextCycle(s.cycle);
+    const skies = {
+      1: ["#0b1026", "#24204a", "#5a2b56", "#a34a50", "#e8894f", "#ffcf5a", "#f2a65a", "#c98a5b"],
+      2: ["#1b1530", "#3a2146", "#6a2f4a", "#9a3e42", "#c96a45", "#e8a04a", "#d98a55", "#b0703f"],
+      3: ["#08142a", "#10284a", "#1c466e", "#2f6b90", "#6fa8c4", "#cfe8f5", "#a9d8ef", "#8fc0d8"],
+      4: ["#070f1e", "#101d34", "#1b2d4c", "#294268", "#3a5c84", "#5f8aa8", "#7ba8bd", "#35566e"],
+    };
+    const sky = skies[clearedWorld] || skies[1];
+    // Dawn breaking over the circuit (world-tinted).
+    const skyBands = [0, 34, 62, 86, 108, 130, 152, 186];
+    for (let i = 0; i < 7; i += 1) {
+      ctx.fillStyle = sky[i];
+      ctx.fillRect(0, skyBands[i], W, skyBands[i + 1] - skyBands[i]);
+    }
+    ctx.fillStyle = sky[7];
     ctx.fillRect(0, 186, W, 54);
 
     // Rising sun with rays.
-    ctx.fillStyle = "#ffe27a";
+    ctx.fillStyle = clearedWorld === 3 ? "#dff6ff" : clearedWorld === 4 ? "#ffcf5a" : "#ffe27a";
     ctx.fillRect(126, 142, 68, 30);
     ctx.fillRect(134, 136, 52, 6);
-    ctx.fillStyle = "#fff3b0";
+    ctx.fillStyle = clearedWorld === 3 ? "#ffffff" : "#fff3b0";
     ctx.fillRect(140, 144, 40, 16);
-    ctx.fillStyle = "rgba(255,221,85,0.35)";
+    ctx.fillStyle =
+      clearedWorld === 3
+        ? "rgba(123,224,255,0.35)"
+        : clearedWorld === 4
+          ? "rgba(255,154,90,0.35)"
+          : "rgba(255,221,85,0.35)";
     for (let r = 0; r < 6; r += 1) {
       const ang = (r / 6) * Math.PI + Math.PI;
       ctx.fillRect(Math.round(160 + Math.cos(ang) * 68), Math.round(160 + Math.sin(ang) * 36), 14, 2);
@@ -3501,42 +4417,55 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     // Headline.
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    const headline = worldClear ? "WORLD 1 CLEAR" : "CHAMPION";
+    const headline = worldClear ? `WORLD ${clearedWorld} CLEAR` : "CHAMPION";
     const headW = blockWidth(headline, 3);
     drawBlockText(ctx, headline, Math.round((W - headW) / 2), 8, 3, "#ffdd55", "#b83227");
     ctx.fillStyle = "#fff3b0";
     ctx.font = "bold 9px monospace";
     ctx.fillText(
-      worldClear ? "RIVET TAKES THE CINDER DIRT CIRCUIT!" : "RIVET TAKES THE COPPER MESA GRAND PRIX!",
+      worldClear
+        ? `RIVET TAKES ${WORLD_NAMES[clearedWorld]}!`
+        : "RIVET WINS THE TEMPEST COAST GRAND PRIX!",
       160,
       34,
     );
     ctx.fillStyle = "#e8f0f8";
     ctx.font = "7px monospace";
     if (worldClear) {
+      const transition = WORLD_TRANSITIONS[clearedWorld] || WORLD_TRANSITIONS[1];
       ctx.fillText(
         beatBoss
-          ? "Baron Slag's cheating ring is dust. Rivet beat the champion!"
-          : "Baron Slag slips away, but the Cinder Crown belongs to Rivet!",
+          ? transition.outcome
+          : `Rivet takes ${WORLD_NAMES[clearedWorld]} as the rival slips away!`,
         160,
         48,
       );
-      ctx.fillText("The Cinder Crown was only the qualifier! Slag flees to Copper Mesa!", 160, 59);
+      ctx.fillText(transition.next, 160, 59);
       ctx.fillStyle = "#ffe27a";
       ctx.font = "bold 8px monospace";
-      ctx.fillText("WORLD 1 CLEAR  -  NEXT: COPPER MESA GRAND PRIX", 160, 71);
+      ctx.fillText(`WORLD ${clearedWorld} CLEAR  -  ${transition.banner}`, 160, 71);
     } else {
       ctx.fillText(
         beatBoss
-          ? "Baron Slag's rigged empire is dust. The Copper Crown is Rivet's!"
-          : "Baron Slag slips away, but the Copper Crown belongs to Rivet!",
+          ? "Rivet breaks Baron Slag's storm super-rig and frees the outlaw circuit!"
+          : "Rivet outrides Slag's storm and takes the Tempest Coast Grand Prix!",
         160,
         48,
       );
-      ctx.fillText("Copper Mesa is won - but a new challenger waits in the frozen north!", 160, 59);
+      ctx.fillText(
+        `Epilogue: the 4-world outlaw tour is free - Cycle ${s.cycle} complete!`,
+        160,
+        59,
+      );
       ctx.fillStyle = "#ffe27a";
       ctx.font = "bold 8px monospace";
-      ctx.fillText("COPPER CROWN CLAIMED  -  WORLD 3 AWAITS", 160, 71);
+      ctx.fillText(
+        nextC > s.cycle
+          ? `NEXT: CYCLE ${nextC} AT 1-1  -  FRESH SEED AND TOUGHTER FOES`
+          : "MAX CYCLE REACHED  -  OUTLAW CIRCUIT LEGEND!",
+        160,
+        71,
+      );
     }
 
     const sum = s.clearSummary || {
@@ -3547,10 +4476,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       total: 0,
     };
     ctx.fillStyle = "rgba(6,10,20,0.76)";
-    ctx.fillRect(28, 82, 264, 40);
+    ctx.fillRect(26, 82, 268, 50);
     ctx.fillStyle = "#ffdd55";
-    ctx.fillRect(28, 82, 264, 1);
-    ctx.fillRect(28, 121, 264, 1);
+    ctx.fillRect(26, 82, 268, 1);
+    ctx.fillRect(26, 131, 268, 1);
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.fillStyle = "#7be0ff";
@@ -3584,20 +4513,33 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       160,
       108,
     );
+    ctx.fillStyle = worldClear ? "#cfe0ef" : "#ffdd55";
+    ctx.font = "bold 7px monospace";
+    ctx.fillText(
+      worldClear
+        ? `CYCLE ${s.cycle}  -  ${WORLD_NAMES[clearedWorld]} COMPLETE`
+        : nextC > s.cycle
+          ? `CYCLE ${s.cycle} DONE  -  NEXT CYCLE ${nextC} CHECKPOINT SAVED`
+          : `CYCLE ${s.cycle} MAX  -  SCORE ${String(Math.floor(s.score)).padStart(6, "0")}`,
+      160,
+      119,
+    );
 
     const skipDelay = worldClear ? WORLD_CLEAR_SKIP_DELAY : CHAMPION_SKIP_DELAY;
-    if (
-      (worldClear || championBeat) &&
-      s.phaseAge > skipDelay &&
-      Math.floor(s.time * 3) % 2 === 0
-    ) {
-      ctx.fillStyle = "#fff3b0";
-      ctx.font = "bold 8px monospace";
-      ctx.fillText(
-        worldClear ? "PRESS A / B TO RIDE ON" : "PRESS A / B FOR CEREMONY",
-        160,
-        198,
-      );
+    if (worldClear || championBeat) {
+      if (s.mode === "won") {
+        ctx.fillStyle = "#9fb4c8";
+        ctx.font = "bold 7px monospace";
+        ctx.fillText(`NEXT RUN: CYCLE ${nextC} FROM 1-1`, 160, 198);
+      } else if (s.phaseAge > skipDelay && Math.floor(s.time * 3) % 2 === 0) {
+        ctx.fillStyle = "#fff3b0";
+        ctx.font = "bold 8px monospace";
+        ctx.fillText(
+          worldClear ? "PRESS A / B TO RIDE ON" : "PRESS A / B TO FINISH CEREMONY",
+          160,
+          198,
+        );
+      }
     }
 
     // Final score panel.
@@ -3639,11 +4581,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function getState() {
     const c = COURSES[Math.max(0, Math.min(LEVELS - 1, s.level - 1))];
     const distPct = c ? Math.max(0, Math.min(100, Math.floor((s.x / c.finishX) * 100))) : 0;
-    let label = "CINDER DIRT CIRCUIT";
+    let label = `CYCLE ${s.cycle} CINDER DIRT CIRCUIT`;
     if (s.mode !== "title") {
-      const bits = [`ST ${s.world}-${s.stage}`, `HEAT ${Math.round(s.heat)}%`, `DIST ${distPct}%`];
+      const bits = [
+        `CYCLE ${s.cycle}`,
+        `ST ${s.world}-${s.stage}`,
+        `HEAT ${Math.round(s.heat)}%`,
+        `DIST ${distPct}%`,
+      ];
       if (s.shield) bits.push("SHIELD");
       if (s.clutch) bits.push("CLUTCH");
+      if (s.tuck) bits.push("TUCK");
       if (s.nitro > 0) bits.push(`NITRO ${Math.ceil(s.nitro)}s`);
       if (s.multiplier > 1) bits.push(`x${s.multiplier}`);
       label = bits.join(" ");
@@ -3655,6 +4603,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       levels: LEVELS,
       world: s.world,
       stage: s.stage,
+      cycle: s.cycle,
       worldName: s.worldName,
       stageName: s.stageName,
       lives: s.lives,

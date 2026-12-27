@@ -82,12 +82,12 @@ function assertValidState(s, id) {
     ["title", "playing", "won", "over"].includes(s.state),
     `${id} invalid state ${s.state}`,
   );
-  assert.equal(s.levels, 6, `${id} slice should expose 6 total stages`);
+  assert.equal(s.levels, 12, `${id} campaign should expose 12 total stages`);
   assert.ok(Number.isInteger(s.level) && s.level >= 1 && s.level <= s.levels, `${id} level`);
   assert.equal(typeof s.score, "number", `${id} score`);
   assert.ok(Number.isFinite(s.score) && s.score >= 0, `${id} score finite`);
   assert.ok(
-    Number.isInteger(s.world) && s.world >= 1 && s.world <= 2,
+    Number.isInteger(s.world) && s.world >= 1 && s.world <= 4,
     `${id} world metadata`,
   );
   assert.ok(Number.isInteger(s.stage) && s.stage >= 1 && s.stage <= 3, `${id} stage metadata`);
@@ -101,9 +101,7 @@ test("wave 3 profiles declare campaign buttons and 30 Hz presentation metadata",
   for (const id of CAMPAIGN_SLICE_IDS) {
     const profile = ARCADE_GAMES[id];
     assert.ok(profile, `${id} profile exists`);
-    if (id !== "ldl-006" && id !== "ldl-013") {
-      assert.ok(profile.controller.buttons.includes("A"), `${id} profile A`);
-    }
+    assert.ok(profile.controller.buttons.includes("A"), `${id} profile A`);
     assert.ok(profile.controller.buttons.includes("B"), `${id} profile B`);
     assert.equal(profile.presentation?.renderHz, 30, `${id} renderHz metadata`);
   }

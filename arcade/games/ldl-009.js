@@ -1,8 +1,10 @@
 // LDL-009 Star Swarm — Stingwing Squadron vs the Hive
 // Wave 3 campaign slice: World 1 HIVE FRONTIER (Outer Drift, Hive Belt,
 // Queen's Nest) and World 2 CRYO COMB (Frost Drift, Shard Gallery, Glass Queen).
+// Wave 4 campaign: World 3 CINDER FOUNDRY (Slag Gate, Iron Hatchery, Molten
+// Throne) and World 4 OBSIDIAN HIVE (Eclipse Gate, Echo Nest, The First Hive).
 // Wave 3.1: Cycle progression (1-99) scales enemy HP/pressure and bonuses/score.
-// Controls: D-pad move, A fire, B Sting Burst (World 2 mastery verb).
+// Controls: D-pad move, A fire, B Sting Burst/Temper/Nova (Worlds 2-4 mastery).
 // START/Home are handled by the shell.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
@@ -45,7 +47,9 @@ const ROW_SPACING = 22;
 const COLS = 8;
 const FORMATION_BASE_Y = 34;
 const LINE_LIMIT_Y = 162;
-const NUM_LEVELS = 6;
+const NUM_LEVELS = 12;
+const NUM_WORLDS = 4;
+const WORLD_LAST_STAGE = 3;
 const WORLD1_LAST_INDEX = 2;
 const BOSS_HIT_X = 30;
 const BOSS_HIT_Y = 22;
@@ -58,24 +62,72 @@ const STING_VISUAL = 0.35;
 const DEFAULT_INTRO_TIME = 2.4;
 const WORLD1_CLEAR_TIME = 3.2;
 const STAGE_CLEAR_TIME = 2.4;
-const CAMPAIGN_CLEAR_TIME = 3.5;
+const CAMPAIGN_CLEAR_TIME = 3.8;
 const CLEAR_SKIP_DELAY = 0.4;
 const CAMPAIGN_SKIP_DELAY = 0.8;
 const LIFE_LOST_TIME = 0.85;
 const DEFEAT_BEAT_TIME = 1.7;
 const HIT_STOP_TIME = 0.18;
 const SHAKE_TIME = 0.3;
-const SPITTER_KINDS = new Set(["beetle", "shield", "weaver"]);
+const SPITTER_KINDS = new Set(["beetle", "shield", "weaver", "cinder", "obsidian"]);
 
 const WORLD1_CLEAR_TEXT =
   "The Queen's Nest falls silent. The Hive scatters into starlight, " +
   "the Outer Drift breathes free, and Stingwing Squadron turns for home. " +
   "But beneath the comet tail, a colder brood stirs in the Cryo Comb.";
 
-const ENDING_TEXT =
+const WORLD2_CLEAR_TEXT =
   "The Cryo Matriarch shatters and the glass hive falls dark. Stingwing " +
-  "Squadron claims the Cryo Crown, and the frozen Comb warms with new " +
-  "starlight — yet a deeper signal echoes beyond the sector.";
+  "Squadron claims the Cryo Crown; the frozen Comb warms with new starlight. " +
+  "Yet the deeper signal grows louder below — a Cinder Foundry is forging " +
+  "the Hive's last armies in ember heat.";
+
+const WORLD3_CLEAR_TEXT =
+  "The Cinder Empress cools into black glass and the Molten Throne falls silent. " +
+  "Her forge-armies scatter, yet her last heat pulses toward the Obsidian Hive — " +
+  "the First Hive, source of the signal, where the Overmind waits.";
+
+const ENDING_TEXT =
+  "The Overmind falls and the First Hive goes dark. The deeper signal was " +
+  "its call, now silenced across every sector. Stingwing Squadron rides home, " +
+  "all three sectors free. In the quiet dark a new brood stirs: the next " +
+  "cycle calls.";
+
+const WORLD_CLEAR_DEFS = {
+  1: {
+    title: "HIVE SILENCED",
+    subtitle: "WORLD 1 CLEAR — HIVE FRONTIER",
+    text: WORLD1_CLEAR_TEXT,
+    next: "NEXT: WORLD 2 — CRYO COMB",
+    prompt: "A / B SKIP — DEPLOY TO W2-1 CRYO COMB",
+    waiting: "STINGWING REGROUPING FOR CRYO COMB...",
+    subtitleColor: "#b6ff8f",
+    lastLineColor: "#bff4ff",
+    nextColor: "#8ff2ff",
+  },
+  2: {
+    title: "CRYO CROWN CLAIMED",
+    subtitle: "WORLD 2 CLEAR — CRYO COMB",
+    text: WORLD2_CLEAR_TEXT,
+    next: "NEXT: WORLD 3 — CINDER FOUNDRY",
+    prompt: "A / B SKIP — DEPLOY TO W3-1 SLAG GATE",
+    waiting: "STINGWING REGROUPING FOR CINDER FOUNDRY...",
+    subtitleColor: "#8ff2ff",
+    lastLineColor: "#ffd9a8",
+    nextColor: "#ffab4d",
+  },
+  3: {
+    title: "FORGE EXTINGUISHED",
+    subtitle: "WORLD 3 CLEAR — CINDER FOUNDRY",
+    text: WORLD3_CLEAR_TEXT,
+    next: "NEXT: WORLD 4 — OBSIDIAN HIVE",
+    prompt: "A / B SKIP — DEPLOY TO W4-1 ECLIPSE GATE",
+    waiting: "STINGWING REGROUPING FOR OBSIDIAN HIVE...",
+    subtitleColor: "#ffab4d",
+    lastLineColor: "#c9a4ff",
+    nextColor: "#c9a4ff",
+  },
+};
 
 function wrapLines(str, maxChars = 42) {
   const words = String(str || "").split(/\s+/).filter(Boolean);
@@ -134,6 +186,18 @@ const ENEMY_DEFS = {
     hp: 3, score: 210, hitX: 11, hitY: 9, diveDurMul: 1.08, armor: true,
     body: "#b9a4ff", dark: "#45348c", light: "#f0ecff",
   },
+  ember: {
+    hp: 2, score: 160, hitX: 9, hitY: 8, diveDurMul: 0.9,
+    body: "#ff8a4a", dark: "#7a2410", light: "#ffe0c0",
+  },
+  cinder: {
+    hp: 3, score: 200, hitX: 11, hitY: 8,
+    body: "#ffcf5c", dark: "#7a4a12", light: "#fff3c4",
+  },
+  obsidian: {
+    hp: 4, score: 230, hitX: 11, hitY: 9, diveDurMul: 1.05, shielded: true, armor: true,
+    body: "#8f7ad8", dark: "#2c2050", light: "#e6dcff",
+  },
 };
 
 const POWERUPS = {
@@ -164,6 +228,30 @@ const CRYO_THEME = {
   planet: "#0d2a44", planetInner: "#1a4a68", planetEdge: "#8ff2ff",
   guide: "#123040", guideDash: "#1d4a60",
   panel: "rgba(6,14,26,0.86)",
+};
+
+const EMBER_THEME = {
+  bg: "#120806",
+  bands: [[28, 24, "#2a0f0a"], [94, 26, "#34130c"], [154, 34, "#260d09"], [204, 36, "#1a0907"]],
+  starColors: ["#ffb066", "#ffe27a", "#ff7a4a", "#ffd9a8"],
+  starCount: 52, starSpeed: 1.2,
+  accent: "#ffab4d", gold: "#ffe27a",
+  hud: "#180b08", hudLine: "#6b3820",
+  planet: "#4a1a10", planetInner: "#8a3a1c", planetEdge: "#ffab4d",
+  guide: "#3a1810", guideDash: "#5a2a1a",
+  panel: "rgba(24,10,8,0.86)",
+};
+
+const OBSIDIAN_THEME = {
+  bg: "#08060f",
+  bands: [[26, 26, "#16102e"], [92, 28, "#1c1440"], [152, 36, "#120e2c"], [206, 34, "#0c0a1c"]],
+  starColors: ["#d39bff", "#8ff2ff", "#ffffff", "#ffe27a"],
+  starCount: 60, starSpeed: 0.95,
+  accent: "#c9a4ff", gold: "#ffe27a",
+  hud: "#0c0818", hudLine: "#3d2a70",
+  planet: "#2a1a5a", planetInner: "#48308a", planetEdge: "#c9a4ff",
+  guide: "#201840", guideDash: "#382a68",
+  panel: "rgba(10,8,22,0.88)",
 };
 
 const LEVEL_DEFS = [
@@ -494,7 +582,362 @@ const LEVEL_DEFS = [
       { boss: true, dropChance: 0.28 },
     ],
   },
+  {
+    id: "slag-gate",
+    world: 3,
+    stage: 1,
+    worldName: "CINDER FOUNDRY",
+    name: "SLAG GATE",
+    tagline: "Cut through the ember brood. Test the tempered Sting.",
+    introLine: "Molten wasps pour from the Foundry's slag gates.",
+    clearLine: "Slag Gate cools. The Iron Hatchery beats ahead.",
+    verbHint: "NEW: B STING TEMPER — MELTS ARMOR & HEAVY SHIELDS",
+    verbPromptTitle: "NEW: B STING TEMPER",
+    verbPromptSub: "MELTS ARMOR & SHIELDS - A ALONE STILL CLEARS",
+    introTime: 3.0,
+    theme: EMBER_THEME,
+    waves: [
+      {
+        formation: { rows: 3, partialTop: true, kinds: ["ember", "cinder", "ember"], baseY: 34 },
+        speed: 0.88, amp: 34, descentRate: 0.74,
+        maxDivers: 2, diveMin: 1.6, diveMax: 0.45, diveDur: 2.0,
+        free: [
+          { kind: "cinder", count: 1, delay: 2.8, gap: 1.6 },
+          { kind: "ember", count: 2, delay: 1.8, gap: 0.9 },
+        ],
+        formationFire: 4.0,
+        dropChance: 0.22,
+      },
+      {
+        formation: { rows: 3, partialTop: false, kinds: ["ember", "obsidian", "cinder"], baseY: 34 },
+        speed: 0.96, amp: 36, descentRate: 0.8,
+        maxDivers: 2, diveMin: 1.4, diveMax: 0.4, diveDur: 1.9,
+        free: [
+          { kind: "cinder", count: 2, delay: 2.2, gap: 1.5 },
+          { kind: "ember", count: 2, delay: 1.4, gap: 0.8 },
+        ],
+        formationFire: 3.8,
+        dropChance: 0.24,
+      },
+      {
+        formation: { rows: 4, partialTop: true, kinds: ["obsidian", "ember", "cinder", "ember"], baseY: 32 },
+        speed: 1.02, amp: 38, descentRate: 0.86,
+        maxDivers: 3, diveMin: 1.2, diveMax: 0.4, diveDur: 1.85,
+        free: [
+          { kind: "cinder", count: 2, delay: 1.9, gap: 1.5 },
+          { kind: "ember", count: 3, delay: 1.2, gap: 0.75 },
+        ],
+        formationFire: 3.6,
+        dropChance: 0.26,
+      },
+      {
+        formation: { rows: 4, partialTop: false, kinds: ["obsidian", "cinder", "obsidian", "ember"], baseY: 30 },
+        speed: 1.08, amp: 40, descentRate: 0.9,
+        maxDivers: 3, diveMin: 1.05, diveMax: 0.35, diveDur: 1.75,
+        free: [
+          { kind: "cinder", count: 3, delay: 1.5, gap: 1.4 },
+          { kind: "ember", count: 3, delay: 1.0, gap: 0.7 },
+        ],
+        formationFire: 3.4,
+        dropChance: 0.28,
+      },
+    ],
+  },
+  {
+    id: "iron-hatchery",
+    world: 3,
+    stage: 2,
+    worldName: "CINDER FOUNDRY",
+    name: "IRON HATCHERY",
+    tagline: "Break the Cinder Warden's forge-guard.",
+    introLine: "The Cinder Warden guards rows of molten brood sacs.",
+    clearLine: "The Cinder Warden cools. Only the Molten Throne remains.",
+    rival: { name: "CINDER WARDEN", hp: 150, variant: "ember" },
+    theme: {
+      ...EMBER_THEME,
+      bg: "#100706",
+      bands: [[24, 26, "#241010"], [88, 28, "#2c1414"], [150, 34, "#220e10"], [204, 38, "#170a0c"]],
+      accent: "#ffcf5c",
+      planet: "#3a1a22", planetInner: "#6a2c2a", planetEdge: "#ffcf5c",
+      hud: "#140808", hudLine: "#5a3028",
+      guide: "#2e1618", guideDash: "#4a2428",
+      panel: "rgba(20,9,10,0.88)",
+    },
+    waves: [
+      {
+        formation: { rows: 3, partialTop: true, kinds: ["obsidian", "ember", "cinder"], baseY: 32 },
+        speed: 0.94, amp: 36, descentRate: 0.78,
+        maxDivers: 2, diveMin: 1.45, diveMax: 0.4, diveDur: 1.9,
+        free: [
+          { kind: "cinder", count: 2, delay: 2.0, gap: 1.4 },
+          { kind: "ember", count: 2, delay: 1.2, gap: 0.8 },
+        ],
+        formationFire: 3.8,
+        dropChance: 0.24,
+      },
+      {
+        formation: { rows: 4, partialTop: false, kinds: ["obsidian", "cinder", "ember", "obsidian"], baseY: 32 },
+        speed: 1.02, amp: 38, descentRate: 0.84,
+        maxDivers: 3, diveMin: 1.25, diveMax: 0.4, diveDur: 1.8,
+        free: [
+          { kind: "cinder", count: 2, delay: 1.7, gap: 1.4 },
+          { kind: "ember", count: 3, delay: 1.1, gap: 0.75 },
+        ],
+        formationFire: 3.6,
+        dropChance: 0.27,
+      },
+      {
+        formation: { rows: 4, partialTop: true, kinds: ["obsidian", "obsidian", "cinder", "ember"], baseY: 30 },
+        speed: 1.08, amp: 40, descentRate: 0.88,
+        maxDivers: 3, diveMin: 1.1, diveMax: 0.35, diveDur: 1.72,
+        free: [
+          { kind: "cinder", count: 3, delay: 1.5, gap: 1.3 },
+          { kind: "ember", count: 3, delay: 1.0, gap: 0.7 },
+        ],
+        formationFire: 3.4,
+        dropChance: 0.29,
+      },
+      {
+        formation: { rows: 4, partialTop: false, kinds: ["obsidian", "cinder", "obsidian", "ember"], baseY: 30 },
+        speed: 1.14, amp: 42, descentRate: 0.92,
+        maxDivers: 3, diveMin: 0.95, diveMax: 0.32, diveDur: 1.65,
+        free: [
+          { kind: "cinder", count: 3, delay: 1.3, gap: 1.2 },
+          { kind: "ember", count: 4, delay: 0.9, gap: 0.65 },
+        ],
+        formationFire: 3.2,
+        dropChance: 0.3,
+      },
+      { rival: true, dropChance: 0.32 },
+    ],
+  },
+  {
+    id: "molten-throne",
+    world: 3,
+    stage: 3,
+    worldName: "CINDER FOUNDRY",
+    name: "MOLTEN THRONE",
+    tagline: "Cool the Cinder Empress and break her forge.",
+    introLine: "The Cinder Empress rises on a throne of white-hot slag.",
+    clearLine: "The Cinder Empress cools into black glass.",
+    bossName: "CINDER EMPRESS",
+    bossHp: 400,
+    bossVariant: "ember",
+    theme: {
+      ...EMBER_THEME,
+      bg: "#1a0806",
+      bands: [[24, 26, "#3a120a"], [88, 28, "#44160c"], [150, 36, "#32100a"], [208, 34, "#1e0a08"]],
+      starColors: ["#ffe27a", "#ffab4d", "#ff6a3a", "#ffffff"],
+      accent: "#ff8a4a",
+      planet: "#6a2610", planetInner: "#b04a1c", planetEdge: "#ffe27a",
+      hud: "#1c0a08", hudLine: "#7a4024",
+      guide: "#401c12", guideDash: "#642e1c",
+      panel: "rgba(26,10,8,0.88)",
+    },
+    waves: [
+      { boss: true, dropChance: 0.28 },
+    ],
+  },
+  {
+    id: "eclipse-gate",
+    world: 4,
+    stage: 1,
+    worldName: "OBSIDIAN HIVE",
+    name: "ECLIPSE GATE",
+    tagline: "Run the gauntlet at the Hive's first gate.",
+    introLine: "Every brood the Hive ever spawned guards the Eclipse Gate.",
+    clearLine: "Eclipse Gate shatters. The Echo Nest stirs behind it.",
+    verbHint: "NEW: B STING NOVA — WIDER BURST, BREAKS ESCORTS",
+    verbPromptTitle: "NEW: B STING NOVA",
+    verbPromptSub: "WIDER BURST BREAKS ESCORTS - A ALONE STILL CLEARS",
+    introTime: 3.0,
+    theme: OBSIDIAN_THEME,
+    waves: [
+      {
+        formation: { rows: 3, partialTop: true, kinds: ["hornet", "ember", "shard"], baseY: 34 },
+        speed: 0.92, amp: 36, descentRate: 0.76,
+        maxDivers: 2, diveMin: 1.5, diveMax: 0.42, diveDur: 1.9,
+        free: [
+          { kind: "ember", count: 2, delay: 1.8, gap: 0.8 },
+          { kind: "weaver", count: 1, delay: 3.0, gap: 1.0 },
+        ],
+        formationFire: 4.0,
+        dropChance: 0.22,
+      },
+      {
+        formation: { rows: 4, partialTop: false, kinds: ["shield", "cinder", "obsidian", "shard"], baseY: 32 },
+        speed: 0.98, amp: 38, descentRate: 0.8,
+        maxDivers: 3, diveMin: 1.35, diveMax: 0.4, diveDur: 1.82,
+        free: [
+          { kind: "cinder", count: 2, delay: 1.8, gap: 1.4 },
+          { kind: "ember", count: 2, delay: 1.2, gap: 0.8 },
+        ],
+        formationFire: 3.8,
+        dropChance: 0.25,
+      },
+      {
+        formation: { rows: 4, partialTop: true, kinds: ["obsidian", "weaver", "ember", "shield"], baseY: 32 },
+        speed: 1.04, amp: 40, descentRate: 0.84,
+        maxDivers: 3, diveMin: 1.2, diveMax: 0.38, diveDur: 1.78,
+        free: [
+          { kind: "weaver", count: 2, delay: 1.8, gap: 1.5 },
+          { kind: "ember", count: 3, delay: 1.1, gap: 0.75 },
+        ],
+        formationFire: 3.6,
+        dropChance: 0.27,
+      },
+      {
+        formation: { rows: 4, partialTop: false, kinds: ["obsidian", "cinder", "obsidian", "weaver"], baseY: 30 },
+        speed: 1.1, amp: 42, descentRate: 0.88,
+        maxDivers: 3, diveMin: 1.05, diveMax: 0.35, diveDur: 1.7,
+        free: [
+          { kind: "cinder", count: 3, delay: 1.4, gap: 1.3 },
+          { kind: "ember", count: 3, delay: 1.0, gap: 0.7 },
+        ],
+        formationFire: 3.4,
+        dropChance: 0.29,
+      },
+      {
+        formation: { rows: 4, partialTop: true, kinds: ["obsidian", "obsidian", "cinder", "ember"], baseY: 30 },
+        speed: 1.16, amp: 44, descentRate: 0.92,
+        maxDivers: 3, diveMin: 0.92, diveMax: 0.32, diveDur: 1.62,
+        free: [
+          { kind: "cinder", count: 3, delay: 1.2, gap: 1.2 },
+          { kind: "weaver", count: 2, delay: 2.2, gap: 1.4 },
+          { kind: "ember", count: 3, delay: 0.9, gap: 0.65 },
+        ],
+        formationFire: 3.2,
+        dropChance: 0.3,
+      },
+    ],
+  },
+  {
+    id: "echo-nest",
+    world: 4,
+    stage: 2,
+    worldName: "OBSIDIAN HIVE",
+    name: "ECHO NEST",
+    tagline: "Rematch: Rime Wing returns, rebuilt in obsidian.",
+    introLine: "Rime Wing Prime rises from the Echo Nest, rebuilt to avenge its loss.",
+    clearLine: "Rime Wing Prime falls for good. The First Hive opens.",
+    rival: { name: "RIME WING PRIME", hp: 190, variant: "prime" },
+    theme: {
+      ...OBSIDIAN_THEME,
+      bg: "#060a14",
+      bands: [[24, 26, "#101a34"], [88, 28, "#1a1c44"], [152, 36, "#12122e"], [206, 36, "#0a0a1c"]],
+      accent: "#a8c8ff",
+      planet: "#1c2a5a", planetInner: "#33408a", planetEdge: "#a8c8ff",
+      hud: "#080c18", hudLine: "#33406e",
+      guide: "#181c3a", guideDash: "#2a3260",
+      panel: "rgba(8,10,24,0.88)",
+    },
+    waves: [
+      {
+        formation: { rows: 3, partialTop: true, kinds: ["shard", "cinder", "weaver"], baseY: 32 },
+        speed: 0.98, amp: 38, descentRate: 0.8,
+        maxDivers: 2, diveMin: 1.4, diveMax: 0.4, diveDur: 1.85,
+        free: [
+          { kind: "weaver", count: 2, delay: 2.0, gap: 1.5 },
+          { kind: "cinder", count: 2, delay: 2.8, gap: 1.3 },
+        ],
+        formationFire: 3.8,
+        dropChance: 0.25,
+      },
+      {
+        formation: { rows: 4, partialTop: false, kinds: ["obsidian", "shard", "weaver", "cinder"], baseY: 32 },
+        speed: 1.06, amp: 40, descentRate: 0.85,
+        maxDivers: 3, diveMin: 1.22, diveMax: 0.38, diveDur: 1.78,
+        free: [
+          { kind: "cinder", count: 2, delay: 1.6, gap: 1.3 },
+          { kind: "ember", count: 3, delay: 1.1, gap: 0.75 },
+        ],
+        formationFire: 3.6,
+        dropChance: 0.27,
+      },
+      {
+        formation: { rows: 4, partialTop: true, kinds: ["obsidian", "weaver", "shard", "obsidian"], baseY: 30 },
+        speed: 1.12, amp: 42, descentRate: 0.88,
+        maxDivers: 3, diveMin: 1.05, diveMax: 0.35, diveDur: 1.7,
+        free: [
+          { kind: "weaver", count: 2, delay: 1.5, gap: 1.4 },
+          { kind: "cinder", count: 3, delay: 1.2, gap: 1.2 },
+        ],
+        formationFire: 3.4,
+        dropChance: 0.29,
+      },
+      {
+        formation: { rows: 4, partialTop: false, kinds: ["obsidian", "cinder", "obsidian", "weaver"], baseY: 30 },
+        speed: 1.18, amp: 44, descentRate: 0.92,
+        maxDivers: 3, diveMin: 0.92, diveMax: 0.32, diveDur: 1.62,
+        free: [
+          { kind: "cinder", count: 3, delay: 1.2, gap: 1.2 },
+          { kind: "ember", count: 4, delay: 0.9, gap: 0.65 },
+        ],
+        formationFire: 3.2,
+        dropChance: 0.31,
+      },
+      { rival: true, dropChance: 0.34 },
+    ],
+  },
+  {
+    id: "first-hive",
+    world: 4,
+    stage: 3,
+    worldName: "OBSIDIAN HIVE",
+    name: "THE FIRST HIVE",
+    tagline: "Silence the Hive Overmind and end the swarm.",
+    introLine: "At the heart of the Obsidian Hive, the Overmind awakens.",
+    clearLine: "The Overmind falls silent. The Hive's chorus ends.",
+    bossName: "HIVE OVERMIND",
+    bossHp: 320,
+    bossVariant: "overmind",
+    theme: {
+      ...OBSIDIAN_THEME,
+      bg: "#0a0412",
+      bands: [[22, 26, "#200a36"], [86, 28, "#2a1048"], [150, 38, "#1a0c38"], [210, 30, "#100820"]],
+      starColors: ["#ff9cf0", "#c9a4ff", "#8ff2ff", "#ffe27a"],
+      starCount: 66, starSpeed: 0.85,
+      accent: "#d08cff",
+      planet: "#3a1460", planetInner: "#662a9a", planetEdge: "#ff9cf0",
+      hud: "#100820", hudLine: "#5a2a80",
+      guide: "#2a1448", guideDash: "#45246e",
+      panel: "rgba(12,6,22,0.9)",
+    },
+    waves: [
+      { boss: true, dropChance: 0.3 },
+    ],
+  },
 ];
+
+const BOSS_PALETTES = {
+  hive: [
+    { body: "#7a2f9c", dark: "#3a145a", light: "#e4b5ff", eye: "#ff6ad5", bar: "#c56bff", accent: "#ff6ad5" },
+    { body: "#9a2478", dark: "#4a103c", light: "#ffb0dc", eye: "#ff6ad5", bar: "#ff6ad5", accent: "#ffcf5c" },
+    { body: "#b81f55", dark: "#5a0f2a", light: "#ffb8b0", eye: "#ffef7a", bar: "#ff5a4a", accent: "#ffef7a" },
+  ],
+  cryo: [
+    { body: "#2f7fa8", dark: "#12384f", light: "#bff4ff", eye: "#8ff2ff", bar: "#8ff2ff", accent: "#8ff2ff" },
+    { body: "#4a6fc4", dark: "#1c3560", light: "#cfe4ff", eye: "#8ff2ff", bar: "#a8c8ff", accent: "#ffcf5c" },
+    { body: "#7a58d8", dark: "#33246e", light: "#e3d4ff", eye: "#ffe27a", bar: "#c9b8ff", accent: "#c9b8ff" },
+  ],
+  ember: [
+    { body: "#a8461f", dark: "#4a180a", light: "#ffd9a8", eye: "#ffe27a", bar: "#ffab4d", accent: "#ffab4d" },
+    { body: "#c85a1a", dark: "#5a1e0a", light: "#ffe6c0", eye: "#fff07a", bar: "#ff8a4a", accent: "#ffcf5c" },
+    { body: "#e86a1a", dark: "#6a240c", light: "#fff0d0", eye: "#ffffff", bar: "#ffe27a", accent: "#ff6a3a" },
+  ],
+  overmind: [
+    { body: "#5a3ab0", dark: "#1e1248", light: "#d8c8ff", eye: "#8ff2ff", bar: "#c9a4ff", accent: "#8ff2ff" },
+    { body: "#7a2fb0", dark: "#2c1250", light: "#ecd8ff", eye: "#ff9cf0", bar: "#d08cff", accent: "#ff9cf0" },
+    { body: "#a8269c", dark: "#3c0e48", light: "#ffd8f8", eye: "#ffe27a", bar: "#ff8fe0", accent: "#ffe27a" },
+    { body: "#d02860", dark: "#4a0c2a", light: "#ffe0e8", eye: "#ffffff", bar: "#ffffff", accent: "#ffffff" },
+  ],
+};
+
+function bossPalette(variant, stage) {
+  const list = BOSS_PALETTES[variant] || BOSS_PALETTES.hive;
+  const idx = Math.max(0, Math.min(list.length - 1, (stage || 1) - 1));
+  return list[idx];
+}
 
 const LOGO_GLYPHS = {
   S: ["11111", "10000", "11111", "00001", "11111"],
@@ -577,6 +1020,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let fireCd = 0;
   let stingCd = 0;
   let stingTimer = 0;
+  let stingRadius = STING_RADIUS;
   let verbPromptTimer = 0;
   let enemies = [];
   let pBullets = [];
@@ -625,6 +1069,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const scaledHp = (baseHp) => Math.max(1, Math.ceil(baseHp * tuning.enemyHpMul));
+
+  // World 2 introduces B Sting Burst; Worlds 3-4 deepen it into Sting Temper
+  // and Sting Nova (stronger, wider, faster) while A-only remains viable.
+  const stingProfile = () => {
+    const w = levelDef.world;
+    if (w >= 4) {
+      return { label: "NOVA", name: "STING NOVA", radius: 58, damage: 5, cooldown: 2.1 };
+    }
+    if (w === 3) {
+      return { label: "TEMPER", name: "STING TEMPER", radius: 52, damage: 3, cooldown: 2.6 };
+    }
+    return { label: "STING", name: "STING BURST", radius: STING_RADIUS, damage: STING_DAMAGE, cooldown: STING_COOLDOWN };
+  };
 
   const pickupCap = () => Math.min(7, 3 + Math.ceil(tuning.bonusMul));
 
@@ -691,7 +1148,24 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         }
       }
     }
-    background = { stars: starList, asteroids, cells };
+    const motes = [];
+    if (idx >= 6) {
+      const motePalette = idx <= 8
+        ? ["#ffb066", "#ffe27a", "#ff7a4a"]
+        : ["#d39bff", "#8ff2ff", "#ffe27a", "#c9a4ff"];
+      const count = idx <= 8 ? 26 : 24;
+      for (let i = 0; i < count; i++) {
+        motes.push({
+          x: Math.floor(rng.next() * W),
+          y: Math.floor(rng.next() * H),
+          speed: (6 + rng.next() * 20) * (idx <= 8 ? 1.35 : 0.7),
+          phase: rng.next() * TAU,
+          size: rng.next() < 0.3 ? 2 : 1,
+          color: motePalette[rng.int(0, motePalette.length - 1)],
+        });
+      }
+    }
+    background = { stars: starList, asteroids, cells, motes };
     return background;
   };
 
@@ -707,6 +1181,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       a.y += a.speed * dt;
       if (a.y >= H + 12) {
         a.y = -12;
+      }
+    }
+    for (const m of background.motes || []) {
+      m.y += m.speed * dt;
+      m.x += Math.sin(m.y * 0.05 + m.phase) * 10 * dt;
+      if (m.y >= H + 4) {
+        m.y = -4;
+        m.x = Math.floor(rng.next() * W);
       }
     }
   };
@@ -774,6 +1256,37 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     invuln = 0;
     stagePhase = final ? "defeat" : "dying";
     message = final ? explain || callout || "Stingwing down." : `${callout} · ${cause || "HULL BREACH"}`;
+  };
+
+  const defeatExplain = (causeLabel) => {
+    const w = levelDef.world;
+    if (w === 4) {
+      return `The Obsidian brood tears the hull apart — ${causeLabel.toLowerCase()}. The First Hive endures, for now.`;
+    }
+    if (w === 3) {
+      return `The Cinder brood melts the hull — ${causeLabel.toLowerCase()}. The Molten Throne keeps burning.`;
+    }
+    if (w === 2) {
+      return `The Cryo brood tears the hull apart — ${causeLabel.toLowerCase()}. The glass hive holds, for now.`;
+    }
+    if (levelIndex === 2) {
+      return `The Queen's brood tears the hull apart — ${causeLabel.toLowerCase()}. The Nest holds, for now.`;
+    }
+    return `The Hive tears the hull apart — ${causeLabel.toLowerCase()}. The Outer Drift falls dark.`;
+  };
+
+  const lineBreachExplain = () => {
+    const w = levelDef.world;
+    if (w === 4) {
+      return "The Obsidian swarm floods the line and tears the Stingwing apart. The First Hive endures.";
+    }
+    if (w === 3) {
+      return "The ember swarm floods the line and melts the Stingwing apart. The Foundry keeps burning.";
+    }
+    if (w === 2) {
+      return "The Cryo swarm floods the line and tears the Stingwing apart. The Comb stays frozen.";
+    }
+    return "The Hive swarm floods the line and tears the Stingwing apart. The Drift falls dark.";
   };
 
   const triggerDefeat = (cause, explain) => {
@@ -903,16 +1416,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const remaining = lives;
     const causeLabel = String(cause || "HULL BREACH").toUpperCase();
     if (final) {
-      const explain = levelDef.world === 2
-        ? `The Cryo brood tears the hull apart — ${causeLabel.toLowerCase()}. The glass hive holds, for now.`
-        : levelIndex === 2
-          ? `The Queen's brood tears the hull apart — ${causeLabel.toLowerCase()}. The Nest holds, for now.`
-          : `The Hive tears the hull apart — ${causeLabel.toLowerCase()}. The Outer Drift falls dark.`;
       startPlayerHitBeat({
         final: true,
         cause: causeLabel,
         callout: "STINGWING DOWN",
-        explain,
+        explain: defeatExplain(causeLabel),
       });
     } else {
       startPlayerHitBeat({
@@ -1036,7 +1544,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     };
     bossStage = 1;
     bossBannerTimer = 1.5;
-    const escortKind = variant === "cryo" ? "shard" : "escort";
+    const escortKind =
+      variant === "cryo" ? "shard"
+        : variant === "ember" ? "ember"
+          : variant === "overmind" ? "cinder"
+            : "escort";
     spawnEscort(escortKind);
     spawnEscort(escortKind);
     spawnEscort(escortKind);
@@ -1065,11 +1577,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       e.amp = kind === "shard" ? 20 + rng.next() * 12 : 24 + rng.next() * 14;
       e.freq = kind === "shard" ? 2.6 + rng.next() * 1.2 : 2.1 + rng.next() * 1.1;
       e.vy = (kind === "shard" ? 66 : 54) + levelIndex * 7 + rng.next() * 14;
-    } else if (kind === "darter") {
+    } else if (kind === "darter" || kind === "ember") {
       e.x = rng.int(24, W - 24);
       e.y = -12;
-      buildSwoop(e, 2.0 - levelIndex * 0.05);
-    } else if (kind === "shooter" || kind === "weaver") {
+      buildSwoop(e, Math.max(1.25, 2.0 - levelIndex * 0.05));
+    } else if (kind === "shooter" || kind === "weaver" || kind === "cinder") {
       e.state = "hover";
       e.x = rng.int(34, W - 34);
       e.baseX = e.x;
@@ -1078,8 +1590,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       e.amp = 26 + rng.next() * 22;
       e.freq = 1.4 + rng.next() * 1.1;
       e.hoverT = 0;
+      const baseInterval = kind === "weaver" ? 1.9 : kind === "cinder" ? 1.5 : 1.55;
       e.fireInterval =
-        ((kind === "weaver" ? 1.9 : 1.55) - levelIndex * 0.06 + rng.next() * 0.5) /
+        Math.max(0.72, baseInterval - levelIndex * 0.04 + rng.next() * 0.5) /
         tuning.pressureMul;
       e.fireTimer = (1.0 + rng.next() * 0.8) / tuning.pressureMul;
       e.stayTime = 15 + rng.next() * 5;
@@ -1222,7 +1735,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     diveTimer = 1.2;
     stingCd = 0;
     stingTimer = 0;
-    verbPromptTimer = levelDef.id === "frost-drift" ? 12 : 0;
+    stingRadius = STING_RADIUS;
+    verbPromptTimer = levelDef.verbHint ? 12 : 0;
     makeBackground(levelIndex);
     player.x = W / 2;
     player.y = 208;
@@ -1258,14 +1772,24 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     clearOrigin = {
       x: origin ? origin.x : W / 2,
       y: origin ? origin.y : 92,
-      color: origin && origin.color ? origin.color : "#c9b8ff",
-      color2: origin && origin.color2 ? origin.color2 : "#8ff2ff",
+      color: origin && origin.color ? origin.color : "#ff9cf0",
+      color2: origin && origin.color2 ? origin.color2 : "#ffe27a",
       t: 0,
       cascadeTimer: 0,
       cascadeMax: 1.35,
       campaign: true,
     };
-    addFloater(W / 2, 118, "CRYO CROWN CLAIMED", "#ffe27a");
+    addFloater(W / 2, 118, "HIVE OVERMIND SILENCED", "#ffe27a");
+    winCheckpoint = {
+      v: 1,
+      seed: currentSeed,
+      level: 1,
+      world: 1,
+      stage: 1,
+      score: 0,
+      lives: START_LIVES,
+      cycle: nextCycle(cycle),
+    };
     message = ENDING_TEXT;
   };
 
@@ -1296,13 +1820,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       cascadeTimer: 0,
       cascadeMax: 0.95,
     };
-    message = levelIndex === WORLD1_LAST_INDEX
-      ? levelDef.clearLine + " World 1 secured."
+    const worldFinal = levelDef.stage === WORLD_LAST_STAGE;
+    message = worldFinal
+      ? `${levelDef.clearLine} World ${levelDef.world} secured.`
       : levelDef.clearLine || `${levelDef.name} cleared!`;
     addFloater(
       W / 2,
       118,
-      levelIndex === WORLD1_LAST_INDEX ? "QUEEN FALLS" : `STAGE CLEAR +${bonus}`,
+      levelIndex === WORLD1_LAST_INDEX
+        ? "QUEEN FALLS"
+        : worldFinal
+          ? `WORLD ${levelDef.world} SECURED`
+          : `STAGE CLEAR +${bonus}`,
       "#ffe27a",
     );
   };
@@ -1316,16 +1845,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     pBullets = [];
     boss = null;
     rival = null;
+    const fallbackColor =
+      levelDef.world === 2 ? "#8ff2ff" : levelDef.world === 3 ? "#ffab4d" : "#b6ff8f";
     clearOrigin = {
       x: clearOrigin ? clearOrigin.x : W / 2,
       y: clearOrigin ? clearOrigin.y : 104,
-      color: clearOrigin ? clearOrigin.color : "#b6ff8f",
+      color: clearOrigin ? clearOrigin.color : fallbackColor,
       color2: "#ffe27a",
       t: 0,
       cascadeTimer: 0,
       cascadeMax: 0.8,
     };
-    message = WORLD1_CLEAR_TEXT;
+    message = (WORLD_CLEAR_DEFS[levelDef.world] && WORLD_CLEAR_DEFS[levelDef.world].text) ||
+      levelDef.clearLine;
   };
 
   const finishWin = () => {
@@ -1398,6 +1930,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     fireCd = 0;
     stingCd = 0;
     stingTimer = 0;
+    stingRadius = STING_RADIUS;
     verbPromptTimer = 0;
     bannerTimer = 0;
     bossBannerTimer = 0;
@@ -1620,6 +2153,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         if (e.fireTimer <= 0) {
           if (e.kind === "weaver") {
             fireEnemyShot(e.x, e.y + 8, 2, 0.24, 78 + levelIndex * 5);
+          } else if (e.kind === "cinder") {
+            fireEnemyShot(e.x, e.y + 8, 1, 0, 84 + levelIndex * 5);
           } else if (e.kind === "shooter") {
             fireEnemyShot(e.x, e.y + 8, 1, 0, 92 + levelIndex * 6);
           }
@@ -1651,49 +2186,83 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     boss.t += wsDt;
     if (boss.hitFlash > 0) boss.hitFlash -= dt;
     const cryo = boss.variant === "cryo";
+    const ember = boss.variant === "ember";
+    const overmind = boss.variant === "overmind";
     const ratio = boss.hp / boss.maxHp;
-    const newStage = ratio > 0.66 ? 1 : ratio > 0.33 ? 2 : 3;
+    const newStage = overmind
+      ? (ratio > 0.75 ? 1 : ratio > 0.5 ? 2 : ratio > 0.25 ? 3 : 4)
+      : (ratio > 0.66 ? 1 : ratio > 0.33 ? 2 : 3);
     if (newStage !== bossStage) {
       bossStage = newStage;
       boss.attackTimer = Math.min(boss.attackTimer, 0.7);
       boss.escortTimer = Math.min(boss.escortTimer, 0.2);
-      const label = bossStage === 2
-        ? (cryo ? "MATRIARCH ENRAGED!" : "QUEEN ENRAGED!")
-        : (cryo ? "MATRIARCH FRENZY!" : "QUEEN FRENZY!");
-      const flashCol = cryo
-        ? (bossStage === 2 ? "#8ff2ff" : "#c9b8ff")
-        : (bossStage === 2 ? "#ffcf5c" : "#ff6ad5");
-      addFloater(boss.x, boss.y - 42, label, bossStage === 2 ? "#ffcf5c" : flashCol);
+      let label;
+      let flashCol;
+      if (overmind) {
+        if (bossStage === 2) { label = "OVERMIND ENRAGED!"; flashCol = "#ff9cf0"; }
+        else if (bossStage === 3) { label = "OVERMIND FRENZY!"; flashCol = "#ffe27a"; }
+        else { label = "OVERMIND COLLAPSE!"; flashCol = "#ffffff"; }
+      } else if (ember) {
+        if (bossStage === 2) { label = "EMPRESS ENRAGED!"; flashCol = "#ffcf5c"; }
+        else { label = "EMPRESS INFERNO!"; flashCol = "#ff6a3a"; }
+      } else if (cryo) {
+        if (bossStage === 2) { label = "MATRIARCH ENRAGED!"; flashCol = "#8ff2ff"; }
+        else { label = "MATRIARCH FRENZY!"; flashCol = "#c9b8ff"; }
+      } else {
+        if (bossStage === 2) { label = "QUEEN ENRAGED!"; flashCol = "#ffcf5c"; }
+        else { label = "QUEEN FRENZY!"; flashCol = "#ff6ad5"; }
+      }
+      addFloater(boss.x, boss.y - 42, label, flashCol);
       spawnRing(boss.x, boss.y, flashCol, 16, 85);
       boss.ringOffset += 0.4;
     }
-    const swaySpeed = bossStage === 1 ? 0.7 : bossStage === 2 ? 1.0 : 1.35;
-    const amp = bossStage === 1 ? 44 : bossStage === 2 ? 58 : 70;
+    let swaySpeed;
+    let amp;
+    if (overmind) {
+      swaySpeed = [0.75, 1.0, 1.3, 1.65][bossStage - 1];
+      amp = [46, 56, 66, 76][bossStage - 1];
+    } else {
+      swaySpeed = bossStage === 1 ? 0.7 : bossStage === 2 ? 1.0 : 1.35;
+      amp = bossStage === 1 ? 44 : bossStage === 2 ? 58 : 70;
+    }
     boss.x = W / 2 + Math.sin(boss.t * swaySpeed) * amp;
-    boss.y = boss.baseY + Math.sin(boss.t * 1.7) * 5 + (bossStage === 3 ? 5 : 0);
+    boss.y = boss.baseY + Math.sin(boss.t * 1.7) * 5 + (bossStage >= 3 ? 5 : 0);
 
     boss.attackTimer -= wsDt * tuning.pressureMul;
     if (boss.attackTimer <= 0) {
       if (bossStage === 1) {
-        fireAimedFan(boss, 3, 0.26, 88);
-        boss.attackTimer = (cryo ? 1.95 : 1.75) + rng.next() * 0.35;
+        fireAimedFan(boss, overmind ? 4 : 3, overmind ? 0.24 : 0.26, ember ? 94 : 88);
+        boss.attackTimer = (cryo ? 1.95 : ember ? 1.85 : overmind ? 1.8 : 1.75) + rng.next() * 0.35;
       } else if (bossStage === 2) {
         if (boss.patternIdx++ % 2 === 0) {
-          fireRing(boss, cryo ? 8 : 10, 76, boss.ringOffset);
+          fireRing(boss, cryo ? 8 : overmind ? 11 : 10, ember ? 80 : 76, boss.ringOffset);
           boss.ringOffset += 0.31;
         } else {
-          fireAimedFan(boss, 5, 0.2, 96);
+          fireAimedFan(boss, overmind ? 5 : 4, 0.2, 96);
         }
-        boss.attackTimer = (cryo ? 1.5 : 1.35) + rng.next() * 0.25;
-      } else {
+        boss.attackTimer = (cryo ? 1.5 : ember ? 1.42 : overmind ? 1.5 : 1.35) + rng.next() * 0.25;
+      } else if (bossStage === 3) {
         if (boss.patternIdx++ % 2 === 0) {
-          fireRing(boss, cryo ? 10 : 12, 88, boss.ringOffset);
+          fireRing(boss, cryo ? 10 : overmind ? 14 : 12, ember ? 92 : 88, boss.ringOffset);
           boss.ringOffset += 0.4;
-          fireAimedFan(boss, 3, 0.22, 102);
+          fireAimedFan(boss, overmind ? 4 : 3, 0.22, 102);
         } else {
-          fireAimedFan(boss, 5, 0.18, 108);
+          fireAimedFan(boss, overmind ? 6 : 5, 0.18, 108);
         }
-        boss.attackTimer = (cryo ? 1.15 : 1.0) + rng.next() * 0.2;
+        boss.attackTimer = (cryo ? 1.15 : ember ? 1.22 : overmind ? 1.25 : 1.0) + rng.next() * 0.2;
+      } else {
+        // Final boss phase 4: alternating twin-ring/fan pyres.
+        if (boss.patternIdx++ % 2 === 0) {
+          fireRing(boss, 14, 92, boss.ringOffset);
+          boss.ringOffset += 0.42;
+          fireRing(boss, 8, 70, boss.ringOffset + 0.2);
+          fireAimedFan(boss, 4, 0.2, 108);
+        } else {
+          fireAimedFan(boss, 5, 0.16, 114);
+          fireRing(boss, 10, 82, boss.ringOffset);
+          boss.ringOffset += 0.3;
+        }
+        boss.attackTimer = 1.1 + rng.next() * 0.2;
       }
     }
 
@@ -1701,18 +2270,41 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (boss.escortTimer <= 0) {
       const cap = cryo
         ? (bossStage === 1 ? 2 : bossStage === 2 ? 3 : 4)
-        : (bossStage === 1 ? 3 : bossStage === 2 ? 5 : 7);
+        : ember
+          ? (bossStage === 1 ? 2 : bossStage === 2 ? 4 : 5)
+          : overmind
+            ? (bossStage === 1 ? 3 : bossStage === 2 ? 4 : bossStage === 3 ? 5 : 6)
+            : (bossStage === 1 ? 3 : bossStage === 2 ? 5 : 7);
       let count = 0;
       for (const e of enemies) if (e.alive && e.bossEscort) count++;
       if (count < cap) {
-        const kind = cryo
-          ? (bossStage >= 3 && rng.chance(0.35) ? "shield" : "shard")
-          : (bossStage >= 3 && rng.chance(0.45) ? "shield" : "escort");
+        let kind;
+        if (cryo) {
+          kind = bossStage >= 3 && rng.chance(0.35) ? "shield" : "shard";
+        } else if (ember) {
+          kind = bossStage >= 3 && rng.chance(0.4)
+            ? "obsidian"
+            : bossStage >= 2 && rng.chance(0.3) ? "cinder" : "ember";
+        } else if (overmind) {
+          kind = bossStage >= 4
+            ? (rng.chance(0.4) ? "obsidian" : "cinder")
+            : bossStage === 3
+              ? (rng.chance(0.4) ? "obsidian" : "ember")
+              : bossStage === 2
+                ? (rng.chance(0.35) ? "cinder" : "ember")
+                : "ember";
+        } else {
+          kind = bossStage >= 3 && rng.chance(0.45) ? "shield" : "escort";
+        }
         spawnEscort(kind);
       }
       boss.escortTimer = cryo
         ? (bossStage === 1 ? 4.5 : bossStage === 2 ? 3.5 : 2.8)
-        : (bossStage === 1 ? 3.8 : bossStage === 2 ? 2.8 : 2.0);
+        : ember
+          ? (bossStage === 1 ? 4.4 : bossStage === 2 ? 3.2 : 2.4)
+          : overmind
+            ? (bossStage === 1 ? 3.8 : bossStage === 2 ? 3.2 : bossStage === 3 ? 2.6 : 2.0)
+            : (bossStage === 1 ? 3.8 : bossStage === 2 ? 2.8 : 2.0);
     }
   };
 
@@ -1720,8 +2312,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!boss || !boss.alive) return;
     boss.hp -= dmg;
     boss.hitFlash = 0.1;
-    const cryo = boss.variant === "cryo";
-    const flashCol = cryo ? "#8ff2ff" : "#ff6ad5";
+    const variant = boss.variant;
+    const flashCol =
+      variant === "cryo" ? "#8ff2ff"
+        : variant === "ember" ? "#ffab4d"
+          : variant === "overmind" ? "#ff9cf0"
+            : "#ff6ad5";
     spawnExplosion(
       boss.x + (rng.next() - 0.5) * 36,
       boss.y + (rng.next() - 0.5) * 22,
@@ -1734,10 +2330,24 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     boss.alive = false;
     const bx = boss.x;
     const by = boss.y;
-    const pts = awardScore(cryo ? 2500 : 1500);
+    const baseReward =
+      variant === "cryo" ? 2500
+        : variant === "ember" ? 3200
+          : variant === "overmind" ? 5000
+            : 1500;
+    const pts = awardScore(baseReward);
     addFloater(bx, by - 10, `+${pts}`, "#ffe27a");
     spawnExplosion(bx, by, flashCol, 26, 130);
-    spawnExplosion(bx - 18, by + 8, cryo ? "#c9b8ff" : "#b6ff8f", 14, 100);
+    spawnExplosion(
+      bx - 18,
+      by + 8,
+      variant === "cryo" ? "#c9b8ff"
+        : variant === "ember" ? "#ffcf5c"
+          : variant === "overmind" ? "#8ff2ff"
+            : "#b6ff8f",
+      14,
+      100,
+    );
     spawnExplosion(bx + 18, by + 8, "#ffe27a", 14, 100);
     for (const e of enemies) {
       if (e.alive && e.bossEscort) {
@@ -1748,7 +2358,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     enemies = [];
     eBullets = [];
     boss = null;
-    startLevelClear({ x: bx, y: by, color: cryo ? "#8ff2ff" : "#ff6ad5", color2: "#ffe27a" });
+    startLevelClear({
+      x: bx,
+      y: by,
+      color: flashCol,
+      color2: "#ffe27a",
+    });
   };
 
   // ---------- World 2 rival: Rime Wing ----------
@@ -1759,6 +2374,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const hp = scaledHp(baseHp);
     rival = {
       name: rdef.name || "RIME WING",
+      variant: rdef.variant || "cryo",
       x: W / 2,
       y: 66,
       baseY: 66,
@@ -1786,7 +2402,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       fromY: 66,
     };
     bossBannerTimer = 1.6;
-    setSafeNotice("RIME WING INTERCEPTS", "#8ff2ff");
+    setSafeNotice(`${rdef.name || "RIME WING"} INTERCEPTS`, "#8ff2ff");
   };
 
   const setSafeNotice = (str, color) => {
@@ -1805,7 +2421,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rival.ctrlY = rival.startY + 48;
     rival.state = "warn";
     rival.stateTimer = 0.65;
-    addFloater(rival.x, rival.y - 34, "RIME WING DIVES!", "#8ff2ff");
+    addFloater(rival.x, rival.y - 34, `${rival.name} DIVES!`, "#8ff2ff");
   };
 
   const updateRival = (dt, wsDt) => {
@@ -1838,7 +2454,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         for (const e of enemies) {
           if (e.alive && !e.bossEscort && e.gridRow == null) freeCount++;
         }
-        if (freeCount < 3) spawnFreeEnemy("shard");
+        if (freeCount < 3) spawnFreeEnemy(r.variant === "ember" ? "ember" : "shard");
       }
       r.stateTimer -= wsDt;
       if (r.stateTimer <= 0) startRivalDash();
@@ -1881,10 +2497,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!rival) return;
     const r = rival;
     r.alive = false;
+    const mainCol =
+      r.variant === "ember" ? "#ffab4d"
+        : r.variant === "prime" ? "#c9a4ff"
+          : "#8ff2ff";
+    const accentCol =
+      r.variant === "ember" ? "#ffe27a"
+        : r.variant === "prime" ? "#8ff2ff"
+          : "#c9b8ff";
     const pts = awardScore(900);
     addFloater(r.x, r.y - 16, `+${pts}`, "#ffe27a");
-    spawnExplosion(r.x, r.y, "#8ff2ff", 24, 120);
-    spawnExplosion(r.x - 14, r.y + 6, "#c9b8ff", 12, 90);
+    spawnExplosion(r.x, r.y, mainCol, 24, 120);
+    spawnExplosion(r.x - 14, r.y + 6, accentCol, 12, 90);
     spawnExplosion(r.x + 14, r.y + 6, "#ffffff", 12, 90);
     for (const e of enemies) {
       if (e.alive) {
@@ -1900,7 +2524,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const rx = r.x;
     const ry = r.y;
     rival = null;
-    startLevelClear({ x: rx, y: ry, color: "#8ff2ff", color2: "#c9b8ff" });
+    startLevelClear({ x: rx, y: ry, color: mainCol, color2: accentCol });
   };
 
   const damageRival = (dmg, x, y) => {
@@ -2119,12 +2743,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (maxRow >= 0) {
       const bottomY = formY + maxRow * ROW_SPACING;
       if (bottomY >= LINE_LIMIT_Y) {
-        triggerDefeat(
-          "LINE BREACH",
-          levelDef.world === 2
-            ? "The Cryo swarm floods the line and tears the Stingwing apart. The Comb stays frozen."
-            : "The Hive swarm floods the line and tears the Stingwing apart. The Drift falls dark.",
-        );
+        triggerDefeat("LINE BREACH", lineBreachExplain());
         return;
       }
     }
@@ -2146,7 +2765,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         elapsedClear >= CLEAR_SKIP_DELAY && (isHit(input, A) || isHit(input, B));
       if (levelClearTimer <= 0 || skip) {
         levelClearTimer = 0;
-        if (levelIndex === WORLD1_LAST_INDEX) startWorldClear();
+        if (levelDef.stage === WORLD_LAST_STAGE) startWorldClear();
         else beginLevel(pendingNextLevel);
       }
     } else if (stagePhase === "worldclear") {
@@ -2304,28 +2923,34 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (b.y < 16) pBullets.splice(i, 1);
     }
 
-    // World 2 mastery verb: B Sting Burst (optional; A-only still clears).
+    // Worlds 2-4 mastery verb: B Sting Burst / Temper / Nova (optional; A-only clears).
     if (
       stagePhase === "combat" &&
-      levelDef.world === 2 &&
+      levelDef.world >= 2 &&
       isHit(input, B) &&
       stingCd <= 0
     ) {
-      stingCd = STING_COOLDOWN;
+      const sp = stingProfile();
+      const stingCol =
+        levelDef.world >= 4 ? "#c9a4ff" : levelDef.world === 3 ? "#ffab4d" : "#8ff2ff";
+      stingCd = sp.cooldown;
       stingTimer = STING_VISUAL;
-      const r2 = STING_RADIUS * STING_RADIUS;
+      stingRadius = sp.radius;
+      if (levelDef.world >= 4) invuln = Math.max(invuln, 0.7);
+      else if (levelDef.world === 3) invuln = Math.max(invuln, 0.35);
+      const r2 = sp.radius * sp.radius;
       for (let i = eBullets.length - 1; i >= 0; i--) {
         const eb = eBullets[i];
         if (dist2(eb.x, eb.y, player.x, player.y - 2) <= r2) {
-          spawnExplosion(eb.x, eb.y, "#8ff2ff", 3, 28);
+          spawnExplosion(eb.x, eb.y, stingCol, 3, 28);
           eBullets.splice(i, 1);
         }
       }
-      const er2 = (STING_RADIUS + 8) * (STING_RADIUS + 8);
+      const er2 = (sp.radius + 8) * (sp.radius + 8);
       for (const e of enemies) {
         if (!e.alive) continue;
         if (dist2(e.x, e.y, player.x, player.y - 2) <= er2) {
-          e.hp -= STING_DAMAGE;
+          e.hp -= sp.damage;
           e.hitFlash = 0.16;
           e.shieldFlash = 0.2;
           if (e.hp <= 0) killEnemy(e);
@@ -2336,16 +2961,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         rival && rival.alive &&
         dist2(rival.x, rival.y, player.x, player.y - 2) <= er2
       ) {
-        damageRival(STING_DAMAGE, rival.x, rival.y);
+        damageRival(sp.damage, rival.x, rival.y);
       }
+      const bossReach = levelDef.world >= 4 ? sp.radius + 100 : sp.radius + 24;
       if (
         boss && boss.alive &&
-        dist2(boss.x, boss.y, player.x, player.y - 2) <= (STING_RADIUS + 24) * (STING_RADIUS + 24)
+        dist2(boss.x, boss.y, player.x, player.y - 2) <= bossReach * bossReach
       ) {
-        hurtBoss(STING_DAMAGE);
+        hurtBoss(sp.damage);
       }
-      spawnRing(player.x, player.y - 2, "#8ff2ff", 14, 95);
-      addFloater(player.x, player.y - 30, "STING BURST", "#8ff2ff");
+      spawnRing(player.x, player.y - 2, stingCol, 14, 95);
+      spawnRing(player.x, player.y - 2, "#ffffff", 8, 58);
+      addFloater(player.x, player.y - 30, sp.name, stingCol);
     }
 
     // Stage phase transitions and combat.
@@ -2560,6 +3187,68 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       R(-2, -3, 1, 1, "#1d1848");
       R(1, -3, 1, 1, "#1d1848");
       R(-1, 8, 2, 2, e.fireTimer < 0.4 ? "#e8fdff" : type.light);
+    } else if (e.kind === "ember") {
+      // Cinder Foundry ember-wasp: narrow dart with a glowing tail.
+      R(-1, -7, 2, 4, type.light);
+      R(-3, -3, 6, 8, type.body);
+      R(-2, -4, 4, 5, type.light);
+      R(-1, -1, 2, 1, type.dark);
+      R(-1, 2, 2, 1, type.dark);
+      R(-9, wingY, 6, 3, type.dark);
+      R(3, wingY, 6, 3, type.dark);
+      R(-8, wingY, 5, 2, type.body);
+      R(3, wingY, 5, 2, type.body);
+      R(-5, wingY + 1, 2, 1, type.light);
+      R(3, wingY + 1, 2, 1, type.light);
+      R(-2, -4, 1, 1, "#3a1008");
+      R(1, -4, 1, 1, "#3a1008");
+      R(-1, 6, 2, 3, e.fireTimer < 0.4 ? "#fff3c4" : type.light);
+    } else if (e.kind === "cinder") {
+      // Cinder Foundry furnace-wasp: armored round belly with glowing vents.
+      R(-3, -5, 6, 6, type.dark);
+      R(-2, -4, 4, 5, type.body);
+      R(-1, -6, 2, 2, type.light);
+      R(-8, wingY, 6, 4, type.dark);
+      R(2, wingY, 6, 4, type.dark);
+      R(-7, wingY, 5, 2, type.body);
+      R(2, wingY, 5, 2, type.body);
+      R(-9, -1, 4, 5, type.dark);
+      R(5, -1, 4, 5, type.dark);
+      R(-8, 0, 2, 3, type.light);
+      R(6, 0, 2, 3, type.light);
+      R(-2, 1, 4, 4, type.dark);
+      R(-1, 2, 2, 2, e.fireTimer < 0.4 ? "#fff6c9" : type.light);
+      R(-2, -4, 1, 1, "#3a2008");
+      R(1, -4, 1, 1, "#3a2008");
+      R(-1, 6, 2, 2, "#ff8a4a");
+    } else if (e.kind === "obsidian") {
+      // Obsidian Hive crystal brute: broad diamond shell and shard spikes.
+      R(-4, -5, 8, 10, type.dark);
+      R(-3, -4, 6, 8, type.body);
+      R(-2, -5, 4, 4, type.light);
+      R(-1, -8, 2, 4, type.light);
+      R(-6, -1, 2, 3, type.light);
+      R(4, -1, 2, 3, type.light);
+      R(-1, -1, 2, 5, type.dark);
+      R(-2, -2, 1, 1, "#fff6d8");
+      R(1, -2, 1, 1, "#fff6d8");
+      R(-5, 4, 2, 2, type.dark);
+      R(3, 4, 2, 2, type.dark);
+      R(-10, wingY, 5, 4, type.dark);
+      R(5, wingY, 5, 4, type.dark);
+      R(-9, wingY, 4, 2, type.body);
+      R(5, wingY, 4, 2, type.body);
+      R(-9, 2, 3, 2, type.dark);
+      R(6, 2, 3, 2, type.dark);
+      if (e.hp > 1) {
+        const a = t * 4 + (e.phase || 0);
+        for (let i = 0; i < 6; i++) {
+          const ang = a + (i * TAU) / 6;
+          const sx = Math.round(Math.cos(ang) * 13);
+          const sy = Math.round(Math.sin(ang) * 11);
+          R(sx - 1, sy - 1, 2, 2, e.shieldFlash > 0 ? "#ffffff" : "#b9a4ff");
+        }
+      }
     } else {
       // Shooter hover-wasp.
       R(-2, -5, 4, 10, type.dark);
@@ -2586,19 +3275,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const x = Math.round(b.x);
     const y = Math.round(b.y);
     const R = (rx, ry, rw, rh, c) => rect(ctx, x + rx, y + ry, rw, rh, c);
-    const cryo = b.variant === "cryo";
-    const body = cryo
-      ? (bossStage === 1 ? "#2f7fa8" : bossStage === 2 ? "#4a6fc4" : "#7a58d8")
-      : (bossStage === 1 ? "#7a2f9c" : bossStage === 2 ? "#9a2478" : "#b81f55");
-    const dark = cryo
-      ? (bossStage === 1 ? "#12384f" : bossStage === 2 ? "#1c3560" : "#33246e")
-      : (bossStage === 1 ? "#3a145a" : bossStage === 2 ? "#4a103c" : "#5a0f2a");
-    const light = cryo
-      ? (bossStage === 1 ? "#bff4ff" : bossStage === 2 ? "#cfe4ff" : "#e3d4ff")
-      : (bossStage === 1 ? "#e4b5ff" : bossStage === 2 ? "#ffb0dc" : "#ffb8b0");
-    const eye = cryo
-      ? (bossStage === 3 ? "#ffe27a" : "#8ff2ff")
-      : (bossStage === 3 ? "#ffef7a" : "#ff6ad5");
+    const pal = bossPalette(b.variant, bossStage);
+    const overmind = b.variant === "overmind";
+    const body = pal.body;
+    const dark = pal.dark;
+    const light = pal.light;
+    const eye = pal.eye;
     const wing = Math.floor((t * 18) % 2) === 0;
     const wy = wing ? -16 : -9;
     // Large wings.
@@ -2643,10 +3325,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     R(-27, 10, 6, 3, dark);
     R(22, 4, 6, 3, dark);
     R(21, 10, 6, 3, dark);
-    if (bossStage === 3) {
+    if (bossStage >= 3) {
       const sp = Math.floor(t * 12) % 4;
-      R(-30, 10 + sp, 4, 2, cryo ? "#e8fdff" : "#ffef7a");
-      R(26, 6 + sp, 4, 2, cryo ? "#8ff2ff" : "#ff6ad5");
+      R(-30, 10 + sp, 4, 2, pal.bar);
+      R(26, 6 + sp, 4, 2, pal.accent);
+    }
+    if (overmind && bossStage === 4) {
+      const halo = Math.floor(t * 14) % 2 === 0;
+      R(-40, -6, 6, 3, halo ? "#ff9cf0" : "#ffe27a");
+      R(34, -6, 6, 3, halo ? "#ffe27a" : "#ff9cf0");
+      R(-4, 18, 8, 3, halo ? "#ffffff" : "#ff9cf0");
+      R(-1, -42, 2, 6, "#ffe27a");
     }
     if (b.hitFlash > 0) {
       R(-6, -14, 12, 4, "#ffffff");
@@ -2660,9 +3349,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const y = Math.round(r.y);
     const R = (rx, ry, rw, rh, c) => rect(ctx, x + rx, y + ry, rw, rh, c);
     const enraged = r.hp / r.maxHp <= 0.5;
-    const body = enraged ? "#ff9cd6" : "#8ff2ff";
-    const dark = enraged ? "#6b2a68" : "#1f5f8f";
-    const light = enraged ? "#ffe6ff" : "#e8fdff";
+    const variant = r.variant || "cryo";
+    let body;
+    let dark;
+    let light;
+    let telegraphCol;
+    if (variant === "ember") {
+      body = enraged ? "#ff6a4a" : "#ffab4d";
+      dark = enraged ? "#6a1e0c" : "#7a3410";
+      light = enraged ? "#ffe0c0" : "#fff0d0";
+      telegraphCol = "rgba(255,171,77,0.5)";
+    } else if (variant === "prime") {
+      body = enraged ? "#c9a4ff" : "#a8c8ff";
+      dark = enraged ? "#4a2a7a" : "#2a3a7a";
+      light = enraged ? "#f8e8ff" : "#f0f6ff";
+      telegraphCol = "rgba(200,164,255,0.5)";
+    } else {
+      body = enraged ? "#ff9cd6" : "#8ff2ff";
+      dark = enraged ? "#6b2a68" : "#1f5f8f";
+      light = enraged ? "#ffe6ff" : "#e8fdff";
+      telegraphCol = "rgba(143,242,255,0.45)";
+    }
     const wing = Math.floor((t * 18) % 2) === 0;
     const wy = wing ? -16 : -8;
 
@@ -2674,7 +3381,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const k = i / 5;
         const px = Math.round((1 - k) * r.startX + k * mx);
         const py = Math.round((1 - k) * r.startY + k * my);
-        rect(ctx, px, py, 2, 2, "rgba(143,242,255,0.45)");
+        rect(ctx, px, py, 2, 2, telegraphCol);
       }
     }
 
@@ -2761,7 +3468,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     if (stingTimer > 0) {
       const k = 1 - stingTimer / STING_VISUAL;
-      const rad = 10 + k * STING_RADIUS;
+      const rad = 10 + k * stingRadius;
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * TAU + k * 0.5;
         const sx = Math.round(px + Math.cos(a) * rad);
@@ -2981,7 +3688,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, W - 18, 48, 14, 38, "#1c3a2a");
       rect(ctx, W - 14, 56, 6, 22, pulse > 0.5 ? "#6fc27a" : "#2f6a43");
       rect(ctx, 0, 224, W, 16, "#0a1a14");
-    } else {
+    } else if (idx <= 5) {
       // Cryo Comb: frozen comet moon, glass spires, pulsing frost cells.
       const px = idx === 3 ? 268 : idx === 4 ? 56 : 282;
       const py = idx === 3 ? 92 : idx === 4 ? 86 : 96;
@@ -3040,12 +3747,130 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         rect(ctx, cx + 4, cy + 2, 4, 4, glow ? "#b8f6ff" : "#356c8c");
       }
       rect(ctx, 0, 224, W, 16, "#071622");
+    } else if (idx <= 8) {
+      // Cinder Foundry: molten forge moon, slag chimneys, glowing coal cells.
+      const px = idx === 6 ? 264 : idx === 7 ? 58 : 276;
+      const py = idx === 6 ? 92 : idx === 7 ? 86 : 94;
+      const pr = idx === 8 ? 38 : 32;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 1.7 + idx);
+      ctx.save();
+      ctx.fillStyle = th.planet;
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = th.planetInner;
+      ctx.beginPath();
+      ctx.arc(px - 4, py - 4, pr - 8, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      rect(ctx, px - pr + 5, py - 6, pr * 2 - 10, 3, th.planetEdge);
+      rect(ctx, px - pr + 9, py + 5, pr * 2 - 18, 3, "#ff7a3a");
+      rect(ctx, px - 10, py + 12, 20, 3, "#8a2a12");
+      rect(ctx, px - 4, py - 2, 8, 8, pulse > 0.5 ? "#ffe27a" : "#ff8a4a");
+      rect(ctx, px - 2, py, 4, 4, "#fff3c4");
+      if (idx === 8) {
+        // Molten Throne: white-hot arch and slag pillars.
+        for (let i = 0; i < 4; i++) {
+          const sx = 30 + i * 88;
+          const h = 44 + (i % 2) * 20;
+          rect(ctx, sx, 224 - h, 14, h, "#3a140c");
+          rect(ctx, sx + 3, 224 - h - 10, 8, 10, "#4f1c10");
+          rect(ctx, sx + 5, 224 - h + 5, 3, h - 12, pulse > 0.5 ? "#ffab4d" : "#a84a1c");
+          rect(ctx, sx - 2, 224 - h - 2, 18, 3, "#7a3418");
+        }
+        rect(ctx, 122, 24, 76, 5, "#3a140c");
+        rect(ctx, 126, 29, 4, 36, "#3a140c");
+        rect(ctx, 190, 29, 4, 36, "#3a140c");
+        rect(ctx, 156, 30, 8, 14, pulse > 0.5 ? "#ffe27a" : "#ff7a3a");
+      } else {
+        for (let i = 0; i < 5; i++) {
+          const sx = 16 + i * 68;
+          const h = 22 + (i % 3) * 12;
+          rect(ctx, sx, 224 - h, 10, h, "#2a100c");
+          rect(ctx, sx + 2, 224 - h - 8, 6, 8, "#3a170e");
+          rect(ctx, sx + 4, 224 - h + 3, 2, h - 8, pulse > 0.5 ? "#ffab4d" : "#8a3a18");
+          rect(ctx, sx - 2, 224 - h - 2, 14, 3, "#4f1c12");
+        }
+      }
+      for (const c of background.cells) {
+        const cx = Math.round(c.x);
+        const cy = Math.round(c.y);
+        const glow = Math.sin(t * 1.8 + c.phase) > 0.4;
+        rect(ctx, cx, cy, 10, 10, glow ? "#5a2410" : "#2a120c");
+        rect(ctx, cx + 2, cy + 2, 6, 6, glow ? "#ff8a4a" : "#7a3418");
+        if (glow) rect(ctx, cx + 4, cy + 4, 2, 2, "#ffe27a");
+      }
+      rect(ctx, 0, 224, W, 16, "#180a08");
+    } else {
+      // Obsidian Hive: eclipse halo, obsidian spires, violet rune cells.
+      const px = idx === 9 ? 268 : idx === 10 ? 56 : 282;
+      const py = idx === 9 ? 92 : idx === 10 ? 88 : 94;
+      const pr = idx === 11 ? 40 : 34;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 1.6 + idx);
+      ctx.save();
+      ctx.fillStyle = "#1c0e36";
+      ctx.beginPath();
+      ctx.arc(px, py, pr + 7, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = th.planet;
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = th.planetInner;
+      ctx.beginPath();
+      ctx.arc(px - 5, py - 5, pr - 9, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      rect(ctx, px - pr - 4, py - 2, 6, 4, th.planetEdge);
+      rect(ctx, px + pr - 2, py - 2, 6, 4, th.planetEdge);
+      rect(ctx, px - pr + 6, py - 6, pr * 2 - 12, 3, th.planetEdge);
+      rect(ctx, px - 9, py + 8, 18, 3, "#6a3aa0");
+      rect(ctx, px - 3, py - 3, 6, 6, pulse > 0.5 ? "#ff9cf0" : "#8a4ac8");
+      rect(ctx, px - 1, py - 1, 2, 2, "#ffffff");
+      if (idx === 11) {
+        // First Hive: the Overmind's arch pulses behind the throne.
+        for (let i = 0; i < 4; i++) {
+          const sx = 22 + i * 92;
+          const h = 54 + (i % 2) * 24;
+          rect(ctx, sx, 224 - h, 12, h, "#1a0c34");
+          rect(ctx, sx + 2, 224 - h - 12, 8, 12, "#2a1650");
+          rect(ctx, sx + 5, 224 - h + 6, 2, h - 16, pulse > 0.5 ? "#c9a4ff" : "#5a3a9a");
+          rect(ctx, sx - 2, 224 - h - 2, 16, 3, "#3a2068");
+        }
+        rect(ctx, 126, 26, 68, 5, "#2a1650");
+        rect(ctx, 130, 31, 4, 28, "#2a1650");
+        rect(ctx, 186, 31, 4, 28, "#2a1650");
+        rect(ctx, 154, 36, 12, 7, pulse > 0.5 ? "#ff9cf0" : "#8a3a90");
+        rect(ctx, 158, 38, 4, 3, "#ffffff");
+      } else {
+        for (let i = 0; i < 4; i++) {
+          const sx = 24 + i * 88;
+          const h = 30 + (i % 2) * 18;
+          rect(ctx, sx, 224 - h, 9, h, "#1a0c34");
+          rect(ctx, sx + 1, 224 - h - 10, 7, 10, "#2a1650");
+          rect(ctx, sx + 3, 224 - h + 4, 3, h - 10, pulse > 0.5 ? "#c9a4ff" : "#4a2a78");
+          rect(ctx, sx - 2, 224 - h - 2, 13, 3, "#35205e");
+        }
+      }
+      for (const c of background.cells) {
+        const cx = Math.round(c.x);
+        const cy = Math.round(c.y);
+        const glow = Math.sin(t * 2 + c.phase) > 0.45;
+        rect(ctx, cx + 4, cy, 4, 10, glow ? "#3a2a70" : "#221840");
+        rect(ctx, cx, cy + 4, 12, 3, glow ? "#3a2a70" : "#221840");
+        rect(ctx, cx + 3, cy + 3, 6, 2, glow ? "#c9a4ff" : "#5a4a90");
+      }
+      rect(ctx, 0, 224, W, 16, "#0a0618");
     }
 
     for (const s of background.stars) {
       const tw = Math.sin(t * 2 + s.phase) > -0.45;
       if (!tw) continue;
       rect(ctx, Math.round(s.x), Math.round(s.y), s.size, s.size, s.color);
+    }
+    for (const m of background.motes || []) {
+      if (Math.sin(t * 3 + m.phase) <= -0.6) continue;
+      rect(ctx, Math.round(m.x), Math.round(m.y), m.size, m.size, m.color);
     }
 
     if (!inTitle) {
@@ -3145,13 +3970,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, bx - 2, by - 2, bw + 4, bh + 4, "#120a1c");
       rect(ctx, bx, by, bw, bh, "#2a1838");
       const ratio = Math.max(0, boss.hp / boss.maxHp);
-      const cryo = boss.variant === "cryo";
-      const bc = cryo
-        ? (bossStage === 1 ? "#8ff2ff" : bossStage === 2 ? "#a8c8ff" : "#c9b8ff")
-        : (bossStage === 1 ? "#c56bff" : bossStage === 2 ? "#ff6ad5" : "#ff5a4a");
+      const pal = bossPalette(boss.variant, bossStage);
+      const bc = pal.bar;
       rect(ctx, bx, by, Math.round(bw * ratio), bh, bc);
-      rect(ctx, Math.round(bx + bw * 0.33), by - 1, 1, bh + 2, "#ffe27a");
-      rect(ctx, Math.round(bx + bw * 0.66), by - 1, 1, bh + 2, "#ffe27a");
+      const marks = boss.variant === "overmind" ? [0.25, 0.5, 0.75] : [0.33, 0.66];
+      for (const m of marks) {
+        rect(ctx, Math.round(bx + bw * m), by - 1, 1, bh + 2, "#ffe27a");
+      }
       text(ctx, boss.name || "QUEEN HIVE", 6, 40, { color: bc, size: 7, align: "left" });
       text(ctx, `STG ${bossStage}`, W - 6, 40, { color: "#ffe27a", size: 7, align: "right" });
     }
@@ -3163,7 +3988,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const bw = 192;
       const bh = 6;
       const ratio = Math.max(0, rival.hp / rival.maxHp);
-      const rc = ratio <= 0.5 ? "#ff8fd0" : "#8ff2ff";
+      const rv = rival.variant || "cryo";
+      const rc = ratio <= 0.5
+        ? (rv === "ember" ? "#ff8a4a" : rv === "prime" ? "#c9a4ff" : "#ff8fd0")
+        : (rv === "ember" ? "#ffab4d" : rv === "prime" ? "#a8c8ff" : "#8ff2ff");
       rect(ctx, bx - 2, by - 2, bw + 4, bh + 4, "#081020");
       rect(ctx, bx, by, bw, bh, "#14304a");
       rect(ctx, bx, by, Math.round(bw * ratio), bh, rc);
@@ -3174,12 +4002,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       });
     }
 
-    // World 2 B verb readiness chip.
-    if (levelDef.world === 2) {
+    // Worlds 2-4 B verb readiness chip.
+    if (levelDef.world >= 2) {
+      const sp = stingProfile();
       const ready = stingCd <= 0;
-      rect(ctx, 6, 228, 78, 9, "rgba(6,14,26,0.76)");
-      rect(ctx, 6, 228, 3, 9, ready ? "#8ff2ff" : "#345a70");
-      text(ctx, ready ? "B STING READY" : `B STING ${stingCd.toFixed(1)}s`, 12, 229, {
+      const col = levelDef.world >= 4 ? "#c9a4ff" : levelDef.world === 3 ? "#ffab4d" : "#8ff2ff";
+      rect(ctx, 6, 228, 92, 9, "rgba(6,14,26,0.76)");
+      rect(ctx, 6, 228, 3, 9, ready ? col : "#345a70");
+      text(ctx, ready ? `B ${sp.label} READY` : `B ${sp.label} ${stingCd.toFixed(1)}s`, 12, 229, {
         color: ready ? "#d8fbff" : "#7fa2b8",
         size: 7,
         align: "left",
@@ -3208,7 +4038,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (levelDef.verbHint) {
         const blink = Math.floor(elapsed * 4) % 2 === 0;
         text(ctx, levelDef.verbHint, W / 2, 138, {
-          color: blink ? "#e8fdff" : "#8ff2ff", size: 8, align: "center",
+          color: blink ? "#e8fdff" : th.accent, size: 8, align: "center",
         });
       } else if (Math.floor(introTimer * 4) % 2 === 0) {
         text(ctx, "GET READY", W / 2, 138, {
@@ -3282,69 +4112,76 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       });
     }
     if (bossBannerTimer > 0 && boss && boss.alive) {
-      const bc = boss.variant === "cryo" ? "#bff4ff" : "#ff8fe0";
+      const bc = bossPalette(boss.variant, 1).bar;
       text(ctx, boss.name || "QUEEN HIVE", W / 2, 112, {
         color: bc, size: 18, align: "center",
       });
     } else if (bossBannerTimer > 0 && rival && rival.alive) {
+      const rc =
+        rival.variant === "ember" ? "#ffab4d"
+          : rival.variant === "prime" ? "#c9a4ff"
+            : "#8ff2ff";
       text(ctx, rival.name, W / 2, 112, {
-        color: "#8ff2ff", size: 18, align: "center",
+        color: rc, size: 18, align: "center",
       });
     }
     if (
-      levelDef.id === "frost-drift" &&
+      levelDef.verbHint &&
       stagePhase === "combat" &&
       verbPromptTimer > 0
     ) {
       const blink = Math.floor(elapsed * 4) % 2 === 0;
-      rect(ctx, 42, 150, 236, 22, "rgba(6,14,26,0.84)");
-      rect(ctx, 42, 150, 2, 22, "#8ff2ff");
-      text(ctx, "NEW: B STING BURST", W / 2, 154, {
-        color: blink ? "#e8fdff" : "#8ff2ff", size: 8, align: "center",
+      const vcol =
+        levelDef.world >= 4 ? "#c9a4ff" : levelDef.world === 3 ? "#ffab4d" : "#8ff2ff";
+      rect(ctx, 34, 150, 252, 22, "rgba(6,14,26,0.84)");
+      rect(ctx, 34, 150, 2, 22, vcol);
+      text(ctx, levelDef.verbPromptTitle || "NEW: B STING BURST", W / 2, 154, {
+        color: blink ? "#e8fdff" : vcol, size: 8, align: "center",
       });
-      text(ctx, "SHATTER NEARBY SHOTS & SWARM - A ALONE STILL CLEARS", W / 2, 164, {
-        color: "#9fc8d8", size: 6, align: "center",
-      });
+      text(
+        ctx,
+        levelDef.verbPromptSub || "SHATTER NEARBY SHOTS & SWARM - A ALONE STILL CLEARS",
+        W / 2,
+        164,
+        { color: "#9fc8d8", size: 6, align: "center" },
+      );
     }
   };
 
-  const drawWorld1Clear = (ctx) => {
+  const drawWorldClear = (ctx) => {
+    const cfg = WORLD_CLEAR_DEFS[levelDef.world] || WORLD_CLEAR_DEFS[1];
+    const storyLines = wrapLines(cfg.text, 50);
+    const elapsedClear = WORLD1_CLEAR_TIME - worldClearTimer;
     rect(ctx, 0, 0, W, H, "rgba(4,6,18,0.78)");
     rect(ctx, 20, 22, 280, 196, "rgba(8,12,28,0.92)");
     rect(ctx, 20, 22, 280, 1, "#ffe27a");
     rect(ctx, 20, 217, 280, 1, "#ffe27a");
-    text(ctx, "HIVE SILENCED", W / 2, 34, {
-      color: "#ffe27a", size: 22, align: "center",
+    text(ctx, cfg.title, W / 2, 32, {
+      color: "#ffe27a", size: cfg.title.length > 16 ? 18 : 22, align: "center",
     });
-    text(ctx, "WORLD 1 CLEAR — HIVE FRONTIER", W / 2, 64, {
-      color: "#b6ff8f", size: 9, align: "center",
+    text(ctx, cfg.subtitle, W / 2, 58, {
+      color: cfg.subtitleColor, size: 9, align: "center",
     });
-    text(ctx, "The Queen's Nest falls silent. The Hive", W / 2, 84, {
-      color: "#e6f4ff", size: 9, align: "center",
-    });
-    text(ctx, "scatters into starlight, and the Outer Drift", W / 2, 98, {
-      color: "#e6f4ff", size: 9, align: "center",
-    });
-    text(ctx, "breathes free. But beneath the comet tail,", W / 2, 112, {
-      color: "#e6f4ff", size: 9, align: "center",
-    });
-    text(ctx, "a colder brood stirs in the Cryo Comb...", W / 2, 126, {
-      color: "#bff4ff", size: 9, align: "center",
-    });
-    text(ctx, `SCORE ${score}`, W / 2, 144, {
+    for (let i = 0; i < Math.min(6, storyLines.length); i++) {
+      text(ctx, storyLines[i], W / 2, 74 + i * 12, {
+        color: i === storyLines.length - 1 ? cfg.lastLineColor : "#e6f4ff",
+        size: 9,
+        align: "center",
+      });
+    }
+    text(ctx, `SCORE ${score}`, W / 2, 148, {
       color: "#ffe27a", size: 14, align: "center",
     });
-    text(ctx, "NEXT: WORLD 2 — CRYO COMB", W / 2, 164, {
-      color: "#8ff2ff", size: 9, align: "center",
+    text(ctx, cfg.next, W / 2, 166, {
+      color: cfg.nextColor, size: 9, align: "center",
     });
-    const elapsedClear = WORLD1_CLEAR_TIME - worldClearTimer;
     if (elapsedClear >= CLEAR_SKIP_DELAY) {
       const blink = Math.floor(elapsed * 2.5) % 2 === 0;
-      text(ctx, "A / B SKIP — DEPLOY TO W2-1 CRYO COMB", W / 2, 184, {
+      text(ctx, cfg.prompt, W / 2, 184, {
         color: blink ? "#e8fdff" : "#4f8098", size: 8, align: "center",
       });
     } else {
-      text(ctx, "STINGWING REGROUPING FOR CRYO COMB...", W / 2, 184, {
+      text(ctx, cfg.waiting, W / 2, 184, {
         color: "#7f9cc4", size: 7, align: "center",
       });
     }
@@ -3355,20 +4192,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const elapsedClear = CAMPAIGN_CLEAR_TIME - campaignClearTimer;
     const next = nextCycle(cycle);
     const nextTuning = cycleTuning(next);
-    const storyLines = wrapLines(ENDING_TEXT, 44);
+    const storyLines = wrapLines(ENDING_TEXT, 52);
     rect(ctx, 0, 0, W, H, "rgba(4,6,18,0.76)");
     rect(ctx, 16, 14, 288, 212, "rgba(8,12,28,0.94)");
     rect(ctx, 16, 14, 288, 1, "#ffe27a");
     rect(ctx, 16, 225, 288, 1, "#ffe27a");
-    text(ctx, "CRYO CROWN CLAIMED", W / 2, 23, {
-      color: "#ffe27a", size: 17, align: "center",
+    text(ctx, "HIVE OVERMIND SILENCED", W / 2, 22, {
+      color: "#ffe27a", size: 15, align: "center",
     });
-    text(ctx, "WORLD 2 CLEAR — CRYO COMB", W / 2, 43, {
-      color: "#8ff2ff", size: 8, align: "center",
+    text(ctx, "CAMPAIGN COMPLETE — OBSIDIAN HIVE", W / 2, 42, {
+      color: "#ff9cf0", size: 8, align: "center",
     });
     for (let i = 0; i < Math.min(5, storyLines.length); i++) {
-      text(ctx, storyLines[i], W / 2, 57 + i * 11, {
-        color: i === storyLines.length - 1 ? "#c9b8ff" : "#e6f4ff",
+      text(ctx, storyLines[i], W / 2, 55 + i * 11, {
+        color: i === storyLines.length - 1 ? "#c9a4ff" : "#e6f4ff",
         size: 8,
         align: "center",
       });
@@ -3377,21 +4214,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ctx,
       `SCORE ${score} · TIME ${Math.floor(totalTime)}s · LIVES ${lives}`,
       W / 2,
-      117,
+      114,
       { color: "#ffffff", size: 9, align: "center" },
     );
-    text(ctx, `CLEAR BONUS +${levelClearBonus}`, W / 2, 132, {
+    text(ctx, `CLEAR BONUS +${levelClearBonus}`, W / 2, 129, {
       color: "#ffe27a", size: 8, align: "center",
     });
-    text(ctx, `CYCLE ${cycle} CLEAR — NEXT: CYCLE ${next}`, W / 2, 149, {
+    text(ctx, `CYCLE ${cycle} CLEAR — NEXT: CYCLE ${next}`, W / 2, 146, {
       color: "#ffe27a", size: 10, align: "center",
     });
     text(
       ctx,
       `NEXT: ENEMY HP x${fmtMul(nextTuning.enemyHpMul)} · BONUSES x${fmtMul(nextTuning.bonusMul)}`,
       W / 2,
-      164,
-      { color: "#8ff2ff", size: 7, align: "center" },
+      162,
+      { color: "#c9a4ff", size: 7, align: "center" },
     );
     if (elapsedClear >= CAMPAIGN_SKIP_DELAY) {
       const blink = Math.floor(elapsed * 4) % 2 === 0;
@@ -3407,48 +4244,51 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const drawWon = (ctx) => {
+    const storyLines = wrapLines(ENDING_TEXT, 50);
+    const next = nextCycle(cycle);
+    const nextTuning = cycleTuning(next);
     rect(ctx, 0, 0, W, H, "rgba(4,6,18,0.78)");
     rect(ctx, 20, 22, 280, 196, "rgba(8,12,28,0.92)");
     rect(ctx, 20, 22, 280, 1, "#ffe27a");
     rect(ctx, 20, 217, 280, 1, "#ffe27a");
-    text(ctx, "CRYO CROWN CLAIMED", W / 2, 34, {
-      color: "#ffe27a", size: 19, align: "center",
+    text(ctx, "HIVE OVERMIND SILENCED", W / 2, 32, {
+      color: "#ffe27a", size: 16, align: "center",
     });
-    text(ctx, "WORLD 2 CLEAR — CRYO COMB", W / 2, 62, {
-      color: "#8ff2ff", size: 9, align: "center",
+    text(ctx, "CAMPAIGN COMPLETE — OBSIDIAN HIVE", W / 2, 54, {
+      color: "#ff9cf0", size: 9, align: "center",
     });
-    text(ctx, "The Cryo Matriarch shatters and the glass hive", W / 2, 82, {
-      color: "#e6f4ff", size: 9, align: "center",
-    });
-    text(ctx, "falls dark. Stingwing Squadron claims the Cryo", W / 2, 96, {
-      color: "#e6f4ff", size: 9, align: "center",
-    });
-    text(ctx, "Crown and the frozen Comb warms with starlight.", W / 2, 110, {
-      color: "#e6f4ff", size: 9, align: "center",
-    });
-    text(ctx, "Yet a deeper signal echoes beyond the sector...", W / 2, 126, {
-      color: "#c9b8ff", size: 9, align: "center",
-    });
-    text(ctx, `FINAL SCORE ${score}`, W / 2, 146, {
+    for (let i = 0; i < Math.min(5, storyLines.length); i++) {
+      text(ctx, storyLines[i], W / 2, 72 + i * 11, {
+        color: i === storyLines.length - 1 ? "#c9a4ff" : "#e6f4ff",
+        size: 8,
+        align: "center",
+      });
+    }
+    text(ctx, `FINAL SCORE ${score}`, W / 2, 134, {
       color: "#ffe27a", size: 14, align: "center",
     });
-    const next = nextCycle(cycle);
-    const nextTuning = cycleTuning(next);
+    text(
+      ctx,
+      `TIME ${Math.floor(totalTime)}s · LIVES ${lives} · CYCLE ${cycle}`,
+      W / 2,
+      151,
+      { color: "#9fe1ff", size: 8, align: "center" },
+    );
     text(
       ctx,
       `CYCLE ${cycle} CLEAR — NEXT: CYCLE ${next}`,
       W / 2,
       166,
-      { color: "#9fe1ff", size: 8, align: "center" },
+      { color: "#ffe27a", size: 8, align: "center" },
     );
     text(
       ctx,
       `NEXT: CYCLE ${next} — ENEMY HP x${fmtMul(nextTuning.enemyHpMul)} · BONUSES x${fmtMul(nextTuning.bonusMul)}`,
       W / 2,
       180,
-      { color: "#8ff2ff", size: 7, align: "center" },
+      { color: "#c9a4ff", size: 7, align: "center" },
     );
-    drawStingwing(ctx, 160, 200, 1, 0, elapsed * 4, false, false);
+    drawStingwing(ctx, 160, 201, 1, 0, elapsed * 4, false, false);
   };
 
   const drawOver = (ctx) => {
@@ -3459,16 +4299,24 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     text(ctx, "STINGWING LOST", W / 2, 88, {
       color: "#ff8a9a", size: 18, align: "center",
     });
-    const l1 = levelDef.world === 2
-      ? "The Cryo brood overwhelms the squadron."
-      : levelIndex === 2
-        ? "The Queen's brood overwhelms the squadron."
-        : "The Hive breaks the Stingwing line.";
-    const l2 = levelDef.world === 2
-      ? "The glass hive keeps its Matriarch — for now."
-      : levelIndex === 2
-        ? "The Hive keeps its Nest — for now."
-        : "The Outer Drift falls dark.";
+    let l1;
+    let l2;
+    if (levelDef.world === 4) {
+      l1 = "The Obsidian brood overwhelms the squadron.";
+      l2 = "The First Hive keeps its Overmind — for now.";
+    } else if (levelDef.world === 3) {
+      l1 = "The Cinder brood melts the squadron.";
+      l2 = "The Molten Throne keeps its Empress — for now.";
+    } else if (levelDef.world === 2) {
+      l1 = "The Cryo brood overwhelms the squadron.";
+      l2 = "The glass hive keeps its Matriarch — for now.";
+    } else if (levelIndex === 2) {
+      l1 = "The Queen's brood overwhelms the squadron.";
+      l2 = "The Hive keeps its Nest — for now.";
+    } else {
+      l1 = "The Hive breaks the Stingwing line.";
+      l2 = "The Outer Drift falls dark.";
+    }
     text(ctx, l1, W / 2, 114, { color: "#e6f4ff", size: 8, align: "center" });
     text(ctx, l2, W / 2, 127, { color: "#e6f4ff", size: 8, align: "center" });
     text(
@@ -3597,10 +4445,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     // Story and controls.
-    text(ctx, "The Hive has swallowed the Outer Drift. Three sectors", W / 2, 142, {
+    text(ctx, "The Hive swallowed the Outer Drift and froze the Cryo Comb.", W / 2, 142, {
       color: "#cfe6ff", size: 8, align: "center",
     });
-    text(ctx, "guard the Queen's Nest; beyond lies the frozen Cryo Comb.", W / 2, 153, {
+    text(ctx, "Beyond them burn the Cinder Foundry and the First Hive.", W / 2, 153, {
       color: "#cfe6ff", size: 8, align: "center",
     });
 
@@ -3609,7 +4457,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const cp = restoredCheckpoint;
       const cpDef = LEVEL_DEFS[cp.level - 1] || LEVEL_DEFS[0];
       const selContinue = titleMenuSel === "continue";
-      text(ctx, "D-PAD MOVE · A FIRE · B STING (W2)", W / 2, 167, {
+      text(ctx, "D-PAD MOVE · A FIRE · B STING (WORLDS 2-4)", W / 2, 167, {
         color: "#9fe1ff", size: 9, align: "center",
       });
       rect(ctx, 46, 180, 228, 12, selContinue ? "#14304a" : "#081226");
@@ -3635,10 +4483,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       });
       text(ctx, "STAR SWARM", W / 2, 226, { color: "#415a80", size: 7, align: "center" });
     } else {
-      text(ctx, "D-PAD MOVE · A FIRE · B STING (WORLD 2)", W / 2, 174, {
+      text(ctx, "D-PAD MOVE · A FIRE · B STING (WORLDS 2-4)", W / 2, 174, {
         color: "#9fe1ff", size: 9, align: "center",
       });
-      text(ctx, "6 STAGES · 2 WORLDS · 6 POWER-UPS · 3 LIVES", W / 2, 190, {
+      text(ctx, "12 STAGES · 4 WORLDS · 6 POWER-UPS · 3 LIVES", W / 2, 190, {
         color: "#7fa2c8", size: 8, align: "center",
       });
       text(ctx, "PRESS A / START", W / 2, 212, {
@@ -3652,7 +4500,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state === "playing" && stagePhase === "worldclear") {
       drawBackground(ctx, levelIndex, elapsed, false);
       drawClearOriginFx(ctx);
-      drawWorld1Clear(ctx);
+      drawWorldClear(ctx);
       return;
     }
     if (state === "playing" && stagePhase === "campaignclear") {
@@ -3686,17 +4534,26 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
 
-    // Enemy bullets.
-    const cryoShots = levelDef.world === 2;
+    // Enemy bullets take each world's brood palette.
+    const shotWorld = levelDef.world;
     for (const eb of eBullets) {
       const ex = Math.round(eb.x);
       const ey = Math.round(eb.y);
-      const c = cryoShots
-        ? (eb.tone === "orb" ? "#8ff2ff" : "#6fb8ff")
-        : (eb.tone === "orb" ? "#ff6ad5" : "#ff5a7a");
-      const core = cryoShots
-        ? "#f0fdff"
-        : (eb.tone === "orb" ? "#ffe6ff" : "#ffe1e8");
+      let c;
+      let core;
+      if (shotWorld === 2) {
+        c = eb.tone === "orb" ? "#8ff2ff" : "#6fb8ff";
+        core = "#f0fdff";
+      } else if (shotWorld === 3) {
+        c = eb.tone === "orb" ? "#ffab4d" : "#ff6a3a";
+        core = "#fff3c4";
+      } else if (shotWorld >= 4) {
+        c = eb.tone === "orb" ? "#c9a4ff" : "#ff6ad5";
+        core = "#f8e8ff";
+      } else {
+        c = eb.tone === "orb" ? "#ff6ad5" : "#ff5a7a";
+        core = eb.tone === "orb" ? "#ffe6ff" : "#ffe1e8";
+      }
       rect(ctx, ex - 2, ey - 2, 4, 4, c);
       rect(ctx, ex - 1, ey - 3, 2, 6, c);
       rect(ctx, ex - 3, ey - 1, 6, 2, c);
@@ -3783,7 +4640,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       } else if (stagePhase === "campaignclear") {
         label = `CYCLE ${cycle} CLEAR`;
       } else if (stagePhase === "worldclear") {
-        label = "WORLD 1 CLEAR";
+        label = `WORLD ${levelDef.world} CLEAR`;
       } else if (stagePhase === "levelclear") {
         label = "STAGE CLEAR";
       } else if (rival && rival.alive) {
@@ -3799,7 +4656,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         label = `W${levelDef.world}-${levelDef.stage} · WAVE ${Math.min(waveIndex + 1, total)}/${total}`;
       }
     } else if (state === "won") {
-      label = "CRYO CROWN CLAIMED";
+      label = "HIVE OVERMIND SILENCED";
     } else {
       label = "STINGWING LOST";
     }
@@ -3818,7 +4675,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       message: message || "",
       phase: stagePhase,
       cycle,
-      verbReady: levelDef.world === 2 ? "sting" : null,
+      verbReady: levelDef.world >= 4
+        ? "nova"
+        : levelDef.world === 3
+          ? "temper"
+          : levelDef.world === 2
+            ? "sting"
+            : null,
       checkpointAvailable: Boolean(
         state === "title"
           ? restoredCheckpoint
@@ -3835,6 +4698,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     if (state === "won") {
       return winCheckpoint ? { ...winCheckpoint } : null;
+    }
+    if (state === "playing" && stagePhase === "campaignclear" && winCheckpoint) {
+      return { ...winCheckpoint };
     }
     return stageCheckpoint ? { ...stageCheckpoint } : null;
   };

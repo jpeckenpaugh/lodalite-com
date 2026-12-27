@@ -302,8 +302,9 @@ Wave 2 pure-module simulation (`e2e/arcade-wave2.test.mjs`, Node only):
 
 Wave 3 campaign-slice contract (`e2e/arcade-wave3.test.mjs`, Node only):
 
-- All 20 cartridges (`ldl-001`..`ldl-020`) expose profile B/X buttons and
-  30 Hz presentation metadata, 6-stage
+- All 20 cartridges (`ldl-001`..`ldl-020`) expose profile A/B plus
+  progressive B/X/Y buttons and 30 Hz presentation metadata, **12-stage /
+  4-world
   `level`/`levels` plus `world`/`stage` metadata, optional `getCheckpoint()`,
   checkpoint restore via `createGame({checkpoint})` / `reset(seed,{skipTitle,
   checkpoint})`, invalid-checkpoint safety, deterministic seeded replay, and
