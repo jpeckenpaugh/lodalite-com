@@ -4102,32 +4102,38 @@ test("arcade worker relay: display->controller game profile frames and controlle
     `${WIRE_WS}/ws/controller?code=${session.code}`,
     "arcade-relay-controller",
   );
+  const nextLegacy = async (client) => {
+    while (true) {
+      const frame = await client.next();
+      if (frame.type !== "room") return frame;
+    }
+  };
   try {
     await display.open();
-    const waiting = await display.next();
+    const waiting = await nextLegacy(display);
     assert.equal(waiting.type, "waiting");
     assert.equal(waiting.code, session.code);
     assert.equal(waiting.game, "arcade-library");
 
     await controller.open();
-    const paired = await controller.next();
+    const paired = await nextLegacy(controller);
     assert.equal(paired.type, "paired");
     assert.equal(paired.game, "arcade-library");
     assert.equal(paired.resumed, false);
-    const connected = await display.next();
+    const connected = await nextLegacy(display);
     assert.equal(connected.type, "controllerConnected");
 
     // Display -> controller game frame is delivered canonically.
     display.send({ type: "game", game: "ldl-007", junk: true });
-    assert.deepEqual(await controller.next(), { type: "game", game: "ldl-007" });
+    assert.deepEqual(await nextLegacy(controller), { type: "game", game: "ldl-007" });
     display.send({ type: "game", game: "arcade-library" });
-    assert.deepEqual(await controller.next(), { type: "game", game: "arcade-library" });
+    assert.deepEqual(await nextLegacy(controller), { type: "game", game: "arcade-library" });
 
     // Controller -> display Home frame is delivered and connection keeps working.
     controller.send({ type: "home" });
-    assert.deepEqual(await display.next(), { type: "home" });
+    assert.deepEqual(await nextLegacy(display), { type: "home" });
     controller.send({ type: "input", seq: 1, buttons: 0 });
-    assert.deepEqual(await display.next(), { type: "input", seq: 1, buttons: 0 });
+    assert.deepEqual(await nextLegacy(display), { type: "input", seq: 1, buttons: 0 });
   } finally {
     controller.close();
     display.close();

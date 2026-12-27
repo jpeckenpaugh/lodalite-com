@@ -68,6 +68,9 @@
             </div>
 
             <div class="game-bar-right">
+              <button id="game-room-btn" class="game-bar-btn room-btn" type="button" title="Room invites" aria-label="Room invites" aria-haspopup="dialog" aria-expanded="false">
+                <span aria-hidden="true">◈</span><span>Room</span><span id="room-count-badge" class="room-count-badge" hidden></span>
+              </button>
               <button id="game-connect-btn" class="game-bar-btn bar-connection" type="button" title="Controller connection — open pairing" aria-label="Controller connection" data-state="idle">
                 <span class="conn-dot" aria-hidden="true"></span><span id="game-connection-text" class="conn-text">Solo</span>
               </button>
@@ -132,6 +135,41 @@
             <div id="game-meta" class="game-meta" aria-hidden="true">
               <div id="game-prompts" class="prompt-strip game-prompts" aria-label="Game controls"></div>
               <p id="game-hint" class="game-hint"></p>
+            </div>
+
+            <div id="room-panel" class="room-panel" role="dialog" aria-label="Room invites" hidden>
+              <div class="room-panel-head">
+                <div class="room-panel-title">
+                  <span class="room-panel-kicker">P2P ROOM</span>
+                  <strong>Invite players &amp; spectators</strong>
+                </div>
+                <button id="room-close-btn" class="room-close-btn" type="button" aria-label="Close room panel">×</button>
+              </div>
+              <div class="room-panel-status" id="room-status">Not paired</div>
+              <div class="room-row">
+                <span class="room-label">Code</span>
+                <code id="room-code" class="room-code">—</code>
+                <button id="room-copy-code" class="room-copy-btn" type="button">Copy</button>
+              </div>
+              <div class="room-counts" id="room-counts">No participants yet</div>
+              <div class="room-invite">
+                <label for="room-watch-url">Spectator link</label>
+                <div class="room-invite-row">
+                  <input id="room-watch-url" type="text" readonly spellcheck="false" autocomplete="off" aria-label="Spectator invite link">
+                  <button id="room-copy-watch" class="room-copy-btn" type="button">Copy</button>
+                </div>
+              </div>
+              <div id="room-p2-row" class="room-invite" hidden>
+                <label for="room-p2-url">Player 2 link (Pulse Court)</label>
+                <div class="room-invite-row">
+                  <input id="room-p2-url" type="text" readonly spellcheck="false" autocomplete="off" aria-label="Player 2 invite link">
+                  <button id="room-copy-p2" class="room-copy-btn" type="button">Copy</button>
+                </div>
+              </div>
+              <div class="room-panel-body">
+                <div id="room-qr" class="room-qr" aria-live="polite"></div>
+                <p id="room-hint" class="room-hint">Open Connect to create a room code and invites.</p>
+              </div>
             </div>
           </div>
         </section>

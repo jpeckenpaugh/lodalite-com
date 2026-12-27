@@ -55,6 +55,9 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
     everPaired: false,
     paired: false,
     controllerConnected: false,
+    seat2Connected: false,
+    room: null,
+    roomConfig: { maxControllers: 1, gameId, allowSpectators: false },
     lastError: "",
   };
 
@@ -63,6 +66,8 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
   let fetchAbort = null;
   let expiryTimer = null;
   let lastMessageAt = 0;
+  let roomConfig = null;
+  let lastRoomConfigSent = "";
 
   function snapshot() {
     const controllerBase = safeControllerBase();
@@ -93,6 +98,41 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
     }
   }
 
+  function sendRoomConfigNow({ force = false } = {}) {
+    if (!roomConfig) return false;
+    const payload = {
+      type: "room-config",
+      maxControllers: roomConfig.maxControllers,
+      gameId: roomConfig.gameId,
+      allowSpectators: roomConfig.allowSpectators,
+    };
+    const encoded = JSON.stringify(payload);
+    if (!force && encoded === lastRoomConfigSent) return false;
+    if (sendObject(payload)) {
+      lastRoomConfigSent = encoded;
+      return true;
+    }
+    return false;
+  }
+
+  function setRoomConfig(next = {}) {
+    if (!next || typeof next !== "object") return false;
+    if (!roomConfig) {
+      roomConfig = { maxControllers: 1, gameId, allowSpectators: false };
+    }
+    if (next.maxControllers === 1 || next.maxControllers === 2) {
+      roomConfig.maxControllers = next.maxControllers;
+    }
+    if (typeof next.gameId === "string" && next.gameId) {
+      roomConfig.gameId = next.gameId;
+    }
+    if (typeof next.allowSpectators === "boolean") {
+      roomConfig.allowSpectators = next.allowSpectators;
+    }
+    state.roomConfig = { ...roomConfig };
+    return sendRoomConfigNow();
+  }
+
   function clearExpiryTimer() {
     if (expiryTimer) {
       clearTimeout(expiryTimer);
@@ -117,6 +157,7 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
 
   function cleanupActive() {
     clearExpiryTimer();
+    lastRoomConfigSent = "";
     if (fetchAbort) {
       try {
         fetchAbort.abort();
@@ -171,6 +212,8 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
 
     nextSocket.onopen = () => {
       if (forGeneration !== generation || socket !== nextSocket) return;
+      lastRoomConfigSent = "";
+      if (roomConfig) sendRoomConfigNow({ force: true });
       emit();
     };
     nextSocket.onmessage = (event) => {
@@ -208,7 +251,59 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
         emit();
         break;
       }
+      case "room": {
+        if (!message.you || !Array.isArray(message.participants)) break;
+        const participants = message.participants
+          .filter((p) => p && typeof p.id === "string" && typeof p.role === "string")
+          .map((p) => ({
+            id: p.id,
+            role: p.role,
+            seat: p.seat === 1 || p.seat === 2 ? p.seat : null,
+          }));
+        state.room = {
+          you: {
+            id: typeof message.you.id === "string" ? message.you.id : "display",
+            role: typeof message.you.role === "string" ? message.you.role : "display",
+            seat: message.you.seat === 1 || message.you.seat === 2 ? message.you.seat : null,
+          },
+          participants,
+          maxParticipants: Number.isFinite(Number(message.maxParticipants)) ? Number(message.maxParticipants) : 14,
+          maxControllers: Number(message.maxControllers) === 2 ? 2 : 1,
+          gameId: typeof message.gameId === "string" ? message.gameId : state.roomConfig.gameId,
+        };
+        state.seat2Connected = participants.some((p) => p.role === "controller" && p.seat === 2);
+        lastMessageAt = Date.now();
+        try {
+          callbacks.onRoom?.({ ...state.room, participants: participants.map((p) => ({ ...p })) });
+        } catch (error) {
+          console.error("[lodalite] room listener failed", error);
+        }
+        emit();
+        break;
+      }
+      case "signal": {
+        if (typeof message.from !== "string" || !message.from) return;
+        if (!message.data || typeof message.data !== "object" || Array.isArray(message.data)) return;
+        lastMessageAt = Date.now();
+        try {
+          callbacks.onSignal?.({ from: message.from, data: message.data });
+        } catch (error) {
+          console.error("[lodalite] signal listener failed", error);
+        }
+        break;
+      }
       case "controllerConnected": {
+        if (message.seat === 2) {
+          state.seat2Connected = true;
+          lastMessageAt = Date.now();
+          try {
+            callbacks.onSeat2Connected?.({ resumed: message.resumed === true });
+          } catch (error) {
+            console.error("[lodalite] seat 2 connected listener failed", error);
+          }
+          emit();
+          break;
+        }
         state.everPaired = true;
         state.paired = true;
         state.controllerConnected = true;
@@ -227,6 +322,17 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
         break;
       }
       case "controllerReconnected": {
+        if (message.seat === 2) {
+          state.seat2Connected = true;
+          lastMessageAt = Date.now();
+          try {
+            callbacks.onSeat2Connected?.({ resumed: true });
+          } catch (error) {
+            console.error("[lodalite] seat 2 reconnect listener failed", error);
+          }
+          emit();
+          break;
+        }
         state.everPaired = true;
         state.paired = true;
         state.controllerConnected = true;
@@ -243,6 +349,17 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
         break;
       }
       case "controllerDisconnected": {
+        if (message.seat === 2) {
+          state.seat2Connected = false;
+          lastMessageAt = Date.now();
+          try {
+            callbacks.onSeat2Disconnected?.();
+          } catch (error) {
+            console.error("[lodalite] seat 2 disconnect listener failed", error);
+          }
+          emit();
+          break;
+        }
         if (!state.everPaired) break;
         state.controllerConnected = false;
         state.paired = true;
@@ -258,8 +375,13 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
       case "input": {
         if (!Number.isInteger(message.seq) || !Number.isInteger(message.buttons)) return;
         lastMessageAt = Date.now();
+        const inputSeat = message.seat === 2 ? 2 : 1;
         try {
-          callbacks.onInput?.({ seq: message.seq, buttons: message.buttons });
+          if (inputSeat === 2) {
+            callbacks.onInput?.({ seq: message.seq, buttons: message.buttons, seat: 2 });
+          } else {
+            callbacks.onInput?.({ seq: message.seq, buttons: message.buttons });
+          }
         } catch (error) {
           console.error("[lodalite] input listener failed", error);
         }
@@ -268,7 +390,8 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
       case "home": {
         lastMessageAt = Date.now();
         try {
-          callbacks.onHome?.();
+          if (message.seat === 2) callbacks.onHome?.({ seat: 2 });
+          else callbacks.onHome?.();
         } catch (error) {
           console.error("[lodalite] home listener failed", error);
         }
@@ -280,7 +403,8 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
         lastMessageAt = Date.now();
         sendObject({ type: "pong", id: message.id, t0: message.t0 });
         try {
-          callbacks.onPing?.({ id: message.id, t0: message.t0 });
+          if (message.seat === 2) callbacks.onPing?.({ id: message.id, t0: message.t0, seat: 2 });
+          else callbacks.onPing?.({ id: message.id, t0: message.t0 });
         } catch (error) {
           console.error("[lodalite] ping listener failed", error);
         }
@@ -299,6 +423,8 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
     const wasPaired = state.everPaired || state.paired || state.controllerConnected;
     const closeCode = event && typeof event.code === "number" ? event.code : 0;
 
+    state.seat2Connected = false;
+    state.room = null;
     if (wasPaired) {
       state.paired = false;
       state.controllerConnected = false;
@@ -350,6 +476,8 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
     state.everPaired = false;
     state.paired = false;
     state.controllerConnected = false;
+    state.seat2Connected = false;
+    state.room = null;
     state.lastError = "";
     lastMessageAt = 0;
     if (hadController) {
@@ -423,6 +551,8 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
     state.everPaired = false;
     state.paired = false;
     state.controllerConnected = false;
+    state.seat2Connected = false;
+    state.room = null;
     state.lastError = "";
     lastMessageAt = 0;
     emit();
@@ -441,5 +571,6 @@ export function createDisplayConnection({ gameId = "game-pending", ...callbacks 
     getSnapshot: snapshot,
     sendDisplayStatus,
     send: sendObject,
+    setRoomConfig,
   };
 }

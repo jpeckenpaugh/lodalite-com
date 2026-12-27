@@ -82,6 +82,25 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
   last-run seeds/inputs are stored locally. The full cartridge/engine contract
   is in [`docs/arcade-contract.md`](docs/arcade-contract.md).
 
+### P2P multiplayer and spectators (first experiment)
+
+- **Pulse Court 2P:** a second phone can join a room as seat 2
+  (`/controller/?code=…&seat=2`). Both controllers exchange inputs with the
+  display over WebRTC DataChannels, with the Worker relay as fallback. Pulse
+  Court reads the second input as `input.p2` for a P1-vs-P2 duel.
+- **Spectators on all 20 games:** `/watch/?code=…` joins a read-only room. The
+  display streams a compact deterministic **replay log** (seed, commands and
+  input events) instead of images; spectators run the same pure cartridge
+  locally (late joins fast-forward the log) and render the game themselves.
+- **Distribution tree:** up to **14 total participants** per room, distributed
+  as a WebRTC binary tree (root normally 2 children, temporary overflow up to 4,
+  leaf-only rebalancing/reattach if someone leaves). Nodes forward small binary
+  replay batches; Worker traffic is limited to signaling/control and rare
+  per-edge fallback.
+- Open the **Room** button in a game view for the room code, spectator link,
+  seat-2 link (Pulse Court only) and QR code.
+- Design notes: [`docs/p2p-multiplayer-plan.md`](docs/p2p-multiplayer-plan.md).
+
 ## How it works
 
 1. Open <https://lodalite.com/> and choose a game.
@@ -117,10 +136,13 @@ display FPS.
 - **Controller app** — `controller/index.html`, a dependency-free mobile
   touch gamepad that applies the active game profile and sends the full button
   bitmask with increasing sequence numbers on every change and every 100 ms.
-- **Relay Worker** — `worker/src/`, a Cloudflare Worker with one Durable Object
-  (`SessionRoom`) per session relaying WebSockets between one display and one
-  controller. Pairing metadata, game id, and reconnect tokens persist in
-  Durable Object storage.
+- **Relay/room Worker** — `worker/src/`, a Cloudflare Worker with one Durable
+  Object (`SessionRoom`) per room. It handles display/controller pairing,
+  seat 1/2, spectator `/ws/watch` joins, room roster/config, WebRTC signaling
+  relay, and per-edge fallback, plus the ephemeral `LeaderboardRoom` API.
+- **Multiplayer client modules** — `shared/p2p.js` (WebRTC PeerLink +
+  relay transport), `arcade/multiplayer/` (topology, replay-log, replay-host,
+  p2p-host, room-host), `watch/` (spectator replay page).
 
 The full protocol and behavior contract is in
 [`docs/implementation-contract.md`](docs/implementation-contract.md); the

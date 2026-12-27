@@ -26,6 +26,9 @@ import {
   recordTierBest,
 } from "./engine/progression.js";
 import { createArcadeInput } from "./engine/input.js";
+import { createReplayHost } from "./multiplayer/replay-host.js";
+import { createP2PHost } from "./multiplayer/p2p-host.js";
+import { createRoomHost } from "./multiplayer/room-host.js";
 import { beep, unlockAudio } from "./engine/audio.js";
 import { createLibrary, LIBRARY_VIEWS, resolveArcadeHttpBase } from "./library.js";
 import { createMobilePad, detectNativeTouchMode } from "./mobile-pad.js";
@@ -45,6 +48,7 @@ import {
 const { UP, DOWN, LEFT, RIGHT, A, B, X, Y, START } = BUTTON_BITS;
 const MAX_CATCHUP_STEPS = 5;
 const INPUT_LOG_LIMIT = 640;
+const TWO_PLAYER_GAME_IDS = new Set(["ldl-001"]);
 const OVERLAY_BAR_HIDE_MS = 4000;
 const LAUNCH_TIP_MS = 4500;
 const CONNECTION_CHROME_INTERVAL_MS = 200;
@@ -132,6 +136,7 @@ const hudLabelEl = document.getElementById("hud-label");
 const gameStatsEl = document.querySelector("#game-overlay-bar .game-stats");
 
 const arcadeInput = createArcadeInput();
+const arcadeInput2 = createArcadeInput();
 const control = {
   generation: 0,
   lastSeq: -1,
@@ -143,6 +148,11 @@ const control = {
 
 let library = null;
 let view = "library";
+let replayHost = null;
+let p2pHost = null;
+let roomHost = null;
+let lastRoomState = null;
+let lastReplaySyncAt = 0;
 let paused = false;
 let currentGame = null; // { id, mod, instance, seed, inputLog, tick, ended, failed, finalState, best, isNewBest, lastState, error }
 let accumulator = 0;
@@ -164,11 +174,27 @@ let launchTipTimer = null;
 let connectionChromeSignature = "";
 let lastConnectionChromeUpdate = 0;
 
-// Remote controller state.
+// Remote controller state (seat 1 / P1).
 let remoteButtons = 0; // last physical bitmask from controller (for edge + release tracking)
 let remoteHeld = 0; // effective held mask
 let remoteSuppressedUntilRelease = false;
 let latchedMask = 0; // one-frame edge latch for diagnostics
+
+// Remote controller state (seat 2 / P2, optional 2P games).
+let remote2Buttons = 0;
+let remote2Held = 0;
+let remote2SuppressedUntilRelease = false;
+const control2 = {
+  generation: 0,
+  lastSeq: -1,
+  active: false,
+  silent: false,
+  lastActivity: 0,
+};
+const p2pControllerState = {
+  1: { open: false, state: "idle" },
+  2: { open: false, state: "idle" },
+};
 
 // Local keyboard state.
 const localDown = new Set();
@@ -240,6 +266,93 @@ function effectiveTouchHeld() {
   return touchSuppressedUntilRelease ? 0 : touchRawMask;
 }
 
+function supportsTwoPlayer(gameId) {
+  return TWO_PLAYER_GAME_IDS.has(gameId);
+}
+
+function p2pLinkOpen(seat) {
+  return Boolean(p2pControllerState[seat] && p2pControllerState[seat].open);
+}
+
+function seat2IsConnected(now = performance.now()) {
+  if (p2pLinkOpen(2)) return true;
+  if (!control2.active || control2.silent) return false;
+  return now - control2.lastActivity <= DISCONNECT_TIMEOUT_MS;
+}
+
+function syncSeat2Input() {
+  if (!arcadeInput2) return;
+  if (gameIsRunning() && seat2IsConnected()) {
+    arcadeInput2.setHeld(remote2Held & BUTTON_MASK);
+  } else {
+    arcadeInput2.clear();
+  }
+}
+
+function applyRemote2HeldMask(next) {
+  if (remote2SuppressedUntilRelease) {
+    if (next === 0) {
+      remote2SuppressedUntilRelease = false;
+      remote2Held = 0;
+    } else {
+      remote2Held = 0;
+    }
+    return;
+  }
+  remote2Held = next & BUTTON_MASK;
+}
+
+function resetSeat2PhysicalInput({ suppress = false } = {}) {
+  remote2Buttons = 0;
+  remote2Held = 0;
+  remote2SuppressedUntilRelease = suppress ? false : false;
+  arcadeInput2.clear();
+}
+
+function clearSeat2ForBlurOrVisibility() {
+  remote2Buttons = 0;
+  remote2Held = 0;
+  remote2SuppressedUntilRelease = false;
+  arcadeInput2.clear();
+  syncSeat2Input();
+}
+
+function handleSeat2Input(seq, buttons, now = performance.now()) {
+  if (!Number.isInteger(seq) || !Number.isInteger(buttons)) return false;
+  if (!control2.active || control2.silent) {
+    control2.active = true;
+    control2.silent = false;
+    ensureReplayPlayerCountForSeat2();
+  }
+  control2.lastActivity = now;
+  if (seq <= control2.lastSeq) return false;
+  control2.lastSeq = seq;
+  const next = buttons & BUTTON_MASK;
+  const previous = remote2Buttons;
+  remote2Buttons = next;
+  if (next !== previous) noteGameActivity();
+  if (pairingOpen) {
+    remote2Held = 0;
+    remote2SuppressedUntilRelease = next !== 0;
+    arcadeInput2.clear();
+    return true;
+  }
+  // Seat 2 is gameplay-only: it never drives shell menus/pause/home edges.
+  applyRemote2HeldMask(next);
+  syncSeat2Input();
+  return true;
+}
+
+function noteSeat2ControlActivity(now = performance.now()) {
+  if (!control2.active && !control2.silent) return false;
+  if (control2.silent) {
+    control2.silent = false;
+    control2.active = true;
+  }
+  control2.lastActivity = now;
+  return true;
+}
+
 function gameIsRunning() {
   return Boolean(
     view === "game" &&
@@ -267,10 +380,13 @@ function syncArcadeInput() {
 function suppressInputsUntilRelease() {
   remoteHeld = 0;
   remoteSuppressedUntilRelease = remoteButtons !== 0;
+  remote2Held = 0;
+  remote2SuppressedUntilRelease = remote2Buttons !== 0;
   localSuppressedUntilRelease = localDown.size > 0;
   touchSuppressedUntilRelease = touchRawMask !== 0;
   latchedMask = 0;
   arcadeInput.clear();
+  arcadeInput2.clear();
 }
 
 function clearTouchInputs() {
@@ -329,6 +445,81 @@ function sendGameProfile(gameId = null) {
 
 function currentProfileId() {
   return view === "game" && currentGame ? currentGame.id : LIBRARY_GAME_ID;
+}
+
+function currentRoomConfig() {
+  const gameId = currentProfileId();
+  return {
+    maxControllers: view === "game" && currentGame && supportsTwoPlayer(currentGame.id) ? 2 : 1,
+    gameId,
+    allowSpectators: view === "game",
+  };
+}
+
+function syncRoomConfig() {
+  try {
+    const connection = getDisplayConnection();
+    if (!connection || typeof connection.setRoomConfig !== "function") return false;
+    const sent = connection.setRoomConfig(currentRoomConfig());
+    updateRoomUi();
+    return sent;
+  } catch {
+    return false;
+  }
+}
+
+function updateRoomUi() {
+  if (!roomHost) return;
+  try {
+    const connection = getDisplayConnection();
+    roomHost.update({
+      connection: connection?.getSnapshot?.() || null,
+      room: lastRoomState,
+      gameId: view === "game" && currentGame ? currentGame.id : null,
+      view,
+      p2p: p2pHost?.getSnapshot?.() || null,
+    });
+  } catch {
+    // Room UI is best-effort and must never break gameplay.
+  }
+}
+
+function broadcastLateJoin() {
+  if (!replayHost || !p2pHost) return 0;
+  const payload = replayHost.buildLateJoinPayload();
+  if (!payload) return 0;
+  // Every direct child receives the full log in the late-join payload, so any
+  // pending incremental events are now covered and can be discarded.
+  replayHost.discardPending();
+  return p2pHost.broadcastLateJoin(payload);
+}
+
+function ensureReplayPlayerCountForSeat2() {
+  if (!replayHost || !currentGame || !supportsTwoPlayer(currentGame.id)) return false;
+  if (!replayHost.currentLog) return false;
+  if (replayHost.currentLog.playerCount === 2) return false;
+  if (!replayHost.setPlayerCount(2)) return false;
+  broadcastLateJoin();
+  return true;
+}
+
+function replayRecordCommand(kind, payload = {}) {
+  if (!replayHost || !currentGame || !replayHost.currentLog) return null;
+  const tick = Math.max(0, currentGame.tick || 0);
+  return replayHost.recordCommand(kind, payload, tick);
+}
+
+function startReplaySession({ gameId, seed, progress, checkpoint, playerCount = 1 }) {
+  if (!replayHost) return;
+  replayHost.launch({
+    gameId,
+    seed,
+    progress: progress ?? null,
+    checkpoint: checkpoint ?? null,
+    playerCount,
+  });
+  lastReplaySyncAt = 0;
+  broadcastLateJoin();
 }
 
 function playUiSound(name) {
@@ -529,6 +720,7 @@ function updateConnectionChrome(force = false) {
   const now = performance.now();
   if (!force && now - lastConnectionChromeUpdate < CONNECTION_CHROME_INTERVAL_MS) return;
   lastConnectionChromeUpdate = now;
+  updateRoomUi();
   const info = computeConnectionChrome();
   const signature = `${info.state}|${info.libraryText}|${info.gameText}`;
   if (signature === connectionChromeSignature) return;
@@ -956,6 +1148,8 @@ function stopCurrentGame() {
   const game = currentGame;
   persistCheckpoint();
   currentGame = null;
+  if (replayHost) replayHost.clear();
+  lastReplaySyncAt = 0;
   accumulator = 0;
   paused = false;
   arcadeInput.clear();
@@ -1113,6 +1307,7 @@ function pauseGame() {
   suppressInputsUntilRelease();
   clearTouchInputs();
   syncArcadeInput();
+  syncSeat2Input();
   updateOverlays();
   playUiSound("pause");
   return true;
@@ -1127,6 +1322,7 @@ function resumeGame() {
   suppressInputsUntilRelease();
   clearTouchInputs();
   syncArcadeInput();
+  syncSeat2Input();
   updateOverlays();
   playUiSound("resume");
   requestWakeLock();
@@ -1154,6 +1350,7 @@ function startRunFromTitle() {
     handleRuntimeError(error, "startRun");
     return false;
   }
+  replayRecordCommand("startRun", {});
   suppressInputsUntilRelease();
   clearTouchInputs();
   syncArcadeInput();
@@ -1175,18 +1372,19 @@ function retryGame() {
   const seed = freshSeed(previousSeed);
   const checkpoint = readCheckpointSafe(currentGame.instance) || loadCampaignCheckpoint(id);
   const progress = loadProgress(id);
+  const resetOptions = { skipTitle: true, checkpoint, progress };
   try {
     if (typeof currentGame.instance.reset !== "function") throw new Error("Cartridge has no reset()");
-    currentGame.instance.reset(seed, { skipTitle: true, checkpoint, progress });
+    currentGame.instance.reset(seed, resetOptions);
   } catch (error) {
     console.warn(`[arcade] retry failed for ${id}`, error);
     showToast("Could not restart the cartridge", 2200);
     return false;
   }
+  const retryReplayTick = Math.max(0, currentGame.tick || 0);
   currentGame.seed = seed;
   currentGame.progress = progress;
   currentGame.inputLog = [];
-  currentGame.tick = 0;
   currentGame.ended = false;
   currentGame.failed = false;
   currentGame.finalState = null;
@@ -1197,6 +1395,13 @@ function retryGame() {
   currentGame.error = null;
   currentGame.chromeState = null;
   currentGame.lastCheckpointJson = null;
+  if (replayHost && replayHost.currentLog) {
+    replayHost.recordCommand(
+      "reset",
+      { seed, options: resetOptions },
+      retryReplayTick,
+    );
+  }
   paused = false;
   accumulator = 0;
   lastFrameTime = performance.now();
@@ -1216,6 +1421,8 @@ function retryGame() {
   if (currentGame && !currentGame.ended) showLaunchTip();
   else hideLaunchTip();
   sendGameProfile(id);
+  syncRoomConfig();
+  updateRoomUi();
   playUiSound("launch");
   requestWakeLock();
   return true;
@@ -1239,6 +1446,8 @@ function goHome() {
   if (mobilePad) mobilePad.setProfile(ARCADE_LIBRARY.controller, LIBRARY_GAME_ID);
   updateNativeGamepad();
   updateUrlGame(null);
+  syncRoomConfig();
+  updateRoomUi();
   return true;
 }
 
@@ -1342,6 +1551,15 @@ async function launchGame(id, options = {}) {
   updateOverlays();
   hideLaunchTip({ instant: true });
   sendGameProfile(id);
+  syncRoomConfig();
+  startReplaySession({
+    gameId: id,
+    seed,
+    progress,
+    checkpoint,
+    playerCount: supportsTwoPlayer(id) && seat2IsConnected() ? 2 : 1,
+  });
+  updateRoomUi();
   updateUrlGame(id);
   playUiSound("launch");
   requestWakeLock();
@@ -1643,12 +1861,15 @@ function markerLost({ silent = false, now = performance.now() } = {}) {
   control.lastActivity = now;
   remoteHeld = 0;
   remoteSuppressedUntilRelease = remoteButtons !== 0;
+  remote2Held = 0;
+  remote2SuppressedUntilRelease = remote2Buttons !== 0;
   localSuppressedUntilRelease = localDown.size > 0;
   touchRawMask = 0;
   touchSuppressedUntilRelease = false;
   mobilePad?.clear?.();
   latchedMask = 0;
   arcadeInput.clear();
+  arcadeInput2.clear();
   if (
     view === "game" &&
     currentGame &&
@@ -1663,6 +1884,90 @@ function markerLost({ silent = false, now = performance.now() } = {}) {
     }
   }
   updateOverlays();
+}
+
+function handleControllerLinkEvent(seat, state, metrics = {}) {
+  if (seat !== 1 && seat !== 2) return;
+  const prev = p2pControllerState[seat] || { open: false, state: "idle" };
+  let open;
+  if (metrics && typeof metrics.open === "boolean") open = metrics.open;
+  else if (state === "open") open = true;
+  else if (state === "closed" || state === "unavailable") open = false;
+  else if (metrics && typeof metrics.state === "string") {
+    open = metrics.state === "open" || metrics.state === "connected";
+  } else open = Boolean(prev.open);
+  p2pControllerState[seat] = {
+    ...prev,
+    open,
+    state: state || prev.state || "state",
+    rttMs: Number.isFinite(metrics?.rttMs) ? metrics.rttMs : prev.rttMs,
+    health: metrics?.health || prev.health || "ok",
+    bufferedAmount: Number.isFinite(metrics?.bufferedAmount) ? metrics.bufferedAmount : prev.bufferedAmount,
+  };
+  const now = performance.now();
+  if (open) {
+    if (seat === 1) {
+      if (!control.active) {
+        control.active = true;
+        control.silent = false;
+      }
+      control.lastActivity = now;
+      if (control.silent) {
+        control.silent = false;
+        updateOverlays();
+      }
+    } else {
+      control2.active = true;
+      control2.silent = false;
+      control2.lastActivity = now;
+      ensureReplayPlayerCountForSeat2();
+    }
+  } else if (state === "closed" || state === "unavailable") {
+    if (seat === 2) {
+      // Clear stuck P2 held state; if fallback Worker input arrives it
+      // re-activates normally, otherwise silence clears the seat.
+      resetSeat2PhysicalInput();
+      syncSeat2Input();
+    }
+  }
+  updateRoomUi();
+}
+
+function initMultiplayer() {
+  replayHost = createReplayHost({
+    onBatch: (bytes) => {
+      if (p2pHost) p2pHost.broadcastBinary(bytes);
+    },
+    onControl: (message) => {
+      if (p2pHost) p2pHost.broadcastJSON(message);
+    },
+  });
+  p2pHost = createP2PHost({
+    selfId: "display",
+    sendSignal: (to, data) => {
+      try {
+        const connection = getDisplayConnection();
+        return connection?.send?.({ type: "signal", to, data }) === true;
+      } catch {
+        return false;
+      }
+    },
+    getLateJoinPayload: () => replayHost?.buildLateJoinPayload() || null,
+    onControllerInput: (seat, seq, buttons, kind) => {
+      const now = performance.now();
+      if (kind === "home") {
+        triggerHome("remote");
+        return;
+      }
+      adapter.handleInput(seq, buttons, now, seat);
+    },
+    onControllerLink: (seat, state, metrics) => {
+      handleControllerLinkEvent(seat, state, metrics);
+    },
+  });
+  roomHost = createRoomHost({
+    onNeedPair: () => openPairingOverlay(),
+  });
 }
 
 const adapter = {
@@ -1688,6 +1993,23 @@ const adapter = {
     };
   },
 
+  getSeat2State() {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    return {
+      generation: control2.generation,
+      lastSeq: control2.lastSeq,
+      active: control2.active,
+      connected: seat2IsConnected(now),
+      silent: control2.silent,
+      held: remote2Held & BUTTON_MASK,
+      remoteHeld: remote2Held & BUTTON_MASK,
+      linkOpen: p2pLinkOpen(2),
+      lastActivity: control2.lastActivity,
+      lastActivityAgeMs: Math.max(0, now - control2.lastActivity),
+      supportsTwoPlayer: Boolean(currentGame && supportsTwoPlayer(currentGame.id)),
+    };
+  },
+
   controllerConnected(now = performance.now()) {
     control.generation += 1;
     control.lastSeq = -1;
@@ -1704,6 +2026,7 @@ const adapter = {
     mobilePad?.clear?.();
     latchedMask = 0;
     arcadeInput.clear();
+    syncSeat2Input();
     updateOverlays();
     sendGameProfile(currentProfileId());
     return true;
@@ -1751,7 +2074,35 @@ const adapter = {
     return wasActive;
   },
 
-  handleInput(seq, buttons, now = performance.now()) {
+  controller2Connected(now = performance.now()) {
+    control2.generation += 1;
+    control2.lastSeq = -1;
+    control2.active = true;
+    control2.silent = false;
+    control2.lastActivity = now;
+    remote2Buttons = 0;
+    remote2Held = 0;
+    remote2SuppressedUntilRelease = false;
+    arcadeInput2.clear();
+    ensureReplayPlayerCountForSeat2();
+    syncSeat2Input();
+    updateRoomUi();
+    return true;
+  },
+
+  controller2Disconnected(now = performance.now()) {
+    const wasActive = control2.active || control2.silent;
+    control2.active = false;
+    control2.silent = false;
+    control2.lastActivity = now;
+    resetSeat2PhysicalInput();
+    syncSeat2Input();
+    updateRoomUi();
+    return wasActive;
+  },
+
+  handleInput(seq, buttons, now = performance.now(), seat = 1) {
+    if (seat === 2) return handleSeat2Input(seq, buttons, now);
     if (!Number.isInteger(seq) || !Number.isInteger(buttons)) return false;
     if (!control.active && !control.silent) return false;
     if (control.silent) {
@@ -1798,19 +2149,64 @@ const adapter = {
     return true;
   },
 
+  noteSeat2Activity(now = performance.now()) {
+    const changed = noteSeat2ControlActivity(now);
+    if (changed) syncSeat2Input();
+    return changed;
+  },
+
   checkSilence(now = performance.now()) {
-    if (!control.active || control.silent) return false;
-    if (now - control.lastActivity <= DISCONNECT_TIMEOUT_MS) return false;
-    markerLost({ silent: true, now });
-    return true;
+    let p1Lost = false;
+    if (control.active && !control.silent) {
+      if (p2pLinkOpen(1)) {
+        // An open controller P2P link (and its pings/metrics) keeps P1 live
+        // even when no Worker input frames are arriving.
+        control.lastActivity = now;
+      } else if (now - control.lastActivity > DISCONNECT_TIMEOUT_MS) {
+        markerLost({ silent: true, now });
+        p1Lost = true;
+      }
+    }
+    if (control2.active && !control2.silent) {
+      if (p2pLinkOpen(2)) {
+        control2.lastActivity = now;
+      } else if (now - control2.lastActivity > DISCONNECT_TIMEOUT_MS) {
+        control2.active = false;
+        control2.silent = true;
+        resetSeat2PhysicalInput();
+        syncSeat2Input();
+        updateRoomUi();
+      }
+    }
+    return p1Lost;
   },
 
   afterFrame() {
     latchedMask = 0;
   },
 
-  onHome() {
-    triggerHome("remote");
+  onHome(seat = 1) {
+    triggerHome(seat === 2 ? "remote" : "remote");
+  },
+
+  onRoom(room) {
+    lastRoomState = room || null;
+    if (p2pHost) p2pHost.updateRoomFrame(room || null);
+    updateRoomUi();
+  },
+
+  onSignal(from, data) {
+    if (p2pHost) p2pHost.handleSignal(from, data);
+  },
+
+  onConnectionReady(connection) {
+    // Push any already-pending room config; connection buffers until open.
+    try {
+      connection?.setRoomConfig?.(currentRoomConfig());
+    } catch {
+      // Ignore configuration errors before a socket exists.
+    }
+    updateRoomUi();
   },
 
   onPairingOpenChange(open) {
@@ -1818,6 +2214,9 @@ const adapter = {
     if (pairingOpen) {
       remoteHeld = 0;
       remoteSuppressedUntilRelease = remoteButtons !== 0;
+      remote2Held = 0;
+      remote2SuppressedUntilRelease = remote2Buttons !== 0;
+      arcadeInput2.clear();
       localSuppressedUntilRelease = localDown.size > 0;
       touchRawMask = 0;
       touchSuppressedUntilRelease = false;
@@ -1838,14 +2237,18 @@ const adapter = {
     } else {
       remoteHeld = 0;
       remoteSuppressedUntilRelease = remoteButtons !== 0;
+      remote2Held = 0;
+      remote2SuppressedUntilRelease = remote2Buttons !== 0;
       localSuppressedUntilRelease = localDown.size > 0;
       touchRawMask = 0;
       touchSuppressedUntilRelease = false;
       mobilePad?.clear?.();
       latchedMask = 0;
       arcadeInput.clear();
+      arcadeInput2.clear();
     }
     syncArcadeInput();
+    syncSeat2Input();
     updateOverlays();
   },
 
@@ -1940,6 +2343,33 @@ const adapter = {
 // QA / test hook
 // ---------------------------------------------------------------------------
 
+function buildRoomSummary() {
+  let snap = null;
+  try {
+    snap = getDisplayConnection()?.getSnapshot?.() || null;
+  } catch {
+    snap = null;
+  }
+  const room = lastRoomState || snap?.room || null;
+  const participants = room && Array.isArray(room.participants) ? room.participants : [];
+  const spectators = participants.filter((p) => p.role === "spectator");
+  return {
+    code: snap?.code || "",
+    phase: snap?.phase || "idle",
+    gameId: currentProfileId(),
+    config: currentRoomConfig(),
+    participants: participants.map((p) => ({ id: p.id, role: p.role, seat: p.seat ?? null })),
+    participantCount: participants.length,
+    spectatorCount: spectators.length,
+    spectatorIds: spectators.map((p) => p.id),
+    maxParticipants: room?.maxParticipants || 14,
+    maxControllers: room?.maxControllers || currentRoomConfig().maxControllers,
+    seat2Connected: Boolean(snap?.seat2Connected),
+    p2p: p2pHost?.getSnapshot?.() || null,
+    invites: roomHost?.getInvites?.() || { code: "", watchUrl: "", p2Url: "" },
+  };
+}
+
 function buildPublicState() {
   const lib = library ? library.getState() : null;
   const gameSnap = adapter.getGameSnapshot();
@@ -1993,6 +2423,9 @@ function buildPublicState() {
     connection,
     library: lib,
     remote: adapter.getRemoteState(),
+    p2: adapter.getSeat2State(),
+    room: buildRoomSummary(),
+    replay: replayHost?.summary?.() || null,
     touchMode: Boolean(touchMode),
     touchHeld: effectiveTouchHeld(),
     inputHeld: (remoteHeld | effectiveLocalHeld() | effectiveTouchHeld()) & BUTTON_MASK,
@@ -2049,6 +2482,21 @@ function exposeArcadeTestHook() {
     getRemoteState: () => adapter.getRemoteState(),
     getGame: () => adapter.getGameSnapshot(),
     getConnection: () => getDisplayConnection()?.getSnapshot?.() || null,
+    getRoom: () => buildRoomSummary(),
+    getReplay: () => replayHost?.summary?.() || null,
+    getP2P: () => p2pHost?.getSnapshot?.() || null,
+    getSpectatorTree: () => p2pHost?.snapshotTopology?.() || null,
+    getP2State: () => adapter.getSeat2State(),
+    getP2: () => adapter.getSeat2State(),
+    simulateP2Input: (seq, buttons) => adapter.handleInput(seq, buttons, performance.now(), 2),
+    openRoom: () => {
+      if (roomHost) roomHost.setOpen(true);
+      return Boolean(roomHost?.isOpen?.());
+    },
+    closeRoom: () => {
+      if (roomHost) roomHost.setOpen(false);
+      return Boolean(roomHost?.isOpen?.());
+    },
     getProgress: (gameId) => loadProgress(gameId),
     openLeaderboard: () => (library ? library.openLeaderboard() : false),
     closeLeaderboard: () => (library ? library.closeLeaderboard() : false),
@@ -2088,18 +2536,55 @@ function frameLoop(now) {
           !currentGame.failed &&
           !pairingOpen
         ) {
-          const inputFrame = arcadeInput.snapshot();
-          currentGame.tick = (currentGame.tick || 0) + 1;
+          syncSeat2Input();
+          const tick = Math.max(0, currentGame.tick || 0);
+          currentGame.tick = tick + 1;
+          const p1Frame = arcadeInput.snapshot();
+          let p2Frame = null;
+          if (supportsTwoPlayer(currentGame.id) && seat2IsConnected()) {
+            p2Frame = arcadeInput2.snapshot();
+          } else {
+            arcadeInput2.clear();
+          }
+          const inputFrame = p2Frame
+            ? Object.freeze({
+                held: p1Frame.held,
+                pressed: p1Frame.pressed,
+                released: p1Frame.released,
+                active: p1Frame.active,
+                down: p1Frame.down,
+                hit: p1Frame.hit,
+                axisX: p1Frame.axisX,
+                axisY: p1Frame.axisY,
+                p2: p2Frame,
+              })
+            : p1Frame;
           if (
-            (inputFrame.held | inputFrame.pressed | inputFrame.released) !== 0 &&
+            (p1Frame.held | p1Frame.pressed | p1Frame.released) !== 0 &&
             currentGame.inputLog.length < INPUT_LOG_LIMIT
           ) {
             currentGame.inputLog.push({
-              tick: currentGame.tick,
-              held: inputFrame.held,
-              pressed: inputFrame.pressed,
-              released: inputFrame.released,
+              tick,
+              held: p1Frame.held,
+              pressed: p1Frame.pressed,
+              released: p1Frame.released,
             });
+          }
+          if (
+            p2Frame &&
+            (p2Frame.held | p2Frame.pressed | p2Frame.released) !== 0 &&
+            currentGame.inputLog.length < INPUT_LOG_LIMIT
+          ) {
+            currentGame.inputLog.push({
+              tick,
+              player: 2,
+              held: p2Frame.held,
+              pressed: p2Frame.pressed,
+              released: p2Frame.released,
+            });
+          }
+          if (replayHost && replayHost.currentLog) {
+            replayHost.recordInputs(tick, p1Frame, p2Frame);
           }
           try {
             currentGame.instance.update(inputFrame, FIXED_DT);
@@ -2153,6 +2638,21 @@ function frameLoop(now) {
       }
     }
   }
+  if (replayHost) {
+    replayHost.flush(t, false);
+    if (view === "game" && currentGame && replayHost.currentLog && t - lastReplaySyncAt >= 1000) {
+      lastReplaySyncAt = t;
+      let syncState = currentGame.lastState || null;
+      if ((!syncState || typeof syncState !== "object") && !currentGame.failed) {
+        syncState = readGameStateSafe();
+      }
+      if (syncState && typeof syncState === "object") {
+        const lastTick = Math.max(0, (currentGame.tick || 1) - 1);
+        replayHost.maybeSync(t, lastTick, syncState, { force: true });
+      }
+    }
+  }
+  if (p2pHost) p2pHost.tick(Date.now());
   displaySessionAfterRender(t);
 }
 
@@ -2298,11 +2798,13 @@ function bindUi() {
       localSuppressedUntilRelease = false;
     }
     clearTouchInputs();
+    clearSeat2ForBlurOrVisibility();
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       persistCheckpoint();
       clearTouchInputs();
+      clearSeat2ForBlurOrVisibility();
       releaseWakeLock();
     } else if (document.visibilityState === "visible") {
       requestWakeLock();
@@ -2393,11 +2895,14 @@ async function init() {
   updateOverlays();
   exposeArcadeTestHook();
 
+  initMultiplayer();
   initDisplaySession({
     gameId: LIBRARY_GAME_ID,
     adapter,
     shouldIgnoreShortcut: (event) => isTypingTarget(event.target),
   });
+  syncRoomConfig();
+  updateRoomUi();
 
   updateConnectionChrome(true);
   lastFrameTime = performance.now();

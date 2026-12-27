@@ -2292,3 +2292,211 @@ body.arcade-playing .stage-area {
     scroll-behavior: auto !important;
   }
 }
+
+/* Compact in-game Room / P2P invite panel -------------------------------- */
+
+.room-btn {
+  position: relative;
+}
+
+.room-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(61, 242, 200, 0.18);
+  border: 1px solid rgba(61, 242, 200, 0.45);
+  color: #9ff3e4;
+  font: 800 9px/1 var(--mono);
+}
+
+.room-count-badge[hidden] {
+  display: none;
+}
+
+.room-panel {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 54px);
+  right: max(10px, calc((100vw - 1040px) / 2));
+  z-index: 44;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(350px, calc(100vw - 20px));
+  max-height: calc(100dvh - 70px);
+  overflow: auto;
+  padding: 11px 12px;
+  border: 1px solid rgba(165, 194, 255, 0.24);
+  border-radius: 12px;
+  background: rgba(4, 7, 15, 0.94);
+  color: var(--text);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.room-panel[hidden],
+.room-invite[hidden] {
+  display: none;
+}
+
+.room-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.room-panel-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.room-panel-title strong {
+  font: 800 13px/1.2 var(--sans);
+}
+
+.room-panel-kicker {
+  color: var(--teal);
+  font: 800 8.5px/1.2 var(--mono);
+  letter-spacing: 0.12em;
+}
+
+.room-close-btn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font: 800 16px/1 var(--sans);
+  cursor: pointer;
+}
+
+.room-panel-status,
+.room-counts,
+.room-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font: 600 10.5px/1.35 var(--mono);
+}
+
+.room-counts {
+  color: #9ff3e4;
+}
+
+.room-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.room-label {
+  color: var(--text-faint);
+  font: 700 9px/1 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.room-code {
+  flex: 1 1 auto;
+  color: var(--text);
+  font: 800 15px/1 var(--mono);
+  letter-spacing: 0.14em;
+}
+
+.room-copy-btn {
+  flex: none;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font: 700 10px/1.1 var(--sans);
+  cursor: pointer;
+}
+
+.room-copy-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.room-invite {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.room-invite label {
+  color: var(--text-muted);
+  font: 700 9.5px/1.2 var(--mono);
+  letter-spacing: 0.04em;
+}
+
+.room-invite-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.room-invite-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(9, 14, 29, 0.86);
+  color: var(--text);
+  font: 600 10px/1.2 var(--mono);
+}
+
+.room-panel-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.room-qr {
+  flex: none;
+  width: 84px;
+  height: 84px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.room-qr:empty {
+  display: none;
+}
+
+.room-qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.room-qr-fallback {
+  color: #111;
+  font: 700 8px/1.2 var(--mono);
+  text-align: center;
+  padding: 8px 2px;
+}
+
+@media (max-width: 520px) {
+  .room-panel {
+    right: 6px;
+    top: calc(env(safe-area-inset-top, 0px) + 50px);
+  }
+}

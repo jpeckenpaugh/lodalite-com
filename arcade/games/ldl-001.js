@@ -1291,6 +1291,17 @@ function downBit(input, bit) {
   return false;
 }
 
+function validSecondPlayerInput(input) {
+  const p2 = input && typeof input === "object" ? input.p2 : null;
+  if (!p2 || typeof p2 !== "object" || Array.isArray(p2)) return null;
+  const hasFn =
+    typeof p2.axisY === "function" ||
+    typeof p2.hit === "function" ||
+    typeof p2.down === "function";
+  const hasHeld = typeof p2.held === "number" && Number.isFinite(p2.held);
+  return hasFn || hasHeld ? p2 : null;
+}
+
 function clampInt(v, lo, hi) {
   const n = Number.isFinite(v) ? Math.floor(v) : lo;
   return Math.max(lo, Math.min(hi, n));
@@ -1414,9 +1425,13 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
   let stageSnapshot = null;
   let titleChoice = "new";
   let titleTierKey = "easy";
+  let twoPlayer = false;
+  let p2Frame = null;
 
   let charge = 0;
   let chargeFlash = 0;
+  let p2Charge = 0;
+  let p2ChargeFlash = 0;
   let phaseIndex = 0;
   let cpuSpeedMul = 1;
   let gateSpeedMul = 1;
@@ -1429,8 +1444,13 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
   let playerY = H / 2;
   let cpuY = H / 2;
   let cpuAimY = H / 2;
+  let p2Y = H / 2;
   let pulseTimer = 0;
   let pulseCooldown = 0;
+  let p2PulseTimer = 0;
+  let p2PulseCooldown = 0;
+  let p2GateCooldown = 0;
+  let p2FocusCooldown = 0;
   let gateCooldown = 0;
   let cpuSmashTimer = 0;
   let cpuSmashCooldown = 0;
@@ -1570,6 +1590,24 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     return wideTimer > 0 ? WIDE_H : PADDLE_H;
   }
 
+  function p2PaddleHeight() {
+    return p2PulseTimer > 0 ? PULSE_H : PADDLE_H;
+  }
+
+  function shiftGate(target) {
+    let nearest = 0;
+    let bestY = Infinity;
+    for (let i = 0; i < target.lanes.length; i += 1) {
+      const d = Math.abs(target.lanes[i] - target.y);
+      if (d < bestY) {
+        bestY = d;
+        nearest = i;
+      }
+    }
+    target.y = target.lanes[(nearest + 1) % target.lanes.length];
+    target.dir = -target.dir;
+  }
+
   function predictBallY(targetX) {
     if (ball.vx >= 0) return ball.y;
     const minY = TOP + BALL_R;
@@ -1618,6 +1656,49 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
         const gx = g.x + GATE_W * 0.5;
         if (gx >= startX) continue;
         const yAt = ball.y + slope * (startX - gx);
+        if (yAt < TOP + BALL_R || yAt > BOTTOM - BALL_R) {
+          hits += 2;
+          continue;
+        }
+        if (Math.abs(yAt - g.y) < g.half + BALL_R + 1) hits += 1;
+      }
+      const dist = Math.abs(aimY - ball.y);
+      if (hits < bestHits || (hits === bestHits && dist < bestDist)) {
+        bestHits = hits;
+        bestDist = dist;
+        best = aimY;
+      }
+    }
+    return best;
+  }
+
+  function findChargeAimYLeft() {
+    if (gates.length === 0) return null;
+    let target = gates[0];
+    for (const g of gates) {
+      if (g.x < target.x) target = g;
+    }
+    const margin = 3 + Math.min(8, 2 * tuning.bonusMul);
+    const startX = CPU_X + PADDLE_W + BALL_R;
+    const minY = TOP + BALL_R + 4;
+    const maxY = BOTTOM - BALL_R - 4;
+    const clear = target.half + BALL_R + margin;
+    const candidates = [
+      clamp(target.y - clear, minY, maxY),
+      clamp(target.y + clear, minY, maxY),
+      openYForGate(target, ball.y, 4),
+    ];
+    let best = null;
+    let bestHits = Infinity;
+    let bestDist = Infinity;
+    const denom = Math.max(1, target.x - startX);
+    for (const aimY of candidates) {
+      const slope = (aimY - ball.y) / denom;
+      let hits = 0;
+      for (const g of gates) {
+        const gx = g.x + GATE_W * 0.5;
+        if (gx <= startX) continue;
+        const yAt = ball.y + slope * (gx - startX);
         if (yAt < TOP + BALL_R || yAt > BOTTOM - BALL_R) {
           hits += 2;
           continue;
@@ -1688,9 +1769,16 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     playerY = H / 2;
     cpuY = H / 2;
     cpuAimY = H / 2;
+    p2Y = H / 2;
     twinY = H / 2;
     pulseTimer = 0;
     pulseCooldown = 0;
+    p2PulseTimer = 0;
+    p2PulseCooldown = 0;
+    p2GateCooldown = 0;
+    p2FocusCooldown = 0;
+    p2Charge = 0;
+    p2ChargeFlash = 0;
     gateCooldown = 0;
     cpuSmashTimer = 0;
     cpuSmashCooldown = 0;
@@ -1815,19 +1903,21 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
         ? `CYCLE ${cycle} - W${cf.world}-${cf.stage} (${cf.worldName})`
         : `WORLD ${cf.world} - STAGE ${cf.stage}`;
       bannerTitle = cf.name;
-      bannerSub = cf.introStory;
-      bannerSub2 = `RESUME - FIRST TO ${cf.target}`;
+      bannerSub = twoPlayer ? `P1 RIGHT / P2 LEFT - ${cf.name}` : cf.introStory;
+      bannerSub2 = twoPlayer ? `2P VERSUS - FIRST TO ${cf.target}` : `RESUME - FIRST TO ${cf.target}`;
     } else {
       bannerKicker = cycle > 1
         ? `CYCLE ${cycle} - W${cf.world}-${cf.stage} (${cf.worldName})`
         : `WORLD ${cf.world} - STAGE ${cf.stage}  (${cf.worldName})`;
       bannerTitle = cf.name;
-      bannerSub = cf.introStory;
-      bannerSub2 = cf.focusTutorial
-        ? "B GATE  X CHARGE  Y FOCUS (OPTIONAL)"
-        : cf.tutorial
-          ? "B SHIFTS BARRIERS - HOLD X TO CHARGE (OPTIONAL)"
-          : `FIRST TO ${cf.target} - 3 RETRY CORES`;
+      bannerSub = twoPlayer ? `P1 RIGHT / P2 LEFT - ${cf.name}` : cf.introStory;
+      bannerSub2 = twoPlayer
+        ? `2P VERSUS - FIRST TO ${cf.target}`
+        : cf.focusTutorial
+          ? "B GATE  X CHARGE  Y FOCUS (OPTIONAL)"
+          : cf.tutorial
+            ? "B SHIFTS BARRIERS - HOLD X TO CHARGE (OPTIONAL)"
+            : `FIRST TO ${cf.target} - 3 RETRY CORES`;
     }
     writeStageSnapshot();
   }
@@ -1956,9 +2046,19 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     focusCooldown = 0;
     charge = 0;
     chargeFlash = 0;
+    p2Charge = 0;
+    p2ChargeFlash = 0;
+    p2Y = H / 2;
+    p2PulseTimer = 0;
+    p2PulseCooldown = 0;
+    p2GateCooldown = 0;
+    p2FocusCooldown = 0;
+    twoPlayer = false;
+    p2Frame = null;
     pointTimer = 0;
     pointTotal = 0;
     pointAfter = "serve";
+    clearKind = "stage";
     defeatTimer = 0;
     defeatTotal = 0;
     defeatMessage = "";
@@ -2015,17 +2115,32 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     phase = "point";
     pointScorer = who;
     pointAfter = "serve";
-    pointTotal = who === "player" ? POINT_WON_BEAT_TIME : POINT_LOST_BEAT_TIME;
-    pointTimer = pointTotal;
-    pointColor = who === "player" ? cf.palette.player : cf.palette.cpu;
-    if (who === "player") {
-      pointTitle = "POINT WON";
-      pointLine1 = `POINT WON - YOU ${playerScore} / ${cf.cpuShort} ${cpuScore}`;
-      pointLine2 = "GATE BREAKS - KEEP THE PULSE";
+    if (twoPlayer) {
+      pointTotal = who === "player" ? POINT_WON_BEAT_TIME : POINT_LOST_BEAT_TIME;
+      pointTimer = pointTotal;
+      pointColor = who === "player" ? cf.palette.player : cf.palette.cpu;
+      if (who === "player") {
+        pointTitle = "P1 POINT";
+        pointLine1 = `P1 SCORES - P1 ${playerScore} / P2 ${cpuScore}`;
+        pointLine2 = "GATE BREAKS - KEEP THE PULSE";
+      } else {
+        pointTitle = "P2 POINT";
+        pointLine1 = `P2 SCORES - P1 ${playerScore} / P2 ${cpuScore}`;
+        pointLine2 = "P2 TAKES THE RALLY";
+      }
     } else {
-      pointTitle = "POINT LOST";
-      pointLine1 = `CPU SCORES - YOU ${playerScore} / ${cf.cpuShort} ${cpuScore}`;
-      pointLine2 = "POINT LOST - GATE SHUT";
+      pointTotal = who === "player" ? POINT_WON_BEAT_TIME : POINT_LOST_BEAT_TIME;
+      pointTimer = pointTotal;
+      pointColor = who === "player" ? cf.palette.player : cf.palette.cpu;
+      if (who === "player") {
+        pointTitle = "POINT WON";
+        pointLine1 = `POINT WON - YOU ${playerScore} / ${cf.cpuShort} ${cpuScore}`;
+        pointLine2 = "GATE BREAKS - KEEP THE PULSE";
+      } else {
+        pointTitle = "POINT LOST";
+        pointLine1 = `CPU SCORES - YOU ${playerScore} / ${cf.cpuShort} ${cpuScore}`;
+        pointLine2 = "POINT LOST - GATE SHUT";
+      }
     }
     ball.vx = 0;
     ball.vy = 0;
@@ -2041,6 +2156,20 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     ball.vx = 0;
     ball.vy = 0;
     serveTimer = 0;
+    if (twoPlayer) {
+      phase = "clear";
+      clearKind = "duel";
+      clearTotal = CLEAR_STAGE_TIME;
+      clearTimer = clearTotal;
+      bannerKicker = "2P VERSUS - MATCH WON";
+      bannerTitle = "P1 WINS";
+      bannerSub = `P1 ${playerScore} - P2 ${cpuScore} - FIRST TO ${cf.target}`;
+      bannerSub2 = `P1 TAKES ${cf.name} IN ${cf.worldName}`;
+      bannerPrompt = "A / B TO FINISH";
+      bannerColor = cf.palette.player;
+      message = `2P VERSUS: P1 wins ${playerScore}-${cpuScore}!`;
+      return;
+    }
     if (level >= levels) {
       crownEarned = true;
       const crownAward = Math.round(CROWN_BONUS * tuning.scoreMul);
@@ -2089,6 +2218,19 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     ball.vx = 0;
     ball.vy = 0;
     serveTimer = 0;
+    if (twoPlayer) {
+      lives = 0;
+      phase = "defeat";
+      defeatTotal = DEFEAT_BEAT_TIME;
+      defeatTimer = defeatTotal;
+      defeatColor = cf.palette.cpu;
+      defeatTitle = "MATCH LOST";
+      defeatLine1 = `P2 WINS ${cpuScore} - P1 ${playerScore}`;
+      defeatLine2 = `FIRST TO ${cf.target} - ${cf.name}`;
+      defeatMessage = `2P VERSUS: P2 wins ${cpuScore}-${playerScore}.`;
+      clearKind = "duel";
+      return;
+    }
     if (lives <= 1) {
       lives = 0;
       // Final match defeat: hold a defeat beat before the result overlay.
@@ -2154,7 +2296,7 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     if (who === "player") {
       playerScore += 1;
       score += Math.round(100 * level * (surgeTimer > 0 ? 2 : 1) * tuning.scoreMul);
-      checkPhases();
+      if (!twoPlayer) checkPhases();
     } else {
       cpuScore += 1;
     }
@@ -2232,6 +2374,62 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
       score += bonus;
       bonusPoints += bonus;
       showToast(`CHARGE SHOT +${bonus}`, "#ffe66d", 1.1);
+    }
+  }
+
+  function returnFromP2(boosted) {
+    const cf = currentConfig();
+    const half = p2PaddleHeight() / 2;
+    const offset = clamp((ball.y - p2Y) / half, -1, 1);
+    let angle = offset * (boosted ? 1.04 : 0.92);
+    let spentCharge = 0;
+    if (p2Charge >= CHARGE_MIN) {
+      spentCharge = p2Charge;
+      p2Charge = 0;
+      p2ChargeFlash = 0.5;
+    }
+    const chargeSpeed =
+      spentCharge > 0 ? Math.round(28 * spentCharge * tuning.bonusMul) : 0;
+    const speedCap =
+      cf.maxBallSpeed + (spentCharge > 0 ? Math.round(18 * tuning.bonusMul) : 0);
+    ball.speed = Math.min(
+      speedCap,
+      ball.speed * cf.playerInc +
+        cf.playerAdd +
+        (boosted ? cf.pulseBoost : 0) +
+        chargeSpeed
+    );
+    if (spentCharge > 0 && gates.length > 0) {
+      let target = gates[0];
+      for (const g of gates) {
+        if (g.x < target.x) target = g;
+      }
+      const aimY = findChargeAimYLeft();
+      const dx = Math.abs(target.x - CPU_X);
+      const t = dx / Math.max(1, ball.speed);
+      if (t > 0.02) {
+        const destY = aimY !== null ? aimY : openYForGate(target, ball.y, 4);
+        const desiredVy = (destY - ball.y) / t;
+        angle = clamp(
+          Math.atan2(clamp(desiredVy, -ball.speed * 0.95, ball.speed * 0.95), ball.speed),
+          -0.98,
+          0.98
+        );
+      }
+    }
+    ball.x = CPU_X + PADDLE_W + BALL_R;
+    ball.vx = Math.cos(angle) * ball.speed;
+    ball.vy = Math.sin(angle) * ball.speed;
+    returns += 1;
+    runReturns += 1;
+    score += Math.round(5 * level * (surgeTimer > 0 ? 2 : 1) * tuning.scoreMul);
+    if (spentCharge > 0) {
+      const bonus = Math.round(
+        45 * level * spentCharge * tuning.bonusMul * tuning.scoreMul * (surgeTimer > 0 ? 2 : 1)
+      );
+      score += bonus;
+      bonusPoints += bonus;
+      showToast(`P2 CHARGE SHOT +${bonus}`, "#ffe66d", 1.1);
     }
   }
 
@@ -2373,6 +2571,11 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
 
     pulseTimer = Math.max(0, pulseTimer - step);
     pulseCooldown = Math.max(0, pulseCooldown - step);
+    p2PulseTimer = Math.max(0, p2PulseTimer - step);
+    p2PulseCooldown = Math.max(0, p2PulseCooldown - step);
+    p2GateCooldown = Math.max(0, p2GateCooldown - step);
+    p2FocusCooldown = Math.max(0, p2FocusCooldown - step);
+    p2ChargeFlash = Math.max(0, p2ChargeFlash - step);
     gateCooldown = Math.max(0, gateCooldown - step);
     cpuSmashTimer = Math.max(0, cpuSmashTimer - step);
     cpuSmashCooldown = Math.max(0, cpuSmashCooldown - step);
@@ -2413,35 +2616,33 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
 
     // Y focuses a short lane lock: barriers, drones, sweeps and vortex pull
     // pause while the ball slows slightly. Optional defense, never required.
-    if (hitBit(input, BUTTON_BITS.Y) && focusCooldown <= 0) {
+    if (
+      hitBit(input, BUTTON_BITS.Y) &&
+      focusCooldown <= 0 &&
+      (!twoPlayer || focusTimer <= 0)
+    ) {
       focusTimer = FOCUS_DURATION;
       focusCooldown = FOCUS_COOLDOWN;
-      showToast("FOCUS LOCK - LANE HELD", "#9ff3e4", 1.25);
+      showToast(twoPlayer ? "P1 FOCUS LOCK - LANE HELD" : "FOCUS LOCK - LANE HELD", "#9ff3e4", 1.25);
     }
 
-    // B cycles the nearest small barrier to the next lane.
+    // B cycles the nearest small barrier to the next lane. In 2P each player
+    // shifts the barrier nearest their own paddle; a barrier already shifted
+    // this tick is skipped for the second player so it never double-shifts.
+    let shiftedGate = null;
     if (hitBit(input, BUTTON_BITS.B) && gateCooldown <= 0 && gates.length > 0) {
       let target = gates[0];
       let bestX = Infinity;
       for (const g of gates) {
-        const d = Math.abs(g.x - ball.x);
+        const d = twoPlayer ? Math.abs(g.x - PLAYER_X) : Math.abs(g.x - ball.x);
         if (d < bestX) {
           bestX = d;
           target = g;
         }
       }
-      let nearest = 0;
-      let bestY = Infinity;
-      for (let i = 0; i < target.lanes.length; i += 1) {
-        const d = Math.abs(target.lanes[i] - target.y);
-        if (d < bestY) {
-          bestY = d;
-          nearest = i;
-        }
-      }
-      target.y = target.lanes[(nearest + 1) % target.lanes.length];
-      target.dir = -target.dir;
+      shiftGate(target);
       gateCooldown = 0.16;
+      shiftedGate = target;
     }
 
     // A activates the expanded Pulse parry.
@@ -2454,6 +2655,54 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
         const nearX = ball.x + BALL_R >= PLAYER_X - 30 && ball.x - BALL_R <= PLAYER_X + PADDLE_W;
         if (nearX && Math.abs(ball.y - playerY) <= half + 10) {
           returnFromPlayer(true);
+        }
+      }
+    }
+
+    // Local 2P: P2 drives the left paddle with the same movement, Pulse,
+    // Gate, Charge and Focus verbs; the CPU AI is completely inactive.
+    if (twoPlayer && p2Frame) {
+      const p2ay = readAxisY(p2Frame);
+      half = p2PaddleHeight() / 2;
+      p2Y = clamp(p2Y + p2ay * PLAYER_SPEED * step, TOP + half, BOTTOM - half);
+
+      if (downBit(p2Frame, BUTTON_BITS.X) && p2Charge < 1) {
+        p2Charge = Math.min(1, p2Charge + (step * tuning.bonusMul) / CHARGE_FILL_TIME);
+      }
+
+      if (hitBit(p2Frame, BUTTON_BITS.Y) && p2FocusCooldown <= 0 && focusTimer <= 0) {
+        focusTimer = FOCUS_DURATION;
+        p2FocusCooldown = FOCUS_COOLDOWN;
+        showToast("P2 FOCUS LOCK - LANE HELD", "#9ff3e4", 1.25);
+      }
+
+      if (hitBit(p2Frame, BUTTON_BITS.B) && p2GateCooldown <= 0 && gates.length > 0) {
+        let target = null;
+        let bestX = Infinity;
+        for (const g of gates) {
+          if (g === shiftedGate) continue;
+          const d = Math.abs(g.x - CPU_X);
+          if (d < bestX) {
+            bestX = d;
+            target = g;
+          }
+        }
+        if (target) {
+          shiftGate(target);
+          p2GateCooldown = 0.16;
+        }
+      }
+
+      if (hitBit(p2Frame, BUTTON_BITS.A) && p2PulseCooldown <= 0) {
+        p2PulseTimer = 0.3;
+        p2PulseCooldown = 0.95;
+        half = p2PaddleHeight() / 2;
+        p2Y = clamp(p2Y, TOP + half, BOTTOM - half);
+        if (serveTimer <= 0 && ball.vx < 0) {
+          const nearX = ball.x - BALL_R <= CPU_X + PADDLE_W + 30 && ball.x + BALL_R >= CPU_X;
+          if (nearX && Math.abs(ball.y - p2Y) <= half + 10) {
+            returnFromP2(true);
+          }
         }
       }
     }
@@ -2522,30 +2771,33 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     }
 
     // CPU tracks the ball with per-circuit skill, lag, and wobble, tightened
-    // by the current Cycle's aggregate enemy pressure.
-    const cpuPredict = Math.min(1, cf.cpuPredict + enemyScale.cpuPredict);
-    const cpuError = cf.cpuError * enemyScale.cpuError;
-    const cpuReact = Math.max(0.045, cf.cpuReact * enemyScale.cpuReact);
-    let cpuTarget = H / 2;
-    if (serveTimer <= 0) {
-      if (ball.vx < 0) {
-        const predicted = cpuPredict > 0 ? predictBallY(CPU_X + PADDLE_W) : ball.y;
-        cpuTarget = ball.y + (predicted - ball.y) * cpuPredict;
-        cpuTarget += Math.sin(animTime * (1.7 + level * 0.4) + level * 1.9) * cpuError;
-      } else {
-        cpuTarget = H / 2 + (ball.y - H / 2) * 0.22;
+    // by the current Cycle's aggregate enemy pressure. Disabled in 2P.
+    if (!twoPlayer) {
+      const cpuPredict = Math.min(1, cf.cpuPredict + enemyScale.cpuPredict);
+      const cpuError = cf.cpuError * enemyScale.cpuError;
+      const cpuReact = Math.max(0.045, cf.cpuReact * enemyScale.cpuReact);
+      let cpuTarget = H / 2;
+      if (serveTimer <= 0) {
+        if (ball.vx < 0) {
+          const predicted = cpuPredict > 0 ? predictBallY(CPU_X + PADDLE_W) : ball.y;
+          cpuTarget = ball.y + (predicted - ball.y) * cpuPredict;
+          cpuTarget += Math.sin(animTime * (1.7 + level * 0.4) + level * 1.9) * cpuError;
+        } else {
+          cpuTarget = H / 2 + (ball.y - H / 2) * 0.22;
+        }
       }
+      cpuAimY += (cpuTarget - cpuAimY) * Math.min(1, step / Math.max(0.02, cpuReact));
+      const cpuDiff = cpuAimY - cpuY;
+      const cpuSpeedNow = cf.cpuSpeed * cpuSpeedMul * enemyScale.cpuSpeed;
+      if (Math.abs(cpuDiff) > 2.5) {
+        cpuY += clamp(cpuDiff, -cpuSpeedNow * step, cpuSpeedNow * step);
+      }
+      cpuY = clamp(cpuY, TOP + PADDLE_H / 2, BOTTOM - PADDLE_H / 2);
     }
-    cpuAimY += (cpuTarget - cpuAimY) * Math.min(1, step / Math.max(0.02, cpuReact));
-    const cpuDiff = cpuAimY - cpuY;
-    const cpuSpeedNow = cf.cpuSpeed * cpuSpeedMul * enemyScale.cpuSpeed;
-    if (Math.abs(cpuDiff) > 2.5) {
-      cpuY += clamp(cpuDiff, -cpuSpeedNow * step, cpuSpeedNow * step);
-    }
-    cpuY = clamp(cpuY, TOP + PADDLE_H / 2, BOTTOM - PADDLE_H / 2);
 
-    // Drifting energy-cell pickups (spawn, move, paddle collect).
-    updatePickups(step, cf);
+    // Drifting energy-cell pickups (spawn, move, paddle collect). Powerups are
+    // disabled in 2P versus so neither side gets asymmetric pickup effects.
+    if (!twoPlayer) updatePickups(step, cf);
 
     // Serve wait or ball motion.
     if (serveTimer > 0) {
@@ -2788,8 +3040,19 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
       }
     }
 
-    // CPU paddle (left side) with champion ACE smash in the finals.
-    if (ball.vx < 0 && ball.x - BALL_R <= CPU_X + PADDLE_W && ball.x + BALL_R >= CPU_X) {
+    // Left paddle: CPU with champion smash in 1P; P2 paddle in local 2P.
+    if (twoPlayer) {
+      const p2Half = p2PaddleHeight() / 2;
+      if (
+        ball.vx < 0 &&
+        ball.x - BALL_R <= CPU_X + PADDLE_W &&
+        ball.x + BALL_R >= CPU_X &&
+        ball.y + BALL_R >= p2Y - p2Half &&
+        ball.y - BALL_R <= p2Y + p2Half
+      ) {
+        returnFromP2(p2PulseTimer > 0);
+      }
+    } else if (ball.vx < 0 && ball.x - BALL_R <= CPU_X + PADDLE_W && ball.x + BALL_R >= CPU_X) {
       if (ball.y + BALL_R >= cpuY - PADDLE_H / 2 && ball.y - BALL_R <= cpuY + PADDLE_H / 2) {
         const offset = clamp((ball.y - cpuY) / (PADDLE_H / 2), -1, 1);
         let smash = false;
@@ -2816,7 +3079,7 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
       }
     }
 
-    collectPickupsByBall(cf);
+    if (!twoPlayer) collectPickupsByBall(cf);
 
     // Shield barrier behind the player's goal.
     if (shieldCharges > 0 && ball.vx > 0 && ball.x + BALL_R >= SHIELD_X) {
@@ -2841,9 +3104,15 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     }
   }
 
+  function hitEither(input, bit) {
+    return hitBit(input, bit) || (twoPlayer && hitBit(p2Frame, bit));
+  }
+
   function update(input, dt) {
     const step = Math.min(Math.max(Number(dt) || 0, 0), 0.05);
     if (step <= 0) return;
+    p2Frame = validSecondPlayerInput(input);
+    twoPlayer = Boolean(p2Frame);
     if (state === "title") {
       // Title animates; Left/Right select a tier, and X/Up/Down still toggle
       // Continue vs New Run when a checkpoint is available.
@@ -2877,9 +3146,9 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
       introTimer -= step;
       const skip =
         introTimer < introTotal - 0.12 &&
-        (hitBit(input, BUTTON_BITS.A) ||
-          hitBit(input, BUTTON_BITS.B) ||
-          hitBit(input, BUTTON_BITS.X));
+        (hitEither(input, BUTTON_BITS.A) ||
+          hitEither(input, BUTTON_BITS.B) ||
+          hitEither(input, BUTTON_BITS.X));
       if (introTimer <= 0 || skip) {
         introTimer = 0;
         phase = "play";
@@ -2914,13 +3183,18 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
       const elapsed = clearTotal - clearTimer;
       const skip =
         elapsed >= CLEAR_SKIP_DELAY &&
-        (hitBit(input, BUTTON_BITS.A) ||
-          hitBit(input, BUTTON_BITS.B) ||
-          hitBit(input, BUTTON_BITS.X));
+        (hitEither(input, BUTTON_BITS.A) ||
+          hitEither(input, BUTTON_BITS.B) ||
+          hitEither(input, BUTTON_BITS.X));
       if (clearTimer <= 0 || skip) {
         clearTimer = 0;
-        message = "";
-        startLevel(level + 1);
+        if (twoPlayer || clearKind === "duel") {
+          message = `2P VERSUS: P1 wins ${playerScore}-${cpuScore}!`;
+          state = "won";
+        } else {
+          message = "";
+          startLevel(level + 1);
+        }
       }
       return;
     }
@@ -2942,7 +3216,7 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
       const elapsed = completeTotal - completeTimer;
       const skip =
         elapsed >= COMPLETE_SKIP_DELAY &&
-        (hitBit(input, BUTTON_BITS.A) || hitBit(input, BUTTON_BITS.B));
+        (hitEither(input, BUTTON_BITS.A) || hitEither(input, BUTTON_BITS.B));
       if (completeTimer <= 0 || skip) {
         completeTimer = 0;
         message =
@@ -3192,7 +3466,17 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     }
 
     // Controls reminder, circuit chips, and Ascend best footer.
-    txt(ctx, "UP/DN move  A Pulse  B Gate  X Charge  Y Focus", W / 2, 200, "#d7e3ff", 7, "center");
+    txt(
+      ctx,
+      twoPlayer
+        ? "2P VS: P1 RIGHT - P2 LEFT - A PULSE  B GATE"
+        : "UP/DN move  A Pulse  B Gate  X Charge  Y Focus",
+      W / 2,
+      200,
+      twoPlayer ? "#ffe66d" : "#d7e3ff",
+      7,
+      "center"
+    );
     txt(ctx, "ORBITAL", 42, 210, "#3df2c8", 7, "center");
     txt(ctx, "PRISM", 122, 210, "#e879f9", 7, "center");
     txt(ctx, "MERIDIAN", 202, 210, "#7ef0e2", 7, "center");
@@ -3203,7 +3487,7 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     const bestAscend = progressSnapshot.highestAscend > 0 ? progressSnapshot.highestAscend : "-";
     txt(
       ctx,
-      `ASCEND BEST ${bestAscend} - 12 STAGES`,
+      `${twoPlayer ? "2P VERSUS - " : ""}ASCEND BEST ${bestAscend} - 12 STAGES`,
       W / 2,
       223,
       progressSnapshot.highestAscend > 0 ? "#9ff3e4" : "#4e6a94",
@@ -3779,17 +4063,54 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
       }
     }
 
-    // CPU paddle (left), glowing on ACE smash.
-    const cTop = cpuY - PADDLE_H / 2;
-    const smashing = cpuSmashTimer > 0;
-    if (smashing) {
-      r(ctx, CPU_X - 3, cTop - 3, PADDLE_W + 6, PADDLE_H + 6, "#6b0f1e");
-      r(ctx, CPU_X - 5, cTop + 8, 2, 8, p.cpuLight);
-      r(ctx, CPU_X - 5, cTop + PADDLE_H - 16, 2, 8, p.cpuLight);
+    // Left paddle: CPU in 1P, P2 in local 2P versus.
+    if (twoPlayer) {
+      const p2Pulse = p2PulseTimer > 0;
+      const p2Height = p2PaddleHeight();
+      const cTop = p2Y - p2Height / 2;
+      if (p2Charge >= CHARGE_MIN || p2ChargeFlash > 0) {
+        const glow = p2ChargeFlash > 0 ? "#ffe66d" : "#e879f9";
+        r(ctx, CPU_X - 2, cTop + 2, 2, p2Height - 4, glow);
+        r(ctx, CPU_X + PADDLE_W, cTop + 2, 2, p2Height - 4, glow);
+      }
+      if (p2Pulse) {
+        r(ctx, CPU_X - 3, cTop - 3, PADDLE_W + 6, p2Height + 6, p.cpuDark);
+        r(ctx, CPU_X - 1, cTop - 1, PADDLE_W + 2, p2Height + 2, p.cpu);
+        r(ctx, CPU_X + 2, cTop + 1, 4, p2Height - 2, p.cpuLight);
+        r(ctx, CPU_X + PADDLE_W + 5, cTop + 4, 3, 8, p.cpuLight);
+        r(ctx, CPU_X + PADDLE_W + 5, cTop + p2Height - 12, 3, 8, p.cpuLight);
+      } else {
+        r(ctx, CPU_X, cTop, PADDLE_W, p2Height, p.cpuDark);
+        r(ctx, CPU_X + 2, cTop + 2, 5, p2Height - 4, p.cpu);
+        r(ctx, CPU_X + 3, cTop + 5, 2, p2Height - 10, p.cpuLight);
+      }
+      if (focusTimer > 0) {
+        const fr = 22 + Math.round(Math.sin(animTime * 16 + 1) * 2);
+        for (let k = 0; k < 18; k += 1) {
+          const a = (k / 18) * Math.PI * 2 - animTime * 2;
+          r(
+            ctx,
+            Math.round(CPU_X + PADDLE_W / 2 + Math.cos(a) * fr),
+            Math.round(p2Y + Math.sin(a) * fr * 1.35),
+            2,
+            2,
+            k % 2 === 0 ? "#9ff3e4" : p.cpuLight
+          );
+        }
+      }
+    } else {
+      // CPU paddle (left), glowing on ACE smash.
+      const cTop = cpuY - PADDLE_H / 2;
+      const smashing = cpuSmashTimer > 0;
+      if (smashing) {
+        r(ctx, CPU_X - 3, cTop - 3, PADDLE_W + 6, PADDLE_H + 6, "#6b0f1e");
+        r(ctx, CPU_X - 5, cTop + 8, 2, 8, p.cpuLight);
+        r(ctx, CPU_X - 5, cTop + PADDLE_H - 16, 2, 8, p.cpuLight);
+      }
+      r(ctx, CPU_X, cTop, PADDLE_W, PADDLE_H, p.cpuDark);
+      r(ctx, CPU_X + 2, cTop + 2, 5, PADDLE_H - 4, smashing ? "#fff3f5" : p.cpu);
+      r(ctx, CPU_X + 3, cTop + 5, 2, PADDLE_H - 10, smashing ? p.cpu : p.cpuLight);
     }
-    r(ctx, CPU_X, cTop, PADDLE_W, PADDLE_H, p.cpuDark);
-    r(ctx, CPU_X + 2, cTop + 2, 5, PADDLE_H - 4, smashing ? "#fff3f5" : p.cpu);
-    r(ctx, CPU_X + 3, cTop + 5, 2, PADDLE_H - 10, smashing ? p.cpu : p.cpuLight);
 
     // Energy ball (or serve charge).
     if (serveTimer > 0 || phase === "intro" || phase === "clear") {
@@ -3837,6 +4158,74 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
   function renderHud(ctx) {
     const cf = currentConfig();
     const p = cf.palette;
+    if (twoPlayer) {
+      r(ctx, 0, 0, W, 26, p.hudBg);
+      r(ctx, 0, 25, W, 1, p.hudLine);
+      txt(ctx, `P2 ${cpuScore}`, 10, 4, p.cpu, 10, "left");
+      txt(ctx, `P1 ${playerScore}`, W - 10, 4, p.player, 10, "right");
+      // 2P VERSUS badge.
+      const badgeW = 68;
+      const badgeX = Math.round(W / 2 - badgeW / 2);
+      r(ctx, badgeX, 3, badgeW, 11, "#0b1a24");
+      r(ctx, badgeX, 3, badgeW, 1, "#ffd166");
+      r(ctx, badgeX, 13, badgeW, 1, "#ffd166");
+      r(ctx, badgeX, 3, 1, 11, "#ffd166");
+      r(ctx, badgeX + badgeW - 1, 3, 1, 11, "#ffd166");
+      txt(ctx, "2P VERSUS", W / 2, 5, "#ffe66d", 7, "center");
+
+      // P2 meters (left).
+      const p2ChargeReady = p2Charge >= CHARGE_MIN;
+      txt(ctx, "CHG", 10, 16, p2ChargeReady ? "#ffe66d" : p.wallEdge, 7, "left");
+      r(ctx, 25, 14, 28, 8, p.hudLine);
+      if (p2Charge > 0) {
+        const cw = Math.max(1, Math.round(26 * p2Charge));
+        r(ctx, 26, 15, cw, 6, p2Charge >= 1 ? "#ffe66d" : "#e879f9");
+      }
+      const p2Ready = p2PulseCooldown <= 0 && p2PulseTimer <= 0;
+      txt(ctx, "PULSE", 57, 16, p2Ready ? p.cpu : p.wallEdge, 7, "left");
+      const p2MeterW = 32;
+      const p2MeterX = 86;
+      r(ctx, p2MeterX - 1, 14, p2MeterW + 2, 8, p.hudLine);
+      if (p2PulseTimer > 0) {
+        r(ctx, p2MeterX, 15, p2MeterW, 6, "#ffd166");
+      } else if (p2PulseCooldown > 0) {
+        r(ctx, p2MeterX, 15, p2MeterW * (1 - p2PulseCooldown / 0.95), 6, p.gate);
+      } else {
+        r(ctx, p2MeterX, 15, p2MeterW, 6, p.cpu);
+      }
+
+      txt(
+        ctx,
+        `W${cf.world}-${cf.stage} TO ${cf.target}`,
+        W / 2,
+        16,
+        focusTimer > 0 ? "#9ff3e4" : p.accent,
+        7,
+        "center"
+      );
+
+      // P1 meters (right, same positions as 1P).
+      const chargeReady = charge >= CHARGE_MIN;
+      txt(ctx, "CHG", 198, 16, chargeReady ? "#ffe66d" : p.wallEdge, 7, "right");
+      r(ctx, 201, 14, 34, 8, p.hudLine);
+      if (charge > 0) {
+        const cw = Math.max(1, Math.round(32 * charge));
+        r(ctx, 202, 15, cw, 6, charge >= 1 ? "#ffe66d" : "#e879f9");
+      }
+      const ready = pulseCooldown <= 0 && pulseTimer <= 0;
+      txt(ctx, "PULSE", 258, 16, ready ? p.accent : p.wallEdge, 7, "right");
+      const meterW = 44;
+      const meterX = 262;
+      r(ctx, meterX - 1, 14, meterW + 2, 8, p.hudLine);
+      if (pulseTimer > 0) {
+        r(ctx, meterX, 15, meterW, 6, "#ffd166");
+      } else if (pulseCooldown > 0) {
+        r(ctx, meterX, 15, meterW * (1 - pulseCooldown / 0.95), 6, p.gate);
+      } else {
+        r(ctx, meterX, 15, meterW, 6, p.player);
+      }
+      return;
+    }
     r(ctx, 0, 0, W, 26, p.hudBg);
     r(ctx, 0, 25, W, 1, p.hudLine);
     txt(ctx, `YOU ${playerScore}`, 10, 4, p.player, 10, "left");
@@ -3964,6 +4353,49 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     r(ctx, 0, H - 2, W, 2, "#12304f");
     r(ctx, 0, 0, 2, H, "#12304f");
     r(ctx, W - 2, 0, 2, H, "#12304f");
+
+    if (twoPlayer || clearKind === "duel") {
+      const p1Won = state === "won";
+      const frame = p1Won ? p.player : p.cpu;
+      r(ctx, 22, 38, 276, 164, "#060a14");
+      r(ctx, 22, 38, 276, 2, frame);
+      r(ctx, 22, 200, 276, 2, frame);
+      r(ctx, 22, 38, 2, 164, frame);
+      r(ctx, 296, 38, 2, 164, frame);
+      txt(
+        ctx,
+        p1Won ? "2P VERSUS - P1 VICTORY" : "2P VERSUS - P2 VICTORY",
+        W / 2,
+        46,
+        p1Won ? "#ffe66d" : "#ff8a9a",
+        8,
+        "center"
+      );
+      pixelText(ctx, p1Won ? "P1 WINS" : "P2 WINS", W / 2, 62, 3, [frame], "#02050a");
+      txt(
+        ctx,
+        p1Won ? `P1 ${playerScore} - P2 ${cpuScore}` : `P2 ${cpuScore} - P1 ${playerScore}`,
+        W / 2,
+        93,
+        "#ffe66d",
+        12,
+        "center"
+      );
+      txt(ctx, `FIRST TO ${cf.target} - ${cf.name}`, W / 2, 114, "#d7e3ff", 8, "center");
+      txt(ctx, `W${cf.world}-${cf.stage} ${cf.worldName}`, W / 2, 128, p.accent, 8, "center");
+      txt(
+        ctx,
+        p1Won ? "P1 TAKES THE COURT. P2 YIELDS THE PULSE." : "P2 TAKES THE COURT. P1 YIELDS THE PULSE.",
+        W / 2,
+        146,
+        "#9fb7d9",
+        8,
+        "center"
+      );
+      txt(ctx, `P1 ${playerScore}  /  P2 ${cpuScore}`, W / 2, 164, "#ffe66d", 8, "center");
+      txt(ctx, "PULSE COURT - 2P VERSUS", W / 2, 190, "#4e6a94", 8, "center");
+      return;
+    }
 
     const won = state === "won";
     const frame = won ? "#ffb703" : "#ff5d6e";
@@ -4120,7 +4552,15 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     r(ctx, x + 16, y + 65, w - 32, 5, p.hudLine);
     const frac = clamp(defeatTimer / Math.max(0.001, defeatTotal), 0, 1);
     r(ctx, x + 17, y + 66, Math.max(1, Math.round((w - 34) * frac)), 3, defeatColor);
-    txt(ctx, "CORE SIGNAL LOST - RALLY ENDS", W / 2, y + 76, p.accent, 8, "center");
+    txt(
+      ctx,
+      twoPlayer || clearKind === "duel" ? "2P VERSUS - DUEL COMPLETE" : "CORE SIGNAL LOST - RALLY ENDS",
+      W / 2,
+      y + 76,
+      p.accent,
+      8,
+      "center"
+    );
   }
 
   function renderCompleteCard(ctx) {
@@ -4268,9 +4708,21 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
     const cyclePrefix = cycle > 1 ? `C${cycle} ` : "";
     if (state === "title") {
       const titleCycle = displayCycle();
-      return titleCycle > 1
-        ? `${tierLabelForCycle(titleCycle)} CYCLE ${titleCycle} - ORBITAL PULSE LEAGUE`
-        : "ORBITAL PULSE LEAGUE";
+      const base =
+        titleCycle > 1
+          ? `${tierLabelForCycle(titleCycle)} CYCLE ${titleCycle} - ORBITAL PULSE LEAGUE`
+          : "ORBITAL PULSE LEAGUE";
+      return twoPlayer ? `${base} - 2P VERSUS` : base;
+    }
+    if (twoPlayer || clearKind === "duel") {
+      const cf = currentConfig();
+      if (state === "won") return "2P P1 WINS";
+      if (state === "over") return "2P P2 WINS";
+      if (phase === "intro") return `2P W${cf.world}-${cf.stage} ${cf.short} READY`;
+      if (phase === "point") return `2P ${pointTitle}`;
+      if (phase === "clear") return `2P P1 ${playerScore}-${cpuScore} CLEAR`;
+      if (phase === "defeat") return `2P P2 ${cpuScore}-${playerScore} WINS`;
+      return `2P W${cf.world}-${cf.stage} P1 ${playerScore}-${cpuScore} P2`;
     }
     if (state === "won") return `${cyclePrefix}GRAND CHAMPION`;
     if (state === "over") return `${cyclePrefix}CORES DEPLETED`;
@@ -4303,8 +4755,14 @@ export function createGame({ seed = 1, checkpoint = null, progress = null } = {}
       const cf = currentConfig();
       const stateCycle = displayCycle();
       const tierKey = tierKeyForCycle(stateCycle);
+      const isVersus = twoPlayer || clearKind === "duel";
       return {
         state,
+        mode: isVersus ? "2p" : "1p",
+        players: isVersus ? 2 : 1,
+        twoPlayer: isVersus,
+        p1Score: playerScore,
+        p2Score: cpuScore,
         score: Math.floor(score),
         level,
         levels,

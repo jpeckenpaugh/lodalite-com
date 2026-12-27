@@ -769,6 +769,35 @@ input:focus-visible {
   pointer-events: none;
 }
 
+/* Link / seat status --------------------------------------------------- */
+
+.controller-link-status {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top, 0px));
+  left: max(8px, env(safe-area-inset-left, 0px));
+  z-index: 20;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(10, 14, 20, 0.62);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: clamp(8px, 1.8vh, 10px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.controller-link-status[data-transport="p2p"] {
+  color: var(--accent);
+  border-color: rgba(94, 234, 212, 0.38);
+}
+
 /* Diagnostics ---------------------------------------------------------- */
 
 .diag-toggle {

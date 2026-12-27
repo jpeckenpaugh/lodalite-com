@@ -5,7 +5,8 @@
 //   GET  /api/leaderboard?game=...&tier=...&limit=...
 //   POST /api/leaderboard
 //   GET  /ws/display?code=...&token=...
-//   GET  /ws/controller?code=...[&token=...]
+//   GET  /ws/controller?code=...[&token=...][&seat=1|2]
+//   GET  /ws/watch?code=...    (read-only spectator)
 // Each pairing code maps to its own SessionRoom Durable Object.
 // All leaderboard traffic goes to one ephemeral LeaderboardRoom Durable Object.
 
@@ -347,7 +348,11 @@ export default {
       return handleLeaderboard(request, env, url, origin, method);
     }
 
-    if (url.pathname === "/ws/display" || url.pathname === "/ws/controller") {
+    if (
+      url.pathname === "/ws/display" ||
+      url.pathname === "/ws/controller" ||
+      url.pathname === "/ws/watch"
+    ) {
       return handleWebSocket(request, env, url, origin);
     }
 

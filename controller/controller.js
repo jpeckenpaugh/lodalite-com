@@ -5,9 +5,11 @@ import {
   resolveWireUrl,
 } from "../shared/protocol.js";
 import { DEFAULT_GAME_ID, getGame, isKnownGame } from "../shared/games.js";
+import { createPeerLink } from "../shared/p2p.js";
 
 const CODE_PATTERN = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/;
 const TOKEN_KEY_PREFIX = "lodalite:token:";
+const PEER_REMOTE_ID = "display";
 const RECONNECT_BASE_MS = 250;
 const RECONNECT_MAX_MS = 3000;
 const PING_INTERVAL_MS = 1000;
@@ -38,6 +40,7 @@ const els = {
   confirmSubtitle: $("confirm-subtitle"),
   gamepadScreen: $("gamepad-screen"),
   controllerHint: $("controller-hint"),
+  linkStatus: $("controller-link-status"),
   reconnectNotice: $("reconnect-notice"),
   // Diagnostics
   diagToggle: $("diag-toggle"),
@@ -76,6 +79,13 @@ let ws = null;
 let socketGen = 0;
 let paired = false;
 let usingToken = false;
+let explicitSeat = null; // 1 | 2 when seat is present in the invite URL
+let currentSeat = 1; // 1 default, 2 for Pulse Court player-2 invite links
+let roomState = null;
+let p2pLink = null;
+let p2pPendingSignals = [];
+let p2pAttemptedGen = -1;
+let linkStatusText = "";
 let fatal = false;
 let hadConnection = false;
 let offlineReason = null;
@@ -133,31 +143,50 @@ function validateCode(code) {
   return "";
 }
 
-function readToken(code) {
-  if (!code) return "";
+function tokenKey(code, seat = currentSeat) {
+  if (!code) return null;
+  return seat === 2 ? `${TOKEN_KEY_PREFIX}${code}:2` : `${TOKEN_KEY_PREFIX}${code}`;
+}
+
+function readToken(code, seat = currentSeat) {
+  const key = tokenKey(code, seat);
+  if (!key) return "";
   try {
-    return sessionStorage.getItem(TOKEN_KEY_PREFIX + code) || "";
+    return sessionStorage.getItem(key) || "";
   } catch {
     return "";
   }
 }
 
-function writeToken(code, token) {
-  if (!code || !token) return;
+function writeToken(code, token, seat = currentSeat) {
+  const key = tokenKey(code, seat);
+  if (!key || !token) return;
   try {
-    sessionStorage.setItem(TOKEN_KEY_PREFIX + code, token);
+    sessionStorage.setItem(key, token);
   } catch {
     // Storage can be unavailable in private/locked-down contexts.
   }
 }
 
-function removeToken(code) {
-  if (!code) return;
+function removeToken(code, seat = currentSeat) {
+  const key = tokenKey(code, seat);
+  if (!key) return;
   try {
-    sessionStorage.removeItem(TOKEN_KEY_PREFIX + code);
+    sessionStorage.removeItem(key);
   } catch {
     // Ignore storage failures.
   }
+}
+
+function parseSeatFromLocation() {
+  try {
+    const raw = new URLSearchParams(window.location.search).get("seat");
+    if (raw === "2") return 2;
+    if (raw === "1") return 1;
+  } catch {
+    // Ignore malformed locations.
+  }
+  return null;
 }
 
 function setUrlCode(code) {
@@ -461,21 +490,44 @@ function syncPressedVisuals() {
   }
 }
 
-function sendInput() {
-  if (!canSend()) return false;
-  const mask = computeMask();
-  seq += 1;
-  try {
-    ws.send(JSON.stringify({ type: "input", seq, buttons: mask }));
-  } catch {
-    return false;
-  }
+function recordInputSend() {
   const now = performance.now();
   inputSendTimes.push(now);
   pruneInputTimes(now);
   if (inputSendTimes.length > 120) {
     inputSendTimes.splice(0, inputSendTimes.length - 120);
   }
+}
+
+function sendInput() {
+  if (!canSend()) return false;
+  const frame = { type: "input", seq: seq + 1, buttons: computeMask() };
+  seq = frame.seq;
+
+  // Prefer direct P2P DataChannel input whenever it is open; the Worker
+  // WebSocket stays connected for signaling/profile frames and fallback input.
+  const link = p2pLink;
+  if (link && link.isOpen()) {
+    let sent = false;
+    try {
+      sent = link.send(frame, { queue: false });
+    } catch {
+      sent = false;
+    }
+    if (sent) {
+      recordInputSend();
+      return true;
+    }
+    if (link.isOpen()) return false; // congested P2P channel: drop, next heartbeat resends
+    // Link closed between checks: fall through to the Worker relay below.
+  }
+
+  try {
+    ws.send(JSON.stringify(frame));
+  } catch {
+    return false;
+  }
+  recordInputSend();
   return true;
 }
 
@@ -780,6 +832,176 @@ function onGlobalPointerEnd(event) {
 }
 
 // ---------------------------------------------------------------------------
+// Room status / P2P input link
+// ---------------------------------------------------------------------------
+
+function p2pIsOpen() {
+  return Boolean(p2pLink && p2pLink.isOpen());
+}
+
+function updateLinkStatus() {
+  const el = els.linkStatus;
+  const show = Boolean(paired && currentCode);
+  if (!show) {
+    linkStatusText = "";
+    if (el) {
+      el.hidden = true;
+      el.textContent = "";
+      el.removeAttribute("data-transport");
+      el.removeAttribute("data-seat");
+      el.removeAttribute("aria-label");
+    }
+    return;
+  }
+  const seat = currentSeat === 2 ? 2 : 1;
+  const p2p = p2pIsOpen();
+  const text = `Seat ${seat} · ${p2p ? "P2P" : "Relay"}`;
+  linkStatusText = text;
+  if (!el) return;
+  el.hidden = false;
+  el.textContent = text;
+  el.dataset.seat = String(seat);
+  el.dataset.transport = p2p ? "p2p" : "worker";
+  el.setAttribute(
+    "aria-label",
+    `Player ${seat} controller — ${p2p ? "peer-to-peer input" : "Worker relay fallback"}`,
+  );
+}
+
+function destroyPeerLink(reason = "closed") {
+  const link = p2pLink;
+  p2pLink = null;
+  p2pPendingSignals = [];
+  if (link) {
+    try {
+      link.close(reason);
+    } catch {
+      // Ignore close errors on a stale link.
+    }
+  }
+  updateLinkStatus();
+}
+
+function sendWorkerSignal(to, data, forGen) {
+  if (forGen !== socketGen) throw new Error("stale signaling socket");
+  if (!ws || ws.readyState !== WS_OPEN) throw new Error("worker signaling unavailable");
+  ws.send(JSON.stringify({ type: "signal", to, data }));
+}
+
+function ensurePeerLink() {
+  if (!paired || !roomState) return;
+  if (p2pLink) return;
+  if (roomState.role !== "controller") return;
+  if (roomState.id !== "p1" && roomState.id !== "p2") return;
+  if (!roomState.participants.some((participant) => participant.id === PEER_REMOTE_ID)) return;
+  const forGen = socketGen;
+  if (p2pAttemptedGen === forGen) return;
+  if (!ws || ws.readyState !== WS_OPEN) return;
+  p2pAttemptedGen = forGen;
+
+  if (typeof globalThis.RTCPeerConnection !== "function") {
+    updateLinkStatus();
+    return;
+  }
+
+  let link = null;
+  link = createPeerLink({
+    selfId: roomState.id,
+    remoteId: PEER_REMOTE_ID,
+    initiator: true,
+    signaling: (to, data) => sendWorkerSignal(to, data, forGen),
+    onMessage: () => {
+      // Display game/profile frames remain on the Worker WebSocket; ignore any
+      // unsolicited P2P frames (including input-related messages).
+    },
+    onOpen: () => {
+      if (!link || p2pLink !== link) return;
+      updateLinkStatus();
+      // Immediately reflect currently held buttons over the new DataChannel.
+      if (canSend()) sendInput();
+    },
+    onClose: () => {
+      if (!link || p2pLink !== link) return;
+      p2pLink = null;
+      p2pPendingSignals = [];
+      updateLinkStatus();
+      // Resume Worker relay input immediately rather than waiting a heartbeat.
+      if (canSend()) sendInput();
+    },
+    onState: () => {
+      if (!link || p2pLink !== link) return;
+      updateLinkStatus();
+    },
+  });
+
+  if (!link || link.getState() === "closed") {
+    updateLinkStatus();
+    return;
+  }
+  p2pLink = link;
+
+  const pending = p2pPendingSignals;
+  p2pPendingSignals = [];
+  for (const signal of pending) {
+    if (p2pLink !== link) break;
+    try {
+      Promise.resolve(link.handleSignal(signal.from, signal.data)).catch(() => {});
+    } catch {
+      // Ignore stale/malformed signals; link failure falls back to the Worker.
+    }
+  }
+  updateLinkStatus();
+}
+
+function handleSignalMessage(msg) {
+  if (!msg || msg.from !== PEER_REMOTE_ID) return;
+  if (!msg.data || typeof msg.data !== "object" || Array.isArray(msg.data)) return;
+  const link = p2pLink;
+  if (!link) {
+    if (paired && roomState) {
+      if (p2pPendingSignals.length >= 32) p2pPendingSignals.shift();
+      p2pPendingSignals.push({ from: msg.from, data: msg.data });
+    }
+    return;
+  }
+  try {
+    Promise.resolve(link.handleSignal(msg.from, msg.data)).catch(() => {});
+  } catch {
+    // Ignore bad signaling frames; transport failure falls back to the Worker.
+  }
+}
+
+function handleRoomMessage(msg) {
+  if (!msg || typeof msg !== "object") return;
+  const you = msg.you;
+  if (!you || typeof you !== "object") return;
+  if (typeof you.id !== "string" || typeof you.role !== "string") return;
+  const participants = [];
+  if (Array.isArray(msg.participants)) {
+    for (const participant of msg.participants) {
+      if (!participant || typeof participant !== "object") continue;
+      if (typeof participant.id !== "string") continue;
+      participants.push({
+        id: participant.id,
+        role: typeof participant.role === "string" ? participant.role : "",
+        seat: participant.seat === 1 || participant.seat === 2 ? participant.seat : null,
+      });
+    }
+  }
+  const seat = you.seat === 1 || you.seat === 2 ? you.seat : null;
+  roomState = {
+    id: you.id,
+    role: you.role,
+    seat,
+    participants,
+    maxControllers: msg.maxControllers === 2 ? 2 : 1,
+  };
+  if (seat === 1 || seat === 2) currentSeat = seat;
+  updateLinkStatus();
+  ensurePeerLink();
+}
+
+// ---------------------------------------------------------------------------
 // Connection / protocol
 // ---------------------------------------------------------------------------
 
@@ -873,6 +1095,12 @@ function handleMessage(raw) {
     case "displayDisconnected":
       handleDisplayDisconnected();
       break;
+    case "room":
+      handleRoomMessage(msg);
+      break;
+    case "signal":
+      handleSignalMessage(msg);
+      break;
     default:
       break;
   }
@@ -897,7 +1125,9 @@ function handlePaired(msg) {
   // Neutral controls on every pairing/reconnect.
   clearAllInputs({ sendNeutral: false });
   resetDiagnostics();
+  updateLinkStatus();
   startLoops();
+  ensurePeerLink();
   showConnectedFlash(lastPairedResumed);
 }
 
@@ -975,10 +1205,15 @@ function cleanupForDisconnect() {
   stopLoops();
   hideConfirmFlash();
   clearAllInputs({ sendNeutral: false });
+  destroyPeerLink("disconnect");
+  roomState = null;
+  p2pAttemptedGen = -1;
+  p2pPendingSignals = [];
   paired = false;
   ws = null;
   resetDiagnostics();
   hideReconnectNotice();
+  updateLinkStatus();
   setDiagOpen(false);
   els.gamepadScreen.hidden = true;
   if (currentScreen === "gamepad" || currentScreen === "connected") {
@@ -1012,6 +1247,8 @@ function connect() {
     base = "";
   }
   let url = `${base}/ws/controller?code=${encodeURIComponent(currentCode)}`;
+  if (currentSeat === 2) url += "&seat=2";
+  else if (explicitSeat === 1) url += "&seat=1";
   if (token) url += `&token=${encodeURIComponent(token)}`;
 
   showStatusForAttempt();
@@ -1079,6 +1316,27 @@ function handleSocketClose(code) {
     return;
   }
 
+  if (code === 4006) {
+    fatal = true;
+    clearReconnectTimer();
+    leaveConnectionAndShowCode({
+      error: "This room is full (14 participants max). Wait for someone to leave, then try again.",
+    });
+    return;
+  }
+
+  if (code === 4008) {
+    fatal = true;
+    clearReconnectTimer();
+    leaveConnectionAndShowCode({
+      error:
+        currentSeat === 2
+          ? "Player 2 isn't available for this session. The game may be single-player or seat 2 is already paired."
+          : "That controller seat isn't available for this session.",
+    });
+    return;
+  }
+
   if (code === 4005) {
     leaveConnectionAndShowCode({
       error: "The connection hit a protocol error. Try again or enter a new code from the display.",
@@ -1122,6 +1380,7 @@ function chooseCode(code) {
   fatal = false;
   errorText = "";
   currentCode = code;
+  currentSeat = explicitSeat ?? 1;
   reconnectAttempt = 0;
   offlineReason = null;
   hadConnection = false;
@@ -1130,6 +1389,13 @@ function chooseCode(code) {
 
   clearReconnectTimer();
   socketGen += 1;
+  stopLoops();
+  destroyPeerLink("new-code");
+  roomState = null;
+  p2pAttemptedGen = -1;
+  p2pPendingSignals = [];
+  paired = false;
+  updateLinkStatus();
   const oldSocket = ws;
   ws = null;
   if (oldSocket) {
@@ -1139,7 +1405,6 @@ function chooseCode(code) {
       // Already closed.
     }
   }
-  paired = false;
   connect();
 }
 
@@ -1329,6 +1594,8 @@ function setupCodeForm() {
 }
 
 function initFromLocation() {
+  explicitSeat = parseSeatFromLocation();
+  currentSeat = explicitSeat ?? 1;
   let rawCode = null;
   try {
     rawCode = new URLSearchParams(window.location.search).get("code");
@@ -1364,6 +1631,15 @@ function getTestState() {
     codeInput: els.codeInput.value,
     screen: currentScreen,
     paired,
+    seat: currentSeat,
+    requestedSeat: explicitSeat,
+    roomRole: roomState ? roomState.role : null,
+    roomId: roomState ? roomState.id : null,
+    roomParticipants: roomState ? roomState.participants.map((p) => p.id) : [],
+    p2pState: p2pLink ? p2pLink.getState() : "idle",
+    p2pOpen: p2pIsOpen(),
+    transport: paired ? (p2pIsOpen() ? "p2p" : "worker") : null,
+    linkStatus: linkStatusText,
     connected: Boolean(paired && ws && ws.readyState === WS_OPEN),
     buttons: mask,
     pressed: Object.freeze(Array.from(new Set(presses.values()))),
@@ -1390,7 +1666,7 @@ function getTestState() {
     statusMessage: els.statusMessage.textContent,
     reconnectAttempt,
     tokenStored: Boolean(currentCode && readToken(currentCode)),
-    tokenKey: currentCode ? TOKEN_KEY_PREFIX + currentCode : null,
+    tokenKey: tokenKey(currentCode),
   });
 }
 

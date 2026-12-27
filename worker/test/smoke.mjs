@@ -28,6 +28,10 @@ class TestClient {
     this.url = url;
     this.messages = [];
     this.waiters = [];
+    // Room roster frames are tracked separately so legacy pairing/relay
+    // assertions keep seeing only their original message stream.
+    this.roomMessages = [];
+    this.roomWaiters = [];
     this.openedFlag = false;
     this.closedInfo = null;
     this.closed = new Promise((resolve) => {
@@ -48,6 +52,12 @@ class TestClient {
       } else {
         parsed = event.data;
       }
+      if (parsed && typeof parsed === "object" && parsed.type === "room") {
+        const roomWaiter = this.roomWaiters.shift();
+        if (roomWaiter) roomWaiter.resolve(parsed);
+        else this.roomMessages.push(parsed);
+        return;
+      }
       const waiter = this.waiters.shift();
       if (waiter) waiter.resolve(parsed);
       else this.messages.push(parsed);
@@ -64,6 +74,14 @@ class TestClient {
         waiter.reject(
           new Error(
             `${this.name}: closed (${event.code} ${event.reason}) while waiting for a message`,
+          ),
+        );
+      }
+      while (this.roomWaiters.length) {
+        const waiter = this.roomWaiters.shift();
+        waiter.reject(
+          new Error(
+            `${this.name}: closed (${event.code} ${event.reason}) while waiting for a room message`,
           ),
         );
       }
@@ -135,6 +153,33 @@ class TestClient {
         reject(new Error(`${this.name}: timed out waiting for message`));
       }, timeout);
       this.waiters.push(waiter);
+    });
+  }
+
+  async nextRoom(timeout = 2500) {
+    if (this.roomMessages.length > 0) return this.roomMessages.shift();
+    if (this.closedInfo) {
+      throw new Error(
+        `${this.name}: closed (${this.closedInfo.code} ${this.closedInfo.reason}) before expected room message`,
+      );
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      };
+      const timer = setTimeout(() => {
+        const index = this.roomWaiters.indexOf(waiter);
+        if (index >= 0) this.roomWaiters.splice(index, 1);
+        reject(new Error(`${this.name}: timed out waiting for room message`));
+      }, timeout);
+      this.roomWaiters.push(waiter);
     });
   }
 
@@ -284,9 +329,27 @@ function displayUrl(code, token) {
   return `${WS_BASE}/ws/display?code=${encodeURIComponent(code)}&token=${encodeURIComponent(token)}`;
 }
 
-function controllerUrl(code, token = null) {
-  const base = `${WS_BASE}/ws/controller?code=${encodeURIComponent(code)}`;
+function controllerUrl(code, token = null, seat = null) {
+  let base = `${WS_BASE}/ws/controller?code=${encodeURIComponent(code)}`;
+  if (seat !== null) base += `&seat=${encodeURIComponent(seat)}`;
   return token === null ? base : `${base}&token=${encodeURIComponent(token)}`;
+}
+
+function watchUrl(code) {
+  return `${WS_BASE}/ws/watch?code=${encodeURIComponent(code)}`;
+}
+
+async function expectRoom(client, predicate) {
+  const room = await client.nextRoom();
+  assert.equal(room.type, "room", `${client.name}: expected room`);
+  assert.equal(room.maxParticipants, 14, `${client.name}: room maxParticipants`);
+  assert.ok(Array.isArray(room.participants), `${client.name}: room participants`);
+  if (predicate) predicate(room);
+  return room;
+}
+
+function participantIds(room) {
+  return room.participants.map((p) => p.id);
 }
 
 async function testHealthAndCors() {
@@ -1194,6 +1257,281 @@ async function testTtl() {
   console.log("PASS expiry 4001/404 and non-expiring paired reconnect token");
 }
 
+async function testRoomMultiParticipant() {
+  const res = await createSessionWithBody({ game: "arcade-library" });
+  assert.equal(res.status, 200);
+  const { code, displayToken, expiresAt } = await res.json();
+
+  const display = new TestClient(displayUrl(code, displayToken), "room-display");
+  await display.waitOpen();
+  await expectMessage(display, {
+    type: "waiting",
+    code,
+    expiresAt,
+    game: "arcade-library",
+  });
+  await expectRoom(display, (room) => {
+    assert.deepEqual(room.you, { id: "display", role: "display", seat: null });
+    assert.deepEqual(participantIds(room), ["display"]);
+    assert.equal(room.maxControllers, 1);
+    assert.equal(room.gameId, "arcade-library");
+  });
+
+  // Seat 2 needs maxControllers=2.
+  const seat2Early = new TestClient(controllerUrl(code, null, 2), "seat2-early");
+  await expectClose(seat2Early, 4008);
+
+  // Display configures a two-controller room and a new game.
+  display.send({
+    type: "room-config",
+    maxControllers: 2,
+    gameId: "ldl-001",
+    allowSpectators: true,
+  });
+  await expectRoom(display, (room) => {
+    assert.equal(room.maxControllers, 2);
+    assert.equal(room.gameId, "ldl-001");
+  });
+
+  // Seat 1 uses the legacy pairing flow.
+  const p1 = new TestClient(controllerUrl(code), "room-p1");
+  await p1.waitOpen();
+  const token1 = await expectPaired(p1, { resumed: false, game: "ldl-001" });
+  await expectMessage(display, { type: "controllerConnected", resumed: false });
+  await expectRoom(display, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1"]);
+  });
+  await expectRoom(p1, (room) => {
+    assert.deepEqual(room.you, { id: "p1", role: "controller", seat: 1 });
+    assert.deepEqual(participantIds(room), ["display", "p1"]);
+  });
+
+  // Seat 2 joins explicitly while seat 1 is paired.
+  const p2 = new TestClient(controllerUrl(code, null, 2), "room-p2");
+  await p2.waitOpen();
+  const token2 = await expectPaired(p2, { resumed: false, game: "ldl-001" });
+  assert.notEqual(token2, token1, "seat 2 gets its own token");
+  await expectMessage(display, { type: "controllerConnected", resumed: false, seat: 2 });
+  await expectRoom(display, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2"]);
+  });
+  await expectRoom(p1, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2"]);
+  });
+  await expectRoom(p2, (room) => {
+    assert.deepEqual(room.you, { id: "p2", role: "controller", seat: 2 });
+  });
+
+  // Duplicate seats are rejected.
+  const dupP1 = new TestClient(controllerUrl(code), "dup-p1");
+  await expectClose(dupP1, 4002);
+  const dupP2 = new TestClient(controllerUrl(code, null, 2), "dup-p2");
+  await expectClose(dupP2, 4008);
+
+  // Seat 2 reconnect uses its own token and replaces the old socket.
+  const p2b = new TestClient(controllerUrl(code, token2, 2), "room-p2b");
+  await p2b.waitOpen();
+  await expectPaired(p2b, { resumed: true, token: token2, game: "ldl-001" });
+  await expectMessage(display, { type: "controllerReconnected", seat: 2 });
+  await expectClose(p2, 4000);
+  await expectRoom(display, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2"]);
+  });
+  await expectRoom(p1, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2"]);
+  });
+  await expectRoom(p2b, (room) => {
+    assert.deepEqual(room.you, { id: "p2", role: "controller", seat: 2 });
+  });
+
+  // Seat 2 input is distinguishable from seat 1 input.
+  p2b.send({ type: "input", seq: 1, buttons: 5 });
+  await expectMessage(display, { type: "input", seq: 1, buttons: 5, seat: 2 });
+  p1.send({ type: "input", seq: 2, buttons: 1 });
+  await expectMessage(display, { type: "input", seq: 2, buttons: 1 });
+
+  // Spectator joins /ws/watch and appears in the roster.
+  const spec = new TestClient(watchUrl(code), "room-spec");
+  await spec.waitOpen();
+  await expectRoom(display, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2", "s1"]);
+  });
+  await expectRoom(p1, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2", "s1"]);
+  });
+  await expectRoom(p2b, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2", "s1"]);
+  });
+  const specJoinRoom = await expectRoom(spec, (room) => {
+    assert.deepEqual(room.you, { id: "s1", role: "spectator", seat: null });
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2", "s1"]);
+  });
+  assert.equal(specJoinRoom.maxControllers, 2);
+
+  // Direct signaling: display -> spectator, spectator -> seat 2, seat 1 -> display.
+  display.send({ type: "signal", to: "s1", data: { sdp: "offer", nested: { a: 1 } } });
+  await expectMessage(spec, {
+    type: "signal",
+    from: "display",
+    data: { sdp: "offer", nested: { a: 1 } },
+  });
+  await p1.expectNoMessage(100);
+
+  spec.send({ type: "signal", to: "p2", data: { candidate: "ice", sdpMid: "0" } });
+  await expectMessage(p2b, {
+    type: "signal",
+    from: "s1",
+    data: { candidate: "ice", sdpMid: "0" },
+  });
+  await display.expectNoMessage(100);
+  await p1.expectNoMessage(100);
+
+  p1.send({ type: "signal", to: "display", data: { sdp: "answer" } });
+  await expectMessage(display, { type: "signal", from: "p1", data: { sdp: "answer" } });
+  await spec.expectNoMessage(100);
+
+  // Spectators cannot inject input/game frames to the display, but remain open
+  // and can still signal.
+  spec.send({ type: "input", seq: 1, buttons: 16 });
+  spec.send({ type: "game", game: "ldl-001" });
+  spec.send({ type: "home" });
+  await display.expectNoMessage(150);
+  spec.send({ type: "signal", to: "display", data: { ok: true } });
+  await expectMessage(display, { type: "signal", from: "s1", data: { ok: true } });
+
+  // Explicit leave removes the spectator and broadcasts a new roster.
+  spec.send({ type: "leave" });
+  await expectClose(spec, 1000);
+  await expectRoom(display, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2"]);
+  });
+  await expectRoom(p1, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2"]);
+  });
+  await expectRoom(p2b, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2"]);
+  });
+
+  // Socket close cleanup broadcasts the updated roster too.
+  p2b.close();
+  await expectClose(p2b, 1000);
+  await expectMessage(display, { type: "controllerDisconnected", seat: 2 });
+  await expectRoom(display, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1"]);
+  });
+  await expectRoom(p1, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1"]);
+  });
+
+  // Seat 2 reconnect still works after disconnect (seat query optional).
+  const p2c = new TestClient(controllerUrl(code, token2), "room-p2c");
+  await p2c.waitOpen();
+  await expectPaired(p2c, { resumed: true, token: token2, game: "ldl-001" });
+  await expectMessage(display, { type: "controllerReconnected", seat: 2 });
+  await expectRoom(display, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2"]);
+  });
+  await expectRoom(p1, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p1", "p2"]);
+  });
+  await expectRoom(p2c, (room) => {
+    assert.deepEqual(room.you, { id: "p2", role: "controller", seat: 2 });
+  });
+
+  // Invalid signal frames are rejected with 4005 and not forwarded.
+  p1.send({ type: "signal", to: "p1", data: { self: true } });
+  await expectClose(p1, 4005);
+  await expectMessage(display, { type: "controllerDisconnected" });
+  await expectRoom(display, (room) => {
+    assert.deepEqual(participantIds(room), ["display", "p2"]);
+  });
+
+  p2c.close();
+  await p2c.waitClose();
+  display.close();
+  await display.waitClose();
+  console.log(
+    "PASS room: seat1/seat2, room-config, spectator roster, signaling, read-only denial, leave/close cleanup, seat2 reconnect",
+  );
+}
+
+async function testRoomConfigErrorsAndCap() {
+  {
+    const res = await createSessionWithBody({ game: "arcade-library" });
+    const { code, displayToken, expiresAt } = await res.json();
+    const display = new TestClient(displayUrl(code, displayToken), "cap-display");
+    await display.waitOpen();
+    await expectMessage(display, {
+      type: "waiting",
+      code,
+      expiresAt,
+      game: "arcade-library",
+    });
+    await expectRoom(display);
+
+    // Spectators can be disabled and re-enabled via room-config.
+    display.send({ type: "room-config", allowSpectators: false });
+    await expectRoom(display, (room) => {
+      assert.equal(room.maxParticipants, 14);
+    });
+    const blockedWatch = new TestClient(watchUrl(code), "blocked-watch");
+    await expectClose(blockedWatch, 4007);
+
+    display.send({ type: "room-config", allowSpectators: true });
+    await expectRoom(display);
+
+    // Display + 13 spectators = 14 total participants.
+    const spectators = [];
+    for (let i = 1; i <= 13; i += 1) {
+      const spec = new TestClient(watchUrl(code), `cap-spec-${i}`);
+      await spec.waitOpen();
+      const room = await expectRoom(spec);
+      assert.equal(room.you.id, `s${i}`);
+      assert.equal(room.participants.length, i + 1);
+      spectators.push(spec);
+    }
+    let latestDisplayRoom = await display.nextRoom();
+    for (let i = 2; i <= 13; i += 1) latestDisplayRoom = await display.nextRoom();
+    assert.equal(latestDisplayRoom.participants.length, 14);
+
+    // 15th participant (14th spectator) is rejected as room full.
+    const overflow = new TestClient(watchUrl(code), "cap-overflow");
+    await expectClose(overflow, 4006);
+    await display.expectNoMessage(100);
+
+    // Explicit display leave closes every remaining room socket.
+    display.send({ type: "leave" });
+    await expectClose(display, 1000);
+    for (const spec of spectators) {
+      await expectClose(spec, 1000);
+    }
+  }
+
+  // Invalid room-config values close the display with 4005.
+  {
+    const res = await createSessionWithBody({ game: "arcade-library" });
+    const { code, displayToken, expiresAt } = await res.json();
+    for (const frame of [
+      { type: "room-config", maxControllers: 3 },
+      { type: "room-config", maxControllers: "2" },
+      { type: "room-config", gameId: "Bad_Game" },
+      { type: "room-config", allowSpectators: "yes" },
+    ]) {
+      const display = new TestClient(displayUrl(code, displayToken), "bad-config-display");
+      await display.waitOpen();
+      const first = await display.nextMessage();
+      assert.ok(
+        first.type === "waiting" || first.type === "controllerDisconnected",
+        `bad config display initial frame ${JSON.stringify(first)}`,
+      );
+      display.send(frame);
+      await expectClose(display, 4005);
+    }
+  }
+
+  console.log("PASS room cap 14, allowSpectators toggle, room-config validation, display leave");
+}
+
 async function main() {
   const mode = process.argv[2] || "main";
   if (mode === "main") {
@@ -1202,6 +1540,8 @@ async function main() {
     await testArcadeRelay();
     await testMainFlow();
     await testPreUpgradeAndOrigins();
+    await testRoomMultiParticipant();
+    await testRoomConfigErrorsAndCap();
     await testLeaderboard();
   } else if (mode === "ttl") {
     await testTtl();

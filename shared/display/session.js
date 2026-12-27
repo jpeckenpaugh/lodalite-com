@@ -136,6 +136,21 @@ export function initDisplaySession({ gameId = "game-pending", adapter: displayAd
     onControllerDisconnected(info) {
       handleControllerDisconnected(info);
     },
+    onSeat2Connected(info) {
+      adapter.controller2Connected?.(info);
+      refreshHud();
+    },
+    onSeat2Disconnected() {
+      adapter.controller2Disconnected?.();
+      refreshHud();
+    },
+    onRoom(room) {
+      adapter.onRoom?.(room);
+      refreshHud();
+    },
+    onSignal(message) {
+      adapter.onSignal?.(message.from, message.data);
+    },
     onSocketClosed(event, snapshot) {
       if (snapshot && snapshot.everPaired) {
         adapter.controllerDisconnected();
@@ -144,15 +159,21 @@ export function initDisplaySession({ gameId = "game-pending", adapter: displayAd
       refreshHud(snapshot);
     },
     onInput(message) {
-      adapter.handleInput(message.seq, message.buttons, performance.now());
+      adapter.handleInput(
+        message.seq,
+        message.buttons,
+        performance.now(),
+        message.seat === 2 ? 2 : 1,
+      );
       refreshHud();
     },
-    onPing() {
-      adapter.noteActivity(performance.now());
+    onPing(message) {
+      if (message && message.seat === 2) adapter.noteSeat2Activity?.(performance.now());
+      else adapter.noteActivity(performance.now());
       refreshHud();
     },
-    onHome() {
-      adapter.onHome?.();
+    onHome(message) {
+      adapter.onHome?.(message && message.seat === 2 ? 2 : 1);
     },
   });
 
@@ -165,6 +186,9 @@ export function initDisplaySession({ gameId = "game-pending", adapter: displayAd
   if (typeof adapter.setOnChange === "function") {
     adapter.setOnChange(() => refreshHud());
   }
+  // Let the shell push its initial room configuration once the connection
+  // object exists (it is buffered until the display socket opens).
+  adapter.onConnectionReady?.(connection);
   initFullscreen({ shouldIgnoreShortcut });
   refreshHud(connection.getSnapshot());
   exposeTestHook();

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#070b16" />
+    <meta name="color-scheme" content="dark" />
+    <title>Spectator — Retro Arcade — Lodalite</title>
+    <link rel="icon" href="../favicon.ico" />
+    <link rel="stylesheet" href="./watch.css" />
+  </head>
+  <body>
+    <div id="watch-app" class="watch-app" data-status="connecting" data-game-id="">
+      <header class="watch-header">
+        <a class="brand" href="../arcade/" aria-label="Retro Arcade home">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-text">
+            <span class="brand-kicker">LODALITE</span>
+            <span class="brand-title">RETRO ARCADE</span>
+          </span>
+        </a>
+        <div class="header-right">
+          <span class="mode-chip" aria-hidden="true">SPECTATOR</span>
+          <div id="watch-status" class="status-pill" data-state="connecting" role="status" aria-live="polite">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="watch-status-text">Connecting…</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="watch-main">
+        <section class="stage-panel" aria-label="Spectator game view">
+          <div class="stage-bar">
+            <div class="stage-title-group">
+              <h1 id="watch-title" class="game-title">Retro Arcade</h1>
+              <span id="watch-state" class="state-badge" hidden>PLAYING</span>
+            </div>
+            <div class="stage-stats" aria-label="Game status">
+              <div class="stat-chip">
+                <span class="stat-label">SCORE</span>
+                <strong id="watch-score" class="stat-value">0</strong>
+              </div>
+              <div class="stat-chip stat-chip-label" hidden id="watch-label-slot">
+                <span class="stat-label">STATUS</span>
+                <strong id="watch-label" class="stat-value stat-value-small"></strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="stage-wrap">
+            <div class="canvas-frame">
+              <canvas
+                id="game-canvas"
+                class="game-canvas"
+                width="640"
+                height="480"
+                role="img"
+                aria-label="Spectator game screen"
+              ></canvas>
+              <div id="watch-overlay" class="stage-overlay" role="status" aria-live="polite">
+                <div class="overlay-spinner" aria-hidden="true"></div>
+                <p id="watch-overlay-text" class="overlay-text">Connecting…</p>
+                <p id="watch-overlay-sub" class="overlay-sub"></p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="watch-error" class="error-banner" role="alert" hidden>
+          <div class="error-copy">
+            <strong class="error-title">Spectator problem</strong>
+            <p id="watch-error-text" class="error-text"></p>
+          </div>
+          <button id="watch-retry" class="retry-btn" type="button">Retry</button>
+        </section>
+
+        <section class="meta-panel" aria-label="Room information">
+          <div class="meta-item">
+            <span class="meta-label">Room</span>
+            <strong id="watch-room-code" class="meta-value">—</strong>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Spectators</span>
+            <strong id="watch-spectators" class="meta-value">0</strong>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Your seat</span>
+            <strong id="watch-role" class="meta-value">—</strong>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Stream</span>
+            <strong id="watch-stream-info" class="meta-value">No signal yet</strong>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="./watch.js"></script>
+  </body>
+</html>
