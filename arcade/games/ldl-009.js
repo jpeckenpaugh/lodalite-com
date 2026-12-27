@@ -1,6 +1,7 @@
 // LDL-009 Star Swarm — Stingwing Squadron vs the Hive
 // Wave 3 campaign slice: World 1 HIVE FRONTIER (Outer Drift, Hive Belt,
 // Queen's Nest) and World 2 CRYO COMB (Frost Drift, Shard Gallery, Glass Queen).
+// Wave 3.1: Cycle progression (1-99) scales enemy HP/pressure and bonuses/score.
 // Controls: D-pad move, A fire, B Sting Burst (World 2 mastery verb).
 // START/Home are handled by the shell.
 
@@ -8,6 +9,12 @@ import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 import { createRng } from "../engine/rng.js";
 import { clear, rect, text } from "../engine/draw.js";
+import {
+  cycleTuning,
+  mixCycleSeed,
+  nextCycle,
+  normalizeCycle,
+} from "../engine/progression.js";
 
 const UP = BUTTON_BITS.UP;
 const DOWN = BUTTON_BITS.DOWN;
@@ -42,13 +49,15 @@ const NUM_LEVELS = 6;
 const WORLD1_LAST_INDEX = 2;
 const BOSS_HIT_X = 30;
 const BOSS_HIT_Y = 22;
-const BOSS_HP = 120;
+const BOSS_HP = 340;
+const MAX_SCORE = 99999999;
 const STING_COOLDOWN = 3.0;
 const STING_RADIUS = 46;
 const STING_DAMAGE = 2;
 const STING_VISUAL = 0.35;
 const DEFAULT_INTRO_TIME = 2.4;
 const WORLD1_CLEAR_TIME = 4.5;
+const SPITTER_KINDS = new Set(["beetle", "shield", "weaver"]);
 
 const WORLD1_CLEAR_TEXT =
   "The Queen's Nest falls silent. The Hive scatters into starlight, " +
@@ -62,43 +71,43 @@ const ENDING_TEXT =
 
 const ENEMY_DEFS = {
   hornet: {
-    hp: 1, score: 120, hitX: 9, hitY: 8, diveDurMul: 0.96,
+    hp: 2, score: 120, hitX: 9, hitY: 8, diveDurMul: 0.96,
     body: "#b47cff", dark: "#5a2f99", light: "#ecd8ff",
   },
   beetle: {
-    hp: 1, score: 90, hitX: 10, hitY: 8, diveDurMul: 1.04,
+    hp: 3, score: 90, hitX: 10, hitY: 8, diveDurMul: 1.04, armor: true,
     body: "#ffab4d", dark: "#8a4518", light: "#ffe3b3",
   },
   moth: {
-    hp: 1, score: 70, hitX: 10, hitY: 8, diveDurMul: 1.0,
+    hp: 2, score: 70, hitX: 10, hitY: 8, diveDurMul: 1.0,
     body: "#5fe0b5", dark: "#1a7360", light: "#d4fff1",
   },
   shield: {
-    hp: 2, score: 170, hitX: 10, hitY: 8, diveDurMul: 1.12, shielded: true,
+    hp: 4, score: 170, hitX: 10, hitY: 8, diveDurMul: 1.12, shielded: true, armor: true,
     body: "#7fd0ff", dark: "#245a9a", light: "#e6f7ff",
   },
   scout: {
-    hp: 1, score: 80, hitX: 7, hitY: 7,
+    hp: 2, score: 80, hitX: 7, hitY: 7,
     body: "#67f0d0", dark: "#0f625c", light: "#dcfff8",
   },
   darter: {
-    hp: 1, score: 150, hitX: 9, hitY: 8,
+    hp: 2, score: 150, hitX: 9, hitY: 8,
     body: "#ff6f7d", dark: "#7a1f3a", light: "#ffe0e4",
   },
   shooter: {
-    hp: 2, score: 220, hitX: 11, hitY: 8,
+    hp: 3, score: 220, hitX: 11, hitY: 8,
     body: "#f6d65a", dark: "#7c5a12", light: "#fff6c9",
   },
   escort: {
-    hp: 1, score: 140, hitX: 8, hitY: 7,
+    hp: 2, score: 140, hitX: 8, hitY: 7,
     body: "#ff8fe0", dark: "#6e1d64", light: "#ffe2f8",
   },
   shard: {
-    hp: 1, score: 130, hitX: 9, hitY: 9, diveDurMul: 0.9,
+    hp: 2, score: 130, hitX: 9, hitY: 9, diveDurMul: 0.9,
     body: "#8fefff", dark: "#1f6d99", light: "#e8fdff",
   },
   weaver: {
-    hp: 2, score: 210, hitX: 11, hitY: 9, diveDurMul: 1.08,
+    hp: 3, score: 210, hitX: 11, hitY: 9, diveDurMul: 1.08, armor: true,
     body: "#b9a4ff", dark: "#45348c", light: "#f0ecff",
   },
 };
@@ -156,22 +165,47 @@ const LEVEL_DEFS = [
     },
     waves: [
       {
-        formation: { rows: 2, partialTop: false, kinds: ["hornet", "beetle"], baseY: 34 },
-        speed: 0.82, amp: 32, descentRate: 1.15,
-        maxDivers: 1, diveMin: 1.95, diveMax: 0.45, diveDur: 2.15,
-        free: [], dropChance: 0.14,
+        formation: { rows: 3, partialTop: true, kinds: ["hornet", "beetle", "moth"], baseY: 34 },
+        speed: 0.82, amp: 34, descentRate: 0.72,
+        maxDivers: 1, diveMin: 2.0, diveMax: 0.5, diveDur: 2.1,
+        free: [{ kind: "scout", count: 1, delay: 3.2, gap: 1.0 }],
+        formationFire: 4.6,
+        dropChance: 0.16,
       },
       {
-        formation: { rows: 3, partialTop: true, kinds: ["hornet", "beetle", "moth"], baseY: 36 },
-        speed: 0.92, amp: 34, descentRate: 1.35,
-        maxDivers: 2, diveMin: 1.55, diveMax: 0.45, diveDur: 2.05,
-        free: [{ kind: "scout", count: 1, delay: 2.8, gap: 0.9 }], dropChance: 0.17,
+        formation: { rows: 3, partialTop: false, kinds: ["hornet", "beetle", "moth"], baseY: 34 },
+        speed: 0.9, amp: 36, descentRate: 0.78,
+        maxDivers: 2, diveMin: 1.65, diveMax: 0.45, diveDur: 2.05,
+        free: [
+          { kind: "scout", count: 2, delay: 2.2, gap: 0.85 },
+          { kind: "shooter", count: 1, delay: 4.6, gap: 1.0 },
+        ],
+        formationFire: 4.2,
+        dropChance: 0.18,
       },
       {
-        formation: { rows: 3, partialTop: false, kinds: ["hornet", "beetle", "moth"], baseY: 38 },
-        speed: 1.02, amp: 36, descentRate: 1.55,
-        maxDivers: 2, diveMin: 1.25, diveMax: 0.4, diveDur: 1.95,
-        free: [{ kind: "scout", count: 2, delay: 2.0, gap: 0.9 }], dropChance: 0.2,
+        formation: { rows: 3, partialTop: false, kinds: ["beetle", "moth", "hornet"], baseY: 36 },
+        speed: 0.98, amp: 38, descentRate: 0.84,
+        maxDivers: 2, diveMin: 1.4, diveMax: 0.4, diveDur: 1.95,
+        free: [
+          { kind: "scout", count: 2, delay: 2.0, gap: 0.8 },
+          { kind: "darter", count: 2, delay: 3.0, gap: 1.2 },
+          { kind: "shooter", count: 1, delay: 5.2, gap: 1.0 },
+        ],
+        formationFire: 3.9,
+        dropChance: 0.2,
+      },
+      {
+        formation: { rows: 4, partialTop: true, kinds: ["hornet", "beetle", "moth", "beetle"], baseY: 32 },
+        speed: 1.05, amp: 40, descentRate: 0.9,
+        maxDivers: 3, diveMin: 1.2, diveMax: 0.4, diveDur: 1.85,
+        free: [
+          { kind: "scout", count: 2, delay: 1.8, gap: 0.75 },
+          { kind: "darter", count: 2, delay: 2.6, gap: 1.1 },
+          { kind: "shooter", count: 2, delay: 4.4, gap: 1.6 },
+        ],
+        formationFire: 3.6,
+        dropChance: 0.22,
       },
     ],
   },
@@ -197,35 +231,63 @@ const LEVEL_DEFS = [
     },
     waves: [
       {
-        formation: { rows: 2, partialTop: true, kinds: ["shield", "beetle"], baseY: 32 },
-        speed: 1.0, amp: 38, descentRate: 1.5,
-        maxDivers: 2, diveMin: 1.35, diveMax: 0.45, diveDur: 1.85,
+        formation: { rows: 3, partialTop: true, kinds: ["shield", "beetle", "moth"], baseY: 32 },
+        speed: 0.95, amp: 38, descentRate: 0.72,
+        maxDivers: 2, diveMin: 1.5, diveMax: 0.45, diveDur: 1.9,
         free: [
-          { kind: "shooter", count: 1, delay: 2.2, gap: 1.5 },
-          { kind: "darter", count: 2, delay: 1.2, gap: 1.3 },
+          { kind: "shooter", count: 1, delay: 2.8, gap: 1.5 },
+          { kind: "darter", count: 2, delay: 1.6, gap: 1.2 },
+          { kind: "scout", count: 1, delay: 4.4, gap: 0.8 },
         ],
-        dropChance: 0.24,
+        formationFire: 4.0,
+        dropChance: 0.22,
       },
       {
-        formation: { rows: 3, partialTop: false, kinds: ["shield", "hornet", "moth"], baseY: 34 },
-        speed: 1.12, amp: 40, descentRate: 1.7,
-        maxDivers: 3, diveMin: 1.1, diveMax: 0.4, diveDur: 1.7,
+        formation: { rows: 3, partialTop: false, kinds: ["shield", "hornet", "beetle"], baseY: 34 },
+        speed: 1.05, amp: 40, descentRate: 0.78,
+        maxDivers: 3, diveMin: 1.25, diveMax: 0.4, diveDur: 1.8,
         free: [
-          { kind: "shooter", count: 1, delay: 1.9, gap: 1.4 },
-          { kind: "darter", count: 2, delay: 1.3, gap: 1.15 },
-          { kind: "scout", count: 2, delay: 2.6, gap: 0.55 },
+          { kind: "shooter", count: 1, delay: 2.2, gap: 1.4 },
+          { kind: "darter", count: 2, delay: 1.2, gap: 1.1 },
+          { kind: "scout", count: 2, delay: 3.2, gap: 0.55 },
         ],
+        formationFire: 3.7,
+        dropChance: 0.25,
+      },
+      {
+        formation: { rows: 4, partialTop: true, kinds: ["shield", "beetle", "hornet", "moth"], baseY: 32 },
+        speed: 1.15, amp: 42, descentRate: 0.84,
+        maxDivers: 3, diveMin: 1.05, diveMax: 0.35, diveDur: 1.7,
+        free: [
+          { kind: "shooter", count: 2, delay: 1.8, gap: 2.0 },
+          { kind: "darter", count: 3, delay: 1.0, gap: 0.95 },
+          { kind: "scout", count: 2, delay: 2.8, gap: 0.5 },
+        ],
+        formationFire: 3.4,
         dropChance: 0.28,
       },
       {
-        formation: { rows: 3, partialTop: true, kinds: ["shield", "hornet", "beetle"], baseY: 36 },
-        speed: 1.25, amp: 42, descentRate: 1.9,
-        maxDivers: 3, diveMin: 0.95, diveMax: 0.35, diveDur: 1.55,
+        formation: { rows: 4, partialTop: false, kinds: ["shield", "beetle", "shield", "hornet"], baseY: 30 },
+        speed: 1.22, amp: 44, descentRate: 0.9,
+        maxDivers: 3, diveMin: 0.9, diveMax: 0.35, diveDur: 1.6,
         free: [
-          { kind: "shooter", count: 2, delay: 1.5, gap: 2.0 },
-          { kind: "darter", count: 3, delay: 0.9, gap: 0.95 },
-          { kind: "scout", count: 2, delay: 2.3, gap: 0.5 },
+          { kind: "shooter", count: 2, delay: 1.4, gap: 1.8 },
+          { kind: "darter", count: 3, delay: 0.8, gap: 0.9 },
+          { kind: "scout", count: 2, delay: 2.4, gap: 0.5 },
         ],
+        formationFire: 3.2,
+        dropChance: 0.3,
+      },
+      {
+        formation: { rows: 4, partialTop: true, kinds: ["shield", "shield", "beetle", "hornet"], baseY: 30 },
+        speed: 1.28, amp: 46, descentRate: 0.94,
+        maxDivers: 3, diveMin: 0.8, diveMax: 0.3, diveDur: 1.55,
+        free: [
+          { kind: "shooter", count: 3, delay: 1.2, gap: 1.6 },
+          { kind: "darter", count: 3, delay: 0.7, gap: 0.85 },
+          { kind: "scout", count: 2, delay: 2.2, gap: 0.45 },
+        ],
+        formationFire: 3.0,
         dropChance: 0.32,
       },
     ],
@@ -271,34 +333,59 @@ const LEVEL_DEFS = [
     theme: CRYO_THEME,
     waves: [
       {
-        formation: { rows: 2, partialTop: false, kinds: ["shard", "weaver"], baseY: 34 },
-        speed: 0.78, amp: 30, descentRate: 1.08,
-        maxDivers: 1, diveMin: 2.0, diveMax: 0.5, diveDur: 2.2,
+        formation: { rows: 3, partialTop: true, kinds: ["shard", "weaver", "shard"], baseY: 34 },
+        speed: 0.85, amp: 34, descentRate: 0.72,
+        maxDivers: 2, diveMin: 1.6, diveMax: 0.45, diveDur: 2.0,
         free: [
           { kind: "weaver", count: 1, delay: 2.6, gap: 1.0 },
-          { kind: "shard", count: 1, delay: 4.2, gap: 0.9 },
+          { kind: "shard", count: 2, delay: 4.0, gap: 0.8 },
         ],
-        dropChance: 0.2,
+        formationFire: 4.2,
+        dropChance: 0.22,
       },
       {
-        formation: { rows: 3, partialTop: true, kinds: ["shard", "weaver", "shard"], baseY: 36 },
-        speed: 0.88, amp: 34, descentRate: 1.28,
-        maxDivers: 2, diveMin: 1.65, diveMax: 0.45, diveDur: 2.05,
+        formation: { rows: 3, partialTop: false, kinds: ["shard", "weaver", "shard"], baseY: 34 },
+        speed: 0.93, amp: 36, descentRate: 0.78,
+        maxDivers: 2, diveMin: 1.4, diveMax: 0.4, diveDur: 1.9,
         free: [
-          { kind: "weaver", count: 1, delay: 2.2, gap: 1.1 },
-          { kind: "shard", count: 2, delay: 3.6, gap: 0.8 },
+          { kind: "weaver", count: 2, delay: 2.2, gap: 1.8 },
+          { kind: "shard", count: 2, delay: 3.2, gap: 0.75 },
         ],
+        formationFire: 3.9,
         dropChance: 0.24,
       },
       {
-        formation: { rows: 3, partialTop: false, kinds: ["shard", "weaver", "shard"], baseY: 38 },
-        speed: 0.98, amp: 36, descentRate: 1.45,
-        maxDivers: 2, diveMin: 1.4, diveMax: 0.4, diveDur: 1.95,
+        formation: { rows: 4, partialTop: true, kinds: ["shard", "weaver", "shield", "shard"], baseY: 32 },
+        speed: 1.0, amp: 38, descentRate: 0.84,
+        maxDivers: 3, diveMin: 1.2, diveMax: 0.4, diveDur: 1.85,
         free: [
-          { kind: "weaver", count: 2, delay: 1.9, gap: 1.8 },
-          { kind: "shard", count: 2, delay: 3.2, gap: 0.7 },
+          { kind: "weaver", count: 2, delay: 1.9, gap: 1.6 },
+          { kind: "shard", count: 2, delay: 2.8, gap: 0.7 },
         ],
-        dropChance: 0.27,
+        formationFire: 3.7,
+        dropChance: 0.26,
+      },
+      {
+        formation: { rows: 4, partialTop: false, kinds: ["weaver", "shield", "shard", "weaver"], baseY: 30 },
+        speed: 1.06, amp: 40, descentRate: 0.9,
+        maxDivers: 3, diveMin: 1.05, diveMax: 0.35, diveDur: 1.75,
+        free: [
+          { kind: "weaver", count: 2, delay: 1.6, gap: 1.5 },
+          { kind: "shard", count: 3, delay: 2.4, gap: 0.65 },
+        ],
+        formationFire: 3.5,
+        dropChance: 0.28,
+      },
+      {
+        formation: { rows: 4, partialTop: true, kinds: ["weaver", "shield", "weaver", "shard"], baseY: 30 },
+        speed: 1.12, amp: 42, descentRate: 0.94,
+        maxDivers: 3, diveMin: 0.95, diveMax: 0.3, diveDur: 1.7,
+        free: [
+          { kind: "weaver", count: 3, delay: 1.3, gap: 1.4 },
+          { kind: "shard", count: 3, delay: 2.2, gap: 0.6 },
+        ],
+        formationFire: 3.3,
+        dropChance: 0.3,
       },
     ],
   },
@@ -311,7 +398,7 @@ const LEVEL_DEFS = [
     tagline: "Break the Rime Wing and free the gallery.",
     introLine: "A rival crystal wasp hunts the frozen halls.",
     clearLine: "Rime Wing withdraws. The glass throne lies ahead.",
-    rival: { name: "RIME WING", hp: 44 },
+    rival: { name: "RIME WING", hp: 130 },
     theme: {
       ...CRYO_THEME,
       bg: "#060b1a",
@@ -323,26 +410,39 @@ const LEVEL_DEFS = [
     },
     waves: [
       {
-        formation: { rows: 2, partialTop: true, kinds: ["shard", "shield"], baseY: 32 },
-        speed: 0.9, amp: 34, descentRate: 1.24,
-        maxDivers: 2, diveMin: 1.6, diveMax: 0.45, diveDur: 2.0,
+        formation: { rows: 3, partialTop: true, kinds: ["shard", "shield", "weaver"], baseY: 32 },
+        speed: 0.92, amp: 36, descentRate: 0.72,
+        maxDivers: 2, diveMin: 1.45, diveMax: 0.4, diveDur: 1.95,
         free: [
-          { kind: "weaver", count: 1, delay: 2.1, gap: 1.0 },
-          { kind: "shard", count: 2, delay: 3.0, gap: 0.8 },
+          { kind: "weaver", count: 1, delay: 2.2, gap: 1.0 },
+          { kind: "shard", count: 2, delay: 3.2, gap: 0.8 },
         ],
+        formationFire: 3.9,
         dropChance: 0.24,
       },
       {
-        formation: { rows: 3, partialTop: false, kinds: ["shard", "weaver", "shield"], baseY: 34 },
-        speed: 1.0, amp: 38, descentRate: 1.42,
-        maxDivers: 2, diveMin: 1.35, diveMax: 0.4, diveDur: 1.85,
+        formation: { rows: 4, partialTop: true, kinds: ["shard", "weaver", "shield", "shard"], baseY: 32 },
+        speed: 1.0, amp: 38, descentRate: 0.78,
+        maxDivers: 3, diveMin: 1.25, diveMax: 0.4, diveDur: 1.85,
         free: [
-          { kind: "weaver", count: 2, delay: 1.7, gap: 1.6 },
-          { kind: "shard", count: 2, delay: 2.8, gap: 0.7 },
+          { kind: "weaver", count: 2, delay: 1.8, gap: 1.7 },
+          { kind: "shard", count: 3, delay: 2.8, gap: 0.7 },
         ],
+        formationFire: 3.7,
         dropChance: 0.27,
       },
-      { rival: true, dropChance: 0.3 },
+      {
+        formation: { rows: 4, partialTop: false, kinds: ["shield", "shard", "weaver", "shield"], baseY: 30 },
+        speed: 1.08, amp: 40, descentRate: 0.84,
+        maxDivers: 3, diveMin: 1.05, diveMax: 0.35, diveDur: 1.75,
+        free: [
+          { kind: "weaver", count: 2, delay: 1.5, gap: 1.6 },
+          { kind: "shard", count: 3, delay: 2.4, gap: 0.65 },
+        ],
+        formationFire: 3.5,
+        dropChance: 0.3,
+      },
+      { rival: true, dropChance: 0.32 },
     ],
   },
   {
@@ -355,7 +455,7 @@ const LEVEL_DEFS = [
     introLine: "The Cryo Matriarch wakes inside her glass brood.",
     clearLine: "The Cryo Matriarch shatters. The Comb falls silent.",
     bossName: "CRYO MATRIARCH",
-    bossHp: 100,
+    bossHp: 380,
     bossVariant: "cryo",
     theme: {
       ...CRYO_THEME,
@@ -436,6 +536,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let stagePhase = "intro";
   let score = 0;
   let lives = START_LIVES;
+  let cycle = 1;
+  let tuning = cycleTuning(1);
+  let winCheckpoint = null;
+  let shieldCharges = 0;
   let elapsed = 0;
   let totalTime = 0;
   let titleTime = 0;
@@ -487,6 +591,29 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let stageCheckpoint = null;
   let restoredCheckpoint = null;
   let titleMenuSel = "new";
+
+  const setCycle = (value) => {
+    cycle = normalizeCycle(value);
+    tuning = cycleTuning(cycle);
+  };
+
+  const scaledHp = (baseHp) => Math.max(1, Math.ceil(baseHp * tuning.enemyHpMul));
+
+  const pickupCap = () => Math.min(7, 3 + Math.ceil(tuning.bonusMul));
+
+  const clampScore = (value) => Math.max(0, Math.min(MAX_SCORE, Math.floor(value)));
+
+  const awardScore = (raw, applyDouble = true) => {
+    const mult = (applyDouble && doubleTimer > 0 ? 2 : 1) * tuning.scoreMul;
+    const pts = Math.round(raw * mult);
+    score = clampScore(score + pts);
+    return pts;
+  };
+
+  const fmtMul = (value) => {
+    const rounded = Math.round(value * 100) / 100;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0+$/, "");
+  };
 
   const makeBackground = (idx) => {
     const def = LEVEL_DEFS[idx] || LEVEL_DEFS[0];
@@ -597,21 +724,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const applyPickup = (type) => {
     const pu = POWERUPS[type];
     if (!pu) return;
-    if (type === "twin") twinTimer = Math.max(twinTimer, pu.duration);
-    else if (type === "rapid") rapidTimer = Math.max(rapidTimer, pu.duration);
-    else if (type === "wingman") wingmanTimer = Math.max(wingmanTimer, pu.duration);
-    else if (type === "shield") shieldTimer = Math.max(shieldTimer, pu.duration);
-    else if (type === "double") doubleTimer = Math.max(doubleTimer, pu.duration);
-    else if (type === "slow") slowTimer = Math.max(slowTimer, pu.duration);
-    const mult = doubleTimer > 0 ? 2 : 1;
-    const pts = 50 * mult;
-    score += pts;
+    const duration = pu.duration * tuning.bonusMul;
+    if (type === "twin") twinTimer = Math.max(twinTimer, duration);
+    else if (type === "rapid") rapidTimer = Math.max(rapidTimer, duration);
+    else if (type === "wingman") wingmanTimer = Math.max(wingmanTimer, duration);
+    else if (type === "shield") {
+      shieldTimer = Math.max(shieldTimer, duration);
+      shieldCharges = Math.max(1, Math.round(tuning.bonusMul));
+    }
+    else if (type === "double") doubleTimer = Math.max(doubleTimer, duration);
+    else if (type === "slow") slowTimer = Math.max(slowTimer, duration);
+    const pts = awardScore(50);
     addFloater(player.x, player.y - 26, `${pu.name}! +${pts}`, pu.color);
     spawnRing(player.x, player.y - 2, pu.color, 12, 70);
   };
 
   const spawnPickup = (x, y, forcedType) => {
-    if (pickups.length >= 4) return;
+    if (pickups.length >= pickupCap()) return;
     const pool = POWER_POOLS[Math.min(levelIndex, POWER_POOLS.length - 1)];
     const type = forcedType || pool[rng.int(0, pool.length - 1)];
     const bx = clamp(x, 14, W - 14);
@@ -629,9 +758,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const maybeDrop = (x, y) => {
     killCounter += 1;
-    if (pickups.length >= 4) return;
-    const chance = (waveCfg && waveCfg.dropChance) || (0.14 + levelIndex * 0.04);
-    const guaranteed = killCounter % 6 === 0;
+    if (pickups.length >= pickupCap()) return;
+    const baseChance = (waveCfg && waveCfg.dropChance) || (0.14 + levelIndex * 0.04);
+    const chance = Math.min(0.85, baseChance * tuning.bonusMul);
+    const every = Math.max(2, Math.round(6 / tuning.bonusMul));
+    const guaranteed = killCounter % every === 0;
     if (guaranteed || rng.chance(chance)) {
       spawnPickup(x, y);
     }
@@ -640,10 +771,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const hurtPlayer = () => {
     if (state !== "playing" || invuln > 0) return false;
     if (shieldTimer > 0) {
-      shieldTimer = 0;
+      shieldCharges = Math.max(0, shieldCharges - 1);
       invuln = Math.max(invuln, 0.8);
       spawnRing(player.x, player.y - 2, "#8fc0ff", 14, 80);
-      addFloater(player.x, player.y - 24, "SHIELD BROKE", "#bfe0ff");
+      if (shieldCharges > 0) {
+        addFloater(player.x, player.y - 24, `SHIELD x${shieldCharges}`, "#bfe0ff");
+      } else {
+        shieldTimer = 0;
+        addFloater(player.x, player.y - 24, "SHIELD BROKE", "#bfe0ff");
+      }
       return true;
     }
     lives -= 1;
@@ -664,8 +800,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const fireEnemyShot = (x, y, count, spread, speed, tone = "seed") => {
     const baseAng = Math.atan2(player.y - 2 - y, player.x - x);
-    for (let i = 0; i < count; i++) {
-      const a = baseAng + (i - (count - 1) / 2) * spread;
+    const shots = Math.max(1, Math.round(count * tuning.pressureMul));
+    for (let i = 0; i < shots; i++) {
+      const a = baseAng + (i - (shots - 1) / 2) * spread;
       eBullets.push({
         x, y,
         vx: Math.cos(a) * speed,
@@ -681,8 +818,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const fireRing = (from, count, speed, offset = 0) => {
-    for (let i = 0; i < count; i++) {
-      const a = offset + (i / count) * TAU;
+    const shots = Math.max(1, Math.round(count * tuning.pressureMul));
+    for (let i = 0; i < shots; i++) {
+      const a = offset + (i / shots) * TAU;
       eBullets.push({
         x: from.x,
         y: from.y + 2,
@@ -695,7 +833,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const updateFormationOrigin = () => {
-    const speed = (waveCfg && waveCfg.speed) || 0.82;
+    const speed = ((waveCfg && waveCfg.speed) || 0.82) * tuning.pressureMul;
     const amp = (waveCfg && waveCfg.amp) || 32;
     const baseY = (waveCfg && waveCfg.formation && waveCfg.formation.baseY) || FORMATION_BASE_Y;
     formX = W / 2 + Math.sin(formTime * speed) * amp;
@@ -723,11 +861,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const spawnEscort = (kind = "escort") => {
     if (!boss || !boss.alive) return;
     const def = ENEMY_DEFS[kind] || ENEMY_DEFS.escort;
+    const hp = scaledHp(def.hp);
     const e = {
       kind,
       def,
-      hp: def.hp,
-      maxHp: def.hp,
+      hp,
+      maxHp: hp,
       alive: true,
       state: "orbit",
       bossEscort: true,
@@ -749,7 +888,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const spawnBoss = () => {
-    const hp = levelDef.bossHp || BOSS_HP;
+    const hp = scaledHp(levelDef.bossHp || BOSS_HP);
     const variant = levelDef.bossVariant || "hive";
     boss = {
       x: W / 2,
@@ -777,11 +916,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const spawnFreeEnemy = (kind) => {
     const def = ENEMY_DEFS[kind] || ENEMY_DEFS.scout;
+    const hp = scaledHp(def.hp);
     const e = {
       kind,
       def,
-      hp: def.hp,
-      maxHp: def.hp,
+      hp,
+      maxHp: hp,
       alive: true,
       state: "zigzag",
       phase: rng.next() * TAU,
@@ -810,8 +950,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       e.amp = 26 + rng.next() * 22;
       e.freq = 1.4 + rng.next() * 1.1;
       e.hoverT = 0;
-      e.fireInterval = (kind === "weaver" ? 1.9 : 1.55) - levelIndex * 0.06 + rng.next() * 0.5;
-      e.fireTimer = 1.0 + rng.next() * 0.8;
+      e.fireInterval =
+        ((kind === "weaver" ? 1.9 : 1.55) - levelIndex * 0.06 + rng.next() * 0.5) /
+        tuning.pressureMul;
+      e.fireTimer = (1.0 + rng.next() * 0.8) / tuning.pressureMul;
       e.stayTime = 15 + rng.next() * 5;
     }
     enemies.push(e);
@@ -849,15 +991,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const cols = form.partialTop && r === 0 ? [2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6, 7];
         for (const c of cols) {
           const def = ENEMY_DEFS[kind] || ENEMY_DEFS.hornet;
+          const hp = scaledHp(def.hp);
+          const canFire = !!(
+            waveCfg.formationFire &&
+            SPITTER_KINDS.has(kind) &&
+            (c + r) % 2 === 0
+          );
+          let fireTimer = Infinity;
+          let fireInterval = 0;
+          if (canFire) {
+            fireInterval = waveCfg.formationFire * (0.8 + rng.next() * 0.4);
+            fireTimer = 1.1 + rng.next() * waveCfg.formationFire * 0.6;
+          }
           enemies.push({
             kind,
             def,
-            hp: def.hp,
-            maxHp: def.hp,
+            hp,
+            maxHp: hp,
             alive: true,
             state: "formation",
             gridRow: r,
             gridCol: c,
+            canFire,
+            fireTimer,
+            fireInterval,
             x: slotX(c),
             y: slotY(r),
             phase: rng.next() * TAU,
@@ -886,11 +1043,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const baseDelay = group.delay ?? 0.8;
         const gap = group.gap ?? 0.75;
         for (let i = 0; i < group.count; i++) {
-          pendingSpawns.push({ kind: group.kind, delay: baseDelay + i * gap });
+          pendingSpawns.push({
+            kind: group.kind,
+            delay: (baseDelay + i * gap) / tuning.pressureMul,
+          });
         }
       }
     }
-    diveTimer = Math.max(0.6, (waveCfg.diveMin || 1.8) * 0.55);
+    diveTimer = Math.max(0.45, ((waveCfg.diveMin || 1.8) * 0.55) / tuning.pressureMul);
     bannerTimer = 0.9;
     stagePhase = "combat";
   };
@@ -898,8 +1058,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const beginLevel = (idx) => {
     levelIndex = clamp(idx, 0, NUM_LEVELS - 1);
     levelDef = LEVEL_DEFS[levelIndex] || LEVEL_DEFS[0];
+    const cycleSeed = mixCycleSeed(currentSeed, cycle);
     rng = createRng(
-      (mix32(currentSeed ^ Math.imul(levelDef.world, 0x9e3779b9) ^ levelDef.stage) || 1) >>> 0,
+      (mix32(cycleSeed ^ Math.imul(levelDef.world, 0x9e3779b9) ^ levelDef.stage) || 1) >>> 0,
     );
     waveIndex = 0;
     waveCfg = null;
@@ -946,15 +1107,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       stage: levelDef.stage,
       score,
       lives,
+      cycle,
     };
   };
 
   const startLevelClear = () => {
     const final = levelIndex >= NUM_LEVELS - 1;
     const base = final ? 2000 : 400 + levelIndex * 300;
-    const mult = doubleTimer > 0 ? 2 : 1;
-    const bonus = base * mult;
-    score += bonus;
+    const bonus = awardScore(base);
     levelClearBonus = bonus;
     levelClearFinal = final;
     stagePhase = "levelclear";
@@ -993,7 +1153,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const finishWin = () => {
     state = "won";
-    score += 500;
+    awardScore(500, false);
+    winCheckpoint = {
+      v: 1,
+      seed: currentSeed,
+      level: 1,
+      world: 1,
+      stage: 1,
+      score: 0,
+      lives: START_LIVES,
+      cycle: nextCycle(cycle),
+    };
     stageCheckpoint = null;
     message = ENDING_TEXT;
     bannerTimer = 0;
@@ -1011,9 +1181,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const seedN = Number(raw.seed);
     if (!Number.isFinite(seedN)) return null;
     const scoreN = Number(raw.score);
-    if (!Number.isFinite(scoreN) || scoreN < 0 || scoreN > 99999999) return null;
+    if (!Number.isFinite(scoreN) || scoreN < 0 || scoreN > MAX_SCORE) return null;
     const livesN = Number(raw.lives);
     if (!Number.isInteger(livesN) || livesN < 1 || livesN > START_LIVES) return null;
+    const cycleN = normalizeCycle(raw.cycle);
     return {
       v: 1,
       seed: seedN,
@@ -1022,6 +1193,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       stage: def.stage,
       score: Math.floor(scoreN),
       lives: livesN,
+      cycle: cycleN,
     };
   };
 
@@ -1034,6 +1206,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     totalTime = 0;
     titleTime = 0;
     killCounter = 0;
+    winCheckpoint = null;
+    shieldCharges = 0;
     twinTimer = 0;
     rapidTimer = 0;
     wingmanTimer = 0;
@@ -1076,6 +1250,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const applyCheckpoint = (cp) => {
+    setCycle(cp.cycle);
     currentSeed = cp.seed;
     resetRunState(cp.seed);
     score = cp.score;
@@ -1094,6 +1269,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     restoredCheckpoint = null;
     titleMenuSel = "new";
+    setCycle(1);
     resetRunState(currentSeed);
     state = "playing";
     beginLevel(0);
@@ -1108,6 +1284,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     stagePhase = "intro";
     stageCheckpoint = null;
     restoredCheckpoint = validateCheckpoint(opts.checkpoint);
+    setCycle(restoredCheckpoint ? restoredCheckpoint.cycle : 1);
     if (restoredCheckpoint) {
       levelIndex = restoredCheckpoint.level - 1;
       levelDef = LEVEL_DEFS[levelIndex] || LEVEL_DEFS[0];
@@ -1223,8 +1400,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         e.angle += e.orbitSpeed * wsDt;
         e.x = clamp(boss.x + Math.cos(e.angle) * e.orbitRx, 14, W - 14);
         e.y = clamp(boss.y + 8 + Math.sin(e.angle) * e.orbitRy, 24, 150);
-        if (bossStage >= 2) {
-          e.fireTimer -= wsDt;
+        if (bossStage >= 1) {
+          e.fireTimer -= wsDt * tuning.pressureMul;
           if (e.fireTimer <= 0) {
             fireEnemyShot(e.x, e.y + 6, 1, 0, 88);
             e.fireTimer = 2.6 + rng.next() * 1.8;
@@ -1280,9 +1457,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const def = e.def;
     const isDive = e.state === "diving" || e.state === "swoop";
     const raw = def.score + (isDive ? 100 : 0);
-    const mult = doubleTimer > 0 ? 2 : 1;
-    const pts = raw * mult;
-    score += pts;
+    const pts = awardScore(raw);
     spawnExplosion(e.x, e.y, def.body, 9, 80);
     addFloater(e.x, e.y - 6, `+${pts}`, isDive ? "#ffe27a" : def.light);
     maybeDrop(e.x, e.y);
@@ -1314,7 +1489,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     boss.x = W / 2 + Math.sin(boss.t * swaySpeed) * amp;
     boss.y = boss.baseY + Math.sin(boss.t * 1.7) * 5 + (bossStage === 3 ? 5 : 0);
 
-    boss.attackTimer -= wsDt;
+    boss.attackTimer -= wsDt * tuning.pressureMul;
     if (boss.attackTimer <= 0) {
       if (bossStage === 1) {
         fireAimedFan(boss, 3, 0.26, 88);
@@ -1339,7 +1514,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
 
-    boss.escortTimer -= wsDt;
+    boss.escortTimer -= wsDt * tuning.pressureMul;
     if (boss.escortTimer <= 0) {
       const cap = cryo
         ? (bossStage === 1 ? 2 : bossStage === 2 ? 3 : 4)
@@ -1374,9 +1549,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (boss.hp > 0) return;
     boss.hp = 0;
     boss.alive = false;
-    const mult = doubleTimer > 0 ? 2 : 1;
-    const pts = (cryo ? 2500 : 1500) * mult;
-    score += pts;
+    const pts = awardScore(cryo ? 2500 : 1500);
     addFloater(boss.x, boss.y - 10, `+${pts}`, "#ffe27a");
     spawnExplosion(boss.x, boss.y, flashCol, 26, 130);
     spawnExplosion(boss.x - 18, boss.y + 8, cryo ? "#c9b8ff" : "#b6ff8f", 14, 100);
@@ -1396,14 +1569,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   // ---------- World 2 rival: Rime Wing ----------
 
   const spawnRival = () => {
-    const rdef = levelDef.rival || { name: "RIME WING", hp: 44 };
+    const rdef = levelDef.rival || { name: "RIME WING", hp: 130 };
+    const baseHp = rdef.hp || 130;
+    const hp = scaledHp(baseHp);
     rival = {
       name: rdef.name || "RIME WING",
       x: W / 2,
       y: 66,
       baseY: 66,
-      hp: rdef.hp || 44,
-      maxHp: rdef.hp || 44,
+      hp,
+      maxHp: hp,
       alive: true,
       t: 0,
       age: 0,
@@ -1460,28 +1635,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (r.state === "hover") {
       r.x = W / 2 + Math.sin(r.t * (enraged ? 1.15 : 0.85)) * 92;
       r.y = r.baseY + Math.sin(r.t * 1.9) * 7;
-      r.attackTimer -= wsDt;
+      r.attackTimer -= wsDt * tuning.pressureMul;
       if (r.attackTimer <= 0) {
         if (r.patternIdx++ % 2 === 0) {
           fireEnemyShot(r.x, r.y + 18, enraged ? 5 : 3, 0.2, enraged ? 104 : 92, "orb");
         } else {
           const count = enraged ? 10 : 8;
-          for (let i = 0; i < count; i++) {
-            const a = r.ringOffset + (i / count) * TAU;
-            eBullets.push({
-              x: r.x,
-              y: r.y + 2,
-              vx: Math.cos(a) * 80,
-              vy: Math.sin(a) * 80,
-              radius: 4,
-              tone: "orb",
-            });
-          }
+          fireRing(r, count, 80, r.ringOffset);
           r.ringOffset += 0.33;
         }
         r.attackTimer = enraged ? 1.25 : 1.7;
       }
-      r.minionTimer -= wsDt;
+      r.minionTimer -= wsDt * tuning.pressureMul;
       if (r.minionTimer <= 0) {
         r.minionTimer = enraged ? 8.5 : 11;
         let freeCount = 0;
@@ -1531,9 +1696,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!rival) return;
     const r = rival;
     r.alive = false;
-    const mult = doubleTimer > 0 ? 2 : 1;
-    const pts = 900 * mult;
-    score += pts;
+    const pts = awardScore(900);
     addFloater(r.x, r.y - 16, `+${pts}`, "#ffe27a");
     spawnExplosion(r.x, r.y, "#8ff2ff", 24, 120);
     spawnExplosion(r.x - 14, r.y + 6, "#c9b8ff", 12, 90);
@@ -1568,9 +1731,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (stagePhase !== "combat") return;
     const waveCount = levelDef.waves.length;
     if (waveIndex + 1 < waveCount) {
-      const mult = doubleTimer > 0 ? 2 : 1;
-      const bonus = (60 + levelIndex * 40) * mult;
-      score += bonus;
+      const bonus = awardScore(60 + levelIndex * 40);
       addFloater(W / 2, 132, `WAVE CLEAR +${bonus}`, "#9ff2ff");
       pendingWaveIndex = waveIndex + 1;
       stagePhase = "wavegap";
@@ -1604,17 +1765,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     if (aliveFormation > 0) {
       formTime += wsDt;
-      const descentRate = (waveCfg && waveCfg.descentRate) || 1.15;
+      const descentRate = ((waveCfg && waveCfg.descentRate) || 1.15) * tuning.pressureMul;
       descent += descentRate * wsDt;
       updateFormationOrigin();
     }
 
+    const formationFireOn = !!(waveCfg && waveCfg.formationFire);
     for (const e of enemies) {
       if (!e.alive) continue;
       if (e.gridRow != null) {
         updateEnemyPosition(e, wsDt);
         if (e.hitFlash > 0) e.hitFlash -= dt;
         if (e.shieldFlash > 0) e.shieldFlash -= dt;
+        if (formationFireOn && e.canFire && e.state === "formation") {
+          e.fireTimer -= wsDt * tuning.pressureMul;
+          if (e.fireTimer <= 0) {
+            fireEnemyShot(e.x, e.y + 7, 1, 0, 78 + levelIndex * 4, "orb");
+            e.fireTimer = e.fireInterval * (0.85 + rng.next() * 0.3);
+          }
+        }
       } else {
         updateFreeEnemy(e, wsDt, dt);
       }
@@ -1627,9 +1796,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (waveCfg && !waveCfg.boss) {
       let divers = 0;
       for (const e of enemies) if (e.alive && e.state === "diving") divers++;
-      const maxDivers = waveCfg.maxDivers || 1;
+      const maxDivers = Math.max(
+        1,
+        Math.round((waveCfg.maxDivers || 1) * tuning.pressureMul),
+      );
       if (divers < maxDivers) {
-        diveTimer -= wsDt;
+        diveTimer -= wsDt * tuning.pressureMul;
         if (diveTimer <= 0) {
           const candidates = enemies.filter(
             (e) => e.alive && e.state === "formation" && e.gridRow != null,
@@ -1698,7 +1870,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
             killEnemy(e);
           } else {
             spawnExplosion(b.x, b.y, def.light, 3, 35);
-            if (def.hp > 1) addFloater(e.x, e.y - 12, "ARMOR", "#bfeaff");
+            if (def.armor) addFloater(e.x, e.y - 12, "ARMOR", "#bfeaff");
           }
           break;
         }
@@ -1715,7 +1887,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (!e.alive) continue;
       const formationMember = e.gridRow != null;
       if (formationMember) {
-        if (e.state !== "diving" && e.state !== "returning") continue;
+        // Only active dives are lethal; returning formation members are harmless.
+        if (e.state !== "diving") continue;
       }
       if (Math.abs(e.x - player.x) < 12 && Math.abs(e.y - (player.y - 2)) < 11) {
         if (invuln > 0) continue;
@@ -1803,7 +1976,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (twinTimer > 0) twinTimer = Math.max(0, twinTimer - dt);
     if (rapidTimer > 0) rapidTimer = Math.max(0, rapidTimer - dt);
     if (wingmanTimer > 0) wingmanTimer = Math.max(0, wingmanTimer - dt);
-    if (shieldTimer > 0) shieldTimer = Math.max(0, shieldTimer - dt);
+    if (shieldTimer > 0) {
+      shieldTimer = Math.max(0, shieldTimer - dt);
+      if (shieldTimer <= 0) shieldCharges = 0;
+    }
     if (doubleTimer > 0) doubleTimer = Math.max(0, doubleTimer - dt);
     if (slowTimer > 0) slowTimer = Math.max(0, slowTimer - dt);
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - dt);
@@ -2559,11 +2735,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       size: 8,
       align: "left",
     });
-    text(ctx, `W${levelDef.world}-${levelDef.stage}`, W / 2, 5, {
-      color: th.accent,
-      size: 8,
-      align: "center",
-    });
+    text(
+      ctx,
+      `W${levelDef.world}-${levelDef.stage}${cycle > 1 ? ` · CYCLE ${cycle}` : ""}`,
+      W / 2,
+      5,
+      {
+        color: th.accent,
+        size: 8,
+        align: "center",
+      },
+    );
     for (let i = 0; i < START_LIVES; i++) {
       const lx = 276 + i * 12;
       const alive = i < lives;
@@ -2578,7 +2760,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (twinTimer > 0) tags.push(["TWIN", twinTimer, POWERUPS.twin.color]);
     if (rapidTimer > 0) tags.push(["RAPID", rapidTimer, POWERUPS.rapid.color]);
     if (wingmanTimer > 0) tags.push(["WING", wingmanTimer, POWERUPS.wingman.color]);
-    if (shieldTimer > 0) tags.push(["SHLD", shieldTimer, POWERUPS.shield.color]);
+    if (shieldTimer > 0) {
+      tags.push([
+        shieldCharges > 1 ? `SHLD x${shieldCharges}` : "SHLD",
+        shieldTimer,
+        POWERUPS.shield.color,
+      ]);
+    }
     if (doubleTimer > 0) tags.push(["x2", doubleTimer, POWERUPS.double.color]);
     if (slowTimer > 0) tags.push(["SLOW", slowTimer, POWERUPS.slow.color]);
     for (let i = 0; i < tags.length; i++) {
@@ -2650,9 +2838,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const drawBanners = (ctx) => {
     const th = levelDef.theme;
     if (stagePhase === "intro") {
-      rect(ctx, 24, 72, 272, 88, th.panel);
+      rect(ctx, 24, 72, 272, 94, th.panel);
       rect(ctx, 24, 72, 272, 1, th.accent);
-      rect(ctx, 24, 159, 272, 1, th.accent);
+      rect(ctx, 24, 165, 272, 1, th.accent);
       text(ctx, `W${levelDef.world}-${levelDef.stage}  ${levelDef.worldName}`, W / 2, 80, {
         color: th.gold, size: 8, align: "center",
       });
@@ -2675,9 +2863,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           color: th.gold, size: 8, align: "center",
         });
       }
-      text(ctx, "A / B SKIP", W / 2, 149, {
-        color: "#7fa2c8", size: 6, align: "center",
-      });
+      if (cycle > 1) {
+        const note =
+          `CYCLE ${cycle}: ENEMY HP x${fmtMul(tuning.enemyHpMul)} · FIRE x${fmtMul(tuning.pressureMul)} · BONUS x${fmtMul(tuning.bonusMul)}`;
+        text(ctx, note, W / 2, 148, {
+          color: "#ffe27a", size: 6, align: "center",
+        });
+        text(ctx, "A / B SKIP", W / 2, 156, {
+          color: "#7fa2c8", size: 6, align: "center",
+        });
+      } else {
+        text(ctx, "A / B SKIP", W / 2, 149, {
+          color: "#7fa2c8", size: 6, align: "center",
+        });
+      }
     } else if (stagePhase === "wavegap") {
       rect(ctx, 92, 96, 136, 46, th.panel);
       rect(ctx, 92, 96, 136, 1, th.accent);
@@ -2802,12 +3001,24 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     text(ctx, `FINAL SCORE ${score}`, W / 2, 146, {
       color: "#ffe27a", size: 14, align: "center",
     });
-    text(ctx, "WORLD 2 CLEAR  //  CAMPAIGN SLICE COMPLETE", W / 2, 166, {
-      color: "#9fe1ff", size: 8, align: "center",
-    });
-    text(ctx, "REWARD: CRYO CROWN + 2000 CLEAR BONUS", W / 2, 180, {
-      color: "#8ff2ff", size: 7, align: "center",
-    });
+    const next = nextCycle(cycle);
+    const nextTuning = cycleTuning(next);
+    text(
+      ctx,
+      cycle > 1
+        ? `CYCLE ${cycle} COMPLETE  //  CRYO COMB SECURED`
+        : "WORLD 2 CLEAR  //  CAMPAIGN SLICE COMPLETE",
+      W / 2,
+      166,
+      { color: "#9fe1ff", size: 8, align: "center" },
+    );
+    text(
+      ctx,
+      `NEXT: CYCLE ${next} — ENEMY HP x${fmtMul(nextTuning.enemyHpMul)} · BONUSES x${fmtMul(nextTuning.bonusMul)}`,
+      W / 2,
+      180,
+      { color: "#8ff2ff", size: 7, align: "center" },
+    );
     drawStingwing(ctx, 160, 200, 1, 0, elapsed * 4, false, false);
   };
 
@@ -2831,9 +3042,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         : "The Outer Drift falls dark.";
     text(ctx, l1, W / 2, 114, { color: "#e6f4ff", size: 8, align: "center" });
     text(ctx, l2, W / 2, 127, { color: "#e6f4ff", size: 8, align: "center" });
-    text(ctx, `SCORE ${score}  ·  W${levelDef.world}-${levelDef.stage}`, W / 2, 146, {
-      color: "#ffe27a", size: 8, align: "center",
-    });
+    text(
+      ctx,
+      `SCORE ${score}  ·  W${levelDef.world}-${levelDef.stage}${cycle > 1 ? `  ·  CYCLE ${cycle}` : ""}`,
+      W / 2,
+      146,
+      { color: "#ffe27a", size: 8, align: "center" },
+    );
   };
 
   const drawLogoCentered = (ctx, str, y, scale, colors) => {
@@ -2939,6 +3154,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       color: "#ffe27a", size: 9, align: "center",
     });
     rect(ctx, 70, 56, 180, 1, "#2a4370");
+    if (cycle > 1) {
+      const titleTuning = tuning;
+      rect(ctx, 40, 60, 240, 11, "rgba(8,14,30,0.82)");
+      rect(ctx, 40, 60, 240, 1, "#8ff2ff");
+      text(
+        ctx,
+        `CYCLE ${cycle} — ENEMY HP x${fmtMul(titleTuning.enemyHpMul)} · FIRE x${fmtMul(titleTuning.pressureMul)} · BONUS x${fmtMul(titleTuning.bonusMul)}`,
+        W / 2,
+        63,
+        { color: "#ffe27a", size: 6, align: "center" },
+      );
+    }
 
     // Story and controls.
     text(ctx, "The Hive has swallowed the Outer Drift. Three sectors", W / 2, 142, {
@@ -2960,12 +3187,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, 46, 180, 228, 1, selContinue ? "#8ff2ff" : "#1d3a57");
       text(
         ctx,
-        `${selContinue ? ">" : " "} CONTINUE  W${cp.world}-${cp.stage} ${cpDef.name}`,
+        `${selContinue ? ">" : " "} CONTINUE  CYCLE ${cp.cycle}  W${cp.world}-${cp.stage} ${cpDef.name}`,
         W / 2,
         183,
-        selContinue ? "#e8fdff" : "#7f9cc4",
-        8,
-        "center",
+        { color: selContinue ? "#e8fdff" : "#7f9cc4", size: 7, align: "center" },
       );
       rect(ctx, 46, 194, 228, 12, !selContinue ? "#14304a" : "#081226");
       rect(ctx, 46, 194, 228, 1, !selContinue ? "#8ff2ff" : "#1d3a57");
@@ -2974,9 +3199,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         `${!selContinue ? ">" : " "} NEW RUN  START FROM OUTER DRIFT`,
         W / 2,
         197,
-        !selContinue ? "#e8fdff" : "#7f9cc4",
-        8,
-        "center",
+        { color: !selContinue ? "#e8fdff" : "#7f9cc4", size: 7, align: "center" },
       );
       text(ctx, "PRESS A / START  ·  D-PAD / X / Y SELECT", W / 2, 211, {
         color: blink ? "#ffe27a" : "#8f7a3a", size: 8, align: "center",
@@ -3129,8 +3352,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       label,
       message: message || "",
       phase: stagePhase,
+      cycle,
       verbReady: levelDef.world === 2 ? "sting" : null,
-      checkpointAvailable: Boolean(state === "title" ? restoredCheckpoint : stageCheckpoint),
+      checkpointAvailable: Boolean(
+        state === "title"
+          ? restoredCheckpoint
+          : state === "won"
+            ? winCheckpoint
+            : stageCheckpoint,
+      ),
     };
   };
 
@@ -3138,7 +3368,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state === "title") {
       return restoredCheckpoint ? { ...restoredCheckpoint } : null;
     }
-    if (state === "won") return null;
+    if (state === "won") {
+      return winCheckpoint ? { ...winCheckpoint } : null;
+    }
     return stageCheckpoint ? { ...stageCheckpoint } : null;
   };
 

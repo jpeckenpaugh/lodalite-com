@@ -312,6 +312,16 @@ Wave 3 campaign-slice contract (`e2e/arcade-wave3.test.mjs`, Node only):
 - The Playwright arcade suite also covers `WORLD n-s` HUD chips, X/Y mobile-pad
   parity, and campaign checkpoint persistence across page reload/Continue.
 
+Wave 3.1 Cycle progression (`e2e/arcade-progression.test.mjs`, Node only):
+
+- Shared `arcade/engine/progression.js` helper: cycle normalization/clamp
+  (1..99), `nextCycle`, default per-cycle multipliers (enemy HP x3, pressure
+  +25%, bonus/score x2), frozen `cycleTuning` output, safe per-game overrides
+  (ignoring bad values and prototype-polluting keys), deterministic
+  `mixCycleSeed`, and pure dependency-free importability.
+- The shell exposes `cycle` in game snapshots/public state (`null` when absent)
+  and shows a compact `CYCLE n` HUD chip only for cycle-aware cartridges.
+
 
 Polish pass (`e2e/polish.test.mjs`):
 

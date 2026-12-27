@@ -4,6 +4,12 @@
 // Core Reactor) and World 2 Kestrel Corridor (Kestrel Drift, Tender Run, Lockjaw).
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+} from "../engine/progression.js";
 
 const W = 320;
 const H = 240;
@@ -80,26 +86,36 @@ const STAGE_DEFS = [
     window: "#7dffcf",
     windowDim: "#2e6e5f",
     styles: DRONE_STYLES,
-    cols: 4,
+    cols: 5,
     rows: 4,
-    cellW: 34,
-    cellH: 18,
-    startX: 92,
-    startY: 40,
-    dropStep: 11,
-    formSpeed: 36,
-    formRamp: 4.5,
-    killRamp: 0.5,
-    formMax: 104,
-    enemyKind(col, row) {
-      return "drone";
+    cellW: 30,
+    cellH: 17,
+    startX: 85,
+    startY: 38,
+    dropStep: 6,
+    formSpeed: 26,
+    formRamp: 2.6,
+    killRamp: 0.35,
+    formMax: 82,
+    waves: 3,
+    droneHp: 2,
+    cruiserHp: 4,
+    enemyKind(col, row, wave) {
+      if (wave === 0) return "drone";
+      return row === 0 || (row === 1 && col % 2 === 0) ? "cruiser" : "drone";
     },
-    fireInterval: 1.45,
-    fireChance: 0.62,
-    shotSpeed: 98,
-    doubleChance: 0,
-    dropChance: 0.16,
-    supplyInterval: 13,
+    fireInterval: 1.5,
+    fireChance: 0.6,
+    aimChance: 0.15,
+    shotSpeed: 96,
+    doubleChance: 0.1,
+    diversPerWave: 2,
+    diverDelay: 1.8,
+    diverInterval: 3.8,
+    diverSpeed: 72,
+    diverHp: 2,
+    dropChance: 0.14,
+    supplyInterval: 13.5,
   },
   {
     id: "1-2",
@@ -133,30 +149,41 @@ const STAGE_DEFS = [
       { main: "#ffb84d", dark: "#99611b", eye: "#fff3b0" },
       { main: "#65e6ff", dark: "#257e99", eye: "#ffffff" },
     ],
-    cols: 4,
-    rows: 3,
-    cellW: 36,
-    cellH: 19,
-    startX: 88,
-    startY: 40,
-    dropStep: 14,
-    formSpeed: 52,
-    formRamp: 6.5,
-    killRamp: 0.8,
-    formMax: 150,
-    enemyKind(col, row) {
-      return row === 0 || (row === 1 && col % 2 === 0) ? "cruiser" : "drone";
+    cols: 5,
+    rows: 4,
+    cellW: 31,
+    cellH: 17,
+    startX: 78,
+    startY: 38,
+    dropStep: 7,
+    formSpeed: 36,
+    formRamp: 3.2,
+    killRamp: 0.45,
+    formMax: 98,
+    waves: 3,
+    droneHp: 2,
+    cruiserHp: 4,
+    enemyKind(col, row, wave) {
+      return (
+        row === 0 ||
+        (row === 1 && col % 2 === 0) ||
+        (wave >= 2 && row === 2 && col % 2 === 1)
+          ? "cruiser"
+          : "drone"
+      );
     },
-    divers: 4,
-    diverDelay: 1.4,
-    diverInterval: 2.1,
-    diverSpeed: 76,
-    fireInterval: 1.08,
-    fireChance: 0.78,
-    shotSpeed: 118,
-    doubleChance: 0.28,
-    dropChance: 0.22,
-    supplyInterval: 11,
+    diversPerWave: 3,
+    diverDelay: 1.6,
+    diverInterval: 3.0,
+    diverSpeed: 80,
+    diverHp: 2,
+    fireInterval: 0.95,
+    fireChance: 0.68,
+    aimChance: 0.28,
+    shotSpeed: 110,
+    doubleChance: 0.2,
+    dropChance: 0.16,
+    supplyInterval: 12,
   },
   {
     id: "1-3",
@@ -190,21 +217,24 @@ const STAGE_DEFS = [
       { main: "#ff4d6d", dark: "#8f1d33", eye: "#ffd6de" },
       { main: "#c9d4ff", dark: "#4f5d8f", eye: "#f2f5ff" },
     ],
-    bossHp: 30,
+    bossHp: 110,
     bossSpeed: 34,
-    bossFireInterval: 1.55,
-    bossShotSpeed: 112,
-    spawnInterval: 3.5,
-    spawnMax: 5,
+    bossFireInterval: 1.5,
+    bossShotSpeed: 110,
+    spawnInterval: 3.2,
+    spawnMax: 6,
+    swarmDroneHp: 2,
+    swarmCruiserHp: 4,
     swarmVyMin: 30,
     swarmVyMax: 46,
-    asteroidInterval: 3.1,
+    asteroidInterval: 2.8,
+    asteroidHp: 3,
     asteroidVyMin: 58,
     asteroidVyMax: 92,
-    laserInterval: 4.6,
+    laserInterval: 4.0,
     laserWarn: 0.95,
     laserFire: 0.44,
-    dropChance: 0.26,
+    dropChance: 0.2,
     supplyInterval: 9.5,
   },
   {
@@ -239,10 +269,13 @@ const STAGE_DEFS = [
       { main: "#f2f7ff", dark: "#6f8199", eye: "#8fe8ff" },
       { main: "#a86bff", dark: "#5a2b99", eye: "#f2e6ff" },
     ],
-    dropChance: 0.22,
-    supplyInterval: 11,
+    dropChance: 0.18,
+    supplyInterval: 11.5,
     tenderCount: 2,
-    siphonSpeed: 56,
+    siphonHp: 4,
+    siphonSpeed: 58,
+    raiderDroneHp: 2,
+    raiderCruiserHp: 4,
   },
   {
     id: "2-2",
@@ -276,10 +309,14 @@ const STAGE_DEFS = [
       { main: "#f2f7ff", dark: "#6f8199", eye: "#ffd166" },
       { main: "#a86bff", dark: "#5a2b99", eye: "#f2e6ff" },
     ],
-    dropChance: 0.24,
-    supplyInterval: 10.5,
+    dropChance: 0.2,
+    supplyInterval: 11,
     tenderCount: 3,
-    siphonSpeed: 60,
+    siphonHp: 4,
+    siphonSpeed: 62,
+    raiderDroneHp: 2,
+    raiderCruiserHp: 4,
+    assayerHp: 56,
   },
   {
     id: "2-3",
@@ -313,15 +350,24 @@ const STAGE_DEFS = [
       { main: "#65e6ff", dark: "#257e99", eye: "#ffffff" },
       { main: "#c9d4ff", dark: "#4f5d8f", eye: "#f2f5ff" },
     ],
-    dropChance: 0.26,
+    dropChance: 0.2,
     supplyInterval: 10,
     tenderCount: 2,
+    siphonHp: 4,
     siphonSpeed: 60,
+    raiderDroneHp: 2,
+    raiderCruiserHp: 4,
+    breakerHp: 120,
+    clampHp: 4,
   },
 ];
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function fmtMul(n) {
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
 }
 
 function mix32(n) {
@@ -357,6 +403,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let level = 1;
   let world = 1;
   let stage = 1;
+  let cycle = 1;
+  let tuning = cycleTuning(1);
   let score = 0;
   let lives = START_LIVES;
   let runTime = 0;
@@ -365,6 +413,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let message = "";
 
   let stageCheckpoint = null;
+  let pendingNextCheckpoint = null;
   let restoredCheckpoint = null;
   let titleMenuSel = "new";
   let evacueesSaved = 0;
@@ -410,9 +459,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let bannerSub = "";
   let bannerColor = "#ffd166";
   let bannerTimer = 0;
+  let bannerSkippable = false;
   let noticeText = "";
   let noticeColor = "#ffffff";
   let noticeTimer = 0;
+
+  function enemyHp(base) {
+    return Math.max(1, Math.round(base * tuning.enemyHpMul));
+  }
+
+  function pressure() {
+    return tuning.pressureMul;
+  }
+
+  function pt(base) {
+    return base / tuning.pressureMul;
+  }
 
   function addFlash(x, y, color, count = 6) {
     const n = Math.max(1, count | 0);
@@ -434,11 +496,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     floaters.push({ x, y, text: str, color, life: 0.75 });
   }
 
-  function setBanner(title, sub, time, color) {
+  function setBanner(title, sub, time, color, skippable = false) {
     bannerTitle = title;
     bannerSub = sub;
     bannerColor = color;
     bannerTimer = time;
+    bannerSkippable = skippable;
   }
 
   function setNotice(str, color) {
@@ -448,8 +511,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   function award(base) {
-    const mult = player.x2Timer > 0 ? 2 : 1;
-    const gained = base * mult;
+    const x2 = player.x2Timer > 0 ? 2 * tuning.bonusMul : 1;
+    const gained = Math.round(base * x2 * tuning.scoreMul);
     score += gained;
     return gained;
   }
@@ -462,6 +525,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     level = 1;
     world = 1;
     stage = 1;
+    cycle = 1;
+    tuning = cycleTuning(cycle);
     cfg = STAGE_DEFS[0];
     score = 0;
     lives = START_LIVES;
@@ -470,6 +535,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     animTime = 0;
     message = "";
     stageCheckpoint = null;
+    pendingNextCheckpoint = null;
     titleMenuSel = "new";
     evacueesSaved = 0;
     w2BonusGiven = false;
@@ -514,6 +580,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     bannerSub = "";
     bannerColor = "#ffd166";
     bannerTimer = 0;
+    bannerSkippable = false;
     noticeText = "";
     noticeColor = "#ffffff";
     noticeTimer = 0;
@@ -535,12 +602,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     let evacN = Number(raw.evacueesSaved == null ? 0 : raw.evacueesSaved);
     if (!Number.isFinite(evacN) || evacN < 0) evacN = 0;
     evacN = Math.min(280, Math.floor(evacN));
+    const cycleN =
+      typeof raw.cycle === "number" &&
+      Number.isInteger(raw.cycle) &&
+      raw.cycle >= 1 &&
+      raw.cycle <= 99
+        ? normalizeCycle(raw.cycle)
+        : 1;
     return {
       v: 1,
       seed: seedN,
       level: levelN,
       world: def.world,
       stage: def.stage,
+      cycle: cycleN,
       score: Math.floor(scoreN),
       lives: livesN,
       evacueesSaved: evacN,
@@ -560,15 +635,59 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     return supplyBag.pop();
   }
 
+  function startFormationWave(waveIndex) {
+    const wave = Math.max(0, waveIndex | 0);
+    const enemies = [];
+    for (let row = 0; row < cfg.rows; row += 1) {
+      for (let col = 0; col < cfg.cols; col += 1) {
+        const kind = cfg.enemyKind(col, row, wave);
+        const baseHp = kind === "cruiser" ? cfg.cruiserHp || 4 : cfg.droneHp || 2;
+        const hp = enemyHp(baseHp);
+        enemies.push({
+          kind,
+          hp,
+          maxHp: hp,
+          col,
+          row,
+          alive: true,
+        });
+      }
+    }
+    formation = {
+      x: cfg.startX,
+      y: cfg.startY,
+      dir: 1,
+      descents: 0,
+      wave,
+      cols: cfg.cols,
+      rows: cfg.rows,
+      cellW: cfg.cellW,
+      cellH: cfg.cellH,
+      enemies,
+    };
+    shootTimer = pt(cfg.fireInterval);
+    const perWave = cfg.diversPerWave || 0;
+    if (perWave > 0) {
+      diversToSpawn += perWave;
+      diverSpawnTimer = Math.min(
+        diverSpawnTimer > 0 ? diverSpawnTimer : pt(cfg.diverDelay),
+        pt(cfg.diverDelay),
+      );
+    }
+  }
+
   function startLevel(n) {
     level = n;
     cfg = STAGE_DEFS[level - 1];
     world = cfg.world;
     stage = cfg.stage;
+    tuning = cycleTuning(cycle);
+    pendingNextCheckpoint = null;
     stageTime = 0;
     phase = "play";
     phaseTimer = 0;
-    rng = createRng((mix32(currentSeed ^ Math.imul(world, 0x9e3779b9) ^ stage) || 1) >>> 0);
+    const stageSeed = (mix32(currentSeed ^ Math.imul(world, 0x9e3779b9) ^ stage) || 1) >>> 0;
+    rng = createRng(cycle === 1 ? stageSeed : mixCycleSeed(stageSeed, cycle));
 
     bullets = [];
     enemyShots = [];
@@ -613,66 +732,48 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     supplyTimer = Math.min(7, cfg.supplyInterval * 0.65);
 
     if (cfg.mode === "formation") {
-      const enemies = [];
-      for (let row = 0; row < cfg.rows; row += 1) {
-        for (let col = 0; col < cfg.cols; col += 1) {
-          const kind = cfg.enemyKind(col, row);
-          const hp = kind === "cruiser" ? 2 : 1;
-          enemies.push({
-            kind,
-            hp,
-            maxHp: hp,
-            col,
-            row,
-            alive: true,
-          });
-        }
-      }
-      formation = {
-        x: cfg.startX,
-        y: cfg.startY,
-        dir: 1,
-        descents: 0,
-        cols: cfg.cols,
-        rows: cfg.rows,
-        cellW: cfg.cellW,
-        cellH: cfg.cellH,
-        enemies,
-      };
-      shootTimer = cfg.fireInterval;
-      if (cfg.divers) {
-        diversToSpawn = cfg.divers;
-        diverSpawnTimer = cfg.diverDelay;
-      }
+      startFormationWave(0);
     } else if (cfg.mode === "boss") {
+      const bossHp = enemyHp(cfg.bossHp);
       boss = {
         x: W / 2,
         y: 64,
-        hp: cfg.bossHp,
-        maxHp: cfg.bossHp,
+        hp: bossHp,
+        maxHp: bossHp,
         dir: 1,
-        fireTimer: 1.4,
+        fireTimer: pt(1.4),
         turretSide: -1,
         flash: 0,
+        phase: 1,
       };
-      bossSpawnTimer = 1.8;
-      asteroidTimer = 2.2;
+      bossSpawnTimer = pt(1.8);
+      asteroidTimer = pt(2.2);
       laser = {
         state: "idle",
         x: W / 2,
-        timer: cfg.laserInterval * 0.7,
+        timer: pt(cfg.laserInterval * 0.7),
         hit: false,
       };
     } else {
       setupWorld2();
     }
 
-    setBanner(
-      cfg.name,
-      `W${world}-${stage} - ${cfg.tagline}`,
-      INTRO_BANNER_TIME,
-      cfg.accent,
-    );
+    if (cycle > 1 && level === 1) {
+      setBanner(
+        `CYCLE ${cycle} - ${cfg.name}`,
+        `ENEMY x${fmtMul(tuning.enemyHpMul)}  BONUS x${fmtMul(tuning.bonusMul)}  SCORE x${fmtMul(tuning.scoreMul)}`,
+        2.6,
+        "#ffd166",
+        true,
+      );
+    } else {
+      setBanner(
+        cfg.name,
+        `W${world}-${stage} - ${cfg.tagline}${cycle > 1 ? ` - CYCLE ${cycle}` : ""}`,
+        INTRO_BANNER_TIME,
+        cfg.accent,
+      );
+    }
 
     stageCheckpoint = {
       v: 1,
@@ -680,6 +781,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       level,
       world,
       stage,
+      cycle,
       score,
       lives,
       evacueesSaved,
@@ -688,11 +790,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function applyCheckpoint(cp) {
     currentSeed = cp.seed;
+    cycle = normalizeCycle(cp.cycle == null ? 1 : cp.cycle);
+    tuning = cycleTuning(cycle);
     score = cp.score;
     lives = cp.lives;
     evacueesSaved = cp.evacueesSaved || 0;
     state = "playing";
     restoredCheckpoint = null;
+    pendingNextCheckpoint = null;
     titleMenuSel = "new";
     startLevel(cp.level);
   }
@@ -707,6 +812,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       level = cp.level;
       world = cp.world;
       stage = cp.stage;
+      cycle = cp.cycle;
+      tuning = cycleTuning(cycle);
       cfg = STAGE_DEFS[cp.level - 1];
       titleMenuSel = "continue";
     } else {
@@ -754,24 +861,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function applyPickup(p) {
     const def = POWER_DEFS[p.type];
+    const bonus = tuning.bonusMul;
     let extra = "";
     if (p.type === "rapid") {
-      player.rapidTimer = Math.max(player.rapidTimer, RAPID_TIME);
+      player.rapidTimer = Math.max(player.rapidTimer, RAPID_TIME * bonus);
     } else if (p.type === "twin") {
-      player.twinTimer = Math.max(player.twinTimer, TWIN_TIME);
+      player.twinTimer = Math.max(player.twinTimer, TWIN_TIME * bonus);
     } else if (p.type === "shield") {
-      player.shieldTimer = Math.max(player.shieldTimer, SHIELD_TIME);
+      player.shieldTimer = Math.max(player.shieldTimer, SHIELD_TIME * bonus);
     } else if (p.type === "x2") {
-      player.x2Timer = Math.max(player.x2Timer, X2_TIME);
+      player.x2Timer = Math.max(player.x2Timer, X2_TIME * bonus);
     } else if (p.type === "repair") {
-      if (cfg.world === 2 && healDamagedTender()) {
-        extra = " TENDER +1";
+      const heal = Math.max(1, Math.round(bonus));
+      if (cfg.world === 2 && healDamagedTender(heal)) {
+        extra = ` TENDER +${heal}`;
       } else if (lives < MAX_LIVES) {
-        lives += 1;
-        extra = " +1 HULL";
+        const add = Math.min(MAX_LIVES - lives, heal);
+        lives += add;
+        extra = ` +${add} HULL`;
       } else {
-        award(250);
-        extra = " +250";
+        const gained = award(250 * heal);
+        extra = ` +${gained}`;
       }
     }
     const gained = award(25);
@@ -854,9 +964,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function winGame() {
     state = "won";
     phase = "done";
-    score += 500;
+    const baseWin = 500 * tuning.scoreMul;
+    score += Math.round(baseWin);
     stageCheckpoint = null;
-    message = `KESTREL CORRIDOR OPEN - ${evacueesSaved} evacuees saved. The Cinder Breaker is scrap and the crews move on to Halcyon Yard.`;
+    const next = nextCycle(cycle);
+    pendingNextCheckpoint = {
+      v: 1,
+      seed: currentSeed,
+      level: 1,
+      world: 1,
+      stage: 1,
+      cycle: next,
+      score: 0,
+      lives: START_LIVES,
+      evacueesSaved: 0,
+    };
+    const nextTune = cycleTuning(next);
+    message = `CYCLE ${cycle} CLEAR - Kestrel Corridor open, ${evacueesSaved} evacuees saved. Next: CYCLE ${next} (enemy x${fmtMul(nextTune.enemyHpMul)}, bonus x${fmtMul(nextTune.bonusMul)}).`;
     bannerTimer = 0;
     noticeTimer = 0;
   }
@@ -915,10 +1039,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (aliveCount === 0) return;
 
     const killed = f.enemies.length - aliveCount;
-    const speed = Math.min(
-      cfg.formMax,
-      cfg.formSpeed + f.descents * cfg.formRamp + killed * cfg.killRamp,
-    );
+    const speed =
+      Math.min(
+        cfg.formMax,
+        cfg.formSpeed + f.descents * cfg.formRamp + killed * cfg.killRamp,
+      ) * pressure();
     const margin = 14;
     const leftEdge = f.x + minCol * f.cellW;
     const rightEdge = f.x + (maxCol + 1) * f.cellW;
@@ -944,42 +1069,61 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!formation) return;
     shootTimer -= step;
     if (shootTimer > 0) return;
-    shootTimer = cfg.fireInterval;
+    const p = pressure();
+    const wave = formation.wave || 0;
+    shootTimer = pt(cfg.fireInterval * (1 - 0.1 * wave));
     const alive = [];
     for (let i = 0; i < formation.enemies.length; i += 1) {
       if (formation.enemies[i].alive) alive.push(formation.enemies[i]);
     }
     if (alive.length === 0) return;
-    if (rng.next() >= cfg.fireChance) return;
+    if (rng.next() >= Math.min(0.95, cfg.fireChance * (0.75 + 0.25 * p))) return;
     const pick = alive[Math.min(alive.length - 1, Math.floor(rng.next() * alive.length))];
     const box = formationBox(pick);
-    const spd = cfg.shotSpeed + Math.min(28, formation.descents * 3);
-    enemyShots.push({
-      x: box.cx,
-      y: box.bottom + 2,
-      vx: 0,
-      vy: spd,
-      kind: "drone",
-    });
+    const spd = (cfg.shotSpeed + Math.min(28, formation.descents * 3)) * p;
+    const fireAt = (targetBox) => {
+      const waveAim = (formation.wave || 0) * 0.08;
+      const aimChance = Math.min(0.8, ((cfg.aimChance || 0) + waveAim) * p);
+      if (aimChance > 0 && rng.next() < aimChance) {
+        const dx = player.x - targetBox.cx;
+        const dy = player.y - targetBox.bottom;
+        const len = Math.hypot(dx, dy) || 1;
+        const spread = (rng.next() - 0.5) * 0.16;
+        const c = Math.cos(spread);
+        const s = Math.sin(spread);
+        const ax = (dx / len) * c - (dy / len) * s;
+        const ay = (dx / len) * s + (dy / len) * c;
+        enemyShots.push({
+          x: targetBox.cx,
+          y: targetBox.bottom + 2,
+          vx: ax * spd,
+          vy: ay * spd,
+          kind: "drone",
+        });
+      } else {
+        enemyShots.push({
+          x: targetBox.cx,
+          y: targetBox.bottom + 2,
+          vx: 0,
+          vy: spd,
+          kind: "drone",
+        });
+      }
+    };
+    fireAt(box);
     if (
       cfg.doubleChance &&
       alive.length > 3 &&
-      rng.next() < cfg.doubleChance
+      rng.next() < Math.min(0.85, cfg.doubleChance * p)
     ) {
       const pick2 = alive[Math.min(alive.length - 1, Math.floor(rng.next() * alive.length))];
-      const box2 = formationBox(pick2);
-      enemyShots.push({
-        x: box2.cx,
-        y: box2.bottom + 2,
-        vx: 0,
-        vy: spd,
-        kind: "drone",
-      });
+      fireAt(formationBox(pick2));
     }
   }
 
   function spawnDiver() {
     const baseX = rng.int(42, W - 42);
+    const hp = enemyHp(cfg.diverHp || 2);
     divers.push({
       x: baseX,
       baseX,
@@ -987,20 +1131,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       age: 0,
       phase: rng.next() * Math.PI * 2,
       amp: 22 + rng.next() * 16,
-      vy: cfg.diverSpeed + rng.next() * 16,
-      hp: 1,
-      maxHp: 1,
+      vy: (cfg.diverSpeed + rng.next() * 16) * pressure(),
+      hp,
+      maxHp: hp,
     });
   }
 
   function updateDivers(step) {
-    if (cfg.mode === "formation" && cfg.divers) {
+    if (cfg.mode === "formation" && cfg.diversPerWave) {
       if (diversToSpawn > 0) {
         diverSpawnTimer -= step;
         if (diverSpawnTimer <= 0) {
           spawnDiver();
           diversToSpawn -= 1;
-          diverSpawnTimer = cfg.diverInterval;
+          diverSpawnTimer = pt(cfg.diverInterval);
         }
       }
     }
@@ -1030,12 +1174,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function spawnSwarmEnemy() {
     if (!boss) return;
     const kind = rng.next() < 0.55 ? "drone" : "cruiser";
-    const hp = kind === "cruiser" ? 2 : 1;
+    const hp = enemyHp(kind === "cruiser" ? cfg.swarmCruiserHp || 4 : cfg.swarmDroneHp || 2);
+    const p = pressure();
     swarm.push({
       x: clamp(boss.x + rng.next() * 36 - 18, 24, W - 24),
       y: boss.y + 18,
-      vx: rng.next() * 44 - 22,
-      vy: cfg.swarmVyMin + rng.next() * (cfg.swarmVyMax - cfg.swarmVyMin),
+      vx: (rng.next() * 44 - 22) * p,
+      vy: (cfg.swarmVyMin + rng.next() * (cfg.swarmVyMax - cfg.swarmVyMin)) * p,
       age: rng.next() * 3,
       phase: rng.next() * Math.PI * 2,
       kind,
@@ -1046,8 +1191,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function updateBoss(step) {
     if (!boss) return;
+    const p = pressure();
     const hpFrac = Math.max(0, boss.hp) / boss.maxHp;
-    boss.x += cfg.bossSpeed * boss.dir * step;
+    let bossPhase = 1;
+    if (hpFrac <= 0.33) bossPhase = 3;
+    else if (hpFrac <= 0.66) bossPhase = 2;
+    if (bossPhase !== boss.phase) {
+      boss.phase = bossPhase;
+      if (bossPhase === 2) {
+        setBanner("CARRIER PHASE 2", "TURRET SPREAD - KEEP MOVING", 1.2, "#ffb347", true);
+      } else if (bossPhase === 3) {
+        setBanner("CARRIER CRITICAL", "CORE EXPOSED - WATCH THE LASERS", 1.2, "#ff6b4a", true);
+      }
+    }
+    boss.x += cfg.bossSpeed * p * boss.dir * step;
     const minX = 64;
     const maxX = W - 64;
     if (boss.x < minX) {
@@ -1062,7 +1219,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     boss.fireTimer -= step;
     if (boss.fireTimer <= 0) {
-      boss.fireTimer = Math.max(0.72, cfg.bossFireInterval - (1 - hpFrac) * 0.55);
+      boss.fireTimer = pt(
+        Math.max(0.65, cfg.bossFireInterval - (1 - hpFrac) * 0.45 - (bossPhase - 1) * 0.1),
+      );
       const side = boss.turretSide;
       boss.turretSide = -side;
       const tx = boss.x + side * 24;
@@ -1070,7 +1229,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const dx = player.x - tx;
       const dy = player.y - ty;
       const len = Math.hypot(dx, dy) || 1;
-      const spd = cfg.bossShotSpeed + (1 - hpFrac) * 35;
+      const spd = (cfg.bossShotSpeed + (1 - hpFrac) * 35) * p;
       const pushShot = (angle) => {
         const c = Math.cos(angle);
         const s = Math.sin(angle);
@@ -1085,9 +1244,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         });
       };
       pushShot(0);
-      if (hpFrac < 0.6) {
+      if (bossPhase >= 2) {
         pushShot(-0.22);
         pushShot(0.22);
+      }
+      if (bossPhase >= 3) {
+        pushShot(-0.46);
+        pushShot(0.46);
       }
       addFlash(tx, ty, "#ffb347", 3);
     }
@@ -1098,8 +1261,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (room > 0) {
         spawnSwarmEnemy();
         if (room > 1) spawnSwarmEnemy();
+        if (room > 2 && bossPhase >= 3) spawnSwarmEnemy();
       }
-      bossSpawnTimer = Math.max(2.4, cfg.spawnInterval - (1 - hpFrac) * 0.9);
+      bossSpawnTimer = pt(Math.max(2.0, cfg.spawnInterval - (1 - hpFrac) * 0.9));
     }
   }
 
@@ -1119,8 +1283,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (e.y >= BASE_LINE - 2) {
         addFlash(e.x, BASE_LINE, "#ff7a6b", 8);
         swarm.splice(i, 1);
-        triggerOver("OUTPOST BREACHED");
-        return;
+        damagePlayer("breach");
+        if (state !== "playing") return;
+        continue;
       }
       if (Math.abs(e.x - player.x) <= 11 && Math.abs(e.y - player.y) <= 10) {
         addFlash(e.x, e.y, "#ffb347", 6);
@@ -1134,16 +1299,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   function updateAsteroids(step) {
+    const p = pressure();
     asteroidTimer -= step;
     if (asteroidTimer <= 0 && boss) {
-      asteroidTimer = cfg.asteroidInterval;
+      asteroidTimer = pt(cfg.asteroidInterval);
+      const hp = enemyHp(cfg.asteroidHp || 3);
       asteroids.push({
         x: rng.int(28, W - 28),
         y: TOP_HUD - 8,
-        vy: cfg.asteroidVyMin + rng.next() * (cfg.asteroidVyMax - cfg.asteroidVyMin),
+        vy: (cfg.asteroidVyMin + rng.next() * (cfg.asteroidVyMax - cfg.asteroidVyMin)) * p,
         r: rng.int(6, 8),
-        hp: 2,
-        maxHp: 2,
+        hp,
+        maxHp: hp,
         rot: rng.next() * 6,
       });
     }
@@ -1199,7 +1366,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (laser.timer <= 0) {
         laser.state = "idle";
         const hpFrac = boss ? Math.max(0, boss.hp) / boss.maxHp : 0;
-        laser.timer = Math.max(3.2, cfg.laserInterval - (1 - hpFrac) * 0.8);
+        laser.timer = pt(Math.max(2.8, cfg.laserInterval - (1 - hpFrac) * 0.9));
       }
     }
   }
@@ -1236,29 +1403,40 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       alive: true,
     }));
 
+    const t = (sec) => pt(sec);
     if (cfg.id === "2-1") {
       w2Events = [
-        { t: 5.2, type: "wardTutorial", done: false },
-        { t: 20, type: "siphon", tenderIndex: 0, done: false },
-        { t: 26, type: "siphon", tenderIndex: 1, done: false },
-        { t: 40, type: "raiderBurst", done: false },
-        { t: 44, type: "siphon", tenderIndex: 0, done: false },
-        { t: 47, type: "siphon", tenderIndex: 1, done: false },
+        { t: t(5.2), type: "wardTutorial", done: false },
+        { t: t(16), type: "siphon", tenderIndex: 0, done: false },
+        { t: t(21), type: "siphon", tenderIndex: 1, done: false },
+        { t: t(28), type: "raiderBurst", done: false },
+        { t: t(34), type: "siphon", tenderIndex: 0, done: false },
+        { t: t(38), type: "siphon", tenderIndex: 1, done: false },
+        { t: t(46), type: "raiderBurst", done: false },
+        { t: t(52), type: "siphon", tenderIndex: 0, done: false },
+        { t: t(55), type: "siphon", tenderIndex: 1, done: false },
+        { t: t(63), type: "raiderBurst", done: false },
+        { t: t(70), type: "siphon", tenderIndex: 0, done: false },
+        { t: t(74), type: "siphon", tenderIndex: 1, done: false },
       ];
-      w2SpawnTimer = 1.8;
+      w2SpawnTimer = pt(1.8);
     } else if (cfg.id === "2-2") {
       w2Events = [
-        { t: 8, type: "raiderBurst", done: false },
-        { t: 11, type: "siphon", tenderIndex: 0, done: false },
-        { t: 15, type: "raiderBurst", done: false },
-        { t: 18, type: "siphon", tenderIndex: 2, done: false },
-        { t: 23, type: "crossfire", done: false },
-        { t: 25, type: "siphon", tenderIndex: 1, done: false },
-        { t: 32, type: "assayer", done: false },
+        { t: t(8), type: "raiderBurst", done: false },
+        { t: t(11), type: "siphon", tenderIndex: 0, done: false },
+        { t: t(15), type: "raiderBurst", done: false },
+        { t: t(18), type: "siphon", tenderIndex: 2, done: false },
+        { t: t(23), type: "crossfire", done: false },
+        { t: t(25), type: "siphon", tenderIndex: 1, done: false },
+        { t: t(29), type: "raiderBurst", done: false },
+        { t: t(34), type: "assayer", done: false },
+        { t: t(43), type: "siphon", tenderIndex: 0, done: false },
+        { t: t(49), type: "raiderBurst", done: false },
+        { t: t(55), type: "siphon", tenderIndex: 2, done: false },
       ];
-      w2SpawnTimer = 1.6;
+      w2SpawnTimer = pt(1.6);
     } else {
-      w2Events = [{ t: 1.6, type: "breaker", done: false }];
+      w2Events = [{ t: t(1.6), type: "breaker", done: false }];
       w2SpawnTimer = 99;
     }
   }
@@ -1270,18 +1448,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     return null;
   }
 
-  function healDamagedTender() {
-    let best = null;
+  function healDamagedTender(amount = 1) {
+    const want = Math.max(1, amount | 0);
+    let healed = 0;
+    for (let n = 0; n < want; n += 1) {
+      let best = null;
+      for (let i = 0; i < tenders.length; i += 1) {
+        const t = tenders[i];
+        if (t.hull > 0 && t.hull < t.maxHull && (!best || t.hull < best.hull)) {
+          best = t;
+        }
+      }
+      if (!best) break;
+      best.hull += 1;
+      best.hitFlash = 0.16;
+      healed += 1;
+    }
+    if (healed <= 0) return false;
     for (let i = 0; i < tenders.length; i += 1) {
       const t = tenders[i];
-      if (t.hull > 0 && t.hull < t.maxHull && (!best || t.hull < best.hull)) {
-        best = t;
-      }
+      if (t.hull <= 0) continue;
+      addFlash(t.x, t.y, "#7dffcf", 8);
+      addFloater(t.x, t.y - 18, `+${healed} HULL`, "#7dffcf");
+      break;
     }
-    if (!best) return false;
-    best.hull += 1;
-    addFlash(best.x, best.y, "#7dffcf", 8);
-    addFloater(best.x, best.y - 18, "+1 HULL", "#7dffcf");
     return true;
   }
 
@@ -1309,15 +1499,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   function spawnRaider(kind, x, opts = {}) {
-    const hp = kind === "cruiser" ? 2 : 1;
+    const baseHp = kind === "cruiser" ? cfg.raiderCruiserHp || 4 : cfg.raiderDroneHp || 2;
+    const hp = enemyHp(baseHp);
+    const p = pressure();
     const px = x == null ? rng.int(28, W - 28) : x;
     raiders.push({
       kind,
       x: px,
       baseX: px,
       y: opts.y == null ? TOP_HUD - 6 : opts.y,
-      vx: opts.vx == null ? rng.next() * 28 - 14 : opts.vx,
-      vy: opts.vy == null ? (kind === "cruiser" ? 44 : 56) + rng.next() * 10 : opts.vy,
+      vx: (opts.vx == null ? rng.next() * 28 - 14 : opts.vx) * p,
+      vy:
+        (opts.vy == null
+          ? (kind === "cruiser" ? 44 : 56) + rng.next() * 10
+          : opts.vy) * p,
       amp: opts.amp == null ? 10 + rng.next() * 14 : opts.amp,
       phase: rng.next() * Math.PI * 2,
       age: 0,
@@ -1338,6 +1533,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     if (!target) return;
     const px = clamp(target.x + (rng.next() * 28 - 14), 24, W - 24);
+    const hp = enemyHp(cfg.siphonHp || 4);
     siphons.push({
       x: px,
       baseX: px,
@@ -1346,11 +1542,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       state: "descend",
       age: 0,
       phase: rng.next() * Math.PI * 2,
-      hp: 2,
-      maxHp: 2,
-      drainTimer: 1.2,
+      hp,
+      maxHp: hp,
+      drainTimer: pt(1.0),
       swayAmp: 14,
-      speed: cfg.siphonSpeed || 58,
+      speed: (cfg.siphonSpeed || 58) * pressure(),
     });
   }
 
@@ -1432,7 +1628,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           s.state = "latched";
           s.y = target.y - 10;
           s.x = target.x;
-          s.drainTimer = 1.0;
+          s.drainTimer = pt(0.85);
           addFlash(s.x, s.y, "#ff6b4a", 5);
           setNotice("SIPHON LATCHED - SHOOT IT", "#ff8fa3");
         }
@@ -1441,7 +1637,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         s.y = target.y - 10;
         s.drainTimer -= step;
         if (s.drainTimer <= 0) {
-          s.drainTimer = 2.2;
+          s.drainTimer = pt(1.9);
           damageTender(target, 1, "siphon");
           if (state !== "playing") return;
           if (target.hull <= 0) {
@@ -1495,22 +1691,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   function spawnAssayer() {
+    const hp = enemyHp(cfg.assayerHp || 56);
     assayer = {
       x: 160,
       y: -20,
       targetY: 64,
       dir: 1,
-      hp: 20,
-      maxHp: 20,
+      hp,
+      maxHp: hp,
       flash: 0,
       state: "enter",
-      timer: 1.2,
-      scanTimer: 1.0,
+      timer: pt(1.2),
+      scanTimer: pt(1.0),
       beamState: "idle",
       beamTargetId: null,
       beamTimer: 0,
       beamDrainTimer: 0,
-      sweepTimer: 1.8,
+      sweepTimer: pt(1.8),
       staggerCount: 0,
       scoopHits: 0,
       combatTime: 0,
@@ -1522,7 +1719,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function startAssayerWithdraw() {
     if (!assayer || assayer.state === "leave") return;
     assayer.state = "leave";
-    assayer.timer = 1.5;
+    assayer.timer = pt(1.5);
     assayer.beamState = "idle";
     award(300);
     addFloater(assayer.x, assayer.y - 20, "+300", "#ffd166");
@@ -1541,14 +1738,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (a.state === "enter") {
       a.timer -= step;
-      const k = clamp(1 - a.timer / 1.2, 0, 1);
+      const k = clamp(1 - a.timer / pt(1.2), 0, 1);
       a.y = -20 + (a.targetY + 20) * k;
       a.x = 160 + Math.sin(a.age * 1.5) * 18;
       if (a.timer <= 0) {
         a.state = "combat";
         a.y = a.targetY;
-        a.scanTimer = 0.8;
-        a.sweepTimer = 1.5;
+        a.scanTimer = pt(0.8);
+        a.sweepTimer = pt(1.5);
       }
       return;
     }
@@ -1557,14 +1754,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       a.y = a.targetY;
       if (a.timer <= 0) {
         a.state = "combat";
-        a.scanTimer = 1.2;
-        a.sweepTimer = 1.6;
+        a.scanTimer = pt(1.2);
+        a.sweepTimer = pt(1.6);
       }
       return;
     }
     if (a.state === "leave") {
       a.timer -= step;
-      a.y -= 70 * step;
+      a.y -= 70 * pressure() * step;
       a.x = clamp(a.x + Math.sin(a.age * 3) * 20 * step, 54, W - 54);
       if (a.timer <= 0) {
         assayer = null;
@@ -1577,8 +1774,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return;
     }
 
+    const p = pressure();
     a.combatTime += step;
-    a.x += a.dir * (34 + (1 - a.hp / a.maxHp) * 18) * step;
+    a.x += a.dir * (34 + (1 - a.hp / a.maxHp) * 18) * p * step;
     if (a.x < 66) {
       a.x = 66;
       a.dir = 1;
@@ -1590,12 +1788,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     a.sweepTimer -= step;
     if (a.sweepTimer <= 0 && a.beamState !== "beam") {
-      a.sweepTimer = 3.4;
+      a.sweepTimer = pt(2.8);
       const sx = a.x;
       const sy = a.y + 14;
-      queueAimedShot(0, sx, sy, 0, 98, "boss");
-      queueAimedShot(0.16, sx, sy, 0.12, 98, "boss");
-      queueAimedShot(0.32, sx, sy, -0.12, 98, "boss");
+      const spd = 98 * p;
+      queueAimedShot(0, sx, sy, 0, spd, "boss");
+      queueAimedShot(0.16, sx, sy, 0.12, spd, "boss");
+      queueAimedShot(0.32, sx, sy, -0.12, spd, "boss");
       addFlash(sx, sy, "#ffb347", 3);
     }
 
@@ -1610,51 +1809,54 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         }
         if (target) {
           a.beamState = "scan";
-          a.beamTimer = 1.5;
+          a.beamTimer = pt(1.2);
           a.beamTargetId = target.id;
           setNotice("HARVEST BEAM LOCK", "#ffd166");
         } else {
-          a.scanTimer = 1.4;
+          a.scanTimer = pt(1.4);
         }
       }
     } else if (a.beamState === "scan") {
       const target = findTenderById(a.beamTargetId);
       if (!target) {
         a.beamState = "idle";
-        a.scanTimer = 1.4;
+        a.scanTimer = pt(1.4);
       } else {
         a.beamTimer -= step;
         if (a.beamTimer <= 0) {
           a.beamState = "beam";
-          a.beamTimer = 2.2;
-          a.beamDrainTimer = 0.35;
+          a.beamTimer = pt(1.8);
+          a.beamDrainTimer = pt(0.35);
         }
       }
     } else if (a.beamState === "beam") {
       const target = findTenderById(a.beamTargetId);
       if (!target) {
         a.beamState = "idle";
-        a.scanTimer = 1.8;
+        a.scanTimer = pt(1.8);
       } else {
         a.beamTimer -= step;
         a.beamDrainTimer -= step;
         if (a.beamDrainTimer <= 0) {
-          a.beamDrainTimer = 1.5;
+          a.beamDrainTimer = pt(1.15);
           damageTender(target, 1, "beam");
           if (state !== "playing") return;
           if (target.hull <= 0) {
             a.beamState = "idle";
-            a.scanTimer = 1.8;
+            a.scanTimer = pt(1.8);
           }
         }
         if (a.beamState === "beam" && a.beamTimer <= 0) {
           a.beamState = "idle";
-          a.scanTimer = 2.0;
+          a.scanTimer = pt(2.0);
         }
       }
     }
 
-    if (a.state === "combat" && (a.staggerCount >= 2 || a.combatTime >= 20 || a.hp <= 0)) {
+    if (
+      a.state === "combat" &&
+      (a.staggerCount >= 3 || a.combatTime >= pt(34) || a.hp <= 0)
+    ) {
       startAssayerWithdraw();
     }
   }
@@ -1683,40 +1885,41 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       award(150);
       addFloater(assayer.x, assayer.y - 18, "STAGGER", "#8fe8ff");
       addFlash(assayer.x, assayer.y, "#8fe8ff", 10);
-      if (assayer.staggerCount >= 2) {
+      if (assayer.staggerCount >= 3) {
         startAssayerWithdraw();
       } else {
         assayer.state = "stagger";
-        assayer.timer = 2.2;
+        assayer.timer = pt(1.7);
         assayer.beamState = "idle";
-        assayer.scanTimer = 1.4;
+        assayer.scanTimer = pt(1.4);
         setNotice("ASSAYER STAGGERED", "#8fe8ff");
       }
     }
   }
 
   function spawnBreaker() {
+    const hp = enemyHp(cfg.breakerHp || 120);
     breaker = {
       x: 160,
       y: TOP_HUD - 34,
       targetY: 66,
-      hp: 42,
-      maxHp: 42,
+      hp,
+      maxHp: hp,
       flash: 0,
       phase: 1,
-      phasePause: 0.9,
+      phasePause: pt(0.9),
       age: 0,
       dir: 1,
-      burstTimer: 1.8,
-      clampTimer: 1.8,
+      burstTimer: pt(1.8),
+      clampTimer: pt(1.8),
       clamp: null,
       ventTimer: 0,
-      fanTimer: 2.2,
-      spiralTimer: 1.0,
+      fanTimer: pt(2.2),
+      spiralTimer: pt(1.0),
       spiralStep: 0,
-      addTimer: 0.2,
+      addTimer: pt(0.2),
       entering: true,
-      enterTimer: 1.0,
+      enterTimer: pt(1.0),
     };
     setBanner("CINDER BREAKER", "BREAK CLAMPS - HIT EXPOSED VENTS", 1.6, "#ffb347");
   }
@@ -1729,7 +1932,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     if (alive.length === 0) return;
     const t = alive[rng.int(0, alive.length - 1)];
-    const dropDur = breaker.phase === 1 ? 1.2 : 1.5;
+    const dropDur = pt(breaker.phase === 1 ? 1.2 : 1.5);
+    const hp = enemyHp(cfg.clampHp || 6);
     breaker.clamp = {
       x: t.x,
       y: TOP_HUD + 4,
@@ -1737,10 +1941,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       targetY: t.y - 8,
       targetId: t.id,
       state: "warn",
-      timer: 1.0,
+      timer: pt(1.0),
       dropDur,
-      hp: 4,
-      maxHp: 4,
+      hp,
+      maxHp: hp,
       age: 0,
     };
     setNotice("CLAMP INBOUND - SHOOT IT", "#ffd166");
@@ -1772,7 +1976,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       addFlash(c.x, c.y, "#ff6b4a", 9);
       breaker.clamp = null;
-      breaker.clampTimer = breaker.phase === 1 ? 3.3 : 4.0;
+      breaker.clampTimer = pt(breaker.phase === 1 ? 3.3 : 4.0);
     }
   }
 
@@ -1783,8 +1987,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     addFlash(x, y, c.hp > 0 ? "#ffd166" : "#8fe8ff", 4);
     if (c.hp > 0) return;
     breaker.clamp = null;
-    breaker.ventTimer = 2.5;
-    breaker.clampTimer = breaker.phase === 1 ? 3.0 : 3.6;
+    breaker.ventTimer = pt(2.5);
+    breaker.clampTimer = pt(breaker.phase === 1 ? 3.0 : 3.6);
     award(100);
     addFloater(c.x, c.y - 8, "+100", "#8fe8ff");
     addFlash(c.x, c.y, "#8fe8ff", 10);
@@ -1805,9 +2009,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
     const gapStart = rng.next() < 0.5 ? nearest : (nearest + 4) % 5;
     const safeB = (gapStart + 1) % 5;
+    const p = pressure();
     for (let i = 0; i < lanes.length; i += 1) {
       if (i === gapStart || i === safeB) continue;
-      spawnW2Lane(lanes[i], 1.25, 84, "fan");
+      spawnW2Lane(lanes[i], pt(1.25), 84 * p, "fan");
     }
   }
 
@@ -1817,14 +2022,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const angles = [-58, -35, -12, 11, 34, 57];
     const gapA = b.spiralStep % 6;
     const gapB = (gapA + 3) % 6;
+    const p = pressure();
     for (let i = 0; i < 6; i += 1) {
       if (i === gapA || i === gapB) continue;
       const ang = (angles[i] * Math.PI) / 180;
       enemyShots.push({
         x: b.x,
         y: b.y + 16,
-        vx: Math.sin(ang) * 60,
-        vy: Math.cos(ang) * 60,
+        vx: Math.sin(ang) * 60 * p,
+        vy: Math.cos(ang) * 60 * p,
         kind: "spiral",
       });
     }
@@ -1871,7 +2077,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (b.entering) {
       b.enterTimer -= step;
-      const k = clamp(1 - b.enterTimer / 1.0, 0, 1);
+      const k = clamp(1 - b.enterTimer / pt(1.0), 0, 1);
       b.y = TOP_HUD - 34 + (b.targetY - (TOP_HUD - 34)) * k;
       if (b.enterTimer <= 0) {
         b.entering = false;
@@ -1880,30 +2086,31 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return;
     }
 
+    const p = pressure();
     const frac = b.hp / b.maxHp;
     const np = frac > 2 / 3 ? 1 : frac > 1 / 3 ? 2 : 3;
     if (np !== b.phase) {
       b.phase = np;
-      b.phasePause = 0.8;
-      b.burstTimer = 1.3;
+      b.phasePause = pt(0.8);
+      b.burstTimer = pt(1.3);
       if (np === 2) {
         b.clamp = null;
-        b.fanTimer = 0.5;
-        b.addTimer = 0.15;
-        setBanner("BREAKER PHASE 2", "FAN ARRAY - WATCH THE LANES", 1.2, "#8fe8ff");
+        b.fanTimer = pt(0.5);
+        b.addTimer = pt(0.15);
+        setBanner("BREAKER PHASE 2", "FAN ARRAY - WATCH THE LANES", 1.2, "#8fe8ff", true);
       } else if (np === 3) {
         b.clamp = null;
-        b.spiralTimer = 0.8;
-        setBanner("BREAKER OVERHEAT", "VENTS EXPOSED - KEEP FIRING", 1.2, "#fff3b0");
+        b.spiralTimer = pt(0.8);
+        setBanner("BREAKER OVERHEAT", "VENTS EXPOSED - KEEP FIRING", 1.2, "#fff3b0", true);
       } else {
-        setBanner("BREAKER PHASE 1", "CLAMP ARRAY", 1.2, "#ffb347");
+        setBanner("BREAKER PHASE 1", "CLAMP ARRAY", 1.2, "#ffb347", true);
       }
     }
 
     if (b.ventTimer > 0) b.ventTimer = Math.max(0, b.ventTimer - step);
 
     if (b.phase === 1) {
-      b.x += 30 * b.dir * step;
+      b.x += 30 * p * b.dir * step;
       if (b.x < 94) {
         b.x = 94;
         b.dir = 1;
@@ -1913,7 +2120,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       b.y = b.targetY + Math.sin(b.age * 1.7) * 3;
     } else if (b.phase === 2) {
-      b.x += 40 * b.dir * step;
+      b.x += 40 * p * b.dir * step;
       if (b.x < 80) {
         b.x = 80;
         b.dir = 1;
@@ -1923,7 +2130,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       b.y = b.targetY + Math.sin(b.age * 2.2) * 3;
     } else {
-      b.x += (160 - b.x) * Math.min(1, 3 * step);
+      b.x += (160 - b.x) * Math.min(1, 3 * p * step);
       b.y = b.targetY + Math.sin(b.age * 2.5) * 2;
     }
 
@@ -1935,11 +2142,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (b.phase !== 3) {
       b.burstTimer -= step;
       if (b.burstTimer <= 0) {
-        b.burstTimer = b.phase === 1 ? 2.5 : 2.3;
+        b.burstTimer = pt(b.phase === 1 ? 2.5 : 2.3);
         const side = Math.floor(b.age * 2) % 2 === 0 ? -1 : 1;
         const tx = b.x + side * 26;
         const ty = b.y + 14;
-        const spd = b.phase === 1 ? 96 : 102;
+        const spd = (b.phase === 1 ? 96 : 102) * p;
         queueAimedShot(0, tx, ty, 0, spd, "boss");
         if (b.phase === 2) {
           queueAimedShot(0, tx, ty, 0.15, spd, "boss");
@@ -1964,14 +2171,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (b.phase === 2) {
       b.fanTimer -= step;
       if (b.fanTimer <= 0) {
-        b.fanTimer = 3.2;
+        b.fanTimer = pt(3.0);
         startFan();
       }
       b.addTimer -= step;
       if (b.addTimer <= 0) {
-        b.addTimer = 8.0;
-        if (raiders.length < 3) {
-          spawnRaider("drone");
+        b.addTimer = pt(7.0);
+        if (raiders.length < 4) {
+          spawnRaider(rng.next() < 0.35 ? "cruiser" : "drone");
           if (raiders.length < 2) spawnRaider("drone");
         }
       }
@@ -1980,7 +2187,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (b.phase === 3) {
       b.spiralTimer -= step;
       if (b.spiralTimer <= 0) {
-        b.spiralTimer = 1.0;
+        b.spiralTimer = pt(0.95);
         fireSpiral();
       }
     }
@@ -1996,12 +2203,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else if (e.type === "siphon") {
       spawnSiphon(e.tenderIndex || 0);
     } else if (e.type === "raiderBurst") {
+      const p = pressure();
       spawnRaider(rng.next() < 0.4 ? "cruiser" : "drone");
       spawnRaider("drone");
+      if (p >= 1.2) spawnRaider("drone");
     } else if (e.type === "crossfire") {
       const xs = [62, 100, 138, 176, 214, 252];
+      const p = pressure();
       for (let i = 0; i < xs.length; i += 1) {
-        spawnW2Lane(xs[i], 1.0 + i * 0.26, 64, "crossfire");
+        spawnW2Lane(xs[i], pt(1.0 + i * 0.26), 64 * p, "crossfire");
       }
       setNotice("CROSSFIRE SWEEP - WEAVE THE GATE", "#ffd166");
     } else if (e.type === "assayer") {
@@ -2026,21 +2236,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     if (cfg.id === "2-1") {
-      if (w2Time < 40) {
+      if (w2Time < pt(84) && raiders.length < 6) {
         w2SpawnTimer -= step;
         if (w2SpawnTimer <= 0) {
-          w2SpawnTimer = w2Time < 18 ? 3.0 : 3.4;
+          w2SpawnTimer = pt(w2Time < pt(18) ? 2.9 : 3.1);
           spawnRaider(rng.next() < 0.3 ? "cruiser" : "drone");
-          if (w2Time > 10 && rng.next() < 0.35) spawnRaider("drone");
+          if (w2Time > pt(10) && raiders.length < 5 && rng.next() < 0.42) {
+            spawnRaider("drone");
+          }
         }
       }
     } else if (cfg.id === "2-2") {
-      if (w2Time < 31 && !w2ExitPending) {
+      if (!w2ExitPending && raiders.length < 6) {
         w2SpawnTimer -= step;
         if (w2SpawnTimer <= 0) {
-          w2SpawnTimer = 3.5;
+          w2SpawnTimer = pt(2.9);
           spawnRaider(rng.next() < 0.35 ? "cruiser" : "drone");
-          if (w2Time > 9 && rng.next() < 0.3) spawnRaider("drone");
+          if (w2Time > pt(9) && raiders.length < 5 && rng.next() < 0.38) {
+            spawnRaider("drone");
+          }
         }
       }
     }
@@ -2062,7 +2276,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (state !== "playing") return;
     }
 
-    if (cfg.id === "2-1" && phase === "play" && w2Time >= 56 && siphons.length === 0) {
+    if (cfg.id === "2-1" && phase === "play" && w2Time >= pt(84) && siphons.length === 0) {
       clearLevel();
       return;
     }
@@ -2097,6 +2311,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   function damageDiver(d) {
+    d.hp -= 1;
+    if (d.hp > 0) {
+      addFlash(d.x, d.y, "#ffd166", 4);
+      return;
+    }
     addFlash(d.x, d.y, "#ffb347", 7);
     const gained = award(40);
     addFloater(d.x, d.y - 8, `+${gained}`, cfg.accent2);
@@ -2200,7 +2419,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           const d = divers[j];
           if (Math.abs(b.x - d.x) <= 9 && Math.abs(b.y - d.y) <= 7) {
             damageDiver(d);
-            divers.splice(j, 1);
+            if (d.hp <= 0) divers.splice(j, 1);
             hit = true;
             break;
           }
@@ -2415,7 +2634,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         }
       }
       const diversWaiting = diversToSpawn > 0 || divers.length > 0;
-      if (!anyAlive && !diversWaiting) clearLevel();
+      if (!anyAlive && !diversWaiting) {
+        const waves = cfg.waves || 1;
+        const nextWave = formation ? formation.wave + 1 : waves;
+        if (nextWave < waves) {
+          startFormationWave(nextWave);
+          setNotice(`WAVE ${nextWave + 1}/${waves}`, cfg.accent2);
+          setBanner(
+            `WAVE ${nextWave + 1}/${waves}`,
+            `${cfg.name} - KEEP THE LINE`,
+            1.0,
+            cfg.accent,
+            true,
+          );
+        } else {
+          clearLevel();
+        }
+      }
     }
   }
 
@@ -2454,6 +2689,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     animTime += step;
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - step);
+    if (
+      bannerTimer > 0 &&
+      bannerSkippable &&
+      input &&
+      typeof input.hit === "function" &&
+      (input.hit(BUTTON_BITS.A) || input.hit(BUTTON_BITS.B))
+    ) {
+      bannerTimer = 0;
+    }
     if (noticeTimer > 0) noticeTimer = Math.max(0, noticeTimer - step);
     updateVisuals(step);
 
@@ -2471,7 +2715,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (phase === "clear") {
       phaseTimer -= step;
-      if (phaseTimer <= 0) advanceLevel();
+      const skipClear =
+        input &&
+        typeof input.hit === "function" &&
+        (input.hit(BUTTON_BITS.A) || input.hit(BUTTON_BITS.B));
+      if (phaseTimer <= 0 || skipClear) advanceLevel();
       return;
     }
     if (phase !== "play") return;
@@ -3349,7 +3597,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     r(ctx, 0, 0, W, TOP_HUD, "#050912");
     r(ctx, 0, TOP_HUD - 2, W, 2, th.line);
     txt(ctx, `SCORE ${String(score).padStart(6, "0")}`, 6, 3, "#8fe8ff", 9, "left");
-    txt(ctx, `W${world}-${stage} ${th.name}`, W / 2, 4, th.accent, 8, "center");
+    txt(
+      ctx,
+      `${cycle > 1 ? `CYCLE ${cycle} ` : ""}W${world}-${stage} ${th.name}`,
+      W / 2,
+      3,
+      th.accent,
+      8,
+      "center",
+    );
     txt(ctx, `HULL ${lives}`, W - 6, 3, "#ff9f9f", 9, "right");
 
     const effects = [
@@ -3564,6 +3820,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       r(ctx, rx + 2, 223 - ((i + 1) % 2) * 4, 2, 2, (i + (blink ? 0 : 1)) % 3 === 0 ? "#ffd166" : "#3d6491");
     }
 
+    const titleTune = cycleTuning(cycle);
+    if (cycle > 1) {
+      txt(
+        ctx,
+        `CYCLE ${cycle} - ENEMY x${fmtMul(titleTune.enemyHpMul)} BONUS x${fmtMul(titleTune.bonusMul)}`,
+        W / 2,
+        4,
+        "#ffd166",
+        8,
+        "center",
+      );
+    } else {
+      txt(ctx, "CYCLE 1", W / 2, 4, "#40558f", 8, "center");
+    }
+
     // Title lettering.
     txt(ctx, "ORBITAL", W / 2 + 3, 27, "#2b0d08", 34, "center");
     txt(ctx, "ORBITAL", W / 2, 24, "#ffb347", 34, "center");
@@ -3609,7 +3880,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       r(ctx, 52, 194, 216, 1, selContinue ? "#8fe8ff" : "#1d3a57");
       txt(
         ctx,
-        `${selContinue ? ">" : " "} CONTINUE  W${cp.world}-${cp.stage} ${cpDef.name}`,
+        `${selContinue ? ">" : " "} CONTINUE  C${cp.cycle} W${cp.world}-${cp.stage} ${cpDef.name}`,
         W / 2,
         197,
         selContinue ? "#fff3b0" : "#7f9cc4",
@@ -3697,11 +3968,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     txt(ctx, "Mining crews return to the Dock Ring and Relay Belt.", W / 2, 81, "#dcecff", 9, "center");
     txt(ctx, "Helios Outpost burns bright once more.", W / 2, 95, "#dcecff", 9, "center");
 
-    txt(ctx, `SCORE ${score}`, W / 2, 116, "#ffb347", 12, "center");
-    txt(ctx, "WORLD 1 CLEAR - HELIOS PERIMETER HELD", W / 2, 133, "#7dffcf", 8, "center");
-    txt(ctx, "EVACUATION ORDER: KESTREL CORRIDOR", W / 2, 148, "#dcecff", 8, "center");
+    txt(ctx, `SCORE ${score}`, W / 2, 114, "#ffb347", 12, "center");
+    txt(ctx, "WORLD 1 CLEAR - HELIOS PERIMETER HELD", W / 2, 131, "#7dffcf", 8, "center");
+    txt(ctx, "EVACUATION ORDER: KESTREL CORRIDOR", W / 2, 145, "#dcecff", 8, "center");
+    if (cycle > 1) {
+      txt(ctx, `CYCLE ${cycle}`, W / 2, 156, "#ffd166", 8, "center");
+    }
     const pulse = Math.floor(animTime * 2.5) % 2 === 0;
-    txt(ctx, "A / START  DEPLOY TO W2-1", W / 2, 164, pulse ? "#fff3b0" : "#ffb347", 9, "center");
+    txt(ctx, "A / START  DEPLOY TO W2-1", W / 2, 170, pulse ? "#fff3b0" : "#ffb347", 9, "center");
   }
 
   function renderWon(ctx) {
@@ -3716,9 +3990,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     txt(ctx, "Helios crews are safe; the road to Halcyon Yard is open.", W / 2, 79, "#dcecff", 8, "center");
     txt(ctx, "World 2 cleared - the campaign continues in RECLAIM.", W / 2, 92, "#ffd6a0", 8, "center");
 
-    txt(ctx, `FINAL SCORE ${score}`, W / 2, 113, "#ffb347", 12, "center");
-    txt(ctx, `EVACUEES SAVED ${evacueesSaved}/280`, W / 2, 130, "#7dffcf", 9, "center");
-    txt(ctx, "WORLD 2 CLEAR  //  CAMPAIGN SLICE COMPLETE", W / 2, 146, "#8fa9d6", 8, "center");
+    const next = nextCycle(cycle);
+    const nextTune = cycleTuning(next);
+    txt(ctx, `FINAL SCORE ${score}`, W / 2, 111, "#ffb347", 12, "center");
+    txt(ctx, `EVACUEES SAVED ${evacueesSaved}/280`, W / 2, 128, "#7dffcf", 9, "center");
+    txt(ctx, `CYCLE ${cycle} CLEAR  //  CAMPAIGN SLICE COMPLETE`, W / 2, 144, "#8fa9d6", 8, "center");
+    txt(
+      ctx,
+      `NEXT CYCLE ${next}: ENEMY x${fmtMul(nextTune.enemyHpMul)}  BONUS x${fmtMul(nextTune.bonusMul)}  SCORE x${fmtMul(nextTune.scoreMul)}`,
+      W / 2,
+      160,
+      "#ff9f6b",
+      8,
+      "center",
+    );
+    const pulse = Math.floor(animTime * 2.5) % 2 === 0;
+    txt(
+      ctx,
+      `A / START  BEGIN CYCLE ${next}`,
+      W / 2,
+      178,
+      pulse ? "#fff3b0" : "#ffb347",
+      9,
+      "center",
+    );
   }
 
   function render(ctx, alpha) {
@@ -3756,7 +4051,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state === "title") {
       return restoredCheckpoint ? { ...restoredCheckpoint } : null;
     }
-    if (state === "won") return null;
+    if (state === "won") {
+      return pendingNextCheckpoint ? { ...pendingNextCheckpoint } : null;
+    }
     return stageCheckpoint ? { ...stageCheckpoint } : null;
   }
 
@@ -3768,6 +4065,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       levels: LEVEL_COUNT,
       world,
       stage,
+      cycle,
       worldName: WORLD_NAMES[world] || WORLD_NAMES[1],
       stageName: cfg ? cfg.name : STAGE_DEFS[0].name,
       lives,
@@ -3782,7 +4080,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       phase,
       evacueesSaved,
       verbReady: cfg.world === 2 ? "ward" : null,
-      checkpointAvailable: Boolean(state === "title" ? restoredCheckpoint : stageCheckpoint),
+      checkpointAvailable: Boolean(
+        state === "title"
+          ? restoredCheckpoint
+          : state === "won"
+            ? pendingNextCheckpoint
+            : stageCheckpoint,
+      ),
       effects: {
         rapid: Math.round(player.rapidTimer * 100) / 100,
         twin: Math.round(player.twinTimer * 100) / 100,

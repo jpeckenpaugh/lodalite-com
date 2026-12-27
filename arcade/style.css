@@ -962,6 +962,11 @@ body.arcade-playing .stage-area {
   letter-spacing: 0.02em;
 }
 
+.game-stats .stat-chip[data-stat="cycle"] strong {
+  color: var(--teal);
+  letter-spacing: 0.02em;
+}
+
 /* Launch-only transient prompt + hint toast. Elements stay in the DOM for
    test compatibility but never take layout space or block play. */
 .game-meta {

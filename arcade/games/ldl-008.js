@@ -13,6 +13,12 @@ import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 import { createRng } from "../engine/rng.js";
 import { clear, rect, text } from "../engine/draw.js";
 import { beep } from "../engine/audio.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+} from "../engine/progression.js";
 
 const UP = BUTTON_BITS.UP;
 const DOWN = BUTTON_BITS.DOWN;
@@ -38,7 +44,11 @@ const STAGE_SEED_MIX = 0x9e3779b9;
 const START_LIVES = 3;
 const MAX_LIVES = 5;
 const PLAYER_SPEED = 82;
-const PLAYER_RADIUS = 4.5;
+const PLAYER_RADIUS = 4.0;
+const CORNER_ASSIST = 9;
+const CORNER_NUDGE_SPEED = 130;
+const LANE_SNAP_SPEED = 96;
+const INPUT_BUFFER_TIME = 0.12;
 const INVULN_TIME = 2.2;
 const SHIELD_INVULN = 1.15;
 
@@ -88,14 +98,14 @@ const GLYPHS = {
   H: ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
 };
 
-function stageSeed(runSeed, lvl) {
+function stageSeed(runSeed, lvl, cycle = 1) {
   let s = Number(runSeed);
   if (!Number.isFinite(s)) s = 1;
   let h = (Math.floor(s) >>> 0) ^ Math.imul(lvl | 0, STAGE_SEED_MIX);
   h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
   h ^= h >>> 16;
-  return (h >>> 0) || 1;
+  return mixCycleSeed((h >>> 0) || 1, cycle);
 }
 
 const LEVELS = [
@@ -760,6 +770,7 @@ function sanitizeCheckpoint(cp) {
     level: lvl,
     world: cfg.world,
     stage: cfg.stage,
+    cycle: normalizeCycle(cp.cycle),
     score: Math.floor(scoreNum),
     lives: Math.max(1, Math.min(MAX_LIVES, Math.floor(livesNum))),
   };
@@ -815,6 +826,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let titleCheckpoint = null;
   let titleChoice = "new";
   let stageCheckpoint = null;
+  let cycle = 1;
+  let tuning = cycleTuning(1);
 
   let floats = [];
   let bursts = [];
@@ -823,8 +836,71 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let clearTimer = 0;
   let titleMotes = [];
 
+  const moveBuffer = { x: 0, y: 0, timer: 0 };
+  let lastRawAx = 0;
+  let lastRawAy = 0;
+
   const currentLevel = () => LEVELS[levelIndex] || LEVELS[0];
   const activeMult = () => (multTimer > 0 ? 2 : 1);
+
+  // --- Cycle scaling helpers -------------------------------------------------
+  const refreshTuning = () => {
+    cycle = normalizeCycle(cycle);
+    tuning = cycleTuning(cycle);
+  };
+  const scoreGain = (base) => Math.round(base * activeMult() * tuning.scoreMul);
+  const startLivesForCycleNumber = (c) => {
+    const t = cycleTuning(normalizeCycle(c));
+    let b = t.bonusMul;
+    let n = 0;
+    while (b >= 2 && n < MAX_LIVES - START_LIVES) {
+      n += 1;
+      b /= 2;
+    }
+    return Math.min(MAX_LIVES, START_LIVES + n);
+  };
+  const startLivesForCycle = () => {
+    let b = tuning.bonusMul;
+    let n = 0;
+    while (b >= 2 && n < MAX_LIVES - START_LIVES) {
+      n += 1;
+      b /= 2;
+    }
+    return Math.min(MAX_LIVES, START_LIVES + n);
+  };
+  const flareRadiusScale = () => 1 + 0.12 * (tuning.bonusMul - 1);
+  const flareCooldownDiv = () => 1 + 0.1 * (tuning.bonusMul - 1);
+  const flareStunScale = () => 1 + 0.15 * (tuning.bonusMul - 1);
+  const douseTimeNow = () => DOUSE_TIME * (1 + 0.18 * (tuning.bonusMul - 1));
+  const douseCooldownNow = () => DOUSE_COOLDOWN / (1 + 0.12 * (tuning.bonusMul - 1));
+  const douseVeilTimeNow = () => DOUSE_VEIL_TIME * (1 + 0.18 * (tuning.bonusMul - 1));
+  const auraTimeNow = () => AURA_TIME * (1 + 0.2 * (tuning.bonusMul - 1));
+  const slowTimeNow = () => SLOW_TIME * (1 + 0.2 * (tuning.bonusMul - 1));
+  const multTimeNow = () => MULT_TIME * (1 + 0.2 * (tuning.bonusMul - 1));
+  const shieldInvulnNow = () => SHIELD_INVULN * (1 + 0.15 * (tuning.bonusMul - 1));
+  const enemySpeedMul = () =>
+    1 + (tuning.pressureMul - 1) * 0.9 + (tuning.enemyHpMul - 1) * 0.02;
+  const enemyDetectMul = () =>
+    1 + (tuning.pressureMul - 1) * 1.0 + (tuning.enemyHpMul - 1) * 0.03;
+  const enemyDrainMul = () =>
+    1 + (tuning.pressureMul - 1) * 0.8 + (tuning.enemyHpMul - 1) * 0.02;
+  const enemyStunResist = () => 1 + 0.12 * (tuning.enemyHpMul - 1);
+  const stunScale = () => flareStunScale() / enemyStunResist();
+  const bossHpFor = (baseHp) =>
+    Math.max(baseHp, Math.round(baseHp * (1 + 0.25 * (tuning.enemyHpMul - 1))));
+  const shownCycle = () =>
+    state === "title"
+      ? titleCheckpoint && titleChoice === "continue"
+        ? titleCheckpoint.cycle
+        : 1
+      : cycle;
+  const clearMoveBuffer = () => {
+    moveBuffer.x = 0;
+    moveBuffer.y = 0;
+    moveBuffer.timer = 0;
+    lastRawAx = 0;
+    lastRawAy = 0;
+  };
 
   // --- FX / feedback ---------------------------------------------------------
   const addFloat = (x, y, str, color = "#ffd67a", size = 8) => {
@@ -876,6 +952,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     return grid[r][c] === "#";
   };
 
+  const lineOfSight = (x1, y1, x2, y2) => {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1) return true;
+    const steps = Math.ceil(dist / 4);
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const c = Math.floor((x1 + dx * t - OX) / TILE);
+      const r = Math.floor((y1 + dy * t - OY) / TILE);
+      if (isWallTile(c, r)) return false;
+    }
+    return true;
+  };
+
   const blockedAt = (x, y, radius = PLAYER_RADIUS, actorX = player.x, actorY = player.y) => {
     const minC = Math.floor((x - radius - OX) / TILE);
     const maxC = Math.floor((x + radius - OX) / TILE);
@@ -899,6 +990,78 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
     return false;
+  };
+
+  // --- Forgiving movement ----------------------------------------------------
+  const nudgePerpendicular = (axis, delta) => {
+    if (delta === 0) return false;
+    const nx = axis === "x" ? player.x + delta : player.x;
+    const ny = axis === "y" ? player.y + delta : player.y;
+    if (blockedAt(nx, ny, PLAYER_RADIUS)) return false;
+    player.x = nx;
+    player.y = ny;
+    return true;
+  };
+
+  const snapToCorridorCenter = (axis, maxDelta) => {
+    const c = Math.floor((player.x - OX) / TILE);
+    const r = Math.floor((player.y - OY) / TILE);
+    if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return;
+    if (axis === "y") {
+      // Moving vertically: walls on both sides mean a one-tile corridor.
+      if (!isWallTile(c - 1, r) || !isWallTile(c + 1, r)) return;
+      const diff = tileCenterX(c) - player.x;
+      if (Math.abs(diff) < 0.01) return;
+      const step = Math.sign(diff) * Math.min(Math.abs(diff), maxDelta);
+      nudgePerpendicular("x", step);
+    } else {
+      // Moving horizontally: walls above and below align to row center.
+      if (!isWallTile(c, r - 1) || !isWallTile(c, r + 1)) return;
+      const diff = tileCenterY(r) - player.y;
+      if (Math.abs(diff) < 0.01) return;
+      const step = Math.sign(diff) * Math.min(Math.abs(diff), maxDelta);
+      nudgePerpendicular("y", step);
+    }
+  };
+
+  const movePlayerAxis = (axis, sign, dt, allowAssist) => {
+    if (!sign) return;
+    const step = PLAYER_SPEED * dt;
+    const curX = player.x;
+    const curY = player.y;
+    const nx = axis === "x" ? curX + sign * step : curX;
+    const ny = axis === "y" ? curY + sign * step : curY;
+    if (!blockedAt(nx, ny, PLAYER_RADIUS)) {
+      player.x = nx;
+      player.y = ny;
+      if (allowAssist) snapToCorridorCenter(axis, LANE_SNAP_SPEED * dt);
+      return;
+    }
+    if (!allowAssist) return;
+    // Corner correction: probe perpendicular offsets for an opening along the
+    // intended direction, then smoothly nudge toward it (validated per step).
+    let chosen = 0;
+    const laneCenter = axis === "x" ? tileCenterY(Math.floor((curY - OY) / TILE)) : tileCenterX(Math.floor((curX - OX) / TILE));
+    const curPerp = axis === "x" ? curY : curX;
+    const preferPositive = laneCenter >= curPerp;
+    for (let d = 1; d <= CORNER_ASSIST && chosen === 0; d++) {
+      const offsets = preferPositive ? [d, -d] : [-d, d];
+      for (const off of offsets) {
+        const ox = axis === "x" ? curX : curX + off;
+        const oy = axis === "y" ? curY : curY + off;
+        if (blockedAt(ox, oy, PLAYER_RADIUS)) continue;
+        const fx = axis === "x" ? ox + sign * step : ox;
+        const fy = axis === "y" ? oy + sign * step : oy;
+        if (blockedAt(fx, fy, PLAYER_RADIUS)) continue;
+        chosen = off;
+        break;
+      }
+    }
+    if (chosen !== 0) {
+      const delta = Math.sign(chosen) * Math.min(Math.abs(chosen), CORNER_NUDGE_SPEED * dt);
+      nudgePerpendicular(axis === "x" ? "y" : "x", delta);
+    }
+    snapToCorridorCenter(axis, LANE_SNAP_SPEED * dt);
   };
 
   const bfsPath = (sc, sr, tc, tr) => {
@@ -963,7 +1126,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       repath: 0,
       wp: cfg.startWp || 0,
       patrol: cfg.patrol || null,
-      speed: cfg.speed || 26,
+      speed: (cfg.speed || 26) * enemySpeedMul(),
       flash: 0,
       blinkPeriod: cfg.blinkPeriod || 4.6,
       blinkActiveFor: cfg.blinkActiveFor || 1.7,
@@ -1016,7 +1179,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const idx = Math.max(0, Math.min(LEVELS_TOTAL - 1, Number.isFinite(index) ? Math.floor(index) : 0));
     const level = LEVELS[idx];
     levelIndex = idx;
-    rng = createRng(stageSeed(currentSeed, idx + 1));
+    clearMoveBuffer();
+    rng = createRng(stageSeed(currentSeed, idx + 1, cycle));
     grid = level.map;
     startTile = level.start;
     levelTime = 0;
@@ -1098,11 +1262,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     bossCfg = level.boss || null;
     if (bossCfg) {
       const [bc, br] = bossCfg.spawn;
+      const hpScaled = bossHpFor(bossCfg.hp);
+      const eclipseBase = bossCfg.eclipsePeriod || 7;
+      const eclipseScaled = eclipseBase / enemyDrainMul();
       boss = {
         name: bossCfg.name || "SHADOW WARDEN",
-        hp: bossCfg.hp,
-        maxHp: bossCfg.hp,
-        speed: bossCfg.speed,
+        hp: hpScaled,
+        maxHp: hpScaled,
+        speed: bossCfg.speed * enemySpeedMul(),
         spawn: [bc, br],
         x: tileCenterX(bc),
         y: tileCenterY(br),
@@ -1119,8 +1286,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         hitFlash: 0,
         teleportFx: 0,
         eclipse: !!bossCfg.eclipse,
-        eclipsePeriod: bossCfg.eclipsePeriod || 7,
-        eclipseTimer: bossCfg.eclipsePeriod || 7,
+        eclipsePeriod: eclipseScaled,
+        eclipseTimer: eclipseScaled,
         eclipsing: false,
       };
     } else {
@@ -1133,8 +1300,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rival = {
         name: rivalCfg.name || "RIVAL",
         short: rivalCfg.short || (rivalCfg.name || "RIVAL").split(" ")[0],
-        speed: rivalCfg.speed || 30,
-        snuffTime: rivalCfg.snuffTime || 2.6,
+        speed: (rivalCfg.speed || 30) * enemySpeedMul(),
+        snuffTime: (rivalCfg.snuffTime || 2.6) / enemyDrainMul(),
         spawn: [rc, rr],
         x: tileCenterX(rc),
         y: tileCenterY(rr),
@@ -1158,12 +1325,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     player.facingY = 1;
 
     if (showBanner) {
+      const scaleNote =
+        cycle > 1
+          ? `CYCLE ${cycle} · SHADOWS +${Math.round((enemySpeedMul() - 1) * 100)}% · BONUS x${tuning.bonusMul}`
+          : null;
       banner = {
         kind: "intro",
         title: `${level.world}-${level.stage}  ${level.name.toUpperCase()}`,
-        subtitle: `${level.worldName}  ·  ${level.beacons.length} BEACONS`,
+        subtitle: `${level.worldName}  ·  ${level.beacons.length} BEACONS${cycle > 1 ? `  ·  CYCLE ${cycle}` : ""}`,
         line: level.intro,
-        footer: level.tip || "A FLARE · LIGHT EVERY BEACON",
+        footer: scaleNote || level.tip || "A FLARE · LIGHT EVERY BEACON",
         timer: BANNER_TIME,
         max: BANNER_TIME,
         age: 0,
@@ -1179,6 +1350,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       level: idx + 1,
       world: level.world,
       stage: level.stage,
+      cycle,
       score: Math.max(0, Math.floor(score)),
       lives: Math.max(1, Math.min(MAX_LIVES, Math.floor(lives))),
     };
@@ -1203,8 +1375,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const restoreCheckpoint = (cp, showIntro) => {
+    cycle = normalizeCycle(cp.cycle);
+    refreshTuning();
     currentSeed = cp.seed;
-    rng = createRng(stageSeed(currentSeed, cp.level));
+    rng = createRng(stageSeed(currentSeed, cp.level, cycle));
     score = cp.score;
     lives = cp.lives;
     elapsed = 0;
@@ -1222,14 +1396,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     clearing = false;
     clearTimer = 0;
     state = "playing";
+    clearMoveBuffer();
     loadLevel(cp.level - 1, showIntro !== false);
   };
 
   const beginRun = (showIntro = true, seedValue = baseSeed) => {
+    cycle = 1;
+    refreshTuning();
     currentSeed = seedValue;
     rng = createRng(currentSeed);
     score = 0;
-    lives = START_LIVES;
+    lives = startLivesForCycle();
     elapsed = 0;
     message = "";
     shield = false;
@@ -1245,6 +1422,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     clearing = false;
     clearTimer = 0;
     state = "playing";
+    clearMoveBuffer();
     loadLevel(0, showIntro !== false);
   };
 
@@ -1258,10 +1436,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       cp = sanitizeCheckpoint(opts.checkpoint);
     }
     currentSeed = cp ? cp.seed : baseSeed;
+    cycle = cp ? normalizeCycle(cp.cycle) : 1;
+    refreshTuning();
     titleTime = 0;
     titleMotes = makeTitleMotes();
     score = cp ? cp.score : 0;
-    lives = cp ? cp.lives : START_LIVES;
+    lives = cp ? cp.lives : startLivesForCycle();
     elapsed = 0;
     message = "";
     shield = false;
@@ -1280,6 +1460,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rivalCfg = null;
     boss = null;
     bossCfg = null;
+    clearMoveBuffer();
     state = "title";
     titleCheckpoint = cp;
     titleChoice = cp ? "continue" : "new";
@@ -1392,13 +1573,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const label = socketName();
     boss.hp -= 1;
     boss.hitFlash = 0.35;
-    boss.stun = 1.0;
+    boss.stun = 1.0 / enemyStunResist();
     boss.path = [];
     boss.moving = null;
     boss.repath = 0;
     boss.eclipseTimer = boss.eclipsePeriod;
     boss.eclipsing = false;
-    const bonus = 200 * activeMult();
+    const bonus = scoreGain(200);
     score += bonus;
     addFloat(boss.x, boss.y - 22, `${label} HIT +${bonus}`, "#ffb0d0", 8);
     addBurst(boss.x, boss.y - 4, "#c8b4ff");
@@ -1408,7 +1589,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       boss.defeated = true;
       boss.stun = 0;
       boss.eclipsing = false;
-      const b = 1000 * activeMult();
+      const b = scoreGain(1000);
       score += b;
       addFloat(boss.x, boss.y - 26, `${label} BANISHED +${b}`, pal.accentSoft, 9);
       addBurst(boss.x, boss.y - 4, pal.accent);
@@ -1434,36 +1615,45 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (flareCd > 0) return;
     douse = 0;
     const auraOn = aura > 0;
-    flareCdMax = auraOn ? FLARE_COOLDOWN_AURA : FLARE_COOLDOWN;
+    flareCdMax = (auraOn ? FLARE_COOLDOWN_AURA : FLARE_COOLDOWN) / flareCooldownDiv();
     flareCd = flareCdMax;
     flareFx = FLARE_FX_TIME;
     flareFxX = player.x;
     flareFxY = player.y;
-    flareFxR = FLARE_RADIUS * (auraOn ? AURA_FLARE_MULT : 1);
+    flareFxR = FLARE_RADIUS * flareRadiusScale() * (auraOn ? AURA_FLARE_MULT : 1);
     const radius = flareFxR;
+    const stunDur = FLARE_STUN * stunScale();
     beep(520, 0.09, { slide: 190, gain: 0.03 });
     for (const s of shadows) {
       const dx = s.x - player.x;
       const dy = s.y - player.y;
       const d = Math.hypot(dx, dy);
-      if (d <= radius) {
-        s.stun = Math.max(s.stun, FLARE_STUN);
+      if (d <= radius && lineOfSight(player.x, player.y, s.x, s.y)) {
+        s.stun = Math.max(s.stun, stunDur);
         scatterShadow(s, dx || player.facingX || 1, dy || player.facingY || 0);
       }
     }
     if (boss && !boss.defeated) {
-      if (Math.hypot(boss.x - player.x, boss.y - player.y) <= radius) hitBoss();
+      if (
+        Math.hypot(boss.x - player.x, boss.y - player.y) <= radius &&
+        lineOfSight(player.x, player.y, boss.x, boss.y)
+      ) {
+        hitBoss();
+      }
     }
     if (rival && rival.stun <= 0) {
-      if (Math.hypot(rival.x - player.x, rival.y - player.y) <= radius) {
-        rival.stun = Math.max(rival.stun, RIVAL_STUN);
+      if (
+        Math.hypot(rival.x - player.x, rival.y - player.y) <= radius &&
+        lineOfSight(player.x, player.y, rival.x, rival.y)
+      ) {
+        rival.stun = Math.max(rival.stun, RIVAL_STUN * stunScale());
         rival.flash = 0.35;
         rival.snuffTimer = 0;
         rival.target = null;
         rival.path = [];
         rival.moving = null;
         rival.repath = 0;
-        const rb = 150 * activeMult();
+        const rb = scoreGain(150);
         score += rb;
         addFloat(rival.x, rival.y - 18, `WICK THIEF REPELLED +${rb}`, "#ffd67a", 8);
         addBurst(rival.x, rival.y, "#ffd67a");
@@ -1474,8 +1664,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const tryDouse = () => {
     if (douse > 0 || douseCd > 0) return;
-    douse = DOUSE_TIME;
-    douseCd = DOUSE_COOLDOWN;
+    douse = douseTimeNow();
+    douseCd = douseCooldownNow();
     douseFx = DOUSE_FX_TIME;
     addFloat(player.x, player.y - 14, "DOUSED", "#b8a8ff", 7);
     addBurst(player.x, player.y, "#b8a8ff");
@@ -1490,7 +1680,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const duration = isWorld1Final ? WORLD_CLEAR_TIME : isFinal ? FINAL_CLEAR_TIME : CLEAR_TIME;
     clearing = true;
     clearTimer = duration;
-    const bonus = 200 * (levelIndex + 1);
+    const bonus = scoreGain(200 * (levelIndex + 1));
     score += bonus;
     addFloat(player.x, player.y - 16, `CLEAR BONUS +${bonus}`, level.palette.accent, 9);
     banner = {
@@ -1501,8 +1691,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           ? "THE GLOAM UNDERCROFT GLOWS"
           : `${level.name.toUpperCase()} RELIT`,
       subtitle: isWorld1Final
-        ? "WORLD 1 CLEAR  ·  THE GLOAM UNDERCROFT OPENS"
-        : `WORLD ${level.world}-${level.stage} CLEAR  ·  +${bonus}`,
+        ? `WORLD 1 CLEAR  ·  THE GLOAM UNDERCROFT OPENS${cycle > 1 ? `  ·  CYCLE ${cycle}` : ""}`
+        : `WORLD ${level.world}-${level.stage} CLEAR${cycle > 1 ? `  ·  CYCLE ${cycle}` : ""}  ·  +${bonus}`,
       line: isWorld1Final ? WORLD1_CLEAR_MESSAGE : level.clearLine,
       footer: isWorld1Final ? "THE HEART LANTERN BURNS  ·  A / B TO SKIP" : "A / B TO SKIP",
       timer: duration,
@@ -1517,13 +1707,32 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     clearing = false;
     clearTimer = 0;
     if (levelIndex >= LEVELS_TOTAL - 1) {
+      const finishedCycle = cycle;
       // Eclipse Lectern reward: the Dawn Ember.
-      score += 2000;
+      score += scoreGain(2000);
       lives = Math.min(MAX_LIVES, lives + 1);
       shield = true;
       state = "won";
-      stageCheckpoint = null;
-      message = WIN_MESSAGE;
+      stageCheckpoint = {
+        v: CHECKPOINT_VERSION,
+        seed: currentSeed,
+        level: 1,
+        world: LEVELS[0].world,
+        stage: LEVELS[0].stage,
+        cycle: nextCycle(finishedCycle),
+        score: Math.max(0, Math.floor(score)),
+        lives: Math.max(
+          1,
+          Math.min(
+            MAX_LIVES,
+            Math.max(lives, startLivesForCycleNumber(nextCycle(finishedCycle)))
+          )
+        ),
+      };
+      message =
+        finishedCycle > 1
+          ? `Cycle ${finishedCycle} complete! ${WIN_MESSAGE}`
+          : WIN_MESSAGE;
       beep(523, 0.14, { slide: 784 });
       beep(659, 0.18, { slide: 1046 });
       return;
@@ -1538,7 +1747,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     b.lit = true;
     b.pulse = 0.6;
     litCount += 1;
-    const pts = 100 * activeMult();
+    const pts = scoreGain(100);
     score += pts;
     addFloat(b.x, b.y - 16, `BEACON +${pts}`, pal.accent, 8);
     addBurst(b.x, b.y - 2, pal.accent);
@@ -1550,33 +1759,32 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const collectPickup = (p) => {
     if (p.collected) return;
     p.collected = true;
-    const m = activeMult();
     let label = "";
     let color = "#ffd67a";
     let pts = 0;
     if (p.type === "mote") {
-      pts = 50 * m;
+      pts = scoreGain(50);
       score += pts;
       label = `SUN MOTE +${pts}`;
       color = "#ffe27a";
       beep(980, 0.05, { gain: 0.025 });
     } else if (p.type === "oil") {
-      aura = Math.max(aura, AURA_TIME);
-      pts = 25 * m;
+      aura = Math.max(aura, auraTimeNow());
+      pts = scoreGain(25);
       score += pts;
       label = "STAR OIL · BRIGHT AURA";
       color = "#ffd67a";
       for (const s of shadows) {
         const dx = s.x - player.x;
         const dy = s.y - player.y;
-        if (Math.hypot(dx, dy) <= 78) {
+        if (Math.hypot(dx, dy) <= 78 && lineOfSight(player.x, player.y, s.x, s.y)) {
           s.stun = Math.max(s.stun, 1.5);
           scatterShadow(s, dx || 1, dy || 0);
         }
       }
       beep(760, 0.1, { slide: 1200 });
     } else if (p.type === "ward") {
-      pts = 25 * m;
+      pts = scoreGain(25);
       score += pts;
       const had = shield;
       shield = true;
@@ -1584,21 +1792,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       color = "#8fe8ff";
       beep(620, 0.09, { slide: 920 });
     } else if (p.type === "hush") {
-      slow = Math.max(slow, SLOW_TIME);
-      pts = 25 * m;
+      slow = Math.max(slow, slowTimeNow());
+      pts = scoreGain(25);
       score += pts;
       label = "HUSH BELL · SLOW SHADOWS";
       color = "#b8c8ff";
       beep(300, 0.12, { slide: 180 });
     } else if (p.type === "gild") {
-      multTimer = Math.max(multTimer, MULT_TIME);
-      pts = 25 * m;
+      multTimer = Math.max(multTimer, multTimeNow());
+      pts = scoreGain(25);
       score += pts;
       label = "GILDED WICK · x2 SCORE";
       color = "#ffe27a";
       beep(1040, 0.08, { slide: 1320 });
     } else if (p.type === "ember") {
-      pts = 50 * m;
+      pts = scoreGain(50);
       score += pts;
       if (lives < MAX_LIVES) {
         lives += 1;
@@ -1609,11 +1817,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       color = "#ff9b8a";
       beep(880, 0.12, { slide: 1180 });
     } else if (p.type === "veil") {
-      pts = 25 * m;
+      pts = scoreGain(25);
       score += pts;
       douseCd = 0;
       if (douse <= 0) {
-        douse = DOUSE_VEIL_TIME;
+        douse = douseVeilTimeNow();
         douseFx = DOUSE_FX_TIME;
       }
       label = "DUSK VEIL · HIDDEN!";
@@ -1640,6 +1848,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     player.y = tileCenterY(startTile[1]);
     player.facingX = 0;
     player.facingY = 1;
+    clearMoveBuffer();
     invuln = INVULN_TIME;
     respawnFlash = 0.3;
     flareCd = 0;
@@ -1656,7 +1865,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (invuln > 0) return;
     if (shield) {
       shield = false;
-      invuln = SHIELD_INVULN;
+      invuln = shieldInvulnNow();
       addFloat(player.x, player.y - 14, "WARD BROKEN", "#8fe8ff", 8);
       addBurst(player.x, player.y, "#8fe8ff");
       beep(300, 0.1, { slide: 170 });
@@ -1681,8 +1890,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     let tc = pTileC;
     let tr = pTileR;
     const distTile = Math.hypot(pTileC - s.tileC, pTileR - s.tileR);
+    const detect = enemyDetectMul();
     if (s.type === "patrol") {
-      if (distTile <= 4.6 + litCount * 0.35) {
+      if (distTile <= (4.6 + litCount * 0.35) * detect) {
         tc = pTileC;
         tr = pTileR;
       } else {
@@ -1696,13 +1906,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     } else if (s.type === "stalker") {
       // Stalkers are fast, but only once they catch the lantern's scent.
-      if (distTile > 9) {
+      if (distTile > 9 * detect) {
         tc = s.spawn[0];
         tr = s.spawn[1];
       }
     } else if (s.type === "blinker") {
       // Blinkers lurk in the dark until the lamplighter comes close.
-      if (distTile > 8.5) {
+      if (distTile > 8.5 * detect) {
         s.path = [];
         s.repath = 0.3;
         return;
@@ -1776,7 +1986,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (s.repath > 0) s.repath -= dt;
       const distP = Math.hypot(player.x - s.x, player.y - s.y);
       let speed = s.speed + litCount * 0.9;
-      if (s.type === "patrol" && distP <= 116) speed += 8;
+      if (s.type === "patrol" && distP <= 116 * enemyDetectMul()) speed += 8;
       if (slow > 0) speed *= 0.5;
       if (aura > 0 && distP <= 44) speed *= 0.55;
       if (!s.moving && (s.path.length === 0 || s.repath <= 0)) recomputeShadowPath(s);
@@ -2080,20 +2290,40 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (isHit(input, B)) tryDouse();
     }
 
-    const ax = axisX(input);
-    const ay = axisY(input);
+    const rawAx = axisX(input);
+    const rawAy = axisY(input);
+    const rawNonzero = rawAx !== 0 || rawAy !== 0;
+    const dirEdge =
+      isHit(input, LEFT) ||
+      isHit(input, RIGHT) ||
+      isHit(input, UP) ||
+      isHit(input, DOWN);
+    if (rawNonzero && (rawAx !== lastRawAx || rawAy !== lastRawAy || dirEdge)) {
+      moveBuffer.x = rawAx;
+      moveBuffer.y = rawAy;
+      moveBuffer.timer = INPUT_BUFFER_TIME;
+    }
+    lastRawAx = rawAx;
+    lastRawAy = rawAy;
+    let ax = rawAx;
+    let ay = rawAy;
+    if (!rawNonzero && moveBuffer.timer > 0) {
+      ax = moveBuffer.x;
+      ay = moveBuffer.y;
+    }
+    if (moveBuffer.timer > 0) moveBuffer.timer = Math.max(0, moveBuffer.timer - dt);
+
     if (ax !== 0) {
       player.facingX = ax;
       player.facingY = 0;
-      const nx = player.x + ax * PLAYER_SPEED * dt;
-      if (!blockedAt(nx, player.y)) player.x = nx;
     }
     if (ay !== 0) {
       player.facingY = ay;
       player.facingX = 0;
-      const ny = player.y + ay * PLAYER_SPEED * dt;
-      if (!blockedAt(player.x, ny)) player.y = ny;
     }
+    const singleAxis = ax !== 0 ? ay === 0 : ay !== 0;
+    if (ax !== 0) movePlayerAxis("x", ax, dt, singleAxis);
+    if (ay !== 0) movePlayerAxis("y", ay, dt, singleAxis);
 
     for (const b of beacons) {
       if (b.lit) continue;
@@ -2704,13 +2934,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 0, 0, W, 16, pal.hudBg);
     rect(ctx, 0, 15, W, 1, pal.hudLine);
     drawText(ctx, `SCORE ${score}`, 6, 4, { color: pal.hudText, size: 8, align: "left" });
-    drawText(
-      ctx,
-      `W${level.world}-${level.stage} ${level.short} ${litCount}/${beacons.length}`,
-      W / 2,
-      4,
-      { color: pal.accent, size: 8, align: "center" }
-    );
+    const centerLabel = `${cycle > 1 ? `C${cycle} · ` : ""}W${level.world}-${level.stage} ${level.short} ${litCount}/${beacons.length}`;
+    drawText(ctx, centerLabel, W / 2, 4, {
+      color: pal.accent,
+      size: 8,
+      align: "center",
+    });
     drawText(ctx, `TIME ${Math.floor(elapsed)}`, W - 6, 4, { color: pal.hudDim, size: 8, align: "right" });
 
     if (boss && !boss.defeated) {
@@ -2761,10 +2990,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     let douseRatio = 0;
     let douseFillCol = pal.wallEdge;
     if (douse > 0) {
-      douseRatio = douse / DOUSE_TIME;
+      douseRatio = douse / douseTimeNow();
       douseFillCol = "#c4a8ff";
     } else if (douseCd > 0) {
-      douseRatio = 1 - douseCd / DOUSE_COOLDOWN;
+      douseRatio = 1 - douseCd / douseCooldownNow();
       douseFillCol = "#6a62b8";
     } else {
       douseRatio = 1;
@@ -2789,7 +3018,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, buffX, 230, 8, 2, "#ffd67a");
       rect(ctx, buffX + 3, 229, 2, 2, "#fff7cc");
       rect(ctx, buffX + 10, 230, 12, 4, pal.hudLine);
-      rect(ctx, buffX + 10, 230, Math.max(1, Math.round(12 * (aura / AURA_TIME))), 4, "#ffd67a");
+      rect(ctx, buffX + 10, 230, Math.max(1, Math.round(12 * (aura / auraTimeNow()))), 4, "#ffd67a");
       buffX += 25;
     }
     if (slow > 0) {
@@ -2797,13 +3026,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, buffX, 230, 8, 3, "#b8a8e8");
       rect(ctx, buffX + 3, 233, 2, 2, "#ffe27a");
       rect(ctx, buffX + 10, 230, 12, 4, pal.hudLine);
-      rect(ctx, buffX + 10, 230, Math.max(1, Math.round(12 * (slow / SLOW_TIME))), 4, "#b8a8ff");
+      rect(ctx, buffX + 10, 230, Math.max(1, Math.round(12 * (slow / slowTimeNow()))), 4, "#b8a8ff");
       buffX += 25;
     }
     if (multTimer > 0) {
       drawText(ctx, "x2", buffX, 227, { color: "#ffe27a", size: 8, align: "left" });
       rect(ctx, buffX + 11, 230, 12, 4, pal.hudLine);
-      rect(ctx, buffX + 11, 230, Math.max(1, Math.round(12 * (multTimer / MULT_TIME))), 4, "#ffe27a");
+      rect(ctx, buffX + 11, 230, Math.max(1, Math.round(12 * (multTimer / multTimeNow()))), 4, "#ffe27a");
       buffX += 25;
     }
 
@@ -2974,6 +3203,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const renderTitle = (ctx) => {
     const t = titleTime;
+    const titleCycle = shownCycle();
+    const titleTuning = cycleTuning(titleCycle);
     rect(ctx, 0, 0, W, H, "#070b16");
     rect(ctx, 0, 0, W, 84, "#0a1022");
     rect(ctx, 0, 72, W, 62, "#0c162e");
@@ -2998,6 +3229,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       align: "center",
       color: "#8fa8cc",
     });
+    if (titleCycle > 1) {
+      drawText(ctx, `CYCLE ${titleCycle}`, 8, 5, {
+        size: 7,
+        align: "left",
+        color: "#ffd67a",
+      });
+    }
     drawText(ctx, "Light every beacon. Outshine the dark.", W / 2, 71, {
       size: 8,
       align: "center",
@@ -3014,11 +3252,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       align: "center",
       color: "#d7e2ff",
     });
-    drawText(ctx, "In World 2, B Douse slips you unseen past the shadows.", W / 2, 156, {
-      size: 8,
-      align: "center",
-      color: "#c4a8ff",
-    });
+    if (titleCycle > 1) {
+      const speedPct = Math.round(
+        ((1 + (titleTuning.pressureMul - 1) * 0.9 + (titleTuning.enemyHpMul - 1) * 0.02 - 1) * 100)
+      );
+      drawText(
+        ctx,
+        `CYCLE ${titleCycle} · SHADOWS +${speedPct}% · BONUS x${titleTuning.bonusMul}`,
+        W / 2,
+        156,
+        {
+          size: 8,
+          align: "center",
+          color: "#ffb8d8",
+        }
+      );
+    } else {
+      drawText(ctx, "In World 2, B Douse slips you unseen past the shadows.", W / 2, 156, {
+        size: 8,
+        align: "center",
+        color: "#c4a8ff",
+      });
+    }
 
     rect(ctx, 54, 169, 212, 12, "#101a30");
     rect(ctx, 54, 169, 212, 1, "#2e4a72");
@@ -3028,11 +3283,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       align: "center",
       color: "#9ff2ff",
     });
-    drawText(ctx, "6 STAGES · 3 LIVES · HOLLOW LIBRARY / GLOAM UNDERCROFT", W / 2, 185, {
-      size: 7,
-      align: "center",
-      color: "#8fa8cc",
-    });
+    drawText(
+      ctx,
+      `6 STAGES · 3 LIVES · HOLLOW LIBRARY / GLOAM UNDERCROFT${titleCycle > 1 ? ` · CYCLE ${titleCycle}` : ""}`,
+      W / 2,
+      185,
+      {
+        size: 7,
+        align: "center",
+        color: "#8fa8cc",
+      }
+    );
 
     const pulse = Math.floor(t * 2.4) % 2 === 0;
     if (titleCheckpoint) {
@@ -3044,11 +3305,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, 164, 196, 140, 14, !contSel ? "#2e244e" : "#101a30");
       rect(ctx, 164, 196, 140, 1, !contSel ? "#c4a8ff" : "#2e4a72");
       rect(ctx, 164, 209, 140, 1, !contSel ? "#c4a8ff" : "#2e4a72");
-      drawText(ctx, `CONTINUE ${cp.world}-${cp.stage}`, 86, 200, {
-        size: 8,
-        align: "center",
-        color: contSel ? "#e4dcff" : "#7f8fb8",
-      });
+      drawText(
+        ctx,
+        `CONTINUE ${cp.world}-${cp.stage}${titleCheckpoint.cycle > 1 ? ` C${titleCheckpoint.cycle}` : ""}`,
+        86,
+        200,
+        {
+          size: 8,
+          align: "center",
+          color: contSel ? "#e4dcff" : "#7f8fb8",
+        }
+      );
       drawText(ctx, "NEW RUN", 234, 200, {
         size: 8,
         align: "center",
@@ -3129,15 +3396,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       align: "center",
       color: "#ffd67a",
     });
-    drawText(ctx, "Lamplighter Wisp · Keeper of the Last Flame", W / 2, 202, {
+    drawText(ctx, "Lamplighter Wisp · Keeper of the Last Flame", W / 2, 200, {
       size: 8,
       align: "center",
       color: "#c8fbff",
     });
-    drawText(ctx, "Chapter complete · World 2 cleared", W / 2, 217, {
+    drawText(ctx, `Chapter complete · World 2 cleared${cycle > 1 ? ` · CYCLE ${cycle}` : ""}`, W / 2, 214, {
       size: 8,
       align: "center",
       color: "#c9a6cc",
+    });
+    drawText(ctx, `CYCLE ${cycle} COMPLETE · NEXT CYCLE ${nextCycle(cycle)}`, W / 2, 227, {
+      size: 7,
+      align: "center",
+      color: "#ffd67a",
     });
   };
 
@@ -3308,6 +3580,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       score,
       level: displayLevel,
       levels: LEVELS_TOTAL,
+      cycle: shownCycle(),
       world: cfg.world,
       stage: cfg.stage,
       worldName: cfg.worldName,
@@ -3346,7 +3619,6 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const getCheckpoint = () => {
     if (state === "title") return titleCheckpoint ? { ...titleCheckpoint } : null;
-    if (state === "won") return null;
     if (!stageCheckpoint) return null;
     return { ...stageCheckpoint };
   };
@@ -3354,6 +3626,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const getDebugState = () => ({
     playerX: player.x,
     playerY: player.y,
+    cycle,
+    tuning: {
+      enemyHpMul: tuning.enemyHpMul,
+      pressureMul: tuning.pressureMul,
+      bonusMul: tuning.bonusMul,
+      scoreMul: tuning.scoreMul,
+    },
+    enemySpeedMul: enemySpeedMul(),
+    enemyDetectMul: enemyDetectMul(),
+    enemyDrainMul: enemyDrainMul(),
     invuln,
     flareCd,
     douse,

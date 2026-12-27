@@ -27,11 +27,11 @@ const D = ["UP", "DOWN", "LEFT", "RIGHT", "START"];
 export const ARCADE_GAMES = Object.freeze({
   "ldl-001": game(
     "ldl-001", "LDL-001", "Pulse Court", "Action",
-    "Deflect the energy ball. Bend the gate.",
-    "Deflect an energy ball past rival CPU paddles through a two-world circuit. Build Charge with X and bend the gate with B.",
+    "Deflect the energy ball. Thread floating barriers.",
+    "Deflect the energy ball past rival CPU paddles through a two-world circuit. Mostly open lanes are dotted with small floating barriers; B shifts the nearest barrier and X charges a return. Clear the campaign to unlock harder Cycles with compounding bonuses.",
     [...D, "A", "B", "X"],
     { A: "Pulse", B: "Gate", X: "Charge", START: "Pause" },
-    "D-pad moves your paddle. A pulses, B shifts the gate, X charges a return.",
+    "D-pad moves your paddle. A pulses, B shifts the nearest floating barrier, X charges a return.",
     { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-002": game(
@@ -45,10 +45,10 @@ export const ARCADE_GAMES = Object.freeze({
   "ldl-003": game(
     "ldl-003", "LDL-003", "Orbital Defense", "Action",
     "Hold the mining outpost against the descending formation.",
-    "Strafe and fire to protect Helios Outpost, then escort evacuation tenders through Kestrel Corridor. B raises a timed Ward that deflects hostile shots.",
+    "Strafe and fire to protect Helios Outpost, then escort evacuation tenders through Kestrel Corridor across six stages. B raises a timed Ward that deflects hostile shots. Clear the campaign to loop harder Cycles with enemy strength ×3 and compounded bonuses per cycle.",
     [...D, "A", "B"],
     { A: "Fire", B: "Ward", START: "Pause" },
-    "D-pad moves. A fires. B raises a timed Ward shield.",
+    "D-pad moves. A fires. B raises a timed Ward shield. Clear the campaign to advance Cycles.",
     { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-004": game(
@@ -79,28 +79,28 @@ export const ARCADE_GAMES = Object.freeze({
   "ldl-007": game(
     "ldl-007", "LDL-007", "Gravity Foundry", "Puzzle",
     "Rotate and fuse the falling alloy clusters.",
-    "Rotate and drop metal fragments through two foundry chapters. Matching alloy clusters fuse and clear at four connected cells. X swaps the active piece with the next one.",
+    "Rotate and drop metal fragments through two foundry chapters. Connect 4+ same-color alloy cells or fill a row to clear; specials are previewed and explained. X swaps the active piece with the next one. Clear the campaign to advance harder Cycles with compounded bonuses.",
     [...D, "A", "B", "X"],
     { A: "Rotate", B: "Drop", X: "Swap", START: "Pause" },
-    "Left/Right moves, Down softens. A rotates, B hard-drops, X swaps with next.",
+    "Left/Right moves, Down softens. A rotates, B hard-drops, X swaps with next. Connect 4+ same-color or fill a row.",
     { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-008": game(
     "ldl-008", "LDL-008", "Lantern Labyrinth", "Puzzle",
     "Light every beacon while the shadows hunt the halls.",
-    "Light the Hollow Library and the Gloam Undercroft. A Flare scatters shadows; B Douse slips past them unseen while you relight every beacon.",
+    "Light the Hollow Library and the Gloam Undercroft with corner-assisted movement. A Flare scatters shadows; B Douse slips past them unseen while you relight every beacon. Clear the campaign to advance harder Cycles.",
     [...D, "A", "B"],
     { A: "Flare", B: "Douse", START: "Pause" },
-    "D-pad moves. A flares to scatter shadows. B douses to slip past them unseen.",
+    "D-pad moves (forgiving corner assist). A flares to scatter shadows. B douses to slip past unseen.",
     { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-009": game(
     "ldl-009", "LDL-009", "Star Swarm", "Action",
     "Cut through the dive and survive three waves.",
-    "Cut through the Hive and shatter the Cryo Matriarch across six stages. B Sting Burst shatters nearby shots and swarm.",
+    "Cut through armored Hive formations and shatter the Cryo Matriarch across six stages. B Sting Burst shatters nearby shots and swarm. Clear the campaign to loop harder Cycles with enemy strength ×3 and compounded bonuses per cycle.",
     [...D, "A", "B"],
     { A: "Fire", B: "Sting", START: "Pause" },
-    "D-pad moves. A fires. B Sting Burst clears nearby shots and swarm. Interrupt dives for bonuses.",
+    "D-pad moves. A fires. B Sting Burst clears nearby shots and swarm. Clear the campaign to advance Cycles.",
     { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-010": game(

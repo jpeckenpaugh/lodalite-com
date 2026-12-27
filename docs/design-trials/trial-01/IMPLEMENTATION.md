@@ -92,6 +92,32 @@ checkpoint API, title Continue/New Run, and deterministic per-stage seeds.
   - 2-3 Glass Queen (3-phase Cryo Matriarch boss; Cryo Crown reward).
   - B = Sting Burst (radial nearby shot/swarm clear; A-only remains).
 
+### Wave 3.1 — Cycles + balance/feel feedback pass
+
+Added `arcade/engine/progression.js` (`cycleTuning`, `normalizeCycle`,
+`nextCycle`, `mixCycleSeed`) and a contract section for Cycles: enemy/objective
+strength ×3 per cycle, pressure +25%/cycle, bonus potency/score ×2/cycle, HUD
+`CYCLE n`, checkpoint/next-cycle rollover. Applied to five revised cartridges:
+
+- **LDL-003 Orbital Defense:** layered W1 formations/waves + tougher bosses
+  (W1 A-only proxy pacing ~44s → ~4.85 min), W2 timelines/HP extended, cycle
+  scaling and bonus compounding.
+- **LDL-001 Pulse Court:** gates replaced from wall-with-gap (~25% open) to
+  small floating barrier segments (~92% open), updated collision/serve/CPU/
+  Charge geometry; cycle CPU/barrier scaling and bonus compounding.
+- **LDL-007 Gravity Foundry:** explicit connect-4/fill-row rules, ghost and
+  pre-clear fuse highlights, clear callouts, special-cell tutorial cards;
+  cycles scale quota/pressure/score and compound bonuses.
+- **LDL-008 Lantern Labyrinth:** collision radius/corner assist/lane snapping
+  and 120 ms input buffering fixed sticky corridors; cycles scale shadow/boss
+  pressure and compound Flare/Douse/pickups.
+- **LDL-009 Star Swarm:** armored/tougher enemies, expanded waves, return fire,
+  denser dives and tougher bosses (W1 A-only proxy pacing ~75–87s → ~193–280s);
+  cycle scaling and bonus compounding.
+
+The remaining two campaign slices (Dust Circuit, Marsh Crossing) keep their
+existing 6-stage behavior; Cycles can be applied to them in a follow-up pass.
+
 ### Tests & verification
 
 - Updated Wave 2 node contract test to allow X/Y gameplay reads (still forbids

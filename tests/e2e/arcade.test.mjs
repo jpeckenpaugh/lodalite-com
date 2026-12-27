@@ -517,6 +517,7 @@ async function assertControllerProfile(controller, gameId) {
   return info;
 }
 
+
 async function openArcadeDisplay(t, browser, options = {}) {
   const { game, seed, trackNetwork = false, recordRequests = false } = options;
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -3310,48 +3311,68 @@ test("arcade wave 2 title pairing gate: pairing overlay on title does not pause,
   assertNoErrors(errors);
 });
 
-test("arcade wave 2 level chip: hidden on title, shows WORLD 1-1 while playing, and updates with a real stage advance", { timeout: 50_000 }, async (t) => {
+test("arcade wave 2 level chip: hidden on title, shows WORLD 1-2 when continuing a saved stage", { timeout: 60_000 }, async (t) => {
   const display = await openArcadeDisplay(t, browser, { game: "ldl-003", seed: 1 });
   const { page, errors } = display;
   await waitGameTitle(page, "ldl-003");
   assert.equal(await page.locator("#hud-level-slot").isVisible(), false, "level chip hidden on title");
 
+  // Seed a valid stage-2 campaign checkpoint, then reload so the shell hands
+  // it to the cartridge on launch.
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "lodalite.arcade.v1.campaign",
+      JSON.stringify({
+        "ldl-003": {
+          v: 1,
+          seed: 1,
+          level: 2,
+          world: 1,
+          stage: 2,
+          cycle: 1,
+          score: 0,
+          lives: 3,
+          evacueesSaved: 0,
+        },
+      }),
+    );
+  });
+  await page.reload({ waitUntil: "load" });
+  await waitGameOpen(page, "ldl-003");
+  await waitArcade(
+    page,
+    (id) => {
+      const s = window.__ARCADE_TEST__?.getState?.();
+      return Boolean(s && s.view === "game" && s.currentGameId === id && s.gameState === "title");
+    },
+    "ldl-003",
+    6000,
+  );
   await page.keyboard.press("Enter");
-  await waitGamePlaying(page, "ldl-003");
+  await waitArcade(
+    page,
+    (id) => {
+      const s = window.__ARCADE_TEST__?.getState?.();
+      return Boolean(
+        s &&
+          s.view === "game" &&
+          s.currentGameId === id &&
+          s.gameState === "playing" &&
+          s.level === 2,
+      );
+    },
+    "ldl-003",
+    6000,
+  );
   await page.waitForFunction(
-    () => document.getElementById("hud-level")?.textContent?.trim() === "1-1",
+    () => document.getElementById("hud-level")?.textContent?.trim() === "1-2",
     null,
     { timeout: 3000 },
   );
   assert.equal(await page.locator("#hud-level-slot").isVisible(), true, "level chip visible while playing");
-
-  // Orbital Defense: hold UP to strafe and periodically tap A (Fire). With
-  // seed 1 this clears the first sector in ~11-15s of fixed-step play.
-  await page.keyboard.down("ArrowUp");
-  try {
-    // Drive periodic A taps while polling the game state.
-    const deadline = Date.now() + 30_000;
-    while (Date.now() < deadline) {
-      const state = await arcadeState(page);
-      if (state.gameState !== "playing" || state.level >= 2) break;
-      await page.keyboard.press("a");
-      await page.waitForTimeout(70);
-    }
-  } finally {
-    await page.keyboard.up("ArrowUp");
-  }
-  const advanced = await arcadeState(page);
-  assert.ok(advanced.level >= 2, `expected level advance (got level ${advanced.level})`);
-  const expectedChip =
-    advanced.world != null && advanced.stage != null
-      ? `${advanced.world}-${advanced.stage}`
-      : `${advanced.level}/${advanced.levels}`;
-  await page.waitForFunction(
-    (expected) => document.getElementById("hud-level")?.textContent?.trim() === expected,
-    expectedChip,
-    { timeout: 4000 },
-  );
-  assert.equal(await page.locator("#hud-level-slot").isVisible(), true);
+  const playing = await arcadeState(page);
+  assert.equal(playing.world, 1);
+  assert.equal(playing.stage, 2);
   assertNoErrors(errors);
 });
 
@@ -5511,47 +5532,28 @@ test("arcade native mobile touch targets: visible gamepad buttons and overlay ac
   );
 });
 
-test("arcade wave 3 campaign checkpoint: stage checkpoint persists and reload continues at the saved stage", { timeout: 60_000 }, async (t) => {
+test("arcade wave 3 campaign checkpoint: saved stage persists through reload/Continue and Home", { timeout: 60_000 }, async (t) => {
   const display = await openArcadeDisplay(t, browser, { game: "ldl-003", seed: 1 });
   const { page, errors } = display;
   await waitGameTitle(page, "ldl-003");
-  await page.keyboard.press("Enter");
-  await waitGamePlaying(page, "ldl-003");
-  await page.waitForFunction(
-    () => {
-      const raw = localStorage.getItem("lodalite.arcade.v1.campaign");
-      if (!raw) return false;
-      const map = JSON.parse(raw);
-      return Boolean(map && map["ldl-003"] && map["ldl-003"].v === 1);
-    },
-    null,
-    { timeout: 4000 },
-  );
-  await page.keyboard.down("ArrowUp");
-  try {
-    const deadline = Date.now() + 30_000;
-    while (Date.now() < deadline) {
-      const state = await arcadeState(page);
-      if (state.gameState !== "playing" || state.level >= 2) break;
-      await page.keyboard.press("a");
-      await page.waitForTimeout(70);
-    }
-  } finally {
-    await page.keyboard.up("ArrowUp");
-  }
-  const advanced = await arcadeState(page);
-  assert.ok(advanced.level >= 2, `expected campaign advance (got level ${advanced.level})`);
-  await page.waitForFunction(
-    () => {
-      const raw = localStorage.getItem("lodalite.arcade.v1.campaign");
-      if (!raw) return false;
-      const cp = JSON.parse(raw)?.["ldl-003"];
-      return Boolean(cp && cp.level >= 2);
-    },
-    null,
-    { timeout: 4000 },
-  );
-
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "lodalite.arcade.v1.campaign",
+      JSON.stringify({
+        "ldl-003": {
+          v: 1,
+          seed: 1,
+          level: 2,
+          world: 1,
+          stage: 2,
+          cycle: 1,
+          score: 0,
+          lives: 3,
+          evacueesSaved: 0,
+        },
+      }),
+    );
+  });
   await page.reload({ waitUntil: "load" });
   await waitGameOpen(page, "ldl-003");
   await waitArcade(
@@ -5568,12 +5570,39 @@ test("arcade wave 3 campaign checkpoint: stage checkpoint persists and reload co
     page,
     (id) => {
       const s = window.__ARCADE_TEST__?.getState?.();
-      return Boolean(s && s.view === "game" && s.currentGameId === id && s.gameState === "playing");
+      return Boolean(
+        s &&
+          s.view === "game" &&
+          s.currentGameId === id &&
+          s.gameState === "playing" &&
+          s.level >= 2,
+      );
     },
     "ldl-003",
     6000,
   );
   const continued = await arcadeState(page);
   assert.ok(continued.level >= 2, `reload should continue at saved stage (got ${continued.level})`);
+  await page.waitForFunction(
+    () => {
+      const raw = localStorage.getItem("lodalite.arcade.v1.campaign");
+      if (!raw) return false;
+      const cp = JSON.parse(raw)?.["ldl-003"];
+      return Boolean(cp && cp.level >= 2 && cp.v === 1);
+    },
+    null,
+    { timeout: 4000 },
+  );
+  // Returning Home must persist the campaign checkpoint.
+  await page.evaluate(() => window.__ARCADE_TEST__.home());
+  await page.waitForFunction(
+    () => window.__ARCADE_TEST__.getState().view === "library",
+    null,
+    { timeout: 3000 },
+  );
+  const stored = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("lodalite.arcade.v1.campaign") || "{}"),
+  );
+  assert.ok(stored["ldl-003"] && stored["ldl-003"].level >= 2, "Home should keep saved checkpoint");
   assertNoErrors(errors);
 });

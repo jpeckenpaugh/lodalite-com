@@ -370,3 +370,72 @@ For each campaign cartridge in the first rollout:
 - Existing Wave 2 checks still pass: starts on `title`, pure module, seeded RNG,
   valid level/score/state, renders title and playfield.
 - Later waves extend the same cartridge to Worlds 3-4 (12 stages) with X/Y.
+
+## Wave 3.1: Cycle progression
+
+Campaign slices add an optional endless **Cycles** layer on top of the campaign.
+Cycles start at **1** and increment after the final campaign win. Shell and
+helper defaults are backward-compatible: cartridges that never mention `cycle`
+behave exactly as before and are treated as cycle 1.
+
+### Shared helper (`arcade/engine/progression.js`)
+
+```js
+// Pure, dependency-free ES module; importable by cartridges and tests.
+export const MIN_CYCLE = 1;
+export const MAX_CYCLE = 99;
+export const DEFAULT_CYCLE = 1;
+export const CYCLE_SCALING = Object.freeze({
+  enemyHpStep: 3, bonusStep: 2, scoreStep: 2, pressureStep: 0.25,
+});
+
+export function normalizeCycle(value, fallback = 1); // int clamp [1, 99]
+export function isValidCycle(value);                 // true for int 1..99
+export function nextCycle(value, step = 1);          // capped at MAX_CYCLE
+export function mixCycleSeed(seed = 1, cycle = 1);   // deterministic uint32
+export function cycleTuning(cycle = 1, overrides = {});
+// -> frozen plain object:
+// { cycle, enemyHpMul, pressureMul, bonusMul, scoreMul, ...overrideKeys }
+```
+
+Recommended default scaling for cycle `n >= 1` (normalized/clamped):
+
+| Field | Formula | Cycle 1 | Cycle 2 | Cycle 3 |
+| --- | --- | --- | --- | --- |
+| `enemyHpMul` | `3 ** (n - 1)` | 1 | 3 | 9 |
+| `pressureMul` | `1 + 0.25 * (n - 1)` | 1 | 1.25 | 1.5 |
+| `bonusMul` | `2 ** (n - 1)` | 1 | 2 | 4 |
+| `scoreMul` | `2 ** (n - 1)` | 1 | 2 | 4 |
+
+`pressureMul` is tunable: cartridges may use it for enemy count, fire rate,
+speed, or timer pressure, and may pass per-game `overrides` (e.g.
+`{ bossHpMul: 1.5, extraPickups: true }`). The four multiplier fields can also
+be overridden with positive finite numbers; `cycle` itself is never overridden
+and prototype-polluting keys (`__proto__`, `constructor`, `prototype`) are
+ignored. Cartridges should call `cycleTuning(cycle)` rather than hard-coding
+multipliers.
+
+### Cartridge contract
+
+- `getState()` may include `cycle` (integer >= 1). When present the shell shows
+  a compact `CYCLE n` HUD chip alongside the level/world chip; when absent the
+  HUD is unchanged (no chip, no empty placeholder). Title screens may show the
+  current cycle in-canvas for flavor.
+- `getCheckpoint()` includes `cycle` for cycle-aware cartridges. Checkpoint
+  version handling stays per cartridge; invalid checkpoints are ignored and
+  default to cycle 1.
+- Stage seeds must mix the cycle (use `mixCycleSeed(stageSeed, cycle)` or an
+  equivalent deterministic mix) so repeating a campaign at a higher cycle is
+  not an identical replay.
+- After the final campaign win at cycle `n`, a cartridge may return a
+  **next-cycle checkpoint** from `getCheckpoint()` positioned at level 1 /
+  world 1 / stage 1 with `cycle: n + 1`. The shell persists that checkpoint as
+  usual; result-overlay Retry/Continue passes it back via
+  `reset(seed, { skipTitle: true, checkpoint })`, starting the next cycle
+  immediately. If the cartridge returns `null` after a completed run, the shell
+  clears the saved checkpoint as before.
+- On `"over"` (or normal retry during a cycle) the current stage checkpoint is
+  restored; Retry uses the same checkpoint path and must not jump cycles.
+- Restricted rules still apply: no DOM, storage, timers, network, or global
+  listeners in cartridges; all cycle state lives in cartridge memory and
+  checkpoints.

@@ -25,6 +25,13 @@ import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 import { createRng } from "../engine/rng.js";
 import { clear, rect, text, drawPixelArt } from "../engine/draw.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+  MAX_CYCLE,
+} from "../engine/progression.js";
 
 const UP = BUTTON_BITS.UP;
 const DOWN = BUTTON_BITS.DOWN;
@@ -100,7 +107,66 @@ const SPECIAL_PALETTES = {
   prism: makePalette("#e8fbff"),
 };
 
+const SPECIAL_TIPS = {
+  gold: {
+    title: "GOLD INGOT",
+    text: "Lock this cell to secure 1 ingot for the stage goal.",
+    color: GOLD_PALETTE.base,
+  },
+  bomb: {
+    title: "CLEAR ORB",
+    text: "Lock to blast a 3x3 area clear. Hard slag resists.",
+    color: SPECIAL_PALETTES.bomb.base,
+  },
+  mult: {
+    title: "x2 MULT CELL",
+    text: "Lock for x2 score for 16 seconds.",
+    color: SPECIAL_PALETTES.mult.base,
+  },
+  recycle: {
+    title: "RECYCLER",
+    text: "Lock to clear and collapse the bottom row.",
+    color: SPECIAL_PALETTES.recycle.base,
+  },
+  shield: {
+    title: "SHIELD CELL",
+    text: "Lock to absorb one feed-chute jam.",
+    color: SPECIAL_PALETTES.shield.base,
+  },
+  prism: {
+    title: "PRISM ALLOY",
+    text: "Wildcard! Joins a same-color group of any one color.",
+    color: SPECIAL_PALETTES.prism.base,
+  },
+};
+
+const SPECIAL_CODE_TO_NAME = {
+  3: "gold",
+  4: "bomb",
+  5: "mult",
+  6: "recycle",
+  7: "shield",
+  8: "prism",
+};
+
+const STAGE_SPECIAL_HINTS = {
+  1: "GOLD INGOT = GOAL  |  x2 MULT = SCORE BOOST",
+  2: "ORB = 3x3 BLAST  |  RECYCLER = ROW CLEAR",
+  3: "GOLD INGOT = GOAL  |  FUSE 4+ OR FULL ROW",
+  4: "PRISM = WILD ANY COLOR  |  ORB = 3x3 BLAST",
+  5: "PRISM = WILD ANY COLOR  |  RECYCLER = ROW CLEAR",
+  6: "GOLD INGOT = GOAL  |  FUSE 4+ OR FULL ROW",
+};
+
+const fmtMul = (value) => {
+  const n = Math.round(Number(value) * 100) / 100;
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+};
+
 const STAGE_SEED_MIX = 0x9e3779b9;
+// Per-game Cycle tuning hooks can be added here without changing shared math.
+const CYCLE_OVERRIDES = Object.freeze({});
+const tuningFor = (cycleValue) => cycleTuning(cycleValue, CYCLE_OVERRIDES);
 
 function stageSeed(runSeed, lvl) {
   let s = Number(runSeed);
@@ -488,6 +554,96 @@ function matrixCell(v, shapeIndex) {
   return { ci: shapeIndex, slag: false, hard: false, hot: false, special: null };
 }
 
+function analyzeClusters(b) {
+  const clusterCells = new Set();
+  let clusters = 0;
+  let clusterBonus = 0;
+  let largest = 0;
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  // Prism cells are wildcards: they join a cluster of any single alloy color.
+  const colorsPresent = new Set();
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const cell = b[r][c];
+      if (!cell || cell.slag || cell.hard) continue;
+      if (cell.special === "prism") continue;
+      colorsPresent.add(cell.ci);
+    }
+  }
+  for (const color of colorsPresent) {
+    const visited = new Set();
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const seedCell = b[r][c];
+        if (!seedCell || seedCell.slag || seedCell.hard) continue;
+        if (seedCell.special === "prism" || seedCell.ci !== color) continue;
+        const startKey = r * COLS + c;
+        if (visited.has(startKey)) continue;
+        const stack = [[r, c]];
+        const comp = [];
+        visited.add(startKey);
+        while (stack.length) {
+          const cur = stack.pop();
+          const cr = cur[0];
+          const cc = cur[1];
+          comp.push([cr, cc]);
+          for (const d of dirs) {
+            const nr = cr + d[0];
+            const nc = cc + d[1];
+            if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
+            const nk = nr * COLS + nc;
+            if (visited.has(nk)) continue;
+            const other = b[nr][nc];
+            if (!other || other.slag || other.hard) continue;
+            const isPrism = other.special === "prism";
+            if (!isPrism && other.ci !== color) continue;
+            visited.add(nk);
+            stack.push([nr, nc]);
+          }
+        }
+        if (comp.length >= 4) {
+          clusters++;
+          clusterBonus += comp.length * 15;
+          largest = Math.max(largest, comp.length);
+          for (const pos of comp) clusterCells.add(pos[0] * COLS + pos[1]);
+        }
+      }
+    }
+  }
+  return { clusters, clusterCells, clusterBonus, largest };
+}
+
+function outlineCell(ctx, r, c, color, thick = 1) {
+  const x = BX + c * CELL;
+  const y = BY + r * CELL;
+  rect(ctx, x, y, CELL, thick, color);
+  rect(ctx, x, y + CELL - thick, CELL, thick, color);
+  rect(ctx, x, y, thick, CELL, color);
+  rect(ctx, x + CELL - thick, y, thick, CELL, color);
+}
+
+function connectCellKeys(ctx, keys, color, full = false) {
+  for (const key of keys) {
+    const r = Math.floor(key / COLS);
+    const c = key % COLS;
+    const cx = BX + c * CELL + CELL / 2;
+    const cy = BY + r * CELL + CELL / 2;
+    if (c + 1 < COLS && keys.has(key + 1)) {
+      if (full) rect(ctx, cx - 1, cy - 1, CELL, 2, color);
+      else rect(ctx, BX + (c + 1) * CELL - 1, cy - 2, 2, 4, color);
+    }
+    if (r + 1 < ROWS && keys.has(key + COLS)) {
+      if (full) rect(ctx, cx - 1, cy - 1, 2, CELL, color);
+      else rect(ctx, cx - 2, BY + (r + 1) * CELL - 1, 4, 2, color);
+    }
+  }
+}
+
 function sanitizeCheckpoint(cp) {
   if (!cp || typeof cp !== "object" || Array.isArray(cp)) return null;
   if (cp.v !== CHECKPOINT_VERSION) return null;
@@ -508,6 +664,7 @@ function sanitizeCheckpoint(cp) {
     level: lvl,
     world: cfg.world,
     stage: cfg.stage,
+    cycle: normalizeCycle(cp.cycle, 1),
     score: Math.floor(scoreNum),
     lives: Math.max(1, Math.min(9, Math.floor(livesNum))),
     shield: Number.isFinite(shieldNum) ? Math.max(0, Math.min(2, Math.floor(shieldNum))) : 0,
@@ -570,6 +727,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let titleCheckpoint;
   let titleChoice;
   let stageCheckpoint;
+  let cycle;
+  let tuning;
+  let clearFx;
+  let tutorialTip;
+  let pendingTips;
+  let seenSpecials;
 
   const emptyRow = () => new Array(COLS).fill(null);
 
@@ -579,7 +742,80 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     return b;
   };
 
-  const multNow = () => (multTimer > 0 ? 2 : 1);
+  const setCycle = (value) => {
+    cycle = normalizeCycle(value, 1);
+    tuning = tuningFor(cycle);
+  };
+
+  const titleCycleNow = () =>
+    titleCheckpoint && titleChoice === "continue" ? normalizeCycle(titleCheckpoint.cycle, 1) : 1;
+
+  const targetNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return Math.max(1, Math.ceil(cfg.target * tuning.enemyHpMul));
+  };
+
+  const goldGoalNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return cfg.goldGoal > 0 ? Math.max(1, Math.ceil(cfg.goldGoal * tuning.enemyHpMul)) : 0;
+  };
+
+  const gravityIntervalNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return Math.max(0.08, cfg.gravity / tuning.pressureMul);
+  };
+
+  const garbageEveryNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return cfg.garbageEveryPieces > 0
+      ? Math.max(2, Math.round(cfg.garbageEveryPieces / tuning.pressureMul))
+      : 0;
+  };
+
+  const garbageHardNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return Math.min(0.9, (cfg.garbageHardChance || 0) * tuning.pressureMul);
+  };
+
+  const crusherEveryNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return cfg.crusherEvery > 0 ? Math.max(1.2, cfg.crusherEvery / tuning.pressureMul) : 0;
+  };
+
+  const heatRateNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return (cfg.heatRate || 0) * tuning.pressureMul;
+  };
+
+  const pressureRateNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return (cfg.pressureRate || 0) * tuning.pressureMul;
+  };
+
+  const pressurePerLockNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return (cfg.pressurePerLock || 0) * tuning.pressureMul;
+  };
+
+  const rivalQuotaNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return cfg.rivalQuota > 0
+      ? Math.max(3, Math.ceil(cfg.rivalQuota / tuning.pressureMul))
+      : 0;
+  };
+
+  const rivalEveryLocksNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return Math.max(1, Math.floor((cfg.rivalEveryLocks || 4) / tuning.pressureMul));
+  };
+
+  const coreEveryNow = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    if (!cfg.coreEvery) return 0;
+    return Math.max(2, Math.round(cfg.coreEvery / Math.min(2, tuning.bonusMul)));
+  };
+
+  const multPowerNow = () => (multTimer > 0 ? 2 : 1);
 
   const currentCfg = () => LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
 
@@ -593,7 +829,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const addScore = (amount) => {
     if (!Number.isFinite(amount) || amount <= 0) return;
-    score += Math.round(amount);
+    score += Math.round(amount * tuning.scoreMul);
   };
 
   const pushBurst = (px, py, color, count, salt = 0) => {
@@ -643,9 +879,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const updateEffects = (dt) => {
     if (lockFlash > 0) lockFlash = Math.max(0, lockFlash - dt);
     if (multTimer > 0) multTimer = Math.max(0, multTimer - dt);
+    if (clearFx) {
+      clearFx.timer -= dt;
+      if (clearFx.timer <= 0) clearFx = null;
+    }
     if (flashMsg) {
       flashMsg.timer -= dt;
       if (flashMsg.timer <= 0) flashMsg = null;
+    }
+    if (tutorialTip && !banner) {
+      tutorialTip.timer -= dt;
+      if (tutorialTip.timer <= 0) {
+        tutorialTip = null;
+        showNextTip();
+      }
     }
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
@@ -661,6 +908,29 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       f.y -= 18 * dt;
       if (f.life <= 0) floaters.splice(i, 1);
     }
+  };
+
+  const showNextTip = () => {
+    if (tutorialTip || !pendingTips || pendingTips.length === 0) return;
+    const code = pendingTips.shift();
+    const tip = SPECIAL_TIPS[code];
+    if (!tip) return;
+    tutorialTip = {
+      code,
+      title: tip.title,
+      text: tip.text,
+      color: tip.color,
+      timer: 3.2,
+      maxTimer: 3.2,
+    };
+  };
+
+  const queueSpecialTip = (code) => {
+    if (!SPECIAL_TIPS[code]) return;
+    if (seenSpecials.has(code)) return;
+    seenSpecials.add(code);
+    pendingTips.push(code);
+    if (!tutorialTip && !banner) showNextTip();
   };
 
   const flash = (msg, color = "#ffe27a", time = 1.3) => {
@@ -712,7 +982,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     blueprintsMade++;
     let shapeIndex;
     let forcedSpecial = 0;
-    const coreNow = Boolean(cfg.coreEvery) && made > 0 && made % cfg.coreEvery === cfg.coreEvery - 1;
+    // World 1 stage 1 opens with two self-fusing 4-cell fragments so the
+    // same-color cluster rule is demonstrated before specials appear.
+    if (level === 1 && cycle === 1 && made < 2) {
+      shapeIndex = made === 0 ? 8 : 7;
+      return { shapeIndex, matrix: parseShape(shapeIndex) };
+    }
+    const coreEvery = coreEveryNow();
+    const coreNow = coreEvery > 0 && made > 0 && made % coreEvery === coreEvery - 1;
     if (coreNow) {
       shapeIndex = 10;
     } else {
@@ -730,12 +1007,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else {
       let roll = rng.next();
       const inj = cfg.inject;
-      if (roll < inj.gold) forcedSpecial = 3;
-      else if ((roll -= inj.gold) < inj.bomb) forcedSpecial = 4;
-      else if ((roll -= inj.bomb) < inj.mult) forcedSpecial = 5;
-      else if ((roll -= inj.mult) < inj.recycle) forcedSpecial = 6;
-      else if ((roll -= inj.recycle) < inj.shield) forcedSpecial = 7;
-      else if ((roll -= inj.shield) < (inj.prism || 0)) forcedSpecial = 8;
+      const bonus = tuning.bonusMul;
+      const weights = {
+        gold: (inj.gold || 0) * bonus,
+        bomb: (inj.bomb || 0) * bonus,
+        mult: (inj.mult || 0) * bonus,
+        recycle: (inj.recycle || 0) * bonus,
+        shield: (inj.shield || 0) * bonus,
+        prism: (inj.prism || 0) * bonus,
+      };
+      const total =
+        weights.gold +
+        weights.bomb +
+        weights.mult +
+        weights.recycle +
+        weights.shield +
+        weights.prism;
+      const scale = total > 0.78 ? 0.78 / total : 1;
+      let cursor = roll;
+      if (cursor < weights.gold * scale) forcedSpecial = 3;
+      else if ((cursor -= weights.gold * scale) < weights.bomb * scale) forcedSpecial = 4;
+      else if ((cursor -= weights.bomb * scale) < weights.mult * scale) forcedSpecial = 5;
+      else if ((cursor -= weights.mult * scale) < weights.recycle * scale) forcedSpecial = 6;
+      else if ((cursor -= weights.recycle * scale) < weights.shield * scale) forcedSpecial = 7;
+      else if ((cursor -= weights.shield * scale) < weights.prism * scale) forcedSpecial = 8;
     }
 
     if (forcedSpecial && setSpecialCell(matrix, forcedSpecial)) {
@@ -820,6 +1115,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     nextPiece = makeBlueprint();
     dropTimer = 0;
     swapUsed = false;
+    const tipCodes = new Set();
+    for (let r = 0; r < piece.matrix.length; r++) {
+      for (let c = 0; c < piece.matrix.length; c++) {
+        const code = SPECIAL_CODE_TO_NAME[piece.matrix[r][c]];
+        if (code) tipCodes.add(code);
+      }
+    }
+    for (const code of tipCodes) queueSpecialTip(code);
   }
 
   const trySwap = () => {
@@ -899,6 +1202,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const updateCrusher = (dt) => {
     if (!levelCfg.crusherEvery) return;
+    const every = crusherEveryNow();
     if (!crusher) {
       crusherTimer -= dt;
       if (crusherTimer <= 0) {
@@ -907,13 +1211,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       return;
     }
-    crusher.y += dt * 13;
+    crusher.y += dt * 13 * tuning.pressureMul;
     const target = crusherTargetRow(crusher.col);
     if (target < 0) {
       if (crusher.y >= 1) {
         flash("CRUSHER BLOCKED!", levelCfg.palette.gold, 1.1);
         crusher = null;
-        crusherTimer = levelCfg.crusherEvery;
+        crusherTimer = every;
       }
       return;
     }
@@ -935,13 +1239,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         flash("CRUSHER STAMP!", "#ff8a6a", 1.2);
       }
       crusher = null;
-      crusherTimer = levelCfg.crusherEvery;
+      crusherTimer = every;
     }
   };
 
   const triggerHeatSurge = () => {
     heat = 30;
-    pushGarbageRow(levelCfg.garbageGaps, levelCfg.garbageHardChance, true);
+    pushGarbageRow(levelCfg.garbageGaps, garbageHardNow(), true);
     flash("FURNACE SURGE! VENT WITH CLEARS!", "#ffb04a", 1.8);
     pushBurst(BX + 60, BY + ROWS * CELL - 8, "#ff9a3c", 22, 21);
     for (let c = 0; c < COLS; c++) {
@@ -955,7 +1259,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const cfg = levelCfg;
     const rows = Math.max(1, cfg.pressureBurstRows || 1);
     for (let i = 0; i < rows; i++) {
-      pushGarbageRow(cfg.garbageGaps || 2, cfg.garbageHardChance || 0.4, false);
+      pushGarbageRow(cfg.garbageGaps || 2, garbageHardNow() || 0.4, false);
     }
     pressure = 44;
     flash("SEAM BURST! VENT WITH CLEARS!", "#ff7a96", 1.8);
@@ -964,33 +1268,40 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const maybeHazardAfterLock = () => {
     const cfg = levelCfg;
-    if (cfg.garbageEveryPieces > 0) {
+    const garbageEvery = garbageEveryNow();
+    if (garbageEvery > 0) {
       locksSinceGarbage++;
-      if (locksSinceGarbage >= cfg.garbageEveryPieces) {
+      if (locksSinceGarbage >= garbageEvery) {
         locksSinceGarbage = 0;
-        pushGarbageRow(cfg.garbageGaps, cfg.garbageHardChance, false);
+        pushGarbageRow(cfg.garbageGaps, garbageHardNow(), false);
         flash("SLAG SURGE!", "#ff9a6a", 1.3);
         pushBurst(BX + 60, BY + ROWS * CELL - 6, "#b9876a", 14, 17);
       }
     }
-    if (cfg.pressurePerLock > 0 && state === "playing" && !banner) {
-      pressure += cfg.pressurePerLock;
+    const pressureLock = pressurePerLockNow();
+    if (pressureLock > 0 && state === "playing" && !banner) {
+      pressure += pressureLock;
       if (pressure >= 100) triggerPressureBurst();
     }
-    if (cfg.rivalQuota > 0 && state === "playing" && !banner) {
+    const rivalQuota = rivalQuotaNow();
+    if (rivalQuota > 0 && state === "playing" && !banner) {
       rivalLocks++;
-      const every = cfg.rivalEveryLocks || 4;
+      const every = rivalEveryLocksNow();
       if (rivalLocks >= every) {
         rivalLocks = 0;
         rival++;
         const rivalName = cfg.rivalEach || "RIVAL";
-        if (rival >= cfg.rivalQuota) {
+        if (rival >= rivalQuota) {
           rival = 0;
-          pushGarbageRow(cfg.garbageGaps || 2, Math.max(0.35, cfg.garbageHardChance || 0), false);
+          pushGarbageRow(
+            cfg.garbageGaps || 2,
+            Math.max(0.35, garbageHardNow() || 0),
+            false
+          );
           flash(`${rivalName.toUpperCase()} STAMPS THE MOLD!`, "#ffc45c", 1.5);
           pushBurst(BX + 60, BY + ROWS * CELL - 6, "#ffc45c", 12, 19);
         } else {
-          flash(`${rivalName.toUpperCase()} FORGES ${rival}/${cfg.rivalQuota}`, "#ffc45c", 0.85);
+          flash(`${rivalName.toUpperCase()} FORGES ${rival}/${rivalQuota}`, "#ffc45c", 0.85);
         }
       }
     }
@@ -998,21 +1309,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const checkLevelComplete = () => {
     if (state !== "playing" || banner) return;
-    const target = levelCfg.target;
-    const goldGoal = levelCfg.goldGoal || 0;
+    const target = targetNow();
+    const goldGoal = goldGoalNow();
     if (clears < target || goldCollected < goldGoal) return;
-    let clearBonus = 500 * level + lives * 100;
+    let clearBonus = Math.round((500 * level + lives * 100) * tuning.bonusMul);
     if (level === 6) {
       // Heart Forge reward: Warden's Temper (extra life, shield, big bonus).
-      clearBonus += 2000;
+      clearBonus += Math.round(2000 * tuning.bonusMul);
       shield = Math.min(2, shield + 1);
       lives = Math.min(5, lives + 1);
     }
     addScore(clearBonus);
+    const bonusAwarded = Math.round(clearBonus * tuning.scoreMul);
     if (level >= LEVELS_TOTAL) {
       state = "won";
+      const nextC = nextCycle(cycle);
       message =
-        "Underforge Warden yields! Heart Forge tempered and Smith Vera claims the Warden's Temper. A signal rises from the Sky Crucible... Chapter complete!";
+        cycle >= MAX_CYCLE
+          ? "Underforge Warden yields! Heart Forge tempered and Smith Vera claims the Warden's Temper. Cycle 99 mastered!"
+          : `Underforge Warden yields! Heart Forge tempered; Smith Vera claims the Warden's Temper. Cycle ${cycle} cleared - Cycle ${nextC} awaits below!`;
       stageCheckpoint = null;
       pushBurst(BX + 60, BY + 96, "#ffe27a", 30, 41);
       return;
@@ -1025,7 +1340,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         title: "WORLD 1 CLEAR",
         subtitle: "CORE FORGED!",
         lines: [
-          `+${clearBonus} BONUS  |  FOUNDRY STATION LIVES`,
+          `+${bonusAwarded} BONUS  |  FOUNDRY STATION LIVES`,
           "The Underforge wakes below. Descend to 2-1 DEEP VEIN.",
         ],
         timer: 3.0,
@@ -1039,7 +1354,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         title: "STAGE CLEAR",
         subtitle: `${levelCfg.world}-${levelCfg.stage} ${levelCfg.name}`,
         lines: [
-          `+${clearBonus} BONUS`,
+          `+${bonusAwarded} BONUS`,
           `NEXT: ${nextCfg.world}-${nextCfg.stage} ${nextCfg.name} - ${nextCfg.subtitle}`,
         ],
         timer: 2.2,
@@ -1055,8 +1370,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const bonusClears = extra && extra.bonusClears ? extra.bonusClears : 0;
     const quotaBonus = extra && extra.quotaClears ? extra.quotaClears : 0;
     const extraRemoved = extra && extra.removedKeys ? extra.removedKeys : new Set();
+    const specialLabel = extra && extra.specialLabel ? extra.specialLabel : "";
+    const specialScore = extra && extra.specialScore ? extra.specialScore : 0;
 
     const fullFlags = new Array(ROWS).fill(false);
+    const fullRowKeys = new Set();
     let fullRows = 0;
     for (let r = 0; r < ROWS; r++) {
       let full = true;
@@ -1069,67 +1387,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (full) {
         fullFlags[r] = true;
         fullRows++;
+        for (let c = 0; c < COLS; c++) fullRowKeys.add(r * COLS + c);
       }
     }
 
-    const clusterCells = new Set();
-    let clusters = 0;
-    let clusterBonus = 0;
-    const dirs = [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ];
-    // Prism cells are wildcards: they join a cluster of any single alloy color.
-    const colorsPresent = new Set();
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        const cell = board[r][c];
-        if (!cell || cell.slag || cell.hard) continue;
-        if (cell.special === "prism") continue;
-        colorsPresent.add(cell.ci);
-      }
-    }
-    for (const color of colorsPresent) {
-      const visited = new Set();
-      for (let r = 0; r < ROWS; r++) {
-        for (let c = 0; c < COLS; c++) {
-          const seedCell = board[r][c];
-          if (!seedCell || seedCell.slag || seedCell.hard) continue;
-          if (seedCell.special === "prism" || seedCell.ci !== color) continue;
-          const startKey = r * COLS + c;
-          if (visited.has(startKey)) continue;
-          const stack = [[r, c]];
-          const comp = [];
-          visited.add(startKey);
-          while (stack.length) {
-            const cur = stack.pop();
-            const cr = cur[0];
-            const cc = cur[1];
-            comp.push([cr, cc]);
-            for (const d of dirs) {
-              const nr = cr + d[0];
-              const nc = cc + d[1];
-              if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
-              const nk = nr * COLS + nc;
-              if (visited.has(nk)) continue;
-              const other = board[nr][nc];
-              if (!other || other.slag || other.hard) continue;
-              const isPrism = other.special === "prism";
-              if (!isPrism && other.ci !== color) continue;
-              visited.add(nk);
-              stack.push([nr, nc]);
-            }
-          }
-          if (comp.length >= 4) {
-            clusters++;
-            clusterBonus += comp.length * 15;
-            for (const pos of comp) clusterCells.add(pos[0] * COLS + pos[1]);
-          }
-        }
-      }
-    }
+    const analysis = analyzeClusters(board);
+    const clusters = analysis.clusters;
+    const clusterCells = analysis.clusterCells;
+    const clusterBonus = analysis.clusterBonus;
+    const largestCluster = analysis.largest;
 
     if (fullRows === 0 && clusters === 0 && bonusClears === 0) {
       chain = 0;
@@ -1162,28 +1428,52 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const quotaGain = fullRows + clusters + quotaBonus;
     clears += quotaGain;
     chain += 1;
-    const mult = multNow();
+    const mult = multPowerNow();
     let raw = 0;
     if (fullRows > 0) raw += fullRows * 200 + Math.max(0, fullRows - 1) * 150;
     if (clusters > 0) raw += clusters * 120 + clusterBonus;
     if (chain > 1) raw += (chain - 1) * 75;
-    const gained = Math.round(raw * mult);
+    const gained = Math.round(raw * mult * tuning.bonusMul);
     addScore(gained);
     lockFlash = 0.22;
     spawnClearParticles(removed, clusters > 0);
-    if (fullRows > 0 || clusters > 0) {
-      addFloater(BX + 60, BY + 24, `+${gained}`, "#fff0a8");
+
+    let callout = "";
+    let calloutColor = "#9ff7ff";
+    if (clusters > 0 && fullRows > 0) {
+      callout = `FUSE x${largestCluster} + ROW x${fullRows}`;
+    } else if (clusters > 0) {
+      callout = `FUSE x${largestCluster}`;
+      calloutColor = "#9ff7ff";
+    } else if (fullRows > 0) {
+      callout = `ROW CLEAR x${fullRows}`;
+      calloutColor = "#ffd27a";
+    } else {
+      callout = specialLabel || "CLEAR";
+      calloutColor = "#8fe9ff";
     }
-    if (chain > 1) {
-      addFloater(BX + 60, BY + 42, `CHAIN x${chain}`, "#ffd06a");
-    }
+    const completeOutPoints = Math.round(
+      specialScore * mult * tuning.bonusMul * tuning.scoreMul
+    );
+    const displayedPoints = gained > 0 ? gained : completeOutPoints;
+    clearFx = {
+      text: callout,
+      points: displayedPoints,
+      chain,
+      cells: removed,
+      clusterCells,
+      fullRowKeys,
+      color: calloutColor,
+      timer: 0.72,
+      maxTimer: 0.72,
+    };
     if (levelCfg.heatRate > 0) {
       heat = Math.max(0, heat - (levelCfg.heatClear + total * 4));
     }
     if (levelCfg.pressureRate > 0 || levelCfg.pressurePerLock > 0) {
       pressure = Math.max(0, pressure - (levelCfg.pressureVent || 0) - total * (levelCfg.pressureClear || 0));
     }
-    if (levelCfg.rivalQuota > 0 && rival > 0 && (fullRows > 0 || clusters > 0)) {
+    if (rivalQuotaNow() > 0 && rival > 0 && (fullRows > 0 || clusters > 0)) {
       rival = Math.max(0, rival - 1);
     }
     return true;
@@ -1196,12 +1486,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const n = matrix.length;
     const px = piece.x;
     const py = piece.y;
-    const bombs = [];
     let recyclePickup = false;
     let quotaClears = 0;
     let baseBonus = 0;
     let gotGold = 0;
     const extraRemoved = new Set();
+    const bombs = [];
 
     for (let r = 0; r < n; r++) {
       for (let c = 0; c < n; c++) {
@@ -1219,9 +1509,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         } else if (v === 4) {
           bombs.push([gy, gx]);
         } else if (v === 5) {
-          multTimer = Math.max(multTimer, 16);
+          multTimer = Math.max(multTimer, 16 * Math.min(2, tuning.bonusMul));
           baseBonus += 100;
-          addCellFloater(gx, gy, "x2 MULT", "#ff8ae0");
+          addCellFloater(gx, gy, `x${multPowerNow()} MULT`, "#ff8ae0");
           pushBurst(BX + gx * CELL + 6, BY + gy * CELL + 6, "#ff8ae0", 8, gx + gy + 5);
         } else if (v === 6) {
           recyclePickup = true;
@@ -1252,6 +1542,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     // Clear orbs detonate after the fragment settles.
     let bonusClears = 0;
+    let specialLabel = "";
     for (const bomb of bombs) {
       const br = bomb[0];
       const bc = bomb[1];
@@ -1271,6 +1562,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         }
       }
       baseBonus += 180 + hitCount * 12;
+      specialLabel = "ORB BLAST 3x3";
       addCellFloater(bc, br, "ORB BLAST", "#8fe9ff");
       pushBurst(BX + bc * CELL + 6, BY + br * CELL + 6, "#8fe9ff", 12, bc * 3 + br + 7);
     }
@@ -1291,15 +1583,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         bonusClears += 1;
         quotaClears += 1;
         baseBonus += 120 + count * 10;
+        specialLabel = specialLabel ? `${specialLabel} + RECYCLER` : "RECYCLER ROW";
         addFloater(BX + 60, BY + ROWS * CELL - 16, "BOTTOM ROW RECYCLED", "#8dff9f");
         pushBurst(BX + 60, BY + ROWS * CELL - 6, "#8dff9f", 14, 33);
       }
     }
 
-    if (baseBonus > 0) addScore(baseBonus * multNow());
+    if (baseBonus > 0) addScore(baseBonus * multPowerNow() * tuning.bonusMul);
 
     piece = null;
-    resolveClears({ bonusClears, quotaClears, removedKeys: extraRemoved });
+    resolveClears({
+      bonusClears,
+      quotaClears,
+      removedKeys: extraRemoved,
+      specialLabel,
+      specialScore: bonusClears > 0 ? baseBonus : 0,
+    });
     checkLevelComplete();
     if (banner || state !== "playing") return;
     maybeHazardAfterLock();
@@ -1334,6 +1633,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     level,
     world: levelCfg.world,
     stage: levelCfg.stage,
+    cycle,
     score,
     lives,
     shield,
@@ -1343,7 +1643,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function enterLevel(n, showIntro) {
     level = Math.max(1, Math.min(LEVELS_TOTAL, n));
     levelCfg = LEVELS[level - 1];
-    rng = createRng(stageSeed(currentSeed, level));
+    rng = createRng(mixCycleSeed(stageSeed(currentSeed, level), cycle));
     board = makeBoard();
     piece = null;
     nextPiece = null;
@@ -1364,10 +1664,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     goldPity = 0;
     locksSinceGarbage = 0;
     crusher = null;
-    crusherTimer = levelCfg.crusherEvery || 0;
+    crusherTimer = crusherEveryNow() || 0;
     particles = [];
     floaters = [];
     flashMsg = null;
+    clearFx = null;
+    tutorialTip = null;
     multTimer = 0;
     banner = null;
     pendingLevel = 0;
@@ -1375,17 +1677,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     nextPiece = makeBlueprint();
     spawnPiece();
     if (showIntro && state === "playing") {
+      const target = targetNow();
+      const goldGoal = goldGoalNow();
       const targetLine =
-        levelCfg.goldGoal > 0
-          ? `TARGET: ${levelCfg.target} CLEARS + ${levelCfg.goldGoal} GOLD INGOTS`
-          : levelCfg.objectiveText;
+        goldGoal > 0
+          ? `TARGET: ${target} CLEARS + ${goldGoal} GOLD INGOTS`
+          : `TARGET: ${target} CLEARS`;
+      const lines = [
+        levelCfg.desc,
+        "CLEAR: CONNECT 4+ SAME-COLOR CELLS OR FILL A ROW",
+        targetLine,
+        STAGE_SPECIAL_HINTS[level] || "FUSE 4+ SAME-COLOR CELLS OR FILL A ROW",
+      ];
+      if (cycle > 1) {
+        lines.push(
+          `CYCLE ${cycle}: QUOTA x${fmtMul(tuning.enemyHpMul)}  PRESSURE x${fmtMul(tuning.pressureMul)}  SCORE x${fmtMul(tuning.scoreMul)}`
+        );
+      }
       banner = {
         kind: "intro",
         title: `${levelCfg.world}-${levelCfg.stage} ${levelCfg.name}`,
         subtitle: levelCfg.subtitle,
-        lines: [levelCfg.desc, targetLine],
-        timer: 2.0,
-        duration: 2.0,
+        lines,
+        timer: 2.7,
+        duration: 2.7,
         skippable: true,
         age: 0,
       };
@@ -1394,6 +1709,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   const restoreCheckpoint = (cp, showIntro) => {
+    setCycle(cp.cycle);
     currentSeed = cp.seed;
     score = cp.score;
     lives = cp.lives;
@@ -1403,6 +1719,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     elapsed = cp.elapsed;
     particles = [];
     floaters = [];
+    clearFx = null;
+    tutorialTip = null;
+    pendingTips = [];
+    seenSpecials = new Set();
     banner = null;
     pendingLevel = 0;
     message = "";
@@ -1412,6 +1732,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const beginRun = (showIntro, runSeed = baseSeed) => {
+    setCycle(1);
     currentSeed = runSeed;
     rng = createRng(currentSeed);
     score = 0;
@@ -1422,6 +1743,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     elapsed = 0;
     particles = [];
     floaters = [];
+    clearFx = null;
+    tutorialTip = null;
+    pendingTips = [];
+    seenSpecials = new Set();
     banner = null;
     pendingLevel = 0;
     message = "";
@@ -1455,6 +1780,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     state = "title";
     level = cp ? cp.level : 1;
     levelCfg = LEVELS[level - 1] || LEVELS[0];
+    setCycle(cp ? cp.cycle : 1);
     board = makeBoard();
     piece = null;
     nextPiece = null;
@@ -1474,6 +1800,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     floaters = [];
     lockFlash = 0;
     flashMsg = null;
+    clearFx = null;
+    tutorialTip = null;
+    pendingTips = [];
+    seenSpecials = new Set();
     banner = null;
     pendingLevel = 0;
     message = "";
@@ -1537,16 +1867,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
             enterLevel(next, true);
           }
         }
+        if (!banner && !tutorialTip) showNextTip();
       }
       return;
     }
 
     if (levelCfg.heatRate > 0) {
-      heat += levelCfg.heatRate * dt;
+      heat += heatRateNow() * dt;
       if (heat >= 100) triggerHeatSurge();
     }
     if (levelCfg.pressureRate > 0) {
-      pressure += levelCfg.pressureRate * dt;
+      pressure += pressureRateNow() * dt;
       if (pressure >= 100) triggerPressureBurst();
     }
     updateCrusher(dt);
@@ -1592,7 +1923,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     const soft = isDown(input, DOWN) || isHit(input, DOWN);
-    const interval = soft ? SOFT_DROP : levelCfg.gravity;
+    const interval = soft ? SOFT_DROP : gravityIntervalNow();
     dropTimer += dt;
     let guard = 0;
     while (piece && state === "playing" && !banner && dropTimer >= interval && guard < 4) {
@@ -1607,10 +1938,150 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   // Rendering
   // -------------------------------------------------------------------------
 
+  const computeLockPreview = () => {
+    if (!piece) return null;
+    const n = piece.matrix.length;
+    let ghostY = piece.y;
+    while (!collides(piece.matrix, piece.x, ghostY + 1)) ghostY++;
+    const temp = board.map((row) => row.slice());
+    const bombs = [];
+    let recycle = false;
+    const effectCells = new Map();
+    const ghostCells = [];
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const v = piece.matrix[r][c];
+        if (!v) continue;
+        const gx = piece.x + c;
+        const gy = ghostY + r;
+        if (gy < 0 || gy >= ROWS || gx < 0 || gx >= COLS) continue;
+        const key = gy * COLS + gx;
+        ghostCells.push({ x: gx, y: gy, key, v });
+        if (v === 3) {
+          temp[gy][gx] = { ci: GOLD_CI, slag: false, hard: false, hot: false, special: "gold" };
+        } else if (v === 4) {
+          bombs.push([gy, gx]);
+          effectCells.set(key, "bomb");
+        } else if (v === 5) {
+          effectCells.set(key, "mult");
+        } else if (v === 6) {
+          recycle = true;
+          effectCells.set(key, "recycle");
+        } else if (v === 7) {
+          effectCells.set(key, "shield");
+        } else if (v === 8) {
+          temp[gy][gx] = {
+            ci: piece.shapeIndex,
+            slag: false,
+            hard: false,
+            hot: false,
+            special: "prism",
+          };
+        } else {
+          temp[gy][gx] = {
+            ci: piece.shapeIndex,
+            slag: v === 2,
+            hard: false,
+            hot: false,
+            special: null,
+          };
+        }
+      }
+    }
+
+    const blastKeys = new Set();
+    const blastArea = new Set();
+    for (const bomb of bombs) {
+      const br = bomb[0];
+      const bc = bomb[1];
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          const rr = br + dr;
+          const cc = bc + dc;
+          if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) continue;
+          blastArea.add(rr * COLS + cc);
+          const cell = temp[rr][cc];
+          if (cell && !cell.hard) {
+            temp[rr][cc] = null;
+            blastKeys.add(rr * COLS + cc);
+          }
+        }
+      }
+    }
+
+    const recycleKeys = new Set();
+    if (recycle) {
+      const rr = ROWS - 1;
+      for (let c = 0; c < COLS; c++) {
+        if (temp[rr][c]) {
+          recycleKeys.add(rr * COLS + c);
+          temp[rr][c] = null;
+        }
+      }
+      for (let r = ROWS - 1; r > 0; r--) temp[r] = temp[r - 1];
+      temp[0] = emptyRow();
+    }
+
+    const fullRowKeys = new Set();
+    let fullRows = 0;
+    for (let r = 0; r < ROWS; r++) {
+      let full = true;
+      for (let c = 0; c < COLS; c++) {
+        if (!temp[r][c]) {
+          full = false;
+          break;
+        }
+      }
+      if (full) {
+        fullRows++;
+        for (let c = 0; c < COLS; c++) fullRowKeys.add(r * COLS + c);
+      }
+    }
+    const analysis = analyzeClusters(temp);
+    const willClear = new Set();
+    for (const key of analysis.clusterCells) willClear.add(key);
+    for (const key of fullRowKeys) willClear.add(key);
+    for (const key of blastKeys) willClear.add(key);
+    for (const key of recycleKeys) willClear.add(key);
+
+    let label = "";
+    if (analysis.clusters > 0 && fullRows > 0) {
+      label = `FUSE x${analysis.largest} + ROW x${fullRows}`;
+    } else if (analysis.clusters > 0) {
+      label = `FUSE x${analysis.largest}`;
+    } else if (fullRows > 0) {
+      label = `ROW x${fullRows}`;
+    } else if (bombs.length > 0) {
+      label = "ORB 3x3 BLAST";
+    } else if (recycle) {
+      label = "RECYCLER ROW";
+    }
+
+    return {
+      ghostY,
+      ghostCells,
+      effectCells,
+      clusterCells: analysis.clusterCells,
+      fullRowKeys,
+      blastKeys,
+      blastArea,
+      recycleKeys,
+      willClear,
+      clusters: analysis.clusters,
+      fullRows,
+      bombs: bombs.length,
+      recycle,
+      label,
+    };
+  };
+
   const drawBlock = (ctx, px, py, size, cell, ghost, animate = 0) => {
     if (ghost) {
-      rect(ctx, px + 1, py + 1, size - 2, size - 2, "rgba(255,255,255,0.10)");
-      rect(ctx, px + 1, py + 1, size - 2, 1, "rgba(255,255,255,0.22)");
+      rect(ctx, px + 1, py + 1, size - 2, size - 2, "rgba(255,255,255,0.08)");
+      rect(ctx, px + 1, py + 1, size - 2, 1, "rgba(255,255,255,0.34)");
+      rect(ctx, px + 1, py + size - 2, size - 2, 1, "rgba(255,255,255,0.24)");
+      rect(ctx, px + 1, py + 1, 1, size - 2, "rgba(255,255,255,0.24)");
+      rect(ctx, px + size - 2, py + 1, 1, size - 2, "rgba(255,255,255,0.24)");
       return;
     }
     let p;
@@ -1851,11 +2322,26 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 0, 0, W, 23, p.hud);
     rect(ctx, 0, 22, W, 1, p.hudLine);
     text(ctx, `SCORE ${score}`, 6, 8, { color: "#f2ecd2", size: 8, align: "left" });
-    text(ctx, `STAGE ${levelCfg.world}-${levelCfg.stage}  ${level}/${LEVELS_TOTAL}`, W / 2, 8, {
-      color: p.accent2,
-      size: 8,
-      align: "center",
-    });
+    if (cycle > 1) {
+      text(ctx, `STAGE ${levelCfg.world}-${levelCfg.stage}  ${level}/${LEVELS_TOTAL}`, W / 2, 4, {
+        color: p.accent2,
+        size: 7,
+        align: "center",
+      });
+      text(
+        ctx,
+        `CYCLE ${cycle}  QUOTA x${fmtMul(tuning.enemyHpMul)}  SCORE x${fmtMul(tuning.scoreMul)}`,
+        W / 2,
+        13,
+        { color: p.gold, size: 7, align: "center" }
+      );
+    } else {
+      text(ctx, `STAGE ${levelCfg.world}-${levelCfg.stage}  ${level}/${LEVELS_TOTAL}`, W / 2, 8, {
+        color: p.accent2,
+        size: 8,
+        align: "center",
+      });
+    }
     text(ctx, `LIVES ${lives}  T ${Math.floor(elapsed)}`, W - 6, 8, {
       color: lives <= 1 ? "#ff8a7a" : p.dim,
       size: 8,
@@ -1871,23 +2357,32 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 16, 63, 64, 1, p.panelEdge);
 
     text(ctx, "CLEARS", 48, 72, { color: p.accent2, size: 8, align: "center" });
-    text(ctx, `${Math.min(clears, levelCfg.target)}/${levelCfg.target}`, 48, 84, {
+    const target = targetNow();
+    const goldGoal = goldGoalNow();
+    text(ctx, `${Math.min(clears, target)}/${target}`, 48, 84, {
       color: p.gold,
-      size: 16,
+      size: target >= 100 ? 12 : 16,
       align: "center",
     });
-    for (let i = 0; i < levelCfg.target; i++) {
-      const px = 16 + (i % 4) * 16;
-      const py = 106 + Math.floor(i / 4) * 13;
-      rect(ctx, px, py, 10, 8, i < clears ? p.gold : "#263746");
-      rect(ctx, px, py, 10, 1, i < clears ? "#fff0a8" : p.panelInner);
+    if (target <= 8) {
+      for (let i = 0; i < target; i++) {
+        const px = 16 + (i % 4) * 16;
+        const py = 106 + Math.floor(i / 4) * 13;
+        rect(ctx, px, py, 10, 8, i < clears ? p.gold : "#263746");
+        rect(ctx, px, py, 10, 1, i < clears ? "#fff0a8" : p.panelInner);
+      }
+    } else {
+      rect(ctx, 16, 108, 64, 9, "#263746");
+      const fill = Math.round((Math.min(clears, target) / target) * 64);
+      rect(ctx, 16, 108, fill, 9, p.gold);
+      rect(ctx, 16, 108, fill, 1, "#fff0a8");
     }
 
     let cursorY = 138;
-    if (levelCfg.goldGoal > 0) {
+    if (goldGoal > 0) {
       text(
         ctx,
-        `INGOTS ${Math.min(goldCollected, levelCfg.goldGoal)}/${levelCfg.goldGoal}`,
+        `INGOTS ${Math.min(goldCollected, goldGoal)}/${goldGoal}`,
         48,
         cursorY,
         { color: p.gold, size: 7, align: "center" }
@@ -1918,10 +2413,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     rect(ctx, 14, 184, 68, 1, p.panelEdge);
     if (level === 1) {
-      text(ctx, "FUSE 4 ALLOY", 48, 192, { color: p.dim, size: 7, align: "center" });
-      text(ctx, "OR FILL ROW", 48, 204, { color: p.dim, size: 7, align: "center" });
+      text(ctx, "CONNECT 4+", 48, 192, { color: p.dim, size: 7, align: "center" });
+      text(ctx, "SAME OR ROW", 48, 204, { color: p.dim, size: 7, align: "center" });
     } else if (level === 2) {
-      const leftToSlag = Math.max(0, levelCfg.garbageEveryPieces - locksSinceGarbage);
+      const leftToSlag = Math.max(0, garbageEveryNow() - locksSinceGarbage);
       text(ctx, `SLAG IN ${leftToSlag}`, 48, 192, {
         color: leftToSlag <= 2 ? p.accent : p.dim,
         size: 7,
@@ -1956,9 +2451,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const pressColor = pressure > 70 ? "#ff4f7d" : pressure > 40 ? "#ffb347" : p.accent;
         rect(ctx, 16, 199, pressW, 5, pressColor);
         rect(ctx, 16, 199, pressW, 1, "#fff0f4");
-        if (levelCfg.rivalQuota > 0) {
+        const rivalQuota = rivalQuotaNow();
+        if (rivalQuota > 0) {
           const rivalName = (levelCfg.rivalEach || "RIVAL").split(" ")[0].toUpperCase();
-          text(ctx, `${rivalName} ${rival}/${levelCfg.rivalQuota}`, 48, 209, {
+          text(ctx, `${rivalName} ${rival}/${rivalQuota}`, 48, 209, {
             color: "#ffc45c",
             size: 6,
             align: "center",
@@ -1987,11 +2483,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     text(ctx, "BONUS", 272, 112, { color: p.dim, size: 7, align: "center" });
     const legend = [
       { color: GOLD_PALETTE.base, label: "GOLD INGOT" },
-      { color: SPECIAL_PALETTES.bomb.base, label: "CLEAR ORB" },
+      { color: SPECIAL_PALETTES.bomb.base, label: "ORB 3x3 BLAST" },
       { color: SPECIAL_PALETTES.mult.base, label: "x2 MULT" },
-      { color: SPECIAL_PALETTES.recycle.base, label: "RECYCLE" },
-      { color: SPECIAL_PALETTES.shield.base, label: "SHIELD" },
-      { color: SPECIAL_PALETTES.prism.base, label: "PRISM ALLOY" },
+      { color: SPECIAL_PALETTES.recycle.base, label: "RECYCLE ROW" },
+      { color: SPECIAL_PALETTES.shield.base, label: "SHIELD JAM" },
+      { color: SPECIAL_PALETTES.prism.base, label: "PRISM ANY" },
     ];
     const showLegend =
       level === 1
@@ -2065,27 +2561,83 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
 
+    const preview = piece && state === "playing" ? computeLockPreview() : null;
+    if (preview) {
+      const pulseOn = Math.floor(animate * 7) % 2 === 0;
+      for (const key of preview.blastArea) {
+        const r = Math.floor(key / COLS);
+        const c = key % COLS;
+        rect(ctx, BX + c * CELL + 1, BY + r * CELL + 1, CELL - 2, CELL - 2, "rgba(143,233,255,0.16)");
+        if (pulseOn) outlineCell(ctx, r, c, "#8fe9ff", 1);
+      }
+      for (const key of preview.willClear) {
+        const r = Math.floor(key / COLS);
+        const c = key % COLS;
+        if (r < 0 || r >= ROWS || c < 0 || c >= COLS) continue;
+        if (!board[r][c] && !preview.blastArea.has(key)) continue;
+        let color = "#b8fbff";
+        if (preview.clusterCells.has(key)) color = "#c8fdff";
+        else if (preview.fullRowKeys.has(key)) color = "#ffd77a";
+        else if (preview.recycleKeys.has(key)) color = "#8dff9f";
+        else if (preview.blastArea.has(key)) color = "#8fe9ff";
+        outlineCell(ctx, r, c, color, 2);
+      }
+      connectCellKeys(
+        ctx,
+        preview.clusterCells,
+        pulseOn ? "#e6ffff" : "#7fe8ff",
+        false
+      );
+      connectCellKeys(
+        ctx,
+        preview.fullRowKeys,
+        pulseOn ? "#fff2b0" : "#ffc45c",
+        false
+      );
+    }
+
     if (piece && state === "playing") {
       const n = piece.matrix.length;
       const shapeIndex = piece.shapeIndex;
-      let ghostY = piece.y;
-      while (!collides(piece.matrix, piece.x, ghostY + 1)) ghostY++;
-      if (ghostY > piece.y) {
-        for (let r = 0; r < n; r++) {
-          for (let c = 0; c < n; c++) {
-            if (!piece.matrix[r][c]) continue;
-            const gy = ghostY + r;
-            if (gy < 0 || gy >= ROWS) continue;
-            drawBlock(
-              ctx,
-              BX + (piece.x + c) * CELL,
-              BY + gy * CELL,
-              CELL,
-              matrixCell(piece.matrix[r][c], shapeIndex),
-              true,
-              animate
-            );
+      if (preview) {
+        for (const gc of preview.ghostCells) {
+          const cell = matrixCell(gc.v, shapeIndex);
+          drawBlock(
+            ctx,
+            BX + gc.x * CELL,
+            BY + gc.y * CELL,
+            CELL,
+            cell,
+            true,
+            animate
+          );
+          const specialEffect = preview.effectCells.get(gc.key);
+          if (preview.willClear.has(gc.key)) {
+            let color = "#c8fdff";
+            if (preview.clusterCells.has(gc.key)) color = "#c8fdff";
+            else if (preview.fullRowKeys.has(gc.key)) color = "#ffd77a";
+            else if (preview.recycleKeys.has(gc.key)) color = "#8dff9f";
+            else if (preview.blastArea.has(gc.key)) color = "#8fe9ff";
+            outlineCell(ctx, gc.y, gc.x, color, 2);
+          } else if (specialEffect) {
+            const tip = SPECIAL_TIPS[specialEffect];
+            outlineCell(ctx, gc.y, gc.x, tip ? tip.color : "#ffffff", 2);
+          } else {
+            outlineCell(ctx, gc.y, gc.x, "rgba(255,255,255,0.35)", 1);
           }
+        }
+        if (preview.label) {
+          const labelW = Math.max(58, preview.label.length * 5 + 12);
+          const lx = BX + Math.round((COLS * CELL - labelW) / 2);
+          const ly = BY + 2;
+          rect(ctx, lx, ly, labelW, 12, "rgba(6,10,14,0.86)");
+          rect(ctx, lx, ly, labelW, 1, "#b8fbff");
+          rect(ctx, lx, ly + 11, labelW, 1, "#b8fbff");
+          text(ctx, preview.label, BX + (COLS * CELL) / 2, ly + 3, {
+            color: "#d8ffff",
+            size: 7,
+            align: "center",
+          });
         }
       }
       for (let r = 0; r < n; r++) {
@@ -2113,6 +2665,36 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const drawEffects = (ctx) => {
+    if (clearFx) {
+      const t = Math.max(0, Math.min(1, clearFx.timer / clearFx.maxTimer));
+      for (const key of clearFx.cells) {
+        const r = Math.floor(key / COLS);
+        const c = key % COLS;
+        if (r < 0 || r >= ROWS || c < 0 || c >= COLS) continue;
+        outlineCell(ctx, r, c, clearFx.color, 1);
+      }
+      connectCellKeys(ctx, clearFx.clusterCells, clearFx.color, true);
+      connectCellKeys(ctx, clearFx.fullRowKeys, "#ffd77a", true);
+      const slide = Math.round((1 - t) * 4);
+      const bx = BX + 4;
+      const by = BY + 46 - slide;
+      rect(ctx, bx, by, COLS * CELL - 8, 30, "rgba(6,10,14,0.82)");
+      rect(ctx, bx, by, COLS * CELL - 8, 1, clearFx.color);
+      rect(ctx, bx, by + 29, COLS * CELL - 8, 1, clearFx.color);
+      text(ctx, clearFx.text, BX + 60, by + 4, {
+        color: clearFx.color,
+        size: 10,
+        align: "center",
+      });
+      const sub = clearFx.chain > 1
+        ? `CHAIN x${clearFx.chain}  +${clearFx.points}`
+        : `+${clearFx.points}`;
+      text(ctx, sub, BX + 60, by + 16, {
+        color: "#fff0a8",
+        size: 8,
+        align: "center",
+      });
+    }
     for (const p of particles) {
       const s = p.size || 2;
       rect(ctx, Math.round(p.x), Math.round(p.y), s, s, p.color);
@@ -2122,6 +2704,34 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (!alpha) continue;
       text(ctx, f.text, f.x, f.y, { color: f.color, size: 7, align: "center" });
     }
+  };
+
+  const drawTutorialTip = (ctx) => {
+    if (!tutorialTip || banner) return;
+    const p = levelCfg.palette;
+    const x = 34;
+    const y = 30;
+    const w = 252;
+    const h = 40;
+    rect(ctx, x, y, w, h, "rgba(6,10,16,0.92)");
+    rect(ctx, x, y, w, 2, tutorialTip.color);
+    rect(ctx, x, y + h - 2, w, 2, p.panelEdge);
+    rect(ctx, x + 8, y + 10, 16, 16, "#0a0d12");
+    rect(ctx, x + 9, y + 11, 14, 14, tutorialTip.color);
+    rect(ctx, x + 11, y + 13, 4, 4, "#ffffff");
+    text(ctx, "NEW CELL: " + tutorialTip.title, x + 30, y + 5, {
+      color: tutorialTip.color,
+      size: 8,
+      align: "left",
+    });
+    text(ctx, tutorialTip.text, x + 30, y + 18, {
+      color: "#e8eef5",
+      size: 7,
+      align: "left",
+    });
+    const progress = Math.max(0, Math.min(1, tutorialTip.timer / tutorialTip.maxTimer));
+    rect(ctx, x + 8, y + h - 5, w - 16, 2, "#1c2430");
+    rect(ctx, x + 8, y + h - 5, Math.round((w - 16) * progress), 2, tutorialTip.color);
   };
 
   const drawBottomStrip = (ctx) => {
@@ -2136,12 +2746,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       });
     } else {
       const hints = [
-        "ALLOY 4-FUSE OR FULL ROW",
-        "WATCH SLAG + CRUSHER",
-        "FORGE 3 INGOTS / VENT HEAT",
-        "X SWAPS NEXT / PRISM MATCHES ANY",
-        "BEAT HEST'S QUOTA / VENT PRESSURE",
-        "WARDEN TRIAL / CLEAR TO VENT HEART",
+        "CONNECT 4+ SAME COLOR OR FILL A ROW",
+        "ORB=BLAST 3x3  RECYCLER=ROW  FUSE 4+",
+        "GOLD INGOT = GOAL  FUSE 4+ OR FULL ROW",
+        "PRISM JOINS ANY COLOR  FUSE 4+ OR ROW",
+        "FUSE 4+ SAME COLOR OR FILL A ROW",
+        "FUSE 4+ SAME COLOR OR FILL A ROW",
       ];
       text(ctx, hints[Math.max(0, Math.min(hints.length - 1, level - 1))], W / 2, 229, {
         color: p.dim,
@@ -2155,26 +2765,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!banner) return;
     const p = levelCfg.palette;
     rect(ctx, 0, 24, W, H - 24, "rgba(4,6,10,0.66)");
-    rect(ctx, 38, 64, 244, 116, "#0c1018");
-    rect(ctx, 38, 64, 244, 2, p.accent);
-    rect(ctx, 38, 178, 244, 2, p.accent);
-    rect(ctx, 40, 66, 2, 112, p.panelEdge);
-    rect(ctx, 278, 66, 2, 112, p.panelEdge);
-    text(ctx, banner.title, W / 2, 78, { color: p.accent, size: 16, align: "center" });
-    text(ctx, banner.subtitle, W / 2, 100, { color: p.accent2, size: 10, align: "center" });
-    rect(ctx, 88, 115, 144, 1, p.panelEdge);
+    rect(ctx, 30, 44, 260, 152, "#0c1018");
+    rect(ctx, 30, 44, 260, 2, p.accent);
+    rect(ctx, 30, 194, 260, 2, p.accent);
+    rect(ctx, 32, 46, 2, 148, p.panelEdge);
+    rect(ctx, 286, 46, 2, 148, p.panelEdge);
+    text(ctx, banner.title, W / 2, 55, { color: p.accent, size: 16, align: "center" });
+    text(ctx, banner.subtitle, W / 2, 75, { color: p.accent2, size: 9, align: "center" });
+    rect(ctx, 80, 89, 160, 1, p.panelEdge);
     for (let i = 0; i < banner.lines.length; i++) {
-      text(ctx, banner.lines[i], W / 2, 126 + i * 14, {
-        color: i === 0 ? "#e8eef5" : p.gold,
+      const line = banner.lines[i];
+      if (!line) continue;
+      text(ctx, line, W / 2, 98 + i * 12, {
+        color: i === 0 ? "#e8eef5" : i === 1 ? "#c8fdff" : p.gold,
         size: 7,
         align: "center",
       });
     }
     const progress = Math.max(0, Math.min(1, banner.timer / banner.duration));
-    rect(ctx, 78, 164, 164, 5, "#1c2430");
-    rect(ctx, 78, 164, Math.round(164 * progress), 5, p.accent);
+    rect(ctx, 78, 166, 164, 5, "#1c2430");
+    rect(ctx, 78, 166, Math.round(164 * progress), 5, p.accent);
     if (banner.skippable) {
-      text(ctx, "A / B / X SKIP", W / 2, 171, { color: p.dim, size: 6, align: "center" });
+      text(ctx, "A / B / X SKIP", W / 2, 176, { color: p.dim, size: 6, align: "center" });
     }
   };
 
@@ -2217,80 +2829,110 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       rect(ctx, ex, ey, 2, 2, i % 3 === 0 ? "#ffd06a" : "#c85a2a");
     }
 
-    // Dark readable plate for the story block.
-    rect(ctx, 14, 144, 292, 92, "rgba(8,12,18,0.78)");
-    rect(ctx, 14, 144, 292, 1, "#2f4254");
+    // Dark readable plate for story, rules, and controls.
+    rect(ctx, 14, 108, 292, 128, "rgba(8,12,18,0.82)");
+    rect(ctx, 14, 108, 292, 1, "#2f4254");
     rect(ctx, 14, 235, 292, 1, "#2f4254");
 
     // Emblem: original alloy-smith anvil.
-    drawPixelArt(ctx, ANVIL_ART, { o: "#5b2a18", O: "#ffb066" }, 147, 14, 3);
-    rect(ctx, 130, 16, 60, 2, "#3c4d5e");
+    drawPixelArt(ctx, ANVIL_ART, { o: "#5b2a18", O: "#ffb066" }, 140, 6, 2);
+    rect(ctx, 132, 39, 56, 2, "#3c4d5e");
 
     // Logo lettering with chunky shadow.
-    const logoY1 = 68;
-    const logoY2 = 96;
-    text(ctx, "GRAVITY", W / 2 + 2, logoY1 + 2, { color: "#3a1d12", size: 28, align: "center" });
-    text(ctx, "GRAVITY", W / 2, logoY1, { color: "#ffb066", size: 28, align: "center" });
-    text(ctx, "FOUNDRY", W / 2 + 2, logoY2 + 2, { color: "#3a1d12", size: 28, align: "center" });
-    text(ctx, "FOUNDRY", W / 2, logoY2, { color: "#ffe27a", size: 28, align: "center" });
-    rect(ctx, 84, 127, 152, 2, "#b4532a");
-    rect(ctx, 104, 130, 112, 1, "#ffb066");
-    text(ctx, "ALLOY SMITH OF FOUNDRY STATION", W / 2, 134, {
+    const logoY1 = 42;
+    const logoY2 = 68;
+    text(ctx, "GRAVITY", W / 2 + 2, logoY1 + 2, { color: "#3a1d12", size: 26, align: "center" });
+    text(ctx, "GRAVITY", W / 2, logoY1, { color: "#ffb066", size: 26, align: "center" });
+    text(ctx, "FOUNDRY", W / 2 + 2, logoY2 + 2, { color: "#3a1d12", size: 26, align: "center" });
+    text(ctx, "FOUNDRY", W / 2, logoY2, { color: "#ffe27a", size: 26, align: "center" });
+    text(ctx, "ALLOY SMITH OF FOUNDRY STATION", W / 2, 97, {
       color: "#9fdfe8",
       size: 7,
       align: "center",
     });
 
-    text(ctx, "Foundry Station's furnaces have gone cold.", W / 2, 149, {
-      color: "#e8eef5",
-      size: 7,
-      align: "center",
-    });
-    text(ctx, "As station smith, fuse falling alloy fragments,", W / 2, 160, {
+    const tc = titleCycleNow();
+    const tt = tuningFor(tc);
+    text(ctx, "Foundry Station is cold. Smith Vera fuses falling alloy,", W / 2, 113, {
       color: "#c9d5e0",
       size: 7,
       align: "center",
     });
-    text(ctx, "relight the Core, then follow the Underforge seam below.", W / 2, 171, {
+    text(ctx, "relights the Core, then descends into the Underforge.", W / 2, 123, {
       color: "#c9d5e0",
       size: 7,
       align: "center",
     });
-    text(ctx, "6 STAGES  |  FOUNDRY STATION  -  THE UNDERFORGE", W / 2, 183, {
+    rect(ctx, 40, 134, 240, 1, "#2f4254");
+    text(ctx, "FUSE: CONNECT 4+ SAME-COLOR ALLOY CELLS", W / 2, 138, {
       color: "#ffd06a",
       size: 7,
       align: "center",
     });
-    text(ctx, "D-PAD MOVE  A ROTATE  B DROP  X SWAP (WORLD 2)", W / 2, 195, {
-      color: "#9fb0c0",
+    text(ctx, "OR FILL A COMPLETE ROW TO CLEAR", W / 2, 149, {
+      color: "#ffd06a",
       size: 7,
+      align: "center",
+    });
+    text(ctx, "CLEAR ORB = 3x3 BLAST  |  RECYCLER = ROW CLEAR", W / 2, 162, {
+      color: "#9fdfe8",
+      size: 6,
+      align: "center",
+    });
+    text(ctx, "PRISM ALLOY = WILD ANY COLOR  |  GOLD INGOT = GOAL", W / 2, 173, {
+      color: "#9fdfe8",
+      size: 6,
+      align: "center",
+    });
+    if (tc > 1) {
+      text(
+        ctx,
+        `CYCLE ${tc}: QUOTA x${fmtMul(tt.enemyHpMul)}  PRESSURE x${fmtMul(tt.pressureMul)}  SCORE x${fmtMul(tt.scoreMul)}`,
+        W / 2,
+        187,
+        { color: "#ffe27a", size: 6, align: "center" }
+      );
+    } else {
+      text(ctx, "6 STAGES  |  FOUNDRY STATION > THE UNDERFORGE", W / 2, 187, {
+        color: "#ffd06a",
+        size: 6,
+        align: "center",
+      });
+    }
+    text(ctx, "D-PAD MOVE  A ROTATE  B DROP  X SWAP (W2)", W / 2, 198, {
+      color: "#9fb0c0",
+      size: 6,
       align: "center",
     });
     const blink = Math.floor(t * 2.5) % 2 === 0;
     if (titleCheckpoint) {
       const cpCfg = LEVELS[titleCheckpoint.level - 1];
+      const cpCycle = normalizeCycle(titleCheckpoint.cycle, 1);
       const contSel = titleChoice === "continue";
-      rect(ctx, 24, 203, 134, 14, contSel ? "#382a12" : "#101820");
-      rect(ctx, 24, 203, 134, 1, contSel ? "#ffe27a" : "#2f4254");
-      rect(ctx, 164, 203, 132, 14, !contSel ? "#382a12" : "#101820");
-      rect(ctx, 164, 203, 132, 1, !contSel ? "#ffe27a" : "#2f4254");
-      text(ctx, `CONTINUE ${cpCfg.world}-${cpCfg.stage}`, 91, 207, {
+      rect(ctx, 24, 207, 134, 14, contSel ? "#382a12" : "#101820");
+      rect(ctx, 24, 207, 134, 1, contSel ? "#ffe27a" : "#2f4254");
+      rect(ctx, 164, 207, 132, 14, !contSel ? "#382a12" : "#101820");
+      rect(ctx, 164, 207, 132, 1, !contSel ? "#ffe27a" : "#2f4254");
+      const contLabel = cpCycle > 1
+        ? `CONTINUE ${cpCfg.world}-${cpCfg.stage} C${cpCycle}`
+        : `CONTINUE ${cpCfg.world}-${cpCfg.stage}`;
+      text(ctx, contLabel, 91, 211, {
         color: contSel ? "#ffe27a" : "#7f96aa",
         size: 7,
         align: "center",
       });
-      text(ctx, "NEW RUN", 230, 207, {
+      text(ctx, "NEW RUN", 230, 211, {
         color: !contSel ? "#ffe27a" : "#7f96aa",
         size: 7,
         align: "center",
       });
-      text(ctx, "A / START CONFIRM  |  D-PAD / X TOGGLE", W / 2, 222, {
+      text(ctx, "A / START CONFIRM  |  D-PAD / X TOGGLE", W / 2, 225, {
         color: blink ? "#ffe27a" : "#ffb066",
-        size: 7,
+        size: 6,
         align: "center",
       });
     } else {
-      text(ctx, "PRESS A / START", W / 2, 219, {
+      text(ctx, "PRESS A / START", W / 2, 213, {
         color: blink ? "#ffe27a" : "#ffb066",
         size: 11,
         align: "center",
@@ -2307,33 +2949,50 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 34, 52, 252, 2, won ? p.accent : "#ff8a7a");
     rect(ctx, 34, 194, 252, 2, won ? p.accent : "#ff8a7a");
     if (won) {
-      text(ctx, "UNDERFORGE CALMED!", W / 2, 64, { color: p.gold, size: 14, align: "center" });
-      text(ctx, "CHAPTER COMPLETE - HEART FORGE TEMPERED", W / 2, 86, {
-        color: p.accent2,
-        size: 7,
-        align: "center",
-      });
-      text(ctx, "The Warden yields and Smith Vera earns the Warden's Temper.", W / 2, 104, {
+      const nextC = nextCycle(cycle);
+      const nextT = tuningFor(nextC);
+      const heading =
+        cycle > 1
+          ? `CYCLE ${cycle} CLEARED!`
+          : "UNDERFORGE CALMED!";
+      text(ctx, heading, W / 2, 61, { color: p.gold, size: 14, align: "center" });
+      text(
+        ctx,
+        cycle >= MAX_CYCLE
+          ? "CYCLE 99 MASTERED - HEART FORGE TEMPERED"
+          : `CYCLE ${cycle} COMPLETE  |  NEXT: CYCLE ${nextC}`,
+        W / 2,
+        83,
+        { color: p.accent2, size: 7, align: "center" }
+      );
+      text(ctx, "The Warden yields and Smith Vera earns the Warden's Temper.", W / 2, 99, {
         color: "#e8eef5",
         size: 7,
         align: "center",
       });
-      text(ctx, "Foreman Hest salutes the cooled Heart Forge. Deep below,", W / 2, 118, {
+      text(ctx, "Foreman Hest salutes the cooled Heart Forge. Deep below,", W / 2, 112, {
         color: "#c9d5e0",
         size: 7,
         align: "center",
       });
-      text(ctx, "a warmer signal rises from the Sky Crucible... next chapter.", W / 2, 132, {
+      text(ctx, "the foundry loops hotter for the next cycle.", W / 2, 125, {
         color: "#c9d5e0",
         size: 7,
         align: "center",
       });
-      text(ctx, `BONUS +2000  |  WARDEN'S TEMPER: +1 LIFE +1 SHIELD`, W / 2, 150, {
+      text(ctx, "WARDEN'S TEMPER: +1 LIFE +1 SHIELD +BONUS", W / 2, 140, {
         color: p.accent,
         size: 7,
         align: "center",
       });
-      text(ctx, `FINAL SCORE ${score}`, W / 2, 168, {
+      text(
+        ctx,
+        `NEXT CYCLE ${nextC}: QUOTA x${fmtMul(nextT.enemyHpMul)}  PRESSURE x${fmtMul(nextT.pressureMul)}  SCORE x${fmtMul(nextT.scoreMul)}`,
+        W / 2,
+        153,
+        { color: p.accent2, size: 7, align: "center" }
+      );
+      text(ctx, `FINAL SCORE ${score}`, W / 2, 170, {
         color: p.gold,
         size: 10,
         align: "center",
@@ -2376,6 +3035,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     drawPlayfield(ctx);
     drawEffects(ctx);
     drawBottomStrip(ctx);
+    drawTutorialTip(ctx);
     drawBanner(ctx);
     if (state === "won" || state === "over") drawEnding(ctx, state === "won");
   };
@@ -2386,20 +3046,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       displayLevel = titleCheckpoint && titleChoice === "continue" ? titleCheckpoint.level : 1;
     }
     const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, displayLevel - 1))] || LEVELS[0];
+    const displayCycle = state === "title" ? titleCycleNow() : cycle;
+    const displayTuning = tuningFor(displayCycle);
+    const target = Math.max(1, Math.ceil(cfg.target * displayTuning.enemyHpMul));
+    const goldGoal = cfg.goldGoal > 0 ? Math.max(1, Math.ceil(cfg.goldGoal * displayTuning.enemyHpMul)) : 0;
+    const rivalQuota = cfg.rivalQuota > 0
+      ? Math.max(3, Math.ceil(cfg.rivalQuota / displayTuning.pressureMul))
+      : 0;
     let label = "";
     if (state === "title") {
       label = titleCheckpoint && titleChoice === "continue"
-        ? `CONTINUE ${cfg.world}-${cfg.stage}`
+        ? `CONTINUE ${cfg.world}-${cfg.stage}${displayCycle > 1 ? ` C${displayCycle}` : ""}`
         : `STAGE 1-1/${LEVELS_TOTAL}`;
     } else {
-      if (cfg.goldGoal > 0) {
-        label = `CLEARS ${Math.min(clears, cfg.target)}/${cfg.target} GOLD ${Math.min(goldCollected, cfg.goldGoal)}/${cfg.goldGoal}`;
+      if (goldGoal > 0) {
+        label = `CLEARS ${Math.min(clears, target)}/${target} GOLD ${Math.min(goldCollected, goldGoal)}/${goldGoal}`;
       } else {
-        label = `CLEARS ${Math.min(clears, cfg.target)}/${cfg.target}`;
+        label = `CLEARS ${Math.min(clears, target)}/${target}`;
       }
-      if (cfg.rivalQuota > 0) {
-        label += ` HEST ${rival}/${cfg.rivalQuota}`;
+      if (rivalQuota > 0) {
+        label += ` HEST ${rival}/${rivalQuota}`;
       }
+      if (cycle > 1) label += ` CYCLE ${cycle}`;
     }
     return {
       state,
@@ -2410,6 +3078,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       stage: cfg.stage,
       worldName: cfg.worldName,
       stageName: cfg.stageName,
+      cycle: displayCycle,
       lives,
       time: Math.floor(elapsed),
       label,
@@ -2421,7 +3090,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state === "title") {
       return titleCheckpoint ? { ...titleCheckpoint } : null;
     }
-    if (state === "won") return null;
+    if (state === "won") {
+      const nextCp = {
+        v: CHECKPOINT_VERSION,
+        seed: currentSeed,
+        level: 1,
+        world: LEVELS[0].world,
+        stage: LEVELS[0].stage,
+        cycle: nextCycle(cycle),
+        score: 0,
+        lives: 3,
+        shield: 0,
+        elapsed: 0,
+      };
+      return nextCp;
+    }
     if (!stageCheckpoint) return null;
     return { ...stageCheckpoint };
   };

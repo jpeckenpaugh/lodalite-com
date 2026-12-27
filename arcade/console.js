@@ -17,6 +17,7 @@ import { openPairingOverlay, isPairingOverlayOpen } from "../shared/display/pair
 import { toggleFullscreen } from "../shared/display/fullscreen.js";
 import { showToast } from "../shared/display/hud.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT, FIXED_DT } from "./engine/constants.js";
+import { normalizeCycle } from "./engine/progression.js";
 import { createArcadeInput } from "./engine/input.js";
 import { beep, unlockAudio } from "./engine/audio.js";
 import { createLibrary, LIBRARY_VIEWS } from "./library.js";
@@ -115,6 +116,7 @@ const hudBestEl = document.getElementById("hud-best");
 const hudLivesEl = document.getElementById("hud-lives");
 const hudTimeEl = document.getElementById("hud-time");
 const hudLevelEl = document.getElementById("hud-level");
+const hudCycleEl = document.getElementById("hud-cycle");
 const hudLabelEl = document.getElementById("hud-label");
 const gameStatsEl = document.querySelector("#game-overlay-bar .game-stats");
 
@@ -685,11 +687,14 @@ function updateGameHud(state) {
   const levels = finiteNumberOrNull(st.levels);
   const world = finiteNumberOrNull(st.world);
   const stage = finiteNumberOrNull(st.stage);
+  const cycleRaw = finiteNumberOrNull(st.cycle);
+  const cycle = cycleRaw !== null ? normalizeCycle(cycleRaw) : null;
   const hasLives = lives !== undefined && lives !== null && Number.isFinite(Number(lives));
   const hasTime = time !== undefined && time !== null && Number.isFinite(Number(time));
   const hasLevel = level !== null;
   const hasLevels = hasLevel && levels !== null && levels > 0;
   const hasWorldStage = world !== null && stage !== null;
+  const hasCycle = cycle !== null;
   const levelValue = hasLevel ? String(Math.trunc(level)) : "";
   const levelTotal = hasLevels ? String(Math.trunc(levels)) : "";
   const values = {
@@ -704,6 +709,7 @@ function updateGameHud(state) {
           ? `${levelValue}/${levelTotal}`
           : levelValue
       : "",
+    cycle: hasCycle ? String(cycle) : "",
     label: label !== undefined && label !== null && String(label).trim() !== "" ? String(label) : "",
   };
   if (hudCache.score !== values.score) setText(hudScoreEl, values.score);
@@ -717,6 +723,9 @@ function updateGameHud(state) {
   if (hudCache.level !== values.level || hudCache.hasLevel !== hasLevel) {
     setText(hudLevelEl, values.level);
   }
+  if (hudCache.cycle !== values.cycle || hudCache.hasCycle !== hasCycle) {
+    setText(hudCycleEl, values.cycle);
+  }
   if (hudCache.hasWorldStage !== hasWorldStage) {
     const levelLabel = hudLevelEl?.closest(".stat-chip")?.querySelector(".stat-label");
     if (levelLabel) levelLabel.textContent = hasWorldStage ? "WORLD" : "LEVEL";
@@ -729,12 +738,14 @@ function updateGameHud(state) {
   const livesChip = hudLivesEl?.closest(".stat-chip");
   const timeChip = hudTimeEl?.closest(".stat-chip");
   const levelChip = hudLevelEl?.closest(".stat-chip") || document.getElementById("hud-level-slot");
+  const cycleChip = hudCycleEl?.closest(".stat-chip") || document.getElementById("hud-cycle-slot");
   if (scoreChip) scoreChip.hidden = !showStats;
   if (bestChip) bestChip.hidden = !showStats;
   if (livesChip) livesChip.hidden = !showStats || !hasLives;
   if (timeChip) timeChip.hidden = !showStats || !hasTime;
   if (levelChip) levelChip.hidden = !showStats || !hasLevel;
-  hudCache = { ...values, hasLives, hasTime, hasLevel, hasWorldStage };
+  if (cycleChip) cycleChip.hidden = !showStats || !hasCycle;
+  hudCache = { ...values, hasLives, hasTime, hasLevel, hasWorldStage, hasCycle };
   if (phaseChanged) {
     if (phase === "title") {
       hideLaunchTip({ instant: true });
@@ -1768,6 +1779,7 @@ const adapter = {
         levels: null,
         world: null,
         stage: null,
+        cycle: null,
         worldName: "",
         stageName: "",
         phase: null,
@@ -1809,6 +1821,7 @@ const adapter = {
       levels: finiteNumberOrNull(st.levels),
       world: finiteNumberOrNull(st.world),
       stage: finiteNumberOrNull(st.stage),
+      cycle: finiteNumberOrNull(st.cycle) !== null ? normalizeCycle(st.cycle) : null,
       worldName: st.worldName ?? "",
       stageName: st.stageName ?? "",
       label: st.label ?? "",
@@ -1858,6 +1871,7 @@ function buildPublicState() {
     levels: gameSnap.levels,
     world: gameSnap.world,
     stage: gameSnap.stage,
+    cycle: gameSnap.cycle,
     worldName: gameSnap.worldName,
     stageName: gameSnap.stageName,
     label: gameSnap.label,
@@ -1983,7 +1997,7 @@ function frameLoop(now) {
           if (!currentGame || currentGame.ended || currentGame.failed) break;
           if (st) {
             updateGameHud(st);
-            const stageKey = `${st.state || ""}:${st.world ?? ""}:${st.stage ?? ""}:${st.level ?? ""}`;
+            const stageKey = `${st.state || ""}:${st.cycle ?? ""}:${st.world ?? ""}:${st.stage ?? ""}:${st.level ?? ""}`;
             if (stageKey !== currentGame.lastSavedLevel) {
               currentGame.lastSavedLevel = stageKey;
               persistCheckpoint();

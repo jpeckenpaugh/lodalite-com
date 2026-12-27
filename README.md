@@ -50,6 +50,10 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
   Continue/New Run, and a supersampled 4:3 canvas with optional 30 Hz render
   cadence. D-pad + A (or the game's original movement baseline) remains the
   guaranteed path; extra face buttons are progressive, optional mastery tools.
+- **Cycles (Wave 3.1)** apply to campaign slices: beat the final stage to unlock
+  the next Cycle from World 1-1 with enemy/objective strength ×3 and compounded
+  bonus potency/score ×2 per cycle (×9/×4 on Cycle 3), with the HUD showing
+  `CYCLE n` and checkpoints persisting the current/next cycle.
 - Browse **All Games**, **Favorites**, and **Recently Played** with the D-pad;
   A launches, B goes back, X favorites, Y/Start cycles views. Each tile shows a
   gameplay screenshot from the beginning of level 1.
