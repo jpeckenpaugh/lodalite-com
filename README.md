@@ -54,9 +54,13 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
   the next Cycle from World 1-1 with enemy/objective strength ×3 and compounded
   bonus potency/score ×2 per cycle (×9/×4 on Cycle 3), with the HUD showing
   `CYCLE n` and checkpoints persisting the current/next cycle.
-- Browse **All Games**, **Favorites**, and **Recently Played** with the D-pad;
-  A launches, B goes back, X favorites, Y/Start cycles views. Each tile shows a
-  gameplay screenshot from the beginning of level 1.
+- Browse **All Games** (alphabetical by title), **Favorites**, and **Recently
+  Played** with the D-pad; A launches, B goes back, X favorites, Y/Start cycles
+  views. Each tile shows a gameplay screenshot from the beginning of level 1.
+- Updated campaign cartridges include **transition beats**: visible explosions/
+  wreckage and cause callouts on life loss, held timing before respawn/over,
+  story-bearing stage/world clear cards, and campaign-complete/next-cycle
+  ceremonies before the result overlay appears.
 - The phone keeps a universal **Home** button to return to the library from any
   game. Profiles drive visible buttons and labels (up to D-pad + A/B/X/Y),
   START pauses/resumes, and the profile-aware touch pad mirrors the phone

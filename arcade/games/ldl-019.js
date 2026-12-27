@@ -17,6 +17,19 @@ const BOOST_MAX_SPEED = 234;
 const OVERHEAT_MAX_SPEED = 82;
 const BASE_LIVES = 3;
 
+// Dramatic beat timing (seconds). Simulation stays frozen / readable during
+// these phases; A/B may skip only after the short guard delay.
+const CRASH_BEAT_TIME = 1.05;
+const CRASH_SKIP_DELAY = 0.35;
+const DEFEAT_BEAT_TIME = 1.65;
+const DEFEAT_SKIP_DELAY = 0.5;
+const CLEAR_BEAT_TIME = 2.6;
+const CLEAR_SKIP_DELAY = 0.4;
+const WORLD_CLEAR_BEAT_TIME = 3.2;
+const WORLD_CLEAR_SKIP_DELAY = 0.45;
+const CHAMPION_BEAT_TIME = 3.4;
+const CHAMPION_SKIP_DELAY = 0.8;
+
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const wrap = (v, span) => ((v % span) + span) % span;
 
@@ -525,6 +538,83 @@ const STAGES = COURSES.map((c, i) => ({
   stageName: c.name,
 }));
 
+function placeLabel(place) {
+  if (place === 1) return "1ST PLACE";
+  if (place === 2) return "2ND PLACE";
+  if (place === 3) return "3RD PLACE";
+  return `${place}TH PLACE`;
+}
+
+function clearOutcome(course) {
+  switch (course.id) {
+    case "foundry":
+      return "Rivet warmed up the slag road and cleared the qualifier.";
+    case "gulch":
+      return "Rivet held traction through mud, oil and rain to advance.";
+    case "storm":
+      return "Rivet braved the storm ridge and claimed the Cinder Crown.";
+    case "mirage":
+      return "Rivet learned the B Clutch and crossed the heat haze.";
+    case "vulture":
+      return "Rivet broke Vulture's canyon ambush and took the pass.";
+    case "crown":
+      return "Rivet beat Baron Slag's storm trap and claimed the Crown.";
+    default:
+      return "Rivet held the line and cleared the course.";
+  }
+}
+
+function failureCauseFor(course, state) {
+  const zone = zoneAtFor(state.zones, state.x);
+  if (state.overheat > 0) {
+    return {
+      title: "OVERHEAT",
+      line: "The engine seized before the clock ran down.",
+      cause: "CAUSE: OVERHEAT - VENTS LOCKED",
+    };
+  }
+  if (zone && zone.type === "oil") {
+    return {
+      title: "WIPEOUT",
+      line: "An oil slick stole the last of the clock.",
+      cause: "CAUSE: OIL SLICK - TRACTION LOST",
+    };
+  }
+  if (zone && zone.type === "mud") {
+    return {
+      title: "BOGGED DOWN",
+      line: "Mud drag stalled the final charge.",
+      cause: "CAUSE: MUD - TOO SLOW",
+    };
+  }
+  if (course.weather.lightning && state.lightningFlash > 0) {
+    return {
+      title: "STRUCK DOWN",
+      line: "Lightning stopped the bike cold.",
+      cause: "CAUSE: LIGHTNING STRIKE",
+    };
+  }
+  if (course.weather.storm) {
+    return {
+      title: "TIME UP",
+      line: "The storm ridge beat the race clock.",
+      cause: "CAUSE: STORM CLOCK EXPIRED",
+    };
+  }
+  return {
+    title: "TIME UP",
+    line: "The race clock ran out on the course.",
+    cause: "CAUSE: CLOCK EXPIRED",
+  };
+}
+
+function zoneAtFor(zones, x) {
+  for (const z of zones) {
+    if (x >= z.x0 && x <= z.x1) return z;
+  }
+  return null;
+}
+
 function stageSeed(seed, level) {
   const n = typeof seed === "number" && Number.isFinite(seed) ? seed : 1;
   const base = Math.floor(Math.abs(n) * 2654435761) >>> 0;
@@ -763,6 +853,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     savedCheckpoint: null,
     titleChoice: "continue",
     course: null,
+    crash: null,
+    failure: null,
   };
 
   function skipPressed(input) {
@@ -776,6 +868,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       input.hit(B.LEFT) ||
       input.hit(B.RIGHT)
     );
+  }
+
+  function beatSkipPressed(input) {
+    if (!input) return false;
+    return input.hit(BUTTON_BITS.A) || input.hit(BUTTON_BITS.B);
   }
 
   function setFlash(text, t = 0.9) {
@@ -890,6 +987,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.popups = [];
     s.strikes = [];
     s.clearSummary = null;
+    s.crash = null;
+    s.failure = null;
     s.pickups = c.pickups.map((p, i) => ({
       ...p,
       y: terrainY(c, p.x) - 18,
@@ -1034,6 +1133,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.savedCheckpoint = null;
     s.titleChoice = "continue";
     s.course = COURSES[0];
+    s.crash = null;
+    s.failure = null;
     const cp = normalizeCheckpoint(opts.checkpoint);
     if (cp) {
       s.seed = cp.seed;
@@ -1586,17 +1687,47 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   }
 
+  function enterFailureBeat(cause, final) {
+    const c = s.course || COURSES[0];
+    s.crash = {
+      title: cause.title,
+      line: cause.line,
+      causeLine: cause.cause,
+      livesAfter: s.lives,
+      final,
+      age: 0,
+    };
+    s.failure = { title: cause.title, line: cause.line, cause: cause.cause };
+    s.phase = final ? "defeat" : "crash";
+    s.phaseAge = 0;
+    s.phaseT = final ? DEFEAT_BEAT_TIME : CRASH_BEAT_TIME;
+    s.boost = false;
+    s.clutch = false;
+    s.accelerating = false;
+    s.braking = false;
+    s.vx = 0;
+    s.wobble = 1;
+    s.invuln = 0;
+    s.flash = 0;
+    s.flashText = "";
+    s.message = final ? `OUT OF LIVES - ${cause.title}` : `${cause.title} - RETRYING COURSE`;
+    // Crash burst: sparks, debris, dust and a smoke puff at the bike.
+    const gy = terrainY(c, s.x);
+    spawnBurst(s.x, Math.min(s.y, gy) - 14, "#ffdd55", 14, 120, 95);
+    spawnBurst(s.x, Math.min(s.y, gy) - 10, "#ff7a3d", 10, 95, 120);
+    spawnBurst(s.x, Math.min(s.y, gy) - 6, "#e8f0f8", 8, 135, 145);
+    spawnDust("#c99a5b", 10, 105);
+    addPopup(final ? "OUT OF LIVES" : cause.title, "#ff5a4d");
+  }
+
   function timeoutLevel() {
+    const cause = failureCauseFor(s.course, s);
     s.lives = Math.max(0, s.lives - 1);
     if (s.lives <= 0) {
-      s.mode = "over";
-      s.phase = "ended";
-      s.message = "OUT OF LIVES - TIME UP";
-      addPopup("OUT OF LIVES", "#ff5a4d");
-      spawnDust("#ff5a4d", 12, 90);
+      enterFailureBeat(cause, true);
       return;
     }
-    loadLevel(s.level, { retry: true });
+    enterFailureBeat(cause, false);
   }
 
   function finishCourse() {
@@ -1615,9 +1746,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (s.level >= LEVELS) {
       const champ = addScore(2000);
-      s.mode = "won";
-      s.phase = "ending";
+      s.phase = "champion";
       s.phaseAge = 0;
+      s.phaseT = CHAMPION_BEAT_TIME;
       s.endingPlace = place;
       s.message =
         place === 1
@@ -1644,7 +1775,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       s.endingPlace = place;
       s.phase = "worldclear";
       s.phaseAge = 0;
-      s.phaseT = 3.6;
+      s.phaseT = WORLD_CLEAR_BEAT_TIME;
       s.clearSummary = {
         place,
         timeBonus,
@@ -1663,7 +1794,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     s.phase = "clear";
     s.phaseAge = 0;
-    s.phaseT = 1.9;
+    s.phaseT = CLEAR_BEAT_TIME;
     s.clearSummary = { place, timeBonus, clearBonus, placeBonus, total };
     s.message = `${c.name} CLEARED!`;
     setFlash("STAGE CLEAR! +" + total, 1.5);
@@ -1715,9 +1846,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return;
     }
 
+    if (s.phase === "crash" || s.phase === "defeat") {
+      s.phaseT -= step;
+      if (s.crash) s.crash.age += step;
+      const delay = s.phase === "defeat" ? DEFEAT_SKIP_DELAY : CRASH_SKIP_DELAY;
+      if ((s.phaseAge > delay && beatSkipPressed(input)) || s.phaseT <= 0) {
+        if (s.phase === "defeat") {
+          s.mode = "over";
+          s.phase = "ended";
+          s.phaseAge = 0;
+          s.message = s.failure ? `OUT OF LIVES - ${s.failure.title}` : "OUT OF LIVES - TIME UP";
+          addPopup("OUT OF LIVES", "#ff5a4d");
+        } else {
+          loadLevel(s.level, { retry: true });
+        }
+      }
+      return;
+    }
+
     if (s.phase === "worldclear") {
       s.phaseT -= step;
-      if ((s.phaseAge > 0.3 && skipPressed(input)) || s.phaseT <= 0) {
+      if ((s.phaseAge > WORLD_CLEAR_SKIP_DELAY && beatSkipPressed(input)) || s.phaseT <= 0) {
         if (s.level < LEVELS) {
           s.level += 1;
           loadLevel(s.level, { intro: true });
@@ -1728,11 +1877,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (s.phase === "clear") {
       s.phaseT -= step;
-      if ((s.phaseAge > 0.25 && skipPressed(input)) || s.phaseT <= 0) {
+      if ((s.phaseAge > CLEAR_SKIP_DELAY && beatSkipPressed(input)) || s.phaseT <= 0) {
         if (s.level < LEVELS) {
           s.level += 1;
           loadLevel(s.level, { intro: true });
         }
+      }
+      return;
+    }
+
+    if (s.phase === "champion") {
+      s.phaseT -= step;
+      if ((s.phaseAge > CHAMPION_SKIP_DELAY && beatSkipPressed(input)) || s.phaseT <= 0) {
+        s.mode = "won";
+        s.phase = "ending";
+        s.phaseAge = 0;
+        s.message =
+          s.endingPlace === 1
+            ? "RIVET BEATS BARON SLAG AND TAKES THE COPPER CROWN!"
+            : "RIVET TAKES THE COPPER MESA GRAND PRIX!";
       }
       return;
     }
@@ -2496,6 +2659,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const sx = Math.round(s.x - s.camX);
     const groundY = Math.round(terrainY(c, s.x));
     const sy = Math.round(s.y);
+    const crashed =
+      s.crash &&
+      (s.phase === "crash" || s.phase === "defeat" || s.phase === "ended");
+    if (crashed) {
+      const t = s.crash.age;
+      const tilt = Math.min(0.95, t * 6);
+      const drop = Math.min(5, t * 34);
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(sx - 15, groundY - 1, 30, 4);
+      ctx.globalAlpha = 1;
+      drawBikeSprite(ctx, sx, sy + drop, s.angle + tilt, 0, RIVET_PAL, s.time, {});
+      // Smoke and sparks rising from the wreck.
+      for (let i = 0; i < 5; i += 1) {
+        const p = wrap(t * (1.4 + i * 0.12) + i * 0.21, 1);
+        const px = sx - 12 + i * 6 - Math.round(p * 10);
+        const py = sy - 8 - Math.round(p * 28);
+        ctx.globalAlpha = Math.max(0, (1 - p) * 0.6);
+        ctx.fillStyle = i % 2 === 0 ? "#c9d6e8" : i === 1 ? "#ff7a3d" : "#ffdd55";
+        ctx.fillRect(px, py, i % 3 === 0 ? 4 : 2, i % 3 === 0 ? 4 : 2);
+      }
+      ctx.globalAlpha = 1;
+      return;
+    }
     ctx.globalAlpha = 0.28;
     ctx.fillStyle = "#000000";
     ctx.fillRect(sx - 12, groundY - 1, 24, 4);
@@ -2899,42 +3086,116 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   function drawClearBanner(ctx, c) {
-    const sum = s.clearSummary || { place: 1, timeBonus: 0, clearBonus: 0, placeBonus: 0, total: 0 };
+    const sum = s.clearSummary || {
+      place: 1,
+      timeBonus: 0,
+      clearBonus: 0,
+      placeBonus: 0,
+      total: 0,
+    };
     const next = COURSES[s.level] || null;
     const pal = THEME_PALETTES[c.theme] || THEME_PALETTES.foundry;
-    ctx.fillStyle = "rgba(6,10,20,0.82)";
-    ctx.fillRect(24, 72, 272, 104);
+    const appear = clamp((CLEAR_BEAT_TIME - s.phaseT) * 10, 0.35, 1);
+    ctx.globalAlpha = appear;
+    ctx.fillStyle = "rgba(6,10,20,0.86)";
+    ctx.fillRect(16, 50, 288, 142);
     ctx.fillStyle = pal.accent;
-    ctx.fillRect(24, 72, 272, 2);
-    ctx.fillRect(24, 174, 272, 2);
-    ctx.fillRect(24, 72, 2, 104);
-    ctx.fillRect(294, 72, 2, 104);
+    ctx.fillRect(16, 50, 288, 2);
+    ctx.fillRect(16, 190, 288, 2);
+    ctx.fillRect(16, 50, 2, 142);
+    ctx.fillRect(302, 50, 2, 142);
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.fillStyle = "#ffdd55";
     ctx.font = "bold 16px monospace";
-    ctx.fillText("STAGE CLEAR!", 160, 80);
+    ctx.fillText("STAGE CLEAR", 160, 58);
     ctx.fillStyle = "#fff3b0";
     ctx.font = "bold 9px monospace";
-    ctx.fillText(c.name, 160, 101);
-    const placeText = sum.place === 1 ? "1ST PLACE" : sum.place === 2 ? "2ND PLACE" : sum.place === 3 ? "3RD PLACE" : `${sum.place}TH PLACE`;
-    ctx.fillStyle = "#7be0ff";
-    ctx.font = "bold 8px monospace";
-    ctx.fillText(`${placeText}  -  TIME BONUS +${sum.timeBonus}`, 160, 116);
+    ctx.fillText(`${c.world}-${c.stage}  ${c.name}`, 160, 79);
     ctx.fillStyle = "#cfe0ef";
     ctx.font = "7px monospace";
-    ctx.fillText(`CLEAR +${sum.clearBonus}   PLACE +${sum.placeBonus}   TOTAL +${sum.total}`, 160, 130);
+    ctx.fillText(clearOutcome(c), 160, 94);
+    ctx.fillStyle = "#7be0ff";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText(`${placeLabel(sum.place)}  -  TIME BONUS +${sum.timeBonus}`, 160, 108);
+    ctx.fillStyle = "#cfe0ef";
+    ctx.font = "7px monospace";
+    ctx.fillText(`CLEAR +${sum.clearBonus}   PLACE +${sum.placeBonus}`, 160, 121);
+    ctx.fillStyle = "#fff3b0";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText(
+      `STAGE TOTAL +${sum.total}   SCORE ${String(Math.floor(s.score)).padStart(6, "0")}`,
+      160,
+      134,
+    );
     ctx.fillStyle = "#ffdd55";
     ctx.font = "bold 8px monospace";
-    ctx.fillText(next ? `NEXT: ${next.world}-${next.stage} ${next.name}` : "FINAL STAGE!", 160, 148);
-    ctx.fillStyle = "#9fb4c8";
+    ctx.fillText(next ? `NEXT: ${next.world}-${next.stage} ${next.name}` : "FINAL STAGE!", 160, 150);
+    if (s.phaseAge > CLEAR_SKIP_DELAY) {
+      ctx.fillStyle = Math.floor(s.time * 4) % 2 === 0 ? "#ffe27a" : "#9fb4c8";
+      ctx.font = "bold 7px monospace";
+      ctx.fillText("PRESS A / B TO SKIP", 160, 168);
+    } else {
+      ctx.fillStyle = "#9fb4c8";
+      ctx.font = "7px monospace";
+      ctx.fillText("RACE COMPLETE - HOLD FOR THE CALL", 160, 168);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawCrashBanner(ctx, c) {
+    const crash = s.crash;
+    if (!crash) return;
+    const pal = THEME_PALETTES[c.theme] || THEME_PALETTES.foundry;
+    const appear = clamp(crash.age * 12, 0.3, 1);
+    ctx.globalAlpha = appear;
+    ctx.fillStyle = "rgba(8,10,18,0.86)";
+    ctx.fillRect(18, 54, 284, 88);
+    ctx.fillStyle = crash.final ? "#ff5a4d" : pal.accent;
+    ctx.fillRect(18, 54, 284, 2);
+    ctx.fillRect(18, 140, 284, 2);
+    ctx.fillRect(18, 54, 2, 88);
+    ctx.fillRect(300, 54, 2, 88);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = crash.final ? "#ff5a4d" : "#ffcf5a";
+    ctx.font = "bold 15px monospace";
+    ctx.fillText(crash.title, 160, 61);
+    ctx.fillStyle = "#fff3b0";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText(crash.line, 160, 80);
+    ctx.fillStyle = crash.final ? "#ff9a8a" : "#7be0ff";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText(
+      crash.final
+        ? "OUT OF LIVES - RUN OVER"
+        : `${crash.livesAfter} LIVES LEFT - REBUILDING BIKE`,
+      160,
+      95,
+    );
+    ctx.fillStyle = "#cfe0ef";
     ctx.font = "7px monospace";
-    ctx.fillText("GET READY...  ANY BUTTON SKIPS", 160, 162);
+    ctx.fillText(crash.causeLine, 160, 109);
+    if (s.phaseAge > (crash.final ? DEFEAT_SKIP_DELAY : CRASH_SKIP_DELAY)) {
+      ctx.fillStyle = Math.floor(s.time * 5) % 2 === 0 ? "#ffe27a" : "#9fb4c8";
+      ctx.font = "bold 6px monospace";
+      ctx.fillText("PRESS A / B TO SKIP", 160, 127);
+    }
     ctx.globalAlpha = 1;
   }
 
   function renderPlayfield(ctx) {
     const c = s.course || COURSES[0];
+    ctx.fillStyle = "#0b1020";
+    ctx.fillRect(0, 0, W, H);
+    const shaking = s.crash && s.crash.age < 0.22;
+    ctx.save();
+    if (shaking) {
+      const k = 1 - s.crash.age / 0.22;
+      const ox = Math.round(Math.sin(s.time * 112) * 3 * k);
+      const oy = Math.round(Math.cos(s.time * 87) * 2 * k);
+      ctx.translate(ox, oy);
+    }
     drawBackground(ctx, c, s.camX, s.time, s.lightningFlash);
     drawTerrain(ctx, c, s.camX, s.time);
     drawGates(ctx, c, s.camX, s.time);
@@ -2945,9 +3206,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     drawParticles(ctx, s.camX);
     for (const r of s.rivals) drawRival(ctx, c, r);
     drawPlayer(ctx, c);
+    ctx.restore();
     if (s.lightningFlash > 0) {
       ctx.globalAlpha = Math.min(0.45, s.lightningFlash * 1.4);
       ctx.fillStyle = "#eaffff";
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+    if (s.crash && s.crash.age < 0.16) {
+      ctx.globalAlpha = (1 - s.crash.age / 0.16) * 0.42;
+      ctx.fillStyle = "#fff3b0";
       ctx.fillRect(0, 0, W, H);
       ctx.globalAlpha = 1;
     }
@@ -2957,24 +3225,32 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (s.phase === "intro") drawIntroBanner(ctx, c);
     else if (s.phase === "clear") drawClearBanner(ctx, c);
+    else if (s.phase === "crash" || s.phase === "defeat") drawCrashBanner(ctx, c);
 
     if (s.mode === "over") {
+      const failure = s.failure || {
+        title: "TIME UP",
+        line: "The race clock ran out on the course.",
+      };
       ctx.fillStyle = "rgba(8,10,20,0.62)";
       ctx.fillRect(0, 0, W, H);
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       ctx.fillStyle = "#ff5a4d";
       ctx.font = "bold 17px monospace";
-      ctx.fillText("OUT OF LIVES", 160, 90);
+      ctx.fillText("OUT OF LIVES", 160, 84);
       ctx.fillStyle = "#fff3b0";
       ctx.font = "bold 9px monospace";
-      ctx.fillText(`TIME UP ON STAGE ${s.world}-${s.stage}`, 160, 116);
+      ctx.fillText(`${failure.title} - ${failure.line}`, 160, 108);
+      ctx.fillStyle = "#cfe0ef";
+      ctx.font = "bold 8px monospace";
+      ctx.fillText(`STAGE ${s.world}-${s.stage} ${s.stageName}`, 160, 124);
       ctx.fillStyle = "#ffdd55";
       ctx.font = "bold 10px monospace";
-      ctx.fillText(`SCORE ${String(Math.floor(s.score)).padStart(6, "0")}`, 160, 132);
+      ctx.fillText(`SCORE ${String(Math.floor(s.score)).padStart(6, "0")}`, 160, 140);
       ctx.fillStyle = "#9fb4c8";
       ctx.font = "7px monospace";
-      ctx.fillText("PRESS A / START TO RETRY", 160, 152);
+      ctx.fillText("PRESS A / START TO RETRY", 160, 160);
     }
   }
 
@@ -3138,7 +3414,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function renderEnding(ctx) {
     const beatBoss = s.endingPlace === 1;
-    const worldClear = s.mode !== "won";
+    const worldClear = s.phase === "worldclear";
+    const championBeat = s.phase === "champion";
     // Dawn breaking over the circuit.
     ctx.fillStyle = "#0b1026";
     ctx.fillRect(0, 0, W, 34);
@@ -3262,10 +3539,65 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       ctx.fillText("COPPER CROWN CLAIMED  -  WORLD 3 AWAITS", 160, 71);
     }
 
-    if (worldClear && Math.floor(s.time * 3) % 2 === 0) {
+    const sum = s.clearSummary || {
+      place: s.endingPlace,
+      timeBonus: 0,
+      clearBonus: 0,
+      placeBonus: 0,
+      total: 0,
+    };
+    ctx.fillStyle = "rgba(6,10,20,0.76)";
+    ctx.fillRect(28, 82, 264, 40);
+    ctx.fillStyle = "#ffdd55";
+    ctx.fillRect(28, 82, 264, 1);
+    ctx.fillRect(28, 121, 264, 1);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#7be0ff";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText(
+      `${placeLabel(sum.place)}  -  TIME +${sum.timeBonus}  -  CLEAR +${sum.clearBonus}`,
+      160,
+      86,
+    );
+    ctx.fillStyle = "#cfe0ef";
+    ctx.font = "7px monospace";
+    if (worldClear) {
+      ctx.fillText(
+        `PLACE +${sum.placeBonus}   WORLD +${sum.worldBonus || 0}   TOTAL +${sum.total}`,
+        160,
+        97,
+      );
+    } else {
+      ctx.fillText(
+        `PLACE +${sum.placeBonus}   CHAMP +${sum.championship || 0}   TOTAL +${sum.total}`,
+        160,
+        97,
+      );
+    }
+    ctx.fillStyle = "#fff3b0";
+    ctx.font = "bold 7px monospace";
+    ctx.fillText(
+      worldClear
+        ? `STAGES ${s.level}/${LEVELS} CLEAR  -  SCORE ${String(Math.floor(s.score)).padStart(6, "0")}`
+        : `CAMPAIGN ${s.level}/${LEVELS} CLEAR  -  SCORE ${String(Math.floor(s.score)).padStart(6, "0")}`,
+      160,
+      108,
+    );
+
+    const skipDelay = worldClear ? WORLD_CLEAR_SKIP_DELAY : CHAMPION_SKIP_DELAY;
+    if (
+      (worldClear || championBeat) &&
+      s.phaseAge > skipDelay &&
+      Math.floor(s.time * 3) % 2 === 0
+    ) {
       ctx.fillStyle = "#fff3b0";
       ctx.font = "bold 8px monospace";
-      ctx.fillText("PRESS ANY BUTTON TO RIDE ON", 160, 198);
+      ctx.fillText(
+        worldClear ? "PRESS A / B TO RIDE ON" : "PRESS A / B FOR CEREMONY",
+        160,
+        198,
+      );
     }
 
     // Final score panel.
@@ -3289,7 +3621,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       renderTitle(ctx);
       return;
     }
-    if (s.mode === "won" || (s.mode === "playing" && s.phase === "worldclear")) {
+    if (
+      s.mode === "won" ||
+      s.phase === "ending" ||
+      s.phase === "champion" ||
+      s.phase === "worldclear"
+    ) {
       renderEnding(ctx);
       return;
     }

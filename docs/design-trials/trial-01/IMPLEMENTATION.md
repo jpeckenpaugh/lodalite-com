@@ -118,6 +118,19 @@ strength ×3 per cycle, pressure +25%/cycle, bonus potency/score ×2/cycle, HUD
 The remaining two campaign slices (Dust Circuit, Marsh Crossing) keep their
 existing 6-stage behavior; Cycles can be applied to them in a follow-up pass.
 
+### Wave 3.2 — Transition/story beats + alphabetical library
+
+- Added Wave 3.2 contract: no instant "bampf" state transitions. Across all 7
+  campaign slices:
+  - life loss/crash shows explosion/wreckage/debris + cause callout/lives left,
+  - final defeat holds an internal beat (~1.5–2.0s) before `state = "over"`,
+  - stage/world clear cards hold ~2.0–4.0s with outcome/story info and delayed
+    A/B skip,
+  - campaign completion holds ~3.2–4.0s with epilogue/stats/next-cycle text
+    before `state = "won"`.
+- `/arcade/` All Games and Favorites now list cartridges alphabetically by
+  title; Recently Played keeps newest-first order.
+
 ### Tests & verification
 
 - Updated Wave 2 node contract test to allow X/Y gameplay reads (still forbids

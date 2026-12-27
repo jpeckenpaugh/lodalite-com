@@ -439,3 +439,27 @@ multipliers.
 - Restricted rules still apply: no DOM, storage, timers, network, or global
   listeners in cartridges; all cycle state lives in cartridge memory and
   checkpoints.
+
+## Wave 3.2: Transition and story beats
+
+No state transition should be an instant "bampf". Every campaign cartridge must
+make death, failure, stage clear, world clear, and campaign completion legible
+and story-bearing:
+
+- **Life loss / crash:** keep the player/object visible; show an explosion,
+  impact, debris, flash, and/or screen shake plus a readable callout explaining
+  what hit them and how many lives remain; hold briefly before respawn.
+- **Final defeat / over:** enter an internal defeat beat while `state` remains
+  `"playing"` for ~1.4–2.0 s (explosion/wreck/impact + cause line). Only then
+  set `state = "over"` so the shell result overlay appears after the beat.
+- **Stage clear:** let final explosions/particles resolve; show a clear card
+  (~2.0–3.0 s) with stage name, score/bonus, and a short outcome/story line;
+  skippable with A/B only after ~0.4 s; then advance.
+- **World clear:** longer story-bearing card (~2.8–4.0 s) explaining the world
+  outcome and transition to the next world.
+- **Campaign complete:** hold `state = "playing"` for ~2.8–4.0 s with a
+  victory/ending beat explaining what happened/why, stats, and next-cycle
+  notice before setting `state = "won"`. Preserve next-cycle checkpoints.
+- Beats must be deterministic, Canvas-drawn, readable at couch distance, never
+  blank the playfield, and keep cartridge purity/render purity. A/B (and
+  existing actions) may skip only after the beat's delay.

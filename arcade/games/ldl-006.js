@@ -61,6 +61,18 @@ const MAX_TIME = 99;
 const RIPPLE_COOLDOWN = 1.15;
 const RIPPLE_PULSE_DURATION = 0.55;
 
+// Dramatic beat timings (seconds).
+const HIT_STOP_DURATION = 0.2;
+const LIFE_LOSS_BEAT_DURATION = 1.0;
+const FINAL_DEFEAT_BEAT_DURATION = 1.7;
+const RESPAWN_INVULN = 1.2;
+const CLEAR_PRE_DELAY = 0.28;
+const CLEAR_BANNER_DURATION = 2.6;
+const WORLD_CLEAR_BANNER_DURATION = 2.8;
+const CLEAR_SKIP_DELAY = 0.4;
+const COMPLETE_BEAT_DURATION = 3.4;
+const COMPLETE_SKIP_DELAY = 0.8;
+
 function stageSeed(runSeed, lvl) {
   let s = Number(runSeed);
   if (!Number.isFinite(s)) s = 1;
@@ -1055,6 +1067,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let flashColor = "#ffffff";
   let flashTime = 0;
   let pendingLevel = 0;
+  let hitBeat = null;
+  let completeBeat = null;
+  let shakeTime = 0;
   let rivalHp = 0;
   let rivalEnraged = false;
   let rippleCooldown = 0;
@@ -1195,6 +1210,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     ];
   };
 
+  const clearStoryFor = (def) => {
+    if (def.id === "lily-run") {
+      return "Pip reaches the far bank twice; Sunmarsh's shallows settle.";
+    }
+    if (def.id === "driftwood-bend") {
+      return "Turtles and logs carry Pip past the heron shadows.";
+    }
+    if (def.id === "moonlit-marsh") {
+      return "Moonlit Grove glows as fireflies crown Pip Warden.";
+    }
+    if (def.id === "tidebreak-landing") {
+      return "Pip reads the storm tide and finds footing at Tidebreak.";
+    }
+    if (def.id === "blackwing-toll") {
+      return "Old Blackwing yields the stormgate; the toll is broken.";
+    }
+    if (def.bossName) {
+      return `${def.bossName}'s Stormcrown cracks as the tempest breaks.`;
+    }
+    return "Pip crosses the marsh before the light fades.";
+  };
+
   const captureCheckpoint = () => {
     const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
     return {
@@ -1231,6 +1268,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     flashTime = 0;
     overReason = "";
     pendingLevel = 0;
+    hitBeat = null;
+    completeBeat = null;
+    shakeTime = 0;
     rivalHp = def.rivalQuota || def.bossQuota || 0;
     rivalEnraged = false;
     rippleCooldown = 0;
@@ -1289,6 +1329,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     mult = 1;
     multTime = 0;
     pendingLevel = 0;
+    hitBeat = null;
+    completeBeat = null;
+    shakeTime = 0;
     rivalHp = 0;
     rivalEnraged = false;
     rippleCooldown = 0;
@@ -1336,6 +1379,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     flashText = "";
     flashTime = 0;
     pendingLevel = 0;
+    hitBeat = null;
+    completeBeat = null;
+    shakeTime = 0;
     rivalHp = 0;
     rivalEnraged = false;
     rippleCooldown = 0;
@@ -1380,6 +1426,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     flashTime = 1.25;
   };
 
+  const tickFeedback = (dt) => {
+    if (flashTime > 0) {
+      flashTime -= dt;
+      if (flashTime <= 0) {
+        flashTime = 0;
+        flashText = "";
+      }
+    }
+    if (floaters.length > 0) {
+      for (const f of floaters) f.life -= dt;
+      floaters = floaters.filter((f) => f.life > 0);
+    }
+  };
+
   const platformAt = (laneIndex, x) => {
     const lane = lanes[laneIndex];
     if (!lane) return null;
@@ -1399,8 +1459,96 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     facing = 1;
   };
 
+  const hitFxKind = (reason, kind) => {
+    const textReason = String(reason || "").toLowerCase();
+    if (textReason.includes("pike")) return "pike";
+    if (textReason.includes("bolt") || textReason.includes("lightning")) return "bolt";
+    if (textReason.includes("thorn")) return "thorn";
+    if (textReason.includes("storm sweep")) return "storm";
+    if (
+      textReason.includes("heron") ||
+      textReason.includes("swoop") ||
+      textReason.includes("sweep")
+    ) {
+      return "heron";
+    }
+    if (
+      kind === "water" ||
+      textReason.includes("current") ||
+      textReason.includes("swept") ||
+      textReason.includes("splash")
+    ) {
+      return "water";
+    }
+    return "hazard";
+  };
+
+  const hitCalloutFor = (fxKind, remainingLives, isFinal) => {
+    const names = {
+      heron: "HERON STRIKE",
+      pike: "PIKE SNAP",
+      bolt: "STORM BOLT",
+      storm: "STORM SWEEP",
+      thorn: "THORNED LOG",
+      water: "SURGE SWEPT",
+      hazard: "MARSH HIT",
+      timeout: "DAYLIGHT FADED",
+    };
+    const base = names[fxKind] || names.hazard;
+    if (isFinal) {
+      return `${base} - PIP IS LOST`;
+    }
+    const livesLabel = `${remainingLives} ${remainingLives === 1 ? "LIFE" : "LIVES"} LEFT`;
+    return `${base} - ${livesLabel}`;
+  };
+
+  const spawnHitFx = (x, y, fxKind) => {
+    const palettes = {
+      heron: ["#d7f4ff", "#9ad7ff", "#ffffff", "#ffd166"],
+      pike: ["#9fe0c8", "#c45a4a", "#8fd8ef", "#ffffff"],
+      water: ["#8fd8ef", "#b8f0ff", "#2d8aa0", "#ffffff"],
+      bolt: ["#fff38a", "#ffe27a", "#ffffff", "#9ff0ff"],
+      storm: ["#fff38a", "#ffe27a", "#9ff0ff", "#c8ff7a"],
+      thorn: ["#d65a3a", "#ff9b6b", "#4a2c1c", "#ffe27a"],
+      timeout: ["#d8e8ff", "#9ad7ff", "#ffffff", "#ffe27a"],
+      hazard: ["#ffb07a", "#ffe27a", "#ffffff", "#8fd8ef"],
+    };
+    const colors = palettes[fxKind] || palettes.hazard;
+    const count = fxKind === "heron" ? 12 : 13;
+    const particles = [];
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + (i % 3) * 0.35;
+      const speed = 24 + (i % 4) * 13;
+      particles.push({
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 26,
+        gravity: fxKind === "heron" ? 44 : 88,
+        size: i % 3 === 0 ? 3 : 2,
+        color: colors[i % colors.length],
+        shape: fxKind === "heron" && i % 3 === 0 ? "feather" : "drop",
+        spin: i % 2 === 0 ? 1 : -1,
+        phase: i * 0.9,
+      });
+    }
+    return { x, y, particles };
+  };
+
+  const finishHitBeat = () => {
+    const beat = hitBeat;
+    hitBeat = null;
+    if (!beat) return;
+    if (beat.final) {
+      state = "over";
+      message = beat.detail || message;
+      overReason = message;
+      return;
+    }
+    respawn();
+    invuln = RESPAWN_INVULN;
+  };
+
   const takeHit = (reason, kind = "hazard") => {
-    if (state !== "playing") return;
+    if (state !== "playing" || hitBeat || completeBeat || (banner && banner.timer > 0)) return;
     if (kind === "hazard" && invuln > 0) return;
     const hitX = player.x;
     const hitY = rowCenterY(player.row) - 10;
@@ -1415,23 +1563,59 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     lives -= 1;
-    if (kind === "water") {
-      addFloater(hitX, hitY, "SPLASH!", "#b8f0ff", 0.9);
-    } else {
-      addFloater(hitX, hitY, "OUCH!", "#ffb07a", 0.9);
-    }
-
-    if (lives <= 0) {
-      lives = 0;
-      state = "over";
+    const isFinal = lives <= 0;
+    if (isFinal) lives = 0;
+    const fxKind = hitFxKind(reason, kind);
+    const fxX = clamp(hitX, 12, W - 12);
+    player.x = fxX;
+    const duration = isFinal ? FINAL_DEFEAT_BEAT_DURATION : LIFE_LOSS_BEAT_DURATION;
+    hitBeat = {
+      timer: duration,
+      duration,
+      age: 0,
+      callout: hitCalloutFor(fxKind, lives, isFinal),
+      detail: isFinal ? reason : "",
+      kind: fxKind,
+      final: isFinal,
+      fx: spawnHitFx(fxX, hitY, fxKind),
+      shake: HIT_STOP_DURATION,
+    };
+    shakeTime = HIT_STOP_DURATION;
+    invuln = 0;
+    cooldown = 0;
+    bufferedDir = null;
+    bufferTimer = 0;
+    hopPulse = 0;
+    if (isFinal) {
       message = reason;
       overReason = reason;
-      return;
     }
+  };
 
-    invuln = 1.1;
-    respawn();
-    showFlash(reason, "#ffb07a");
+  const beginTimeoutBeat = (reason) => {
+    if (state !== "playing" || hitBeat || completeBeat) return;
+    const finalX = clamp(player.x, 12, W - 12);
+    const finalY = rowCenterY(player.row) - 10;
+    const duration = FINAL_DEFEAT_BEAT_DURATION;
+    message = reason;
+    overReason = reason;
+    hitBeat = {
+      timer: duration,
+      duration,
+      age: 0,
+      callout: hitCalloutFor("timeout", lives, true),
+      detail: reason,
+      kind: "timeout",
+      final: true,
+      fx: spawnHitFx(finalX, finalY, "timeout"),
+      shake: HIT_STOP_DURATION,
+    };
+    shakeTime = HIT_STOP_DURATION;
+    invuln = 0;
+    cooldown = 0;
+    bufferedDir = null;
+    bufferTimer = 0;
+    hopPulse = 0;
   };
 
   const collectPickup = (lane, pad) => {
@@ -1470,6 +1654,27 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         showFlash("LUCKY EGG BONUS!", PICKUP_COLORS.egg);
       }
     }
+  };
+
+  const spawnCompleteFx = () => {
+    const particles = [];
+    for (let i = 0; i < 30; i++) {
+      const angle = (i / 30) * Math.PI * 2 + (i % 3) * 0.25;
+      const radius = 12 + (i % 5) * 9;
+      particles.push({
+        x: W / 2 + Math.cos(angle) * radius * 0.75,
+        y: FAR_Y + 14 + Math.sin(angle) * radius * 0.35,
+        vx: Math.cos(angle) * (8 + (i % 4) * 5),
+        vy: -14 - (i % 6) * 7,
+        delay: (i % 7) * 0.12,
+        life: 1.5 + (i % 5) * 0.25,
+        maxLife: 1.5 + (i % 5) * 0.25,
+        color: i % 3 === 0 ? "#ffe27a" : i % 3 === 1 ? "#9ff0ff" : "#f4f1d0",
+        size: i % 4 === 0 ? 3 : 2,
+        petal: i % 5 === 0,
+      });
+    }
+    return particles;
   };
 
   const completeCrossing = () => {
@@ -1511,13 +1716,35 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const finalBonus = 2000 + 500 * mult;
         score += finalBonus;
         lives = Math.min(MAX_LIVES, lives + 1);
-        state = "won";
         stageCheckpoint = null;
+        pendingLevel = 0;
         message =
           `Pip breaks ${clearedDef.bossName || "the Stormcrown"} as the tide falls! ` +
           "The Storm Lotus grants +1 life and +2000. Far beyond Thundermarsh, " +
           "the glasswater horizon glows... World 3 awaits!";
         addFloater(W / 2, BANK_Y + 10, `+${finalBonus} STORM LOTUS`, "#ffe27a", 1.5);
+        completeBeat = {
+          timer: COMPLETE_BEAT_DURATION,
+          duration: COMPLETE_BEAT_DURATION,
+          age: 0,
+          skipDelay: COMPLETE_SKIP_DELAY,
+          kicker: "WORLD 2 CLEAR - STORMCROWN CALMED",
+          title: "STORMCROWN CALMED",
+          subtitle: clearedDef.bossName
+            ? `Pip breaks ${clearedDef.bossName}'s Stormcrown as the tide falls.`
+            : "Pip breaks the Stormcrown as the storm tide falls.",
+          lines: [
+            "The Storm Lotus rewards +1 life and +2000 as storm clouds part.",
+            `SCORE ${score}  |  STAGES ${LEVELS_TOTAL}/${LEVELS_TOTAL}  |  LIVES ${lives}  |  TIME ${Math.round(elapsed)}s`,
+            "CAMPAIGN CLEAR - ALL SIX STRETCHES CALMED",
+          ],
+          finalBonus,
+          finalScore: score,
+          finalLives: lives,
+          finalElapsed: elapsed,
+          particles: spawnCompleteFx(),
+          pal,
+        };
         return;
       }
 
@@ -1527,31 +1754,38 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         // The original Moonlit Grove ending becomes the World 1 clear beat.
         banner = {
           kind: "clear",
-          kicker: `WORLD 1 CLEAR  +${clearBonus * mult} BONUS`,
+          kicker: `WORLD 1 CLEAR  -  STAGE ${clearedDef.world}-${clearedDef.stage}`,
           title: "MOONLIT GROVE REACHED",
-          subtitle: "The fireflies crown Pip Warden of Sunmarsh.",
+          subtitle: `QUOTA ${quota}/${quota}  |  SCORE ${score}  |  BONUS +${clearBonus * mult}`,
           lines: [
+            "The fireflies crown Pip Warden of Sunmarsh.",
             "A new lantern glows beside the grove.",
-            "But storm clouds gather over Thundermarsh...",
-            "World 2: THUNDERMARSH - 2-1 Tidebreak Landing next!",
+            "Storm clouds gather over Thundermarsh - 2-1 Tidebreak Landing next!",
           ],
-          timer: 3.6,
-          duration: 3.6,
+          timer: WORLD_CLEAR_BANNER_DURATION,
+          duration: WORLD_CLEAR_BANNER_DURATION,
           skippable: true,
+          skipDelay: CLEAR_SKIP_DELAY,
+          delay: CLEAR_PRE_DELAY,
           age: 0,
           nextIntro: true,
         };
       } else {
-        const duration = 2.7;
         banner = {
           kind: "clear",
-          kicker: `STAGE ${clearedDef.world}-${clearedDef.stage} CLEAR  +${clearBonus * mult}`,
-          title: `NEXT: ${nextDef.world}-${nextDef.stage} ${nextDef.name.toUpperCase()}`,
-          subtitle: nextDef.tagline,
-          lines: introLinesFor(nextDef),
-          timer: duration,
-          duration,
+          kicker: `STRETCH CLEAR  -  STAGE ${clearedDef.world}-${clearedDef.stage}`,
+          title: clearedDef.name.toUpperCase(),
+          subtitle: `QUOTA ${quota}/${quota}  |  SCORE ${score}  |  BONUS +${clearBonus * mult}`,
+          lines: [
+            clearStoryFor(clearedDef),
+            `NEXT: ${nextDef.world}-${nextDef.stage} ${nextDef.name.toUpperCase()}`,
+            introLinesFor(nextDef)[0] || nextDef.tagline,
+          ],
+          timer: CLEAR_BANNER_DURATION,
+          duration: CLEAR_BANNER_DURATION,
           skippable: true,
+          skipDelay: CLEAR_SKIP_DELAY,
+          delay: CLEAR_PRE_DELAY,
           age: 0,
           nextIntro: false,
         };
@@ -1825,18 +2059,50 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const dt = Math.min(Math.max(Number(dtRaw) || 1 / 60, 0), 0.05);
     elapsed += dt;
 
-    if (banner && banner.timer > 0) {
-      banner.age = (banner.age || 0) + dt;
+    if (hitBeat) {
+      hitBeat.age += dt;
+      hitBeat.timer = Math.max(0, hitBeat.timer - dt);
+      if (shakeTime > 0) shakeTime = Math.max(0, shakeTime - dt);
+      tickFeedback(dt);
+      if (hitBeat.timer <= 0) finishHitBeat();
+      return;
+    }
+
+    if (completeBeat) {
+      completeBeat.age += dt;
+      completeBeat.timer = Math.max(0, completeBeat.timer - dt);
+      if (shakeTime > 0) shakeTime = Math.max(0, shakeTime - dt);
+      tickFeedback(dt);
       const skip =
-        isHit(input, A) ||
-        isHit(input, B) ||
-        isHit(input, X) ||
-        isHit(input, Y) ||
-        isHit(input, UP) ||
-        isHit(input, DOWN) ||
-        isHit(input, LEFT) ||
-        isHit(input, RIGHT);
-      if (banner.skippable && banner.age > 0.35 && skip) {
+        completeBeat.age >= completeBeat.skipDelay && (isHit(input, A) || isHit(input, B));
+      if (skip) completeBeat.timer = 0;
+      if (completeBeat.timer <= 0) {
+        completeBeat = null;
+        state = "won";
+        stageCheckpoint = null;
+      }
+      return;
+    }
+
+    if (banner && banner.timer > 0) {
+      tickFeedback(dt);
+      if (banner.delay > 0) {
+        banner.delay = Math.max(0, banner.delay - dt);
+        return;
+      }
+      banner.age = (banner.age || 0) + dt;
+      const skipPrimary = isHit(input, A) || isHit(input, B);
+      const skipIntroExtra =
+        banner.kind === "intro" &&
+        (isHit(input, X) ||
+          isHit(input, Y) ||
+          isHit(input, UP) ||
+          isHit(input, DOWN) ||
+          isHit(input, LEFT) ||
+          isHit(input, RIGHT));
+      const skip = skipPrimary || skipIntroExtra;
+      const skipDelay = banner.skipDelay ?? 0.4;
+      if (banner.skippable && banner.age >= skipDelay && skip) {
         banner.timer = 0;
       } else {
         banner.timer -= dt;
@@ -1864,17 +2130,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (hopPulse > 0) hopPulse = Math.max(0, hopPulse - dt);
     if (rippleCooldown > 0) rippleCooldown = Math.max(0, rippleCooldown - dt);
     if (ripplePulse > 0) ripplePulse = Math.max(0, ripplePulse - dt);
-    if (flashTime > 0) {
-      flashTime -= dt;
-      if (flashTime <= 0) {
-        flashTime = 0;
-        flashText = "";
-      }
-    }
-    if (floaters.length > 0) {
-      for (const f of floaters) f.life -= dt;
-      floaters = floaters.filter((f) => f.life > 0);
-    }
+    tickFeedback(dt);
 
     if (shieldTime > 0) {
       shieldTime -= dt;
@@ -1894,34 +2150,33 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     updateHazards(dt);
     movePlatforms(dt);
     carryPlayer(dt);
-    if (state !== "playing") return;
+    if (state !== "playing" || hitBeat) return;
 
     processInput(input);
-    if (state !== "playing") return;
+    if (state !== "playing" || hitBeat || completeBeat) return;
     if (banner && banner.timer > 0) return;
 
     checkHazardHits();
-    if (state !== "playing") return;
+    if (state !== "playing" || hitBeat) return;
 
     timeLeft -= dt;
     if (timeLeft <= 0) {
       timeLeft = 0;
-      state = "over";
       const def = LEVELS[level - 1];
+      let reason = "The storm tide swept the landing clean.";
       if (def.id === "lily-run") {
-        message = "Daylight faded over Sunmarsh.";
+        reason = "Daylight faded over Sunmarsh.";
       } else if (def.id === "driftwood-bend") {
-        message = "Dusk turned to dark over Driftwood Bend.";
+        reason = "Dusk turned to dark over Driftwood Bend.";
       } else if (def.id === "moonlit-marsh") {
-        message = "The moon slipped behind the clouds.";
+        reason = "The moon slipped behind the clouds.";
       } else if (def.rivalName) {
-        message = `${def.rivalName} kept the toll gate through the storm.`;
+        reason = `${def.rivalName} kept the toll gate through the storm.`;
       } else if (def.bossName) {
-        message = `${def.bossName}'s tempest swallowed the marsh.`;
-      } else {
-        message = "The storm tide swept the landing clean.";
+        reason = `${def.bossName}'s tempest swallowed the marsh.`;
       }
-      overReason = message;
+      beginTimeoutBeat(reason);
+      return;
     }
   };
 
@@ -2508,6 +2763,196 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, cx - 1, cy + r2 - 3, 2, 3, col);
   };
 
+  const drawHitParticles = (ctx, beat) => {
+    if (!beat || !beat.fx) return;
+    const t = beat.age;
+    const fx = beat.fx;
+    for (const p of fx.particles) {
+      const x = Math.round(fx.x + p.vx * t);
+      const y = Math.round(fx.y + p.vy * t + 0.5 * p.gravity * t * t);
+      if (x < 0 || x > W || y < HUD_H || y > H) continue;
+      if (p.shape === "feather") {
+        const wob = Math.round(Math.sin(t * 9 + p.phase) * 2);
+        rect(ctx, x - 3, y + wob, 5, 2, p.color);
+        rect(ctx, x + 1, y - 1 + wob, 4, 2, p.color);
+        rect(ctx, x - 4, y + 1 + wob, 2, 1, "#ffffff");
+      } else {
+        rect(ctx, x, y, p.size, p.size, p.color);
+      }
+    }
+  };
+
+  const drawHitBeatOverlay = (ctx, pal) => {
+    if (!hitBeat) return;
+    const beat = hitBeat;
+    const age = beat.age;
+    if (age < HIT_STOP_DURATION) {
+      const fade = 1 - age / HIT_STOP_DURATION;
+      const flashCol =
+        beat.kind === "bolt" || beat.kind === "storm"
+          ? "255,243,138"
+          : beat.kind === "water" || beat.kind === "pike"
+            ? "184,240,255"
+            : "255,176,122";
+      rect(ctx, 0, 0, W, H, `rgba(${flashCol},${(0.34 * fade).toFixed(3)})`);
+    }
+    drawHitParticles(ctx, beat);
+
+    const callout = beat.callout;
+    const panelW = Math.min(W - 16, Math.max(150, callout.length * 5.6 + 18));
+    const panelX = W / 2 - panelW / 2;
+    const panelY = 88;
+    const panelH = beat.final && beat.detail ? 44 : 28;
+    rect(ctx, panelX, panelY, panelW, panelH, "rgba(5,12,18,0.90)");
+    rect(ctx, panelX, panelY, panelW, 2, pal.hudWarn);
+    rect(ctx, panelX, panelY + panelH - 2, panelW, 2, pal.hudWarn);
+    text(ctx, callout, W / 2, panelY + 7, {
+      color: pal.hudText,
+      size: 9,
+      align: "center",
+    });
+    if (beat.final && beat.detail) {
+      const detail =
+        beat.detail.length > 56 ? `${beat.detail.slice(0, 55)}...` : beat.detail;
+      text(ctx, detail, W / 2, panelY + 24, {
+        color: pal.hudDim,
+        size: 6,
+        align: "center",
+      });
+    } else {
+      text(ctx, "PIP GETS BACK UP...", W / 2, panelY + 18, {
+        color: pal.hudDim,
+        size: 5,
+        align: "center",
+      });
+    }
+  };
+
+  const drawClearPrepFx = (ctx, pal, currentBanner) => {
+    if (!currentBanner || currentBanner.kind !== "clear" || !(currentBanner.delay > 0)) return;
+    const p = clamp(1 - currentBanner.delay / CLEAR_PRE_DELAY, 0, 1);
+    const cx = W / 2;
+    const cy = FAR_Y + 13;
+    const rad = Math.round(6 + p * 32);
+    rect(ctx, cx - rad, cy - 1, 6, 2, pal.hudAccent);
+    rect(ctx, cx + rad - 6, cy - 1, 6, 2, pal.hudAccent);
+    rect(ctx, cx - 1, cy - rad, 2, 6, pal.hudAccent);
+    rect(ctx, cx - 1, cy + rad - 6, 2, 6, pal.hudAccent);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2 + p * 0.8;
+      const rr = 8 + p * 22 + (k % 3) * 4;
+      rect(
+        ctx,
+        Math.round(cx + Math.cos(a) * rr),
+        Math.round(cy + Math.sin(a) * rr * 0.55),
+        2,
+        2,
+        k % 2 ? pal.hudAccent : "#fff7c2"
+      );
+    }
+    text(ctx, "CROSSING COMPLETE!", W / 2, cy + 24, {
+      color: pal.hudText,
+      size: 8,
+      align: "center",
+    });
+  };
+
+  const drawCompleteBeatOverlay = (ctx, pal) => {
+    if (!completeBeat) return;
+    const beat = completeBeat;
+    const age = beat.age;
+    const progress = clamp(age / Math.max(0.01, beat.duration), 0, 1);
+
+    // The tempest veil lifts and warm light breaks across Thundermarsh.
+    rect(ctx, 0, 0, W, H, `rgba(10,18,36,${(0.30 * (1 - progress)).toFixed(3)})`);
+    if (progress > 0.12) {
+      const light = 0.10 * Math.sin(Math.PI * clamp((progress - 0.12) / 0.88, 0, 1));
+      rect(ctx, 0, 0, W, H, `rgba(255,226,122,${light.toFixed(3)})`);
+    }
+
+    // Storm Lotus bloom over the far bank.
+    const bloom = clamp(age / 1.2, 0, 1);
+    const lx = W / 2;
+    const ly = 34;
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2 + 0.3;
+      const r = 3 + bloom * 11;
+      const px = Math.round(lx + Math.cos(a) * r);
+      const py = Math.round(ly + Math.sin(a) * r * 0.62);
+      rect(ctx, px - 2, py - 1, 4, 2, k % 2 ? "#ff8fb3" : "#ffd1e0");
+      rect(ctx, px - 1, py - 2, 2, 4, k % 2 ? "#ffe27a" : "#ffd1e0");
+    }
+    rect(ctx, lx - 2, ly - 2, 4, 4, "#ffe27a");
+    if (Math.floor(age * 6) % 2 === 0) {
+      rect(ctx, lx - 8, ly - 12, 2, 2, "#fff7c2");
+      rect(ctx, lx + 7, ly - 10, 2, 2, "#fff7c2");
+    }
+
+    // Drifting petals and embers.
+    for (const pt of beat.particles) {
+      const t = age - pt.delay;
+      if (t <= 0 || t >= pt.life) continue;
+      const fade = clamp(1 - t / pt.life, 0, 1);
+      const x = Math.round(pt.x + pt.vx * t);
+      const y = Math.round(pt.y + pt.vy * t + 8 * t * t);
+      if (x < 0 || x > W || y < HUD_H || y > H) continue;
+      if (pt.petal) {
+        rect(ctx, x - 3, y, 6, 2, pt.color);
+        rect(ctx, x - 1, y - 2, 2, 4, pt.color);
+      } else if (fade > 0.2) {
+        rect(ctx, x, y, pt.size, pt.size, pt.color);
+      }
+    }
+
+    // Completion card.
+    rect(ctx, 0, 0, W, H, "rgba(4,8,14,0.28)");
+    rect(ctx, 18, 60, W - 36, 112, "rgba(5,12,18,0.92)");
+    rect(ctx, 18, 60, W - 36, 2, pal.hudAccent);
+    rect(ctx, 18, 170, W - 36, 2, pal.hudAccent);
+    rect(ctx, 20, 62, 2, 106, pal.hudLine);
+    rect(ctx, W - 22, 62, 2, 106, pal.hudLine);
+    text(ctx, beat.kicker, W / 2, 66, {
+      color: pal.hudAccent,
+      size: 7,
+      align: "center",
+    });
+    text(ctx, beat.title, W / 2, 76, {
+      color: pal.hudText,
+      size: 12,
+      align: "center",
+    });
+    text(ctx, beat.subtitle, W / 2, 93, {
+      color: pal.hudDim,
+      size: 7,
+      align: "center",
+    });
+    rect(ctx, 70, 103, W - 140, 1, pal.hudLine);
+    const lines = beat.lines || [];
+    for (let i = 0; i < lines.length && i < 3; i++) {
+      text(ctx, lines[i], W / 2, 108 + i * 11, {
+        color: i === lines.length - 1 ? pal.hudAccent : "#e8e6c8",
+        size: 7,
+        align: "center",
+      });
+    }
+    const barProgress = clamp(1 - beat.timer / Math.max(0.01, beat.duration), 0, 1);
+    rect(ctx, 66, 146, W - 132, 4, pal.hudLine);
+    rect(ctx, 66, 146, Math.round((W - 132) * barProgress), 4, pal.hudAccent);
+    if (age >= beat.skipDelay) {
+      text(ctx, "A / B SKIP", W / 2, 154, {
+        color: "#fff7c2",
+        size: 6,
+        align: "center",
+      });
+    } else {
+      text(ctx, "THE STORM BREAKS...", W / 2, 154, {
+        color: pal.hudDim,
+        size: 6,
+        align: "center",
+      });
+    }
+  };
+
   const drawPlayfield = (ctx) => {
     const def = LEVELS[level - 1];
     const pal = def.palette;
@@ -2622,8 +3067,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       text(ctx, flashText, W / 2, BANK_Y + 15, { color: flashColor, size: 7, align: "center" });
     }
 
-    // Stage intro / clear / story card banner.
     if (banner && banner.timer > 0 && state === "playing") {
+      drawClearPrepFx(ctx, pal, banner);
+    }
+    if (hitBeat && state === "playing") {
+      drawHitBeatOverlay(ctx, pal);
+    }
+    if (completeBeat && state === "playing") {
+      drawCompleteBeatOverlay(ctx, pal);
+    }
+
+    // Stage intro / clear / story card banner.
+    if (
+      banner &&
+      banner.timer > 0 &&
+      !(banner.delay > 0) &&
+      state === "playing"
+    ) {
       rect(ctx, 0, 0, W, H, "rgba(4,8,14,0.32)");
       rect(ctx, 18, 60, W - 36, 112, "rgba(5,12,18,0.90)");
       rect(ctx, 18, 60, W - 36, 2, pal.hudAccent);
@@ -2642,11 +3102,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           align: "center",
         });
       }
-      const progress = clamp(banner.timer / Math.max(0.01, banner.duration), 0, 1);
+      const progress = clamp((banner.age || 0) / Math.max(0.01, banner.duration), 0, 1);
       rect(ctx, 66, 146, W - 132, 4, pal.hudLine);
       rect(ctx, 66, 146, Math.round((W - 132) * progress), 4, pal.hudAccent);
       if (banner.skippable) {
-        text(ctx, "A / B / X / D-PAD SKIP", W / 2, 154, { color: pal.hudDim, size: 6, align: "center" });
+        const skipLabel =
+          banner.kind === "clear" ? "A / B SKIP" : "A / B / X / D-PAD SKIP";
+        text(ctx, skipLabel, W / 2, 154, {
+          color: pal.hudDim,
+          size: 6,
+          align: "center",
+        });
       }
     }
 
@@ -2916,7 +3382,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       drawEnding(ctx);
       return;
     }
-    drawPlayfield(ctx);
+    if (hitBeat && shakeTime > 0) {
+      const strength = Math.max(1, Math.round((shakeTime / HIT_STOP_DURATION) * 3));
+      const phase = Math.floor(elapsed * 60);
+      const dx = (phase % 2 === 0 ? 1 : -1) * strength;
+      const dy = (Math.floor(phase / 2) % 2 === 0 ? 1 : -1) * Math.min(2, strength);
+      ctx.save?.();
+      ctx.translate?.(dx, dy);
+      drawPlayfield(ctx);
+      ctx.restore?.();
+    } else {
+      drawPlayfield(ctx);
+    }
   };
 
   const getState = () => {

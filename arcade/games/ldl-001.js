@@ -35,6 +35,20 @@ const LEVELS_COUNT = 6;
 const CHARGE_FILL_TIME = 1.1;
 const CHARGE_MIN = 0.35;
 const CROWN_BONUS = 2000;
+// Dramatic beat timings (seconds). Point beats sit in the 0.8-1.2s readable
+// window, stage/world clear cards in 2.0-3.0s, the final defeat beat in
+// 1.4-2.0s, and the campaign completion card in 2.8-4.0s.
+const POINT_WON_BEAT_TIME = 0.85;
+const POINT_LOST_BEAT_TIME = 1.0;
+const DUEL_LOST_BEAT_TIME = 1.05;
+const DEFEAT_BEAT_TIME = 1.65;
+const CLEAR_STAGE_TIME = 2.35;
+const CLEAR_WORLD_TIME = 2.8;
+const COMPLETE_BEAT_TIME = 3.3;
+const CLEAR_SKIP_DELAY = 0.4;
+const COMPLETE_SKIP_DELAY = 0.8;
+const IMPACT_TIME = 0.55;
+const HITSTOP_TIME = 0.2;
 // Per-game Cycle tuning overrides: enemyHpMul is treated as an aggregate CPU
 // pressure budget (speed / accuracy / reaction / barrier speed), fanned out
 // across stats with caps so higher cycles stay fast but fair.
@@ -74,6 +88,7 @@ const LEVELS = [
     cpuName: "KITE",
     cpuShort: "KITE",
     introStory: "One small barrier. Find the open lane.",
+    clearStory: "KITE yields the rookie court. Lane held.",
     target: 5,
     clearBonus: 300,
     cpuSpeed: 104,
@@ -138,6 +153,7 @@ const LEVELS = [
     cpuName: "VOLT",
     cpuShort: "VOLT",
     introStory: "Two small barriers, live bumpers. Stay charged.",
+    clearStory: "VOLT's bumpers fall silent. Ion League won.",
     target: 6,
     clearBonus: 500,
     cpuSpeed: 146,
@@ -208,6 +224,7 @@ const LEVELS = [
     cpuName: "ACE",
     cpuShort: "ACE",
     introStory: "Champion ACE guards the Solar Crown.",
+    clearStory: "ACE yields the Solar Crown. World 1 cleared.",
     target: 7,
     clearBonus: 800,
     cpuSpeed: 174,
@@ -285,6 +302,7 @@ const LEVELS = [
     cpuName: "HALO",
     cpuShort: "HALO",
     introStory: "The Prism Circuit opens. Halo tests your rhythm.",
+    clearStory: "HALO's rhythm breaks. Prism Gate opens.",
     target: 6,
     clearBonus: 1000,
     cpuSpeed: 152,
@@ -354,6 +372,7 @@ const LEVELS = [
     cpuName: "VESPER",
     cpuShort: "VESPER",
     introStory: "Rival VESPER mirrors every shot. Outlast the duel.",
+    clearStory: "VESPER's mirror shatters. Rival duel won.",
     target: 8,
     clearBonus: 1600,
     cpuSpeed: 166,
@@ -438,6 +457,7 @@ const LEVELS = [
     cpuName: "AURORA",
     cpuShort: "AURORA",
     introStory: "Champion AURORA guards the Prism Crown.",
+    clearStory: "AURORA yields the Prism Crown. Champion!",
     target: 9,
     clearBonus: 2500,
     cpuSpeed: 180,
@@ -793,7 +813,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   let state = "title";
-  let phase = "title"; // title | intro | play | clear
+  // title | intro | play | point | clear | defeat | complete
+  let phase = "title";
   let score = 0;
   let lives = 3;
   let level = 1;
@@ -858,10 +879,42 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let clearTimer = 0;
   let clearTotal = 0;
 
+  // Point / duel-lost beat.
+  let pointTimer = 0;
+  let pointTotal = 0;
+  let pointScorer = "player";
+  let pointAfter = "serve"; // serve | retry
+  let pointTitle = "";
+  let pointLine1 = "";
+  let pointLine2 = "";
+  let pointColor = "#3df2c8";
+
+  // Final match defeat beat (state stays "playing" until it finishes).
+  let defeatTimer = 0;
+  let defeatTotal = 0;
+  let defeatTitle = "";
+  let defeatLine1 = "";
+  let defeatLine2 = "";
+  let defeatColor = "#ff6b8a";
+  let defeatMessage = "";
+
+  // Campaign complete beat (state stays "playing" until it finishes).
+  let completeTimer = 0;
+  let completeTotal = 0;
+  let completeCrownAward = 0;
+
+  // Shared deterministic burst / shake effect at the goal.
+  let impactTimer = 0;
+  let impactTotal = IMPACT_TIME;
+  let impactX = W / 2;
+  let impactY = H / 2;
+  let impactColor = "#ffd166";
+
   let bannerKicker = "";
   let bannerTitle = "";
   let bannerSub = "";
   let bannerSub2 = "";
+  let bannerPrompt = "";
   let bannerColor = "#3df2c8";
 
   let toastText = "";
@@ -917,6 +970,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     toastText = text;
     toastColor = color || "#ffe66d";
     toastTimer = dur;
+  }
+
+  function triggerImpact(x, y, color) {
+    impactX = clamp(x, 4, W - 4);
+    impactY = clamp(y, TOP + 8, BOTTOM - 8);
+    impactColor = color || "#ffd166";
+    impactTotal = IMPACT_TIME;
+    impactTimer = IMPACT_TIME;
   }
 
   function playerPaddleHeight() {
@@ -1026,6 +1087,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     clearTimer = 0;
     clearTotal = 0;
     clearKind = "stage";
+    pointTimer = 0;
+    pointTotal = 0;
+    pointAfter = "serve";
+    defeatTimer = 0;
+    defeatTotal = 0;
+    completeTimer = 0;
+    completeTotal = 0;
+    completeCrownAward = 0;
+    impactTimer = 0;
+    impactTotal = IMPACT_TIME;
     playerScore = 0;
     cpuScore = 0;
     returns = 0;
@@ -1115,6 +1186,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     toastTimer = 0;
 
     bannerColor = cf.palette.accent;
+    bannerPrompt = "GET READY - A SKIPS";
     const cycleTag = cycle > 1 ? `CYCLE ${cycle} - ` : "";
     if (opts.retry) {
       bannerKicker = `${cycleTag}CORE LOST`;
@@ -1234,6 +1306,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     shieldFlash = 0;
     charge = 0;
     chargeFlash = 0;
+    pointTimer = 0;
+    pointTotal = 0;
+    pointAfter = "serve";
+    defeatTimer = 0;
+    defeatTotal = 0;
+    defeatMessage = "";
+    completeTimer = 0;
+    completeTotal = 0;
+    completeCrownAward = 0;
+    impactTimer = 0;
+    impactTotal = IMPACT_TIME;
     if (opts.skipTitle === true) {
       if (cp) {
         restoreFromCheckpoint(cp);
@@ -1258,6 +1341,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       pickups = [];
       introTimer = 0;
       clearTimer = 0;
+      clearTotal = 0;
     }
   }
 
@@ -1265,11 +1349,33 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state === "title") {
       return pendingCheckpoint ? cloneCheckpoint(pendingCheckpoint) : null;
     }
-    if (state === "won" && postWinCheckpoint) {
+    if ((state === "won" || (state === "playing" && phase === "complete")) && postWinCheckpoint) {
       return cloneCheckpoint(postWinCheckpoint);
     }
     if (!hasRun || !stageSnapshot) return null;
     return cloneCheckpoint(stageSnapshot);
+  }
+
+  function startPointBeat(who) {
+    const cf = currentConfig();
+    phase = "point";
+    pointScorer = who;
+    pointAfter = "serve";
+    pointTotal = who === "player" ? POINT_WON_BEAT_TIME : POINT_LOST_BEAT_TIME;
+    pointTimer = pointTotal;
+    pointColor = who === "player" ? cf.palette.player : cf.palette.cpu;
+    if (who === "player") {
+      pointTitle = "POINT WON";
+      pointLine1 = `POINT WON - YOU ${playerScore} / ${cf.cpuShort} ${cpuScore}`;
+      pointLine2 = "GATE BREAKS - KEEP THE PULSE";
+    } else {
+      pointTitle = "POINT LOST";
+      pointLine1 = `CPU SCORES - YOU ${playerScore} / ${cf.cpuShort} ${cpuScore}`;
+      pointLine2 = "POINT LOST - GATE SHUT";
+    }
+    ball.vx = 0;
+    ball.vy = 0;
+    serveTimer = 0;
   }
 
   function handleLevelWin() {
@@ -1278,54 +1384,81 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     score += bonus;
     bonusPoints += bonus;
     stagesCleared += 1;
+    ball.vx = 0;
+    ball.vy = 0;
+    serveTimer = 0;
     if (level >= levels) {
       crownEarned = true;
       const crownAward = Math.round(CROWN_BONUS * tuning.scoreMul);
       score += crownAward;
       writeNextCycleCheckpoint();
-      state = "won";
-      message =
-        cycle > 1
-          ? `${ENDING_MESSAGE} Cycle ${cycle} cleared; Cycle ${nextCycle(cycle)} awaits.`
-          : ENDING_MESSAGE;
+      // Hold on a victory cascade + completion card before state = "won".
+      phase = "complete";
+      completeTotal = COMPLETE_BEAT_TIME;
+      completeTimer = completeTotal;
+      completeCrownAward = crownAward;
+      impactColor = cf.palette.accent;
       return;
     }
     phase = "clear";
     if (level === 3) {
       clearKind = "world";
-      clearTotal = 3.2;
+      clearTotal = CLEAR_WORLD_TIME;
       clearTimer = clearTotal;
       bannerKicker = cycle > 1 ? `CYCLE ${cycle} - WORLD 1 CLEAR` : "WORLD 1 CLEAR";
       bannerTitle = "SOLAR CROWN";
-      bannerSub = `+${bonus} CLEAR BONUS - ACE YIELDS`;
+      bannerSub = `ACE YIELDED ${playerScore}-${cpuScore} - +${bonus} BONUS`;
       bannerSub2 = "WORLD 2: PRISM CIRCUIT AWAITS";
+      bannerPrompt = "PRESS A / B TO CONTINUE";
       bannerColor = "#ffd166";
       message = WORLD1_CLEAR_MESSAGE;
       return;
     }
     clearKind = "stage";
-    clearTotal = 1.7;
+    clearTotal = CLEAR_STAGE_TIME;
     clearTimer = clearTotal;
-    bannerKicker =
-      cycle > 1
-        ? `CYCLE ${cycle} - W${cf.world}-${cf.stage} CLEAR`
-        : `WORLD ${cf.world} - STAGE ${cf.stage} CLEAR`;
+    bannerKicker = "STAGE CLEAR - DUEL WON";
     bannerTitle = cf.name;
-    bannerSub = `+${bonus} CLEAR BONUS`;
-    bannerSub2 = `NEXT - ${LEVELS[level].short} ${LEVELS[level].stageName}`;
+    bannerSub = `VS ${cf.cpuName}: ${playerScore}-${cpuScore} - +${bonus} BONUS`;
+    bannerSub2 = cf.clearStory || `NEXT - ${LEVELS[level].short} ${LEVELS[level].stageName}`;
+    bannerPrompt = `A/B SKIP - NEXT: ${LEVELS[level].stageName}`;
     bannerColor = cf.palette.accent;
   }
 
   function handleLevelLoss() {
     const cf = currentConfig();
+    ball.vx = 0;
+    ball.vy = 0;
+    serveTimer = 0;
     if (lives <= 1) {
       lives = 0;
-      state = "over";
-      message = `Retry cores depleted. ${cf.cpuName} claims the ${cf.name}.`;
+      // Final match defeat: hold a defeat beat before the result overlay.
+      phase = "defeat";
+      defeatTotal = DEFEAT_BEAT_TIME;
+      defeatTimer = defeatTotal;
+      defeatColor = cf.palette.cpu;
+      defeatTitle = "MATCH LOST";
+      if (level >= levels) {
+        defeatLine1 = `MATCH LOST - ${cf.cpuName} TAKES THE CROWN`;
+        defeatLine2 = `Retry cores shattered. ${cf.cpuName} seals the prize.`;
+      } else {
+        defeatLine1 = `MATCH LOST - ${cf.cpuName} CLAIMS ${cf.name}`;
+        defeatLine2 = "Retry cores depleted. The circuit falls dark.";
+      }
+      defeatMessage = `Retry cores depleted. ${cf.cpuName} claims the ${cf.name}.`;
       return;
     }
     lives -= 1;
-    startLevel(level, { retry: true });
+    // Duel lost with retry cores left: callout beat, then the retry intro.
+    phase = "point";
+    pointScorer = "cpu";
+    pointAfter = "retry";
+    pointTotal = DUEL_LOST_BEAT_TIME;
+    pointTimer = pointTotal;
+    pointColor = cf.palette.cpu;
+    pointTitle = "DUEL LOST";
+    pointLine1 = `DUEL LOST - ${cf.cpuName} TAKES THE ROUND ${playerScore}-${cpuScore}`;
+    pointLine2 = `CORE LOST - ${lives} ${lives === 1 ? "CORE" : "CORES"} LEFT`;
   }
 
   function applyPhase(phaseDef, cf) {
@@ -1357,7 +1490,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   }
 
-  function awardPoint(who) {
+  function awardPoint(who, impactAtX, impactAtY) {
     const cf = currentConfig();
     if (who === "player") {
       playerScore += 1;
@@ -1366,6 +1499,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     } else {
       cpuScore += 1;
     }
+    triggerImpact(
+      impactAtX,
+      impactAtY,
+      who === "player" ? cf.palette.player : cf.palette.cpu
+    );
     if (playerScore >= cf.target) {
       handleLevelWin();
       return;
@@ -1374,7 +1512,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       handleLevelLoss();
       return;
     }
-    prepareServe(who === "player" ? -1 : 1);
+    // Always show a readable point beat before the next serve.
+    startPointBeat(who);
   }
 
   function returnFromPlayer(boosted, viaTwin = false) {
@@ -1935,9 +2074,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     // Goals.
     if (ball.x < -8) {
-      awardPoint("player");
+      awardPoint("player", 4, clamp(ball.y, TOP + 8, BOTTOM - 8));
     } else if (ball.x > W + 8) {
-      awardPoint("cpu");
+      awardPoint("cpu", W - 4, clamp(ball.y, TOP + 8, BOTTOM - 8));
     }
   }
 
@@ -1961,6 +2100,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return;
     }
     if (state !== "playing") return;
+    impactTimer = Math.max(0, impactTimer - step);
     if (phase === "intro") {
       animTime += step;
       runTime += step;
@@ -1980,12 +2120,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       return;
     }
+    if (phase === "point") {
+      animTime += step;
+      runTime += step;
+      pointTimer -= step;
+      if (pointTimer <= 0) {
+        pointTimer = 0;
+        if (pointAfter === "retry") {
+          startLevel(level, { retry: true });
+        } else {
+          phase = "play";
+          prepareServe(pointScorer === "player" ? -1 : 1);
+        }
+      }
+      return;
+    }
     if (phase === "clear") {
       animTime += step;
       runTime += step;
       clearTimer -= step;
+      const elapsed = clearTotal - clearTimer;
       const skip =
-        clearTimer < clearTotal - 0.25 &&
+        elapsed >= CLEAR_SKIP_DELAY &&
         (hitBit(input, BUTTON_BITS.A) ||
           hitBit(input, BUTTON_BITS.B) ||
           hitBit(input, BUTTON_BITS.X));
@@ -1993,6 +2149,35 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         clearTimer = 0;
         message = "";
         startLevel(level + 1);
+      }
+      return;
+    }
+    if (phase === "defeat") {
+      animTime += step;
+      runTime += step;
+      defeatTimer -= step;
+      if (defeatTimer <= 0) {
+        defeatTimer = 0;
+        state = "over";
+        message = defeatMessage;
+      }
+      return;
+    }
+    if (phase === "complete") {
+      animTime += step;
+      runTime += step;
+      completeTimer -= step;
+      const elapsed = completeTotal - completeTimer;
+      const skip =
+        elapsed >= COMPLETE_SKIP_DELAY &&
+        (hitBit(input, BUTTON_BITS.A) || hitBit(input, BUTTON_BITS.B));
+      if (completeTimer <= 0 || skip) {
+        completeTimer = 0;
+        message =
+          cycle > 1
+            ? `${ENDING_MESSAGE} Cycle ${cycle} cleared; Cycle ${nextCycle(cycle)} awaits.`
+            : ENDING_MESSAGE;
+        state = "won";
       }
       return;
     }
@@ -2659,7 +2844,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     pixelText(ctx, bannerTitle, W / 2, y + 24, 2, [bannerColor], "#02050a");
     txt(ctx, bannerSub, W / 2, y + 45, "#d7e3ff", 8, "center");
     txt(ctx, bannerSub2, W / 2, y + 58, bannerColor, 8, "center");
-    const prompt = phase === "intro" ? "GET READY - A SKIPS" : "NEXT STAGE LOADING";
+    const prompt =
+      bannerPrompt || (phase === "intro" ? "GET READY - A SKIPS" : "NEXT STAGE LOADING");
     txt(ctx, prompt, W / 2, y + 73, p.accent, 8, "center");
   }
 
@@ -2685,7 +2871,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const blink = Math.floor(animTime * 2.4) % 2 === 0;
     txt(
       ctx,
-      "PRESS A / START TO CONTINUE",
+      "PRESS A / B TO CONTINUE",
       W / 2,
       176,
       blink ? "#ffe66d" : "#9ff3e4",
@@ -2763,6 +2949,187 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     txt(ctx, "PULSE COURT", W / 2, 190, "#4e6a94", 8, "center");
   }
 
+  function impactShake() {
+    if (impactTimer <= 0) return { x: 0, y: 0 };
+    const elapsed = impactTotal - impactTimer;
+    if (elapsed >= HITSTOP_TIME) return { x: 0, y: 0 };
+    const amp = Math.max(1, Math.ceil((1 - elapsed / HITSTOP_TIME) * 3));
+    return {
+      x: Math.round(Math.sin(animTime * 95) * amp),
+      y: Math.round(Math.cos(animTime * 71) * amp),
+    };
+  }
+
+  function renderImpact(ctx, cf) {
+    if (impactTimer <= 0) return;
+    const p = cf.palette;
+    const elapsed = impactTotal - impactTimer;
+    const prog = clamp(elapsed / impactTotal, 0, 1);
+    // Hit-stop flash over the court for the first ~0.2s.
+    if (elapsed < HITSTOP_TIME) {
+      const a = (1 - elapsed / HITSTOP_TIME) * 0.5;
+      ctx.fillStyle = `rgba(255,250,225,${a.toFixed(3)})`;
+      ctx.fillRect(0, TOP, W, BOTTOM - TOP);
+    }
+    // Expanding pixel shock rings at the goal / paddle impact.
+    const rad = Math.round(6 + prog * 34);
+    r(ctx, impactX - rad, impactY - 1, rad * 2, 2, impactColor);
+    r(ctx, impactX - 1, impactY - rad, 2, rad * 2, impactColor);
+    if (prog < 0.8) {
+      const rad2 = Math.max(2, Math.round(rad * 0.55));
+      r(ctx, impactX - rad2, impactY - 1, rad2 * 2, 2, p.ballWhite);
+      r(ctx, impactX - 1, impactY - rad2, 2, rad2 * 2, p.ballWhite);
+    }
+    // Deterministic ball-shard burst.
+    for (let i = 0; i < 10; i += 1) {
+      const ang = i * ((Math.PI * 2) / 10) + 0.35;
+      const spd = 26 + (i % 3) * 14;
+      const fx = Math.round(impactX + Math.cos(ang) * spd * elapsed);
+      const fy = Math.round(
+        impactY + Math.sin(ang) * spd * elapsed + 18 * elapsed * elapsed
+      );
+      const s = i % 2 === 0 ? 3 : 2;
+      const col = i % 3 === 0 ? p.ballCore : i % 3 === 1 ? p.ballWhite : impactColor;
+      r(ctx, fx - s / 2, fy - s / 2, s, s, col);
+    }
+    if (prog < 0.5) {
+      const cr = Math.round(4 * (1 - prog * 2)) + 2;
+      r(ctx, impactX - cr, impactY - cr, cr * 2, cr * 2, p.ballWhite);
+    }
+  }
+
+  function renderPointBeat(ctx) {
+    const cf = currentConfig();
+    const p = cf.palette;
+    const x = 24;
+    const y = 84;
+    const w = 272;
+    const h = 84;
+    r(ctx, x - 2, y - 2, w + 4, h + 4, "#02050a");
+    r(ctx, x, y, w, h, "#060a14");
+    r(ctx, x, y, w, 1, pointColor);
+    r(ctx, x, y + h - 1, w, 1, pointColor);
+    r(ctx, x, y, 1, h, pointColor);
+    r(ctx, x + w - 1, y, 1, h, pointColor);
+    pixelText(ctx, pointTitle, W / 2, y + 11, 2, [pointColor], "#02050a");
+    txt(ctx, pointLine1, W / 2, y + 35, "#d7e3ff", 8, "center");
+    txt(ctx, pointLine2, W / 2, y + 50, pointColor, 8, "center");
+    r(ctx, x + 14, y + 68, w - 28, 5, p.hudLine);
+    const frac = clamp(pointTimer / Math.max(0.001, pointTotal), 0, 1);
+    r(
+      ctx,
+      x + 15,
+      y + 69,
+      Math.max(1, Math.round((w - 30) * frac)),
+      3,
+      pointColor
+    );
+  }
+
+  function renderDefeatBeat(ctx) {
+    const cf = currentConfig();
+    const p = cf.palette;
+    const x = 18;
+    const y = 80;
+    const w = 284;
+    const h = 94;
+    r(ctx, x - 2, y - 2, w + 4, h + 4, "#02050a");
+    r(ctx, x, y, w, h, "#060a14");
+    r(ctx, x, y, w, 1, defeatColor);
+    r(ctx, x, y + h - 1, w, 1, defeatColor);
+    r(ctx, x, y, 1, h, defeatColor);
+    r(ctx, x + w - 1, y, 1, h, defeatColor);
+    pixelText(ctx, defeatTitle, W / 2, y + 10, 2, [defeatColor], "#02050a");
+    txt(ctx, defeatLine1, W / 2, y + 34, "#d7e3ff", 8, "center");
+    txt(ctx, defeatLine2, W / 2, y + 48, "#9fb7d9", 8, "center");
+    r(ctx, x + 16, y + 65, w - 32, 5, p.hudLine);
+    const frac = clamp(defeatTimer / Math.max(0.001, defeatTotal), 0, 1);
+    r(ctx, x + 17, y + 66, Math.max(1, Math.round((w - 34) * frac)), 3, defeatColor);
+    txt(ctx, "CORE SIGNAL LOST - RALLY ENDS", W / 2, y + 76, p.accent, 8, "center");
+  }
+
+  function renderCompleteCard(ctx) {
+    const cf = currentConfig();
+    const p = cf.palette;
+    const elapsed = completeTotal - completeTimer;
+    const nextC = nextCycle(cycle);
+    r(ctx, 0, 0, W, H, "#04070f");
+    r(ctx, 0, 0, W, 2, "#5a3a10");
+    r(ctx, 0, H - 2, W, 2, "#5a3a10");
+    r(ctx, 0, 0, 2, H, "#5a3a10");
+    r(ctx, W - 2, 0, 2, H, "#5a3a10");
+    // Deterministic victory cascade.
+    for (let i = 0; i < 48; i += 1) {
+      const spd = 22 + (i % 6) * 13;
+      const cx = (i * 53 + 17) % W;
+      const cy = Math.floor((elapsed * spd + i * 31) % (H + 12)) - 6;
+      const col =
+        i % 4 === 0 ? "#ffd166" : i % 4 === 1 ? "#e879f9" : i % 4 === 2 ? "#3df2c8" : "#7ce9ff";
+      const sz = i % 7 === 0 ? 3 : 2;
+      r(ctx, cx, cy, sz, sz, col);
+    }
+    r(ctx, 14, 24, 292, 192, "#060a14");
+    r(ctx, 14, 24, 292, 2, "#ffd166");
+    r(ctx, 14, 214, 292, 2, "#e879f9");
+    r(ctx, 14, 24, 2, 192, "#ffd166");
+    r(ctx, 304, 24, 2, 192, "#e879f9");
+    txt(ctx, "WORLD 2 CLEAR - PRISM CROWN CLAIMED", W / 2, 31, "#7ce9ff", 8, "center");
+    pixelText(
+      ctx,
+      "PRISM CROWN",
+      W / 2,
+      47,
+      2,
+      ["#ffd166", "#ffe66d", "#ffd166", "#e879f9", "#e879f9", "#b388ff", "#b388ff"],
+      "#02050a"
+    );
+    txt(ctx, "AURORA yields the Prism Crown. The Prism Circuit", W / 2, 79, "#d7e3ff", 8, "center");
+    txt(ctx, "salutes its champion. A signal calls past the Meridian...", W / 2, 91, "#9fb7d9", 8, "center");
+    r(ctx, 28, 107, 264, 54, "#0a1020");
+    r(ctx, 28, 107, 264, 1, p.hudLine);
+    r(ctx, 28, 160, 264, 1, p.hudLine);
+    txt(
+      ctx,
+      `SCORE ${Math.floor(score)} - STAGES ${stagesCleared}/${levels}`,
+      W / 2,
+      113,
+      "#ffe66d",
+      8,
+      "center"
+    );
+    txt(
+      ctx,
+      `PICKUPS ${pickupsCollected} - BONUS ${bonusPoints}`,
+      W / 2,
+      127,
+      "#d7e3ff",
+      8,
+      "center"
+    );
+    txt(ctx, `CROWN REWARD +${completeCrownAward}`, W / 2, 141, "#e879f9", 8, "center");
+    txt(
+      ctx,
+      `CYCLE ${cycle} CLEAR - NEXT: CYCLE ${nextC}`,
+      W / 2,
+      170,
+      "#3df2c8",
+      10,
+      "center"
+    );
+    if (elapsed >= COMPLETE_SKIP_DELAY) {
+      const blink = Math.floor(animTime * 2.4) % 2 === 0;
+      txt(ctx, "PRESS A / B TO CONTINUE", W / 2, 189, blink ? "#ffe66d" : "#9ff3e4", 8, "center");
+    } else {
+      txt(ctx, "CROWN SECURED - EPILOGUE", W / 2, 189, "#4e6a94", 8, "center");
+    }
+    txt(ctx, "PULSE COURT", W / 2, 203, "#4e6a94", 8, "center");
+    if (elapsed < HITSTOP_TIME) {
+      const a = (1 - elapsed / HITSTOP_TIME) * 0.45;
+      ctx.fillStyle = `rgba(255,230,109,${a.toFixed(3)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+  }
+
   function renderToast(ctx) {
     if (toastTimer <= 0 || !toastText) return;
     const tw = Math.max(60, Math.round(toastText.length * 5.2 + 16));
@@ -2780,17 +3147,37 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       renderTitle(ctx);
       return;
     }
+    const cf = currentConfig();
+    const shake = impactShake();
+    const canShake =
+      (shake.x !== 0 || shake.y !== 0) &&
+      typeof ctx.save === "function" &&
+      typeof ctx.translate === "function" &&
+      typeof ctx.restore === "function";
+    if (canShake) {
+      r(ctx, 0, 0, W, H, "#04070f");
+      ctx.save();
+      ctx.translate(shake.x, shake.y);
+    }
     renderCourt(ctx);
     renderHud(ctx);
+    if (canShake) ctx.restore();
     if (state === "won" || state === "over") {
       renderEndPanel(ctx);
       return;
     }
-    if (phase === "clear" && clearKind === "world") {
+    if (phase === "point") {
+      renderPointBeat(ctx);
+    } else if (phase === "defeat") {
+      renderDefeatBeat(ctx);
+    } else if (phase === "complete") {
+      renderCompleteCard(ctx);
+    } else if (phase === "clear" && clearKind === "world") {
       renderWorldClearCard(ctx);
     } else if (phase === "intro" || phase === "clear") {
       renderBanner(ctx);
     }
+    renderImpact(ctx, cf);
     renderToast(ctx);
   }
 
@@ -2803,7 +3190,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state === "over") return `${cyclePrefix}CORES DEPLETED`;
     const cf = currentConfig();
     if (phase === "intro") return `${cyclePrefix}W${cf.world}-${cf.stage} ${cf.short} READY`;
+    if (phase === "point") return `${cyclePrefix}${pointTitle}`;
     if (phase === "clear") return `${cyclePrefix}W${cf.world}-${cf.stage} ${cf.short} CLEAR`;
+    if (phase === "defeat") return `${cyclePrefix}MATCH LOST`;
+    if (phase === "complete") return `${cyclePrefix}PRISM CROWN`;
     return `${cyclePrefix}W${cf.world}-${cf.stage} ${cf.short} ${playerScore}-${cpuScore}`;
   }
 

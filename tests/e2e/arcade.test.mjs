@@ -38,6 +38,9 @@ import {
 
 const ALL_BUTTONS = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y", "START", "SELECT"];
 const MOBILE_PAD_SUPPORTED = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y", "START"];
+const ALPHA_GAME_IDS = [...ARCADE_GAME_IDS].sort((a, b) =>
+  ARCADE_GAMES[a].title.localeCompare(ARCADE_GAMES[b].title, "en", { sensitivity: "base" }),
+);
 const MOBILE_PAD_DIRECTIONS = ["UP", "DOWN", "LEFT", "RIGHT"];
 const STORAGE_KEYS = {
   favorites: "lodalite.arcade.v1.favorites",
@@ -969,8 +972,8 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
   assert.equal(info.covers.length, 20, "library should render 20 cartridge tiles");
   assert.deepEqual(
     info.covers.map((cover) => cover.id),
-    [...ARCADE_GAME_IDS],
-    "cartridges should render in LDL-001..LDL-020 order",
+    ALPHA_GAME_IDS,
+    "cartridges should render in alphabetical title order",
   );
   for (const cover of info.covers) {
     const meta = ARCADE_GAMES[cover.id];
@@ -1890,10 +1893,14 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   await quickTapButton(controller, cdp, "Y");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "favorites");
   await quickTapButton(controller, cdp, "#home-btn");
-  await waitArcade(page, () => {
-    const s = window.__ARCADE_TEST__.getState();
-    return s.libraryView === "all" && s.selectedId === "ldl-001";
-  });
+  await waitArcade(
+    page,
+    (id) => {
+      const s = window.__ARCADE_TEST__.getState();
+      return s.libraryView === "all" && s.selectedId === id;
+    },
+    ALPHA_GAME_IDS[0],
+  );
   await assertControllerProfile(controller, "arcade-library");
 
   // Entire sequence reused one display WebSocket and one session creation.
@@ -2160,26 +2167,28 @@ test("arcade library controller: D-pad/A/X/Y/START/B, favorites/recent filter an
 
   let state = await arcadeState(page);
   assert.equal(state.selectedId, "ldl-001");
-  assert.equal(state.selectedIndex, 0);
+  assert.equal(state.selectedIndex, ALPHA_GAME_IDS.indexOf("ldl-001"));
   const cols = state.library.columns || 5;
-  const ids = [...ARCADE_GAME_IDS];
+  const ids = ALPHA_GAME_IDS;
+  const startIdx = ids.indexOf("ldl-001");
+  const rightId = ids[startIdx + 1];
 
   // D-pad navigation updates the highlighted tile (no detail panel).
   await quickTapButton(controller, cdp, "RIGHT");
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-002");
-  assert.equal((await page.locator(".game-tile.selected").getAttribute("data-game-id")), "ldl-002");
+  await waitArcade(page, (id) => window.__ARCADE_TEST__.getState().selectedId === id, rightId);
+  assert.equal((await page.locator(".game-tile.selected").getAttribute("data-game-id")), rightId);
   assert.equal(
-    (await page.locator('.game-tile[data-game-id="ldl-002"] .tile-title').textContent()).trim(),
-    "Crystal Cascade",
+    (await page.locator(`.game-tile[data-game-id="${rightId}"] .tile-title`).textContent()).trim(),
+    ARCADE_GAMES[rightId].title,
   );
   assert.equal(await page.locator("#library-detail").count(), 0);
 
-  const downId = ids[Math.min(ids.length - 1, 1 + cols)];
-  await quickTapButton(controller, cdp, "DOWN");
-  await waitArcade(page, (id) => window.__ARCADE_TEST__.getState().selectedId === id, downId);
-  await quickTapButton(controller, cdp, "UP");
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-002");
   await quickTapButton(controller, cdp, "LEFT");
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-001");
+  const upId = ids[Math.max(0, startIdx - cols)];
+  await quickTapButton(controller, cdp, "UP");
+  await waitArcade(page, (id) => window.__ARCADE_TEST__.getState().selectedId === id, upId);
+  await quickTapButton(controller, cdp, "DOWN");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-001");
 
   // X toggles favorite for selected tile.
@@ -2214,10 +2223,10 @@ test("arcade library controller: D-pad/A/X/Y/START/B, favorites/recent filter an
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "favorites");
   state = await arcadeState(page);
   assert.deepEqual(state.favorites, ["ldl-001", "ldl-004"]);
-  assert.deepEqual(state.library.visibleIds, ["ldl-001", "ldl-004"]);
+  assert.deepEqual(state.library.visibleIds, ["ldl-004", "ldl-001"]);
   assert.deepEqual(
     await page.locator(".game-tile").evaluateAll((els) => els.map((el) => el.dataset.gameId)),
-    ["ldl-001", "ldl-004"],
+    ["ldl-004", "ldl-001"],
   );
   assert.equal(await page.locator('[data-library-view="favorites"]').getAttribute("aria-selected"), "true");
 
@@ -2299,7 +2308,7 @@ test("arcade library controller: D-pad/A/X/Y/START/B, favorites/recent filter an
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "favorites");
   assert.deepEqual(
     await page.locator(".game-tile").evaluateAll((els) => els.map((el) => el.dataset.gameId)),
-    ["ldl-001", "ldl-004"],
+    ["ldl-004", "ldl-001"],
   );
   const tabCounts = await page.locator("#library-tabs .tab-count").allTextContents();
   assert.deepEqual(tabCounts.map((v) => v.trim()), ["20", "2", "2"]);
@@ -2870,16 +2879,18 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows sele
   await waitArcadeLibrary(page);
   state = await arcadeState(page);
   const cols = state.library.columns || 5;
-  const downId = ARCADE_GAME_IDS[Math.min(19, cols)];
+  const startIdx = ALPHA_GAME_IDS.indexOf("ldl-001");
+  const rightId = ALPHA_GAME_IDS[startIdx + 1];
+  const upId = ALPHA_GAME_IDS[Math.max(0, startIdx - cols)];
 
   // Arrows drive library D-pad navigation.
   await page.keyboard.press("ArrowRight");
-  await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-002");
+  await waitArcade(page, (id) => window.__ARCADE_TEST__.getState().selectedId === id, rightId);
   await page.keyboard.press("ArrowLeft");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-001");
-  await page.keyboard.press("ArrowDown");
-  await waitArcade(page, (id) => window.__ARCADE_TEST__.getState().selectedId === id, downId);
   await page.keyboard.press("ArrowUp");
+  await waitArcade(page, (id) => window.__ARCADE_TEST__.getState().selectedId === id, upId);
+  await page.keyboard.press("ArrowDown");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().selectedId === "ldl-001");
 
   // X toggles favorite on the selected tile; pressing it again clears it.
@@ -2894,19 +2905,21 @@ test("arcade deep link and keyboard fallback: ?game=ldl-001&seed=42, arrows sele
   await page.keyboard.press("b");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().libraryView === "all");
 
-  // Space = A launches the selected tile, then confirms its title screen.
+  // Returning from the empty favorites view selects the first alphabetical
+  // cartridge. Space = A launches it, then confirms its title screen.
+  const firstAlpha = ALPHA_GAME_IDS[0];
   await page.keyboard.press("Space");
-  await waitGameOpen(page, "ldl-001");
-  await waitGameTitle(page, "ldl-001");
+  await waitGameOpen(page, firstAlpha);
+  await waitGameTitle(page, firstAlpha);
   await page.keyboard.press("Space");
-  await waitGamePlaying(page, "ldl-001");
+  await waitGamePlaying(page, firstAlpha);
   await page.keyboard.press("h");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
 
   // Enter launches the selected tile (title screen), then H returns.
   await page.keyboard.press("Enter");
-  await waitGameOpen(page, "ldl-001");
-  await waitGameTitle(page, "ldl-001");
+  await waitGameOpen(page, firstAlpha);
+  await waitGameTitle(page, firstAlpha);
   await page.keyboard.press("h");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().view === "library");
 

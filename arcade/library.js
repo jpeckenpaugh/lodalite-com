@@ -21,6 +21,22 @@ const VIEW_LABELS = Object.freeze({
   recent: "Recently Played",
 });
 
+// Main library and favorites display alphabetically by cartridge title.
+// Recently Played keeps newest-first ordering.
+const ALPHA_GAME_IDS = Object.freeze(
+  [...ARCADE_GAME_IDS].sort((a, b) =>
+    String(ARCADE_GAMES[a]?.title || a).localeCompare(
+      String(ARCADE_GAMES[b]?.title || b),
+      "en",
+      { sensitivity: "base" },
+    ),
+  ),
+);
+
+export function alphabeticalGameIds() {
+  return [...ALPHA_GAME_IDS];
+}
+
 function escapeHtml(value) {
   return String(value ?? "")
     .replaceAll("&", "&amp;")
@@ -73,10 +89,15 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
     return typeof id === "string" && Object.prototype.hasOwnProperty.call(ARCADE_GAMES, id);
   }
 
+  function sortAlpha(ids) {
+    const rank = new Map(ALPHA_GAME_IDS.map((id, index) => [id, index]));
+    return [...ids].sort((a, b) => (rank.get(a) ?? 999) - (rank.get(b) ?? 999));
+  }
+
   function visibleIds() {
-    if (view === "favorites") return favorites.filter(isGameId);
+    if (view === "favorites") return sortAlpha(favorites.filter(isGameId));
     if (view === "recent") return recent.filter(isGameId);
-    return [...ARCADE_GAME_IDS];
+    return [...ALPHA_GAME_IDS];
   }
 
   function getColumns() {

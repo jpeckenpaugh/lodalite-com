@@ -56,7 +56,15 @@ const STING_RADIUS = 46;
 const STING_DAMAGE = 2;
 const STING_VISUAL = 0.35;
 const DEFAULT_INTRO_TIME = 2.4;
-const WORLD1_CLEAR_TIME = 4.5;
+const WORLD1_CLEAR_TIME = 3.2;
+const STAGE_CLEAR_TIME = 2.4;
+const CAMPAIGN_CLEAR_TIME = 3.5;
+const CLEAR_SKIP_DELAY = 0.4;
+const CAMPAIGN_SKIP_DELAY = 0.8;
+const LIFE_LOST_TIME = 0.85;
+const DEFEAT_BEAT_TIME = 1.7;
+const HIT_STOP_TIME = 0.18;
+const SHAKE_TIME = 0.3;
 const SPITTER_KINDS = new Set(["beetle", "shield", "weaver"]);
 
 const WORLD1_CLEAR_TEXT =
@@ -68,6 +76,22 @@ const ENDING_TEXT =
   "The Cryo Matriarch shatters and the glass hive falls dark. Stingwing " +
   "Squadron claims the Cryo Crown, and the frozen Comb warms with new " +
   "starlight — yet a deeper signal echoes beyond the sector.";
+
+function wrapLines(str, maxChars = 42) {
+  const words = String(str || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = "";
+  for (const w of words) {
+    if (!line) line = w;
+    else if ((line + " " + w).length <= maxChars) line += " " + w;
+    else {
+      lines.push(line);
+      line = w;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
 
 const ENEMY_DEFS = {
   hornet: {
@@ -577,6 +601,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let levelClearBonus = 0;
   let levelClearFinal = false;
   let worldClearTimer = 0;
+  let campaignClearTimer = 0;
+  let clearOrigin = null;
+  let playerBeat = null;
   let pendingWaveIndex = 0;
   let pendingNextLevel = 1;
   let bannerTimer = 0;
@@ -721,6 +748,94 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     floaters.push({ x, y, label, color, life: 0.85 });
   };
 
+  const startPlayerHitBeat = ({ final, cause, callout, explain }) => {
+    const px = player.x;
+    const py = player.y - 2;
+    // Visible shards, flash and shockwave before the wreck settles.
+    spawnExplosion(px, py, "#7fe3ff", final ? 26 : 16, final ? 120 : 95);
+    spawnExplosion(px, py, "#ffe27a", final ? 12 : 6, 90);
+    spawnExplosion(px, py, final ? "#ff8a9a" : "#ffffff", final ? 10 : 5, 105);
+    spawnRing(px, py, final ? "#ffb8c8" : "#bfeaff", final ? 22 : 16, final ? 100 : 78);
+    spawnRing(px, py, "#ffe27a", final ? 12 : 8, final ? 62 : 48);
+    playerBeat = {
+      final: !!final,
+      timer: final ? DEFEAT_BEAT_TIME : LIFE_LOST_TIME,
+      dur: final ? DEFEAT_BEAT_TIME : LIFE_LOST_TIME,
+      hitStop: HIT_STOP_TIME,
+      shakeTimer: SHAKE_TIME,
+      flash: 0.22,
+      emberTimer: 0.1,
+      x: px,
+      y: py,
+      cause: cause || "HULL BREACH",
+      callout,
+      explainLines: explain ? wrapLines(explain, 44) : [],
+    };
+    invuln = 0;
+    stagePhase = final ? "defeat" : "dying";
+    message = final ? explain || callout || "Stingwing down." : `${callout} · ${cause || "HULL BREACH"}`;
+  };
+
+  const triggerDefeat = (cause, explain) => {
+    if (state !== "playing" || playerBeat) return;
+    lives = 0;
+    startPlayerHitBeat({
+      final: true,
+      cause,
+      callout: "STINGWING DOWN",
+      explain,
+    });
+  };
+
+  const updatePlayerBeat = (dt) => {
+    const b = playerBeat;
+    if (!b) return;
+    if (b.hitStop > 0) b.hitStop = Math.max(0, b.hitStop - dt);
+    if (b.shakeTimer > 0) b.shakeTimer = Math.max(0, b.shakeTimer - dt);
+    if (b.flash > 0) b.flash = Math.max(0, b.flash - dt);
+    b.timer -= dt;
+    if (b.final) {
+      b.emberTimer -= dt;
+      if (b.emberTimer <= 0 && b.timer > 0.1) {
+        b.emberTimer = 0.14;
+        spawnExplosion(
+          clamp(b.x + (rng.next() - 0.5) * 34, 10, W - 10),
+          clamp(b.y + (rng.next() - 0.5) * 22, 24, H - 12),
+          rng.chance(0.5) ? "#ff9b4a" : "#bff4ff",
+          3,
+          58,
+        );
+      }
+    }
+    if (b.timer > 0) return;
+    b.timer = 0;
+    playerBeat = null;
+    if (b.final) {
+      stagePhase = "over";
+      state = "over";
+      message = b.explainLines.length ? b.explainLines.join(" ") : b.cause;
+      return;
+    }
+    stagePhase = "combat";
+    invuln = INVULN_TIME;
+    spawnRing(player.x, player.y - 2, "#bfeaff", 14, 62);
+    message = `${levelDef.name} — hull rebuilt, hold the line.`;
+  };
+
+  const updateClearCascade = (dt) => {
+    if (!clearOrigin) return;
+    clearOrigin.t = (clearOrigin.t || 0) + dt;
+    clearOrigin.cascadeTimer = (clearOrigin.cascadeTimer ?? 0) - dt;
+    if (clearOrigin.cascadeTimer <= 0 && clearOrigin.t < (clearOrigin.cascadeMax || 0.95)) {
+      clearOrigin.cascadeTimer = 0.11;
+      const ox = clamp(clearOrigin.x + (rng.next() - 0.5) * 78, 18, W - 18);
+      const oy = clamp(clearOrigin.y + (rng.next() - 0.5) * 46, 26, 164);
+      const col = rng.chance(0.5) ? clearOrigin.color : clearOrigin.color2;
+      spawnExplosion(ox, oy, col, 6, 88);
+      if (rng.chance(0.4)) spawnRing(ox, oy, clearOrigin.color2, 9, 58);
+    }
+  };
+
   const applyPickup = (type) => {
     const pu = POWERUPS[type];
     if (!pu) return;
@@ -768,8 +883,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   };
 
-  const hurtPlayer = () => {
+  const hurtPlayer = (cause = "HULL BREACH") => {
     if (state !== "playing" || invuln > 0) return false;
+    if (playerBeat || stagePhase !== "combat") return false;
     if (shieldTimer > 0) {
       shieldCharges = Math.max(0, shieldCharges - 1);
       invuln = Math.max(invuln, 0.8);
@@ -782,18 +898,30 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       return true;
     }
-    lives -= 1;
-    invuln = INVULN_TIME;
-    spawnExplosion(player.x, player.y - 6, "#7fe3ff", 14, 90);
-    addFloater(player.x, player.y - 24, lives > 0 ? "HIT!" : "DOWN", "#ff8a8a");
-    if (lives <= 0) {
-      lives = 0;
-      state = "over";
-      message = levelDef.world === 2
-        ? "The Cryo brood overwhelms Stingwing Squadron."
+    lives = Math.max(0, lives - 1);
+    const final = lives <= 0;
+    const remaining = lives;
+    const causeLabel = String(cause || "HULL BREACH").toUpperCase();
+    if (final) {
+      const explain = levelDef.world === 2
+        ? `The Cryo brood tears the hull apart — ${causeLabel.toLowerCase()}. The glass hive holds, for now.`
         : levelIndex === 2
-          ? "The Queen's brood overwhelms Stingwing Squadron."
-          : "Stingwing Squadron is lost — the Hive advances.";
+          ? `The Queen's brood tears the hull apart — ${causeLabel.toLowerCase()}. The Nest holds, for now.`
+          : `The Hive tears the hull apart — ${causeLabel.toLowerCase()}. The Outer Drift falls dark.`;
+      startPlayerHitBeat({
+        final: true,
+        cause: causeLabel,
+        callout: "STINGWING DOWN",
+        explain,
+      });
+    } else {
+      startPlayerHitBeat({
+        final: false,
+        cause: causeLabel,
+        callout: `SHIP LOST — ${remaining} ${remaining === 1 ? "LIFE" : "LIVES"} LEFT`,
+        explain: "",
+      });
+      addFloater(player.x, player.y - 34, `-1 LIFE`, "#ff8a9a");
     }
     return true;
   };
@@ -1072,6 +1200,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     levelClearBonus = 0;
     levelClearFinal = false;
     worldClearTimer = 0;
+    campaignClearTimer = 0;
+    clearOrigin = null;
+    playerBeat = null;
     enemies = [];
     pBullets = [];
     eBullets = [];
@@ -1111,30 +1242,67 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     };
   };
 
-  const startLevelClear = () => {
-    const final = levelIndex >= NUM_LEVELS - 1;
-    const base = final ? 2000 : 400 + levelIndex * 300;
-    const bonus = awardScore(base);
+  const startCampaignClear = (origin) => {
+    const bonus = awardScore(2000);
     levelClearBonus = bonus;
-    levelClearFinal = final;
-    stagePhase = "levelclear";
-    levelClearTimer = final ? 2.9 : 2.5;
-    pendingNextLevel = final ? -1 : levelIndex + 1;
+    levelClearFinal = true;
+    stagePhase = "campaignclear";
+    campaignClearTimer = CAMPAIGN_CLEAR_TIME;
+    pendingNextLevel = -1;
     enemies = [];
     pendingSpawns = [];
     eBullets = [];
     pBullets = [];
     boss = null;
     rival = null;
-    message = final
-      ? "The Cryo Matriarch shatters and the glass hive falls dark."
-      : levelIndex === WORLD1_LAST_INDEX
-        ? "Queen's Nest clear — World 1 secured."
-        : `${levelDef.name} cleared!`;
+    clearOrigin = {
+      x: origin ? origin.x : W / 2,
+      y: origin ? origin.y : 92,
+      color: origin && origin.color ? origin.color : "#c9b8ff",
+      color2: origin && origin.color2 ? origin.color2 : "#8ff2ff",
+      t: 0,
+      cascadeTimer: 0,
+      cascadeMax: 1.35,
+      campaign: true,
+    };
+    addFloater(W / 2, 118, "CRYO CROWN CLAIMED", "#ffe27a");
+    message = ENDING_TEXT;
+  };
+
+  const startLevelClear = (origin) => {
+    if (levelIndex >= NUM_LEVELS - 1) {
+      startCampaignClear(origin);
+      return;
+    }
+    const base = 400 + levelIndex * 300;
+    const bonus = awardScore(base);
+    levelClearBonus = bonus;
+    levelClearFinal = false;
+    stagePhase = "levelclear";
+    levelClearTimer = STAGE_CLEAR_TIME;
+    pendingNextLevel = levelIndex + 1;
+    enemies = [];
+    pendingSpawns = [];
+    eBullets = [];
+    pBullets = [];
+    boss = null;
+    rival = null;
+    clearOrigin = {
+      x: origin ? origin.x : W / 2,
+      y: origin ? origin.y : 108,
+      color: origin && origin.color ? origin.color : "#ffe27a",
+      color2: origin && origin.color2 ? origin.color2 : "#8ff2ff",
+      t: 0,
+      cascadeTimer: 0,
+      cascadeMax: 0.95,
+    };
+    message = levelIndex === WORLD1_LAST_INDEX
+      ? levelDef.clearLine + " World 1 secured."
+      : levelDef.clearLine || `${levelDef.name} cleared!`;
     addFloater(
       W / 2,
       118,
-      final ? "CRYO CROWN CLAIMED" : levelIndex === WORLD1_LAST_INDEX ? "WORLD 1 CLEAR" : `STAGE CLEAR +${bonus}`,
+      levelIndex === WORLD1_LAST_INDEX ? "QUEEN FALLS" : `STAGE CLEAR +${bonus}`,
       "#ffe27a",
     );
   };
@@ -1148,11 +1316,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     pBullets = [];
     boss = null;
     rival = null;
+    clearOrigin = {
+      x: clearOrigin ? clearOrigin.x : W / 2,
+      y: clearOrigin ? clearOrigin.y : 104,
+      color: clearOrigin ? clearOrigin.color : "#b6ff8f",
+      color2: "#ffe27a",
+      t: 0,
+      cascadeTimer: 0,
+      cascadeMax: 0.8,
+    };
     message = WORLD1_CLEAR_TEXT;
   };
 
   const finishWin = () => {
     state = "won";
+    stagePhase = "won";
+    playerBeat = null;
+    clearOrigin = null;
     awardScore(500, false);
     winCheckpoint = {
       v: 1,
@@ -1222,6 +1402,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     bannerTimer = 0;
     bossBannerTimer = 0;
     worldClearTimer = 0;
+    campaignClearTimer = 0;
+    clearOrigin = null;
+    playerBeat = null;
     introTimer = 0;
     introDuration = DEFAULT_INTRO_TIME;
     waveClearTimer = 0;
@@ -1549,11 +1732,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (boss.hp > 0) return;
     boss.hp = 0;
     boss.alive = false;
+    const bx = boss.x;
+    const by = boss.y;
     const pts = awardScore(cryo ? 2500 : 1500);
-    addFloater(boss.x, boss.y - 10, `+${pts}`, "#ffe27a");
-    spawnExplosion(boss.x, boss.y, flashCol, 26, 130);
-    spawnExplosion(boss.x - 18, boss.y + 8, cryo ? "#c9b8ff" : "#b6ff8f", 14, 100);
-    spawnExplosion(boss.x + 18, boss.y + 8, "#ffe27a", 14, 100);
+    addFloater(bx, by - 10, `+${pts}`, "#ffe27a");
+    spawnExplosion(bx, by, flashCol, 26, 130);
+    spawnExplosion(bx - 18, by + 8, cryo ? "#c9b8ff" : "#b6ff8f", 14, 100);
+    spawnExplosion(bx + 18, by + 8, "#ffe27a", 14, 100);
     for (const e of enemies) {
       if (e.alive && e.bossEscort) {
         e.alive = false;
@@ -1563,7 +1748,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     enemies = [];
     eBullets = [];
     boss = null;
-    startLevelClear();
+    startLevelClear({ x: bx, y: by, color: cryo ? "#8ff2ff" : "#ff6ad5", color2: "#ffe27a" });
   };
 
   // ---------- World 2 rival: Rime Wing ----------
@@ -1712,8 +1897,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     eBullets = [];
     pBullets = [];
     spawnPickup(r.x, r.y, "twin");
+    const rx = r.x;
+    const ry = r.y;
     rival = null;
-    startLevelClear();
+    startLevelClear({ x: rx, y: ry, color: "#8ff2ff", color2: "#c9b8ff" });
   };
 
   const damageRival = (dmg, x, y) => {
@@ -1827,8 +2014,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       if (dist2(eb.x, eb.y, player.x, player.y - 2) <= 42) {
         eBullets.splice(i, 1);
-        hurtPlayer();
-        if (state !== "playing") return;
+        hurtPlayer(eb.tone === "orb" ? "ORB HIT" : "SHOT HIT");
+        if (state !== "playing" || stagePhase !== "combat") return;
       }
     }
 
@@ -1892,7 +2079,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       if (Math.abs(e.x - player.x) < 12 && Math.abs(e.y - (player.y - 2)) < 11) {
         if (invuln > 0) continue;
-        const hurt = hurtPlayer();
+        const hurt = hurtPlayer(formationMember ? "DIVE HIT" : "WASP RAM");
         if (!hurt) continue;
         if (formationMember) {
           e.state = "returning";
@@ -1904,7 +2091,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           e.alive = false;
           spawnExplosion(e.x, e.y, e.def.body, 8, 75);
         }
-        if (state !== "playing") return;
+        if (state !== "playing" || stagePhase !== "combat") return;
       }
     }
 
@@ -1918,8 +2105,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       Math.abs(rival.x - player.x) < 22 &&
       Math.abs(rival.y - (player.y - 2)) < 17
     ) {
-      hurtPlayer();
-      if (state !== "playing") return;
+      hurtPlayer("RIVAL DASH");
+      if (state !== "playing" || stagePhase !== "combat") return;
     }
 
     if (state !== "playing") return;
@@ -1932,10 +2119,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (maxRow >= 0) {
       const bottomY = formY + maxRow * ROW_SPACING;
       if (bottomY >= LINE_LIMIT_Y) {
-        state = "over";
-        message = levelDef.world === 2
-          ? "The Cryo swarm broke the line!"
-          : "The swarm broke the line!";
+        triggerDefeat(
+          "LINE BREACH",
+          levelDef.world === 2
+            ? "The Cryo swarm floods the line and tears the Stingwing apart. The Comb stays frozen."
+            : "The Hive swarm floods the line and tears the Stingwing apart. The Drift falls dark.",
+        );
         return;
       }
     }
@@ -1944,6 +2133,41 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (!(waveCfg && (waveCfg.boss || waveCfg.rival))) {
       if (enemies.length === 0 && pendingSpawns.length === 0) {
         onWaveCleared();
+      }
+    }
+  };
+
+  const updateClearPhase = (input, dt) => {
+    if (stagePhase === "levelclear") {
+      updateClearCascade(dt);
+      const elapsedClear = STAGE_CLEAR_TIME - levelClearTimer;
+      levelClearTimer -= dt;
+      const skip =
+        elapsedClear >= CLEAR_SKIP_DELAY && (isHit(input, A) || isHit(input, B));
+      if (levelClearTimer <= 0 || skip) {
+        levelClearTimer = 0;
+        if (levelIndex === WORLD1_LAST_INDEX) startWorldClear();
+        else beginLevel(pendingNextLevel);
+      }
+    } else if (stagePhase === "worldclear") {
+      updateClearCascade(dt);
+      const elapsedClear = WORLD1_CLEAR_TIME - worldClearTimer;
+      worldClearTimer -= dt;
+      const skip =
+        elapsedClear >= CLEAR_SKIP_DELAY && (isHit(input, A) || isHit(input, B));
+      if (worldClearTimer <= 0 || skip) {
+        worldClearTimer = 0;
+        beginLevel(levelIndex + 1);
+      }
+    } else if (stagePhase === "campaignclear") {
+      updateClearCascade(dt);
+      const elapsedClear = CAMPAIGN_CLEAR_TIME - campaignClearTimer;
+      campaignClearTimer -= dt;
+      const skip =
+        elapsedClear >= CAMPAIGN_SKIP_DELAY && (isHit(input, A) || isHit(input, B));
+      if (campaignClearTimer <= 0 || skip) {
+        campaignClearTimer = 0;
+        finishWin();
       }
     }
   };
@@ -1987,14 +2211,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     driftBackground(dt);
 
-    // Particles and floating labels.
+    // Particles and floating labels (hit-stop freezes debris briefly).
+    const hitStopFrozen = !!(
+      playerBeat &&
+      (stagePhase === "dying" || stagePhase === "defeat") &&
+      playerBeat.hitStop > 0
+    );
+    const fxDt = hitStopFrozen ? 0 : dt;
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
-      p.life -= dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vx *= 1 - 1.2 * dt;
-      p.vy *= 1 - 1.2 * dt;
+      p.life -= fxDt;
+      p.x += p.vx * fxDt;
+      p.y += p.vy * fxDt;
+      p.vx *= 1 - 1.2 * fxDt;
+      p.vy *= 1 - 1.2 * fxDt;
       if (p.life <= 0) particles.splice(i, 1);
     }
     for (let i = floaters.length - 1; i >= 0; i--) {
@@ -2002,6 +2232,22 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       f.life -= dt;
       f.y -= 22 * dt;
       if (f.life <= 0) floaters.splice(i, 1);
+    }
+
+    // Player death / final defeat beat: freeze the battle, animate the wreck.
+    if (stagePhase === "dying" || stagePhase === "defeat") {
+      updatePlayerBeat(dt);
+      return;
+    }
+
+    // Stage / world / campaign clear beats: freeze action, cascade, then advance.
+    if (
+      stagePhase === "levelclear" ||
+      stagePhase === "worldclear" ||
+      stagePhase === "campaignclear"
+    ) {
+      updateClearPhase(input, dt);
+      return;
     }
 
     // Pickups drift, expire, and collect.
@@ -2117,26 +2363,6 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (waveClearTimer <= 0) {
         waveClearTimer = 0;
         spawnWave(pendingWaveIndex);
-      }
-    } else if (stagePhase === "levelclear") {
-      levelClearTimer -= dt;
-      if (levelClearTimer <= 0) {
-        levelClearTimer = 0;
-        if (levelClearFinal) {
-          finishWin();
-        } else if (levelIndex === WORLD1_LAST_INDEX) {
-          startWorldClear();
-        } else {
-          beginLevel(pendingNextLevel);
-        }
-        return;
-      }
-    } else if (stagePhase === "worldclear") {
-      worldClearTimer -= dt;
-      const skipCard = isHit(input, A) || isHit(input, B);
-      if (worldClearTimer <= 0 || skipCard) {
-        worldClearTimer = 0;
-        beginLevel(levelIndex + 1);
       }
     } else if (stagePhase === "combat") {
       updateCombat(dt);
@@ -2507,6 +2733,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const drawPlayer = (ctx) => {
+    if (playerBeat) return;
     const px = Math.round(player.x);
     const py = Math.round(player.y);
     const hidden = invuln > 0 && Math.floor(invuln * 22) % 2 === 0 && state === "playing";
@@ -2540,6 +2767,131 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         const sx = Math.round(px + Math.cos(a) * rad);
         const sy = Math.round(py - 2 + Math.sin(a) * rad * 0.72);
         rect(ctx, sx - 1, sy - 1, 2, 2, i % 2 === 0 ? "#8ff2ff" : "#ffffff");
+      }
+    }
+  };
+
+  const drawPlayerBeatFx = (ctx) => {
+    const b = playerBeat;
+    if (!b) return;
+    const age = Math.max(0, b.dur - b.timer);
+    const x = Math.round(b.x);
+    const y = Math.round(b.y);
+    // Expanding shockwave rings.
+    for (let ring = 0; ring < 2; ring++) {
+      const rt = age - ring * 0.09;
+      if (rt < 0 || rt > 0.58) continue;
+      const rad = 9 + rt * 112;
+      const col = ring === 0
+        ? (b.final ? "#ffd0d8" : "#c8f4ff")
+        : "#ffe27a";
+      for (let i = 0; i < 20; i++) {
+        const a = (i / 20) * TAU + ring * 0.28 + rt * 0.7;
+        const sx = Math.round(x + Math.cos(a) * rad);
+        const sy = Math.round(y + Math.sin(a) * rad * 0.72);
+        if (sx > 2 && sx < W - 2 && sy > 20 && sy < H - 2) {
+          rect(ctx, sx - 1, sy - 1, 2, 2, col);
+        }
+      }
+    }
+    // Blast flash core.
+    if (age < 0.3) {
+      const k = 1 - age / 0.3;
+      const r = Math.round(5 + k * (b.final ? 22 : 16));
+      rect(ctx, x - r, y - Math.round(r * 0.55), r * 2, Math.round(r * 1.1), k > 0.55 ? "#ffffff" : "#ffe9b0");
+      rect(ctx, x - Math.round(r * 0.55), y - r, Math.round(r * 1.1), r * 2, k > 0.55 ? "#fff6cf" : "#ffcf5c");
+      const r2 = Math.max(2, Math.round(r * 0.45));
+      rect(ctx, x - r2, y - r2, r2 * 2, r2 * 2, "#ffffff");
+    }
+    // Hull wreck drifting apart and glowing embers.
+    const drift = Math.min(age, 0.55);
+    const dy = Math.round(drift * 5);
+    rect(ctx, x - 7, y - 2 + dy, 14, 8, b.final ? "#3a1820" : "#22344e");
+    rect(ctx, x - 3, y - 4 + dy, 6, 10, "#0e1626");
+    rect(ctx, x - 10 - Math.round(drift * 7), y - 1 + dy, 5, 3, "#1b2a42");
+    rect(ctx, x + 5 + Math.round(drift * 7), y - 3 + dy, 5, 3, "#1b2a42");
+    rect(ctx, x - 1, y + 10 + dy, 2, 3, "#7f8ea8");
+    const flick = Math.floor(age * 30) % 3;
+    rect(ctx, x - 13 + flick * 4, y + 9 + flick * 2, 2, 2, "#ff9b4a");
+    rect(ctx, x + 10 - flick * 3, y + 6 + flick, 2, 2, "#ffe27a");
+    rect(ctx, x - 2 + flick, y - 8 - flick, 2, 2, "#bff6ff");
+    // Screen-edge flash.
+    if (b.flash > 0) {
+      const k = Math.max(0, Math.min(1, b.flash / 0.22));
+      const col = b.final
+        ? `rgba(255,96,116,${(0.36 * k).toFixed(3)})`
+        : `rgba(190,235,255,${(0.3 * k).toFixed(3)})`;
+      rect(ctx, 0, 0, W, 7, col);
+      rect(ctx, 0, H - 7, W, 7, col);
+      rect(ctx, 0, 0, 7, H, col);
+      rect(ctx, W - 7, 0, 7, H, col);
+    }
+    // Readable callout panel.
+    const panelY = b.final ? 68 : 74;
+    const panelH = b.final ? 86 : 64;
+    const edge = b.final ? "#ff8a9a" : "#ffe27a";
+    rect(ctx, 30, panelY, 260, panelH, "rgba(8,10,24,0.88)");
+    rect(ctx, 30, panelY, 260, 1, edge);
+    rect(ctx, 30, panelY + panelH - 1, 260, 1, edge);
+    text(ctx, b.callout || (b.final ? "STINGWING DOWN" : "SHIP LOST"), W / 2, panelY + 9, {
+      color: b.final ? "#ff8a9a" : "#ffe27a",
+      size: b.final ? 16 : 12,
+      align: "center",
+    });
+    text(ctx, b.cause || "HULL BREACH", W / 2, panelY + 30, {
+      color: "#e8fbff",
+      size: 8,
+      align: "center",
+    });
+    if (b.final) {
+      const lines = b.explainLines;
+      for (let i = 0; i < Math.min(2, lines.length); i++) {
+        text(ctx, lines[i], W / 2, panelY + 46 + i * 12, {
+          color: "#cfe6ff",
+          size: 8,
+          align: "center",
+        });
+      }
+      text(ctx, "SIGNAL LOST — MISSION ENDS", W / 2, panelY + 72, {
+        color: "#ffb8c8",
+        size: 7,
+        align: "center",
+      });
+    } else {
+      const blink = Math.floor(age * 6) % 2 === 0;
+      text(ctx, "HULL REBUILDING — RESPAWN", W / 2, panelY + 46, {
+        color: blink ? "#bff4ff" : "#5f93b4",
+        size: 7,
+        align: "center",
+      });
+    }
+  };
+
+  const drawClearOriginFx = (ctx) => {
+    if (!clearOrigin) return;
+    const t = clearOrigin.t || 0;
+    if (t > 1.2) return;
+    const x = Math.round(clearOrigin.x);
+    const y = Math.round(clearOrigin.y);
+    if (t < 0.34) {
+      const k = 1 - t / 0.34;
+      const r = Math.round((clearOrigin.campaign ? 28 : 20) * (0.4 + k));
+      const col = t < 0.15 ? "#ffffff" : clearOrigin.color2 || "#ffe27a";
+      rect(ctx, x - r, y - Math.round(r * 0.55), r * 2, Math.round(r * 1.1), col);
+      rect(ctx, x - Math.round(r * 0.55), y - r, Math.round(r * 1.1), r * 2, col);
+      const r2 = Math.max(3, Math.round(r * 0.42));
+      rect(ctx, x - r2, y - r2, r2 * 2, r2 * 2, "#ffffff");
+    }
+    if (t < 1.15) {
+      const rad = 12 + t * 76;
+      const col = clearOrigin.color || "#ffe27a";
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * TAU + t * 1.3;
+        const sx = Math.round(x + Math.cos(a) * rad);
+        const sy = Math.round(y + Math.sin(a) * rad * 0.72);
+        if (sx > 4 && sx < W - 4 && sy > 22 && sy < H - 4) {
+          rect(ctx, sx - 1, sy - 1, 2, 2, i % 2 === 0 ? col : "#ffe27a");
+        }
       }
     }
   };
@@ -2888,21 +3240,38 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         color: th.accent, size: 8, align: "center",
       });
     } else if (stagePhase === "levelclear") {
-      rect(ctx, 28, 78, 264, 82, th.panel);
-      rect(ctx, 28, 78, 264, 1, th.accent);
-      rect(ctx, 28, 159, 264, 1, th.accent);
-      text(ctx, `W${levelDef.world}-${levelDef.stage} CLEARED`, W / 2, 87, {
-        color: th.gold, size: 16, align: "center",
-      });
-      text(ctx, levelDef.name, W / 2, 107, {
-        color: "#ffffff", size: 11, align: "center",
-      });
-      text(ctx, `BONUS +${levelClearBonus}`, W / 2, 123, {
-        color: th.accent, size: 10, align: "center",
-      });
-      text(ctx, levelDef.clearLine, W / 2, 140, {
-        color: "#cfe6ff", size: 7, align: "center",
-      });
+      const elapsedClear = STAGE_CLEAR_TIME - levelClearTimer;
+      if (elapsedClear >= 0.26) {
+        const nextDef = LEVEL_DEFS[Math.min(levelIndex + 1, NUM_LEVELS - 1)];
+        rect(ctx, 26, 70, 268, 100, th.panel);
+        rect(ctx, 26, 70, 268, 1, th.accent);
+        rect(ctx, 26, 169, 268, 1, th.accent);
+        text(ctx, "STAGE CLEAR", W / 2, 79, {
+          color: th.gold, size: 16, align: "center",
+        });
+        text(ctx, `W${levelDef.world}-${levelDef.stage} · ${levelDef.name}`, W / 2, 99, {
+          color: "#ffffff", size: 10, align: "center",
+        });
+        text(ctx, levelDef.clearLine, W / 2, 115, {
+          color: "#cfe6ff", size: 7, align: "center",
+        });
+        text(ctx, `SCORE ${score} · STAGE BONUS +${levelClearBonus}`, W / 2, 130, {
+          color: th.accent, size: 9, align: "center",
+        });
+        text(ctx, `NEXT: W${nextDef.world}-${nextDef.stage} ${nextDef.name}`, W / 2, 145, {
+          color: th.gold, size: 7, align: "center",
+        });
+        if (elapsedClear >= CLEAR_SKIP_DELAY) {
+          const blink = Math.floor(elapsed * 4) % 2 === 0;
+          text(ctx, "A / B SKIP", W / 2, 156, {
+            color: blink ? "#e8fdff" : "#5f8098", size: 7, align: "center",
+          });
+        } else {
+          text(ctx, "STINGWING REGROUPING...", W / 2, 156, {
+            color: "#7f9cc4", size: 6, align: "center",
+          });
+        }
+      }
     } else if (
       stagePhase === "combat" && bannerTimer > 0 &&
       waveCfg && !waveCfg.boss && !waveCfg.rival
@@ -2968,11 +3337,73 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     text(ctx, "NEXT: WORLD 2 — CRYO COMB", W / 2, 164, {
       color: "#8ff2ff", size: 9, align: "center",
     });
-    const blink = Math.floor(elapsed * 2.5) % 2 === 0;
-    text(ctx, "A / START DEPLOY TO 2-1  ·  B ALSO SKIPS", W / 2, 184, {
-      color: blink ? "#e8fdff" : "#4f8098", size: 8, align: "center",
-    });
+    const elapsedClear = WORLD1_CLEAR_TIME - worldClearTimer;
+    if (elapsedClear >= CLEAR_SKIP_DELAY) {
+      const blink = Math.floor(elapsed * 2.5) % 2 === 0;
+      text(ctx, "A / B SKIP — DEPLOY TO W2-1 CRYO COMB", W / 2, 184, {
+        color: blink ? "#e8fdff" : "#4f8098", size: 8, align: "center",
+      });
+    } else {
+      text(ctx, "STINGWING REGROUPING FOR CRYO COMB...", W / 2, 184, {
+        color: "#7f9cc4", size: 7, align: "center",
+      });
+    }
     drawStingwing(ctx, 160, 202, 1, 0, elapsed * 4, false, false);
+  };
+
+  const drawCampaignClear = (ctx) => {
+    const elapsedClear = CAMPAIGN_CLEAR_TIME - campaignClearTimer;
+    const next = nextCycle(cycle);
+    const nextTuning = cycleTuning(next);
+    const storyLines = wrapLines(ENDING_TEXT, 44);
+    rect(ctx, 0, 0, W, H, "rgba(4,6,18,0.76)");
+    rect(ctx, 16, 14, 288, 212, "rgba(8,12,28,0.94)");
+    rect(ctx, 16, 14, 288, 1, "#ffe27a");
+    rect(ctx, 16, 225, 288, 1, "#ffe27a");
+    text(ctx, "CRYO CROWN CLAIMED", W / 2, 23, {
+      color: "#ffe27a", size: 17, align: "center",
+    });
+    text(ctx, "WORLD 2 CLEAR — CRYO COMB", W / 2, 43, {
+      color: "#8ff2ff", size: 8, align: "center",
+    });
+    for (let i = 0; i < Math.min(5, storyLines.length); i++) {
+      text(ctx, storyLines[i], W / 2, 57 + i * 11, {
+        color: i === storyLines.length - 1 ? "#c9b8ff" : "#e6f4ff",
+        size: 8,
+        align: "center",
+      });
+    }
+    text(
+      ctx,
+      `SCORE ${score} · TIME ${Math.floor(totalTime)}s · LIVES ${lives}`,
+      W / 2,
+      117,
+      { color: "#ffffff", size: 9, align: "center" },
+    );
+    text(ctx, `CLEAR BONUS +${levelClearBonus}`, W / 2, 132, {
+      color: "#ffe27a", size: 8, align: "center",
+    });
+    text(ctx, `CYCLE ${cycle} CLEAR — NEXT: CYCLE ${next}`, W / 2, 149, {
+      color: "#ffe27a", size: 10, align: "center",
+    });
+    text(
+      ctx,
+      `NEXT: ENEMY HP x${fmtMul(nextTuning.enemyHpMul)} · BONUSES x${fmtMul(nextTuning.bonusMul)}`,
+      W / 2,
+      164,
+      { color: "#8ff2ff", size: 7, align: "center" },
+    );
+    if (elapsedClear >= CAMPAIGN_SKIP_DELAY) {
+      const blink = Math.floor(elapsed * 4) % 2 === 0;
+      text(ctx, `A / B SKIP — BEGIN CYCLE ${next}`, W / 2, 178, {
+        color: blink ? "#e8fdff" : "#5f8098", size: 8, align: "center",
+      });
+    } else {
+      text(ctx, "STINGWING ASCENDING — VICTORY CONFIRMED", W / 2, 178, {
+        color: "#7f9cc4", size: 7, align: "center",
+      });
+    }
+    drawStingwing(ctx, 160, 203, 1, 0, elapsed * 4, false, false);
   };
 
   const drawWon = (ctx) => {
@@ -3005,9 +3436,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const nextTuning = cycleTuning(next);
     text(
       ctx,
-      cycle > 1
-        ? `CYCLE ${cycle} COMPLETE  //  CRYO COMB SECURED`
-        : "WORLD 2 CLEAR  //  CAMPAIGN SLICE COMPLETE",
+      `CYCLE ${cycle} CLEAR — NEXT: CYCLE ${next}`,
       W / 2,
       166,
       { color: "#9fe1ff", size: 8, align: "center" },
@@ -3219,19 +3648,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   };
 
-  const render = (ctx, alpha) => {
-    void alpha;
-    if (!ctx) return;
-    if (state === "title") {
-      drawTitle(ctx);
-      return;
-    }
-    if (stagePhase === "worldclear") {
+  const drawScene = (ctx) => {
+    if (state === "playing" && stagePhase === "worldclear") {
       drawBackground(ctx, levelIndex, elapsed, false);
+      drawClearOriginFx(ctx);
       drawWorld1Clear(ctx);
       return;
     }
+    if (state === "playing" && stagePhase === "campaignclear") {
+      drawBackground(ctx, levelIndex, elapsed, false);
+      drawClearOriginFx(ctx);
+      drawCampaignClear(ctx);
+      return;
+    }
     drawBackground(ctx, levelIndex, elapsed, false);
+    if (stagePhase === "levelclear") drawClearOriginFx(ctx);
 
     if (boss && boss.alive) drawQueen(ctx, boss, elapsed);
     if (rival && rival.alive) drawRival(ctx, rival, elapsed);
@@ -3297,6 +3728,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     drawHUD(ctx);
     drawBanners(ctx);
+    if (playerBeat) drawPlayerBeatFx(ctx);
 
     if (slowTimer > 0) {
       const col = Math.floor(elapsed * 8) % 2 === 0 ? "#d39bff" : "#8a5ac8";
@@ -3314,13 +3746,46 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   };
 
+  const render = (ctx, alpha) => {
+    void alpha;
+    if (!ctx) return;
+    if (state === "title") {
+      drawTitle(ctx);
+      return;
+    }
+    let shakeX = 0;
+    let shakeY = 0;
+    if (playerBeat && playerBeat.shakeTimer > 0) {
+      const mag = 4 * Math.min(1, playerBeat.shakeTimer / SHAKE_TIME);
+      shakeX = Math.round(Math.sin(elapsed * 93) * mag);
+      shakeY = Math.round(Math.cos(elapsed * 71) * mag);
+    }
+    if (shakeX || shakeY) {
+      clear(ctx, levelDef.theme.bg);
+      ctx.save();
+      ctx.translate(shakeX, shakeY);
+      drawScene(ctx);
+      ctx.restore();
+      return;
+    }
+    drawScene(ctx);
+  };
+
   const getState = () => {
     let label = "";
     if (state === "title") {
       label = "STINGWING SQUADRON";
     } else if (state === "playing") {
-      if (stagePhase === "worldclear") {
+      if (stagePhase === "dying") {
+        label = "SHIP LOST — RESPAWNING";
+      } else if (stagePhase === "defeat") {
+        label = "STINGWING DOWN";
+      } else if (stagePhase === "campaignclear") {
+        label = `CYCLE ${cycle} CLEAR`;
+      } else if (stagePhase === "worldclear") {
         label = "WORLD 1 CLEAR";
+      } else if (stagePhase === "levelclear") {
+        label = "STAGE CLEAR";
       } else if (rival && rival.alive) {
         label = `RIVAL: ${rival.name}`;
       } else if (boss && boss.alive) {

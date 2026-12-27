@@ -37,8 +37,44 @@ const SHIELD_TIME = 8;
 const RAPID_TIME = 8;
 const TWIN_TIME = 9;
 const X2_TIME = 10;
-const CLEAR_TIME = 1.7;
+const CLEAR_TIME = 2.6;
+const CLEAR_SKIP_DELAY = 0.4;
+const WORLD_CLEAR_TIME = 4.0;
+const WORLD_CLEAR_SKIP_DELAY = 0.4;
+const CAMPAIGN_CLEAR_TIME = 3.4;
+const CAMPAIGN_CLEAR_SKIP_DELAY = 0.8;
+const HIT_BEAT_TIME = 0.85;
+const DYING_BEAT_TIME = 1.7;
+const HITSTOP_TIME = 0.2;
 const INTRO_BANNER_TIME = 1.3;
+
+const CLEAR_STORIES = {
+  "1-1": "Dock Ring drones scattered. Convoy lanes reopen.",
+  "1-2": "Relay Belt cruisers broken. Outpost comms restored.",
+  "1-3": "Cinder Carrier down. Core Reactor secured.",
+  "2-1": "Kestrel Drift swept. Evacuation tenders slip clear.",
+  "2-2": "Assayer driven off. The tenders pass the gate.",
+  "2-3": "Cinder Breaker falls. Lockjaw gate secured.",
+};
+
+const OVER_COPY = {
+  "INTERCEPTOR LOST": {
+    title: "INTERCEPTOR LOST",
+    message: "Interceptor lost - the Cinder Swarm broke the line.",
+    heliosMessage: "Interceptor lost - Cinder Swarm broke the Helios line.",
+    sub: "HOLD THE LINE - RETRY",
+  },
+  "OUTPOST BREACHED": {
+    title: "OUTPOST BREACHED",
+    message: "Outpost breached - Cinder drones overran the defense line.",
+    sub: "HOLD THE LINE - RETRY",
+  },
+  "CONVOY LOST": {
+    title: "CONVOY LOST",
+    message: "Convoy lost - Cinder Swarm seized the evacuation tenders.",
+    sub: "HOLD THE LINE - RETRY",
+  },
+};
 
 const LASER_LANES = [52, 106, 160, 214, 268];
 
@@ -463,6 +499,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let noticeText = "";
   let noticeColor = "#ffffff";
   let noticeTimer = 0;
+  let death = null;
+  let clearBonusGained = 0;
 
   function enemyHp(base) {
     return Math.max(1, Math.round(base * tuning.enemyHpMul));
@@ -584,6 +622,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     noticeText = "";
     noticeColor = "#ffffff";
     noticeTimer = 0;
+    death = null;
+    clearBonusGained = 0;
   }
 
   function validateCheckpoint(raw) {
@@ -686,6 +726,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     stageTime = 0;
     phase = "play";
     phaseTimer = 0;
+    death = null;
+    clearBonusGained = 0;
+    message = "";
     const stageSeed = (mix32(currentSeed ^ Math.imul(world, 0x9e3779b9) ^ stage) || 1) >>> 0;
     rng = createRng(cycle === 1 ? stageSeed : mixCycleSeed(stageSeed, cycle));
 
@@ -890,6 +933,63 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     setNotice(`${def.name}${extra}`, def.color);
   }
 
+  function makeShipShards(x, y) {
+    const cols = ["#9eeeff", "#f2fdff", "#2aa8d8", "#ffb347", "#ff6b3d", "#123a6b"];
+    const shards = [];
+    for (let i = 0; i < 16; i += 1) {
+      const a = (i / 16) * Math.PI * 2 + 0.21;
+      shards.push({
+        dx: Math.cos(a),
+        dy: Math.sin(a) - 0.3,
+        speed: 34 + (i % 5) * 15,
+        size: 2 + (i % 3),
+        color: cols[i % cols.length],
+        drift: (i % 2 === 0 ? 1 : -1) * (4 + (i % 4) * 2),
+        originX: (i % 4) - 1.5,
+        originY: ((i * 3) % 7) - 3,
+      });
+    }
+    return shards;
+  }
+
+  function getOverCopy(reason) {
+    const base = OVER_COPY[reason] || OVER_COPY["INTERCEPTOR LOST"];
+    const msg =
+      reason === "INTERCEPTOR LOST" && world === 1 && base.heliosMessage
+        ? base.heliosMessage
+        : base.message;
+    return { title: base.title, message: msg, sub: base.sub };
+  }
+
+  function enterHitBeat(source) {
+    player.invuln = 0;
+    phase = "hit";
+    bannerTimer = 0;
+    noticeTimer = 0;
+    enemyShots = [];
+    shotQueue = [];
+    w2Lanes = [];
+    const total = HIT_BEAT_TIME;
+    death = {
+      kind: "hit",
+      x: player.x,
+      y: player.y,
+      timer: total,
+      total,
+      cause: source || "hit",
+      shipHit: true,
+      shards: makeShipShards(player.x, player.y),
+      lives,
+      title: "INTERCEPTOR DOWN",
+      message: "",
+      sub: `${lives} ${lives === 1 ? "LIFE" : "LIVES"} LEFT - RE-ENGAGING`,
+    };
+    addFlash(player.x, player.y, "#fff3b0", 8);
+    addFlash(player.x, player.y, "#ff6b4a", 12);
+    addFlash(player.x, player.y, "#8fe8ff", 10);
+    addFloater(player.x, player.y - 16, "HULL -1", "#ff9f9f");
+  }
+
   function damagePlayer(source) {
     if (state !== "playing" || phase !== "play") return false;
     if (player.invuln > 0) return false;
@@ -900,29 +1000,81 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       return true;
     }
     lives -= 1;
-    player.invuln = 1.45;
-    addFlash(player.x, player.y, "#ff7a6b", 10);
-    addFloater(player.x, player.y - 16, "HULL -1", "#ff9f9f");
     if (lives <= 0) {
       lives = 0;
-      triggerOver(cfg.world === 2 ? "INTERCEPTOR LOST" : "OUTPOST LOST");
+      triggerOver("INTERCEPTOR LOST", true);
+    } else {
+      enterHitBeat(source);
     }
     return true;
   }
 
-  function triggerOver(reason) {
-    if (state !== "playing") return;
-    state = "over";
-    phase = "done";
-    message = reason;
+  function triggerOver(reason, shipHit = false) {
+    if (state !== "playing" || phase !== "play") return;
+    const copy = getOverCopy(reason);
+    message = copy.message;
+    phase = "dying";
     bannerTimer = 0;
     noticeTimer = 0;
+    enemyShots = [];
+    shotQueue = [];
+    w2Lanes = [];
+    const total = DYING_BEAT_TIME;
+    death = {
+      kind: "dying",
+      x: player.x,
+      y: player.y,
+      timer: total,
+      total,
+      cause: reason,
+      shipHit: Boolean(shipHit),
+      shards: makeShipShards(player.x, player.y),
+      lives,
+      title: copy.title,
+      message: copy.message,
+      sub: copy.sub,
+    };
+    if (shipHit) {
+      addFlash(player.x, player.y, "#fff3b0", 10);
+      addFlash(player.x, player.y, "#ff6b4a", 14);
+      addFlash(player.x, player.y, "#8fe8ff", 12);
+      addFlash(player.x, player.y, "#ffd166", 10);
+    }
+  }
+
+  function respawnPlayer() {
+    death = null;
+    player.x = W / 2;
+    player.y = 194;
+    player.invuln = 1.6;
+    player.fireCooldown = 0;
+    player.wardTimer = 0;
+    player.wardBuffer = 0;
+    enemyShots = [];
+    shotQueue = [];
+    w2Lanes = [];
+    if (laser) {
+      laser.state = "idle";
+      laser.hit = false;
+      laser.timer = pt(cfg.laserInterval || 4);
+    }
+    phase = "play";
+    addFlash(player.x, player.y, "#8fe8ff", 8);
+    setNotice("INTERCEPTOR RE-ENGAGED", "#8fe8ff");
+  }
+
+  function finishOver() {
+    state = "over";
+    phase = "done";
+    bannerTimer = 0;
+    noticeTimer = 0;
+    if (death) death.timer = 0;
   }
 
   function clearLevel() {
     if (state !== "playing" || phase !== "play") return;
     phase = "clear";
-    phaseTimer = cfg.mode === "boss-escort" ? 2.6 : CLEAR_TIME;
+    phaseTimer = CLEAR_TIME;
     let gained = 0;
     if (cfg.world === 2 && !w2BonusGiven) {
       w2BonusGiven = true;
@@ -932,23 +1084,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       const evac = hullSum * 10;
       evacueesSaved += evac;
-      const maxEvac = cfg.id === "2-2" ? 120 : 80;
       gained = award(cfg.clearBonus + hullSum * 40);
-      setBanner(
-        `${cfg.name} CLEAR`,
-        `EVACUEES ${evac}/${maxEvac}  BONUS +${gained}`,
-        phaseTimer,
-        cfg.accent2,
-      );
     } else {
       gained = award(cfg.clearBonus);
-      setBanner(
-        `${cfg.name} CLEAR`,
-        `SECTOR BONUS +${gained}`,
-        phaseTimer,
-        cfg.accent2,
-      );
     }
+    clearBonusGained = gained;
+    bannerTimer = 0;
+    noticeTimer = 0;
     enemyShots = [];
     pickups = [];
     w2Lanes = [];
@@ -961,9 +1103,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   }
 
-  function winGame() {
-    state = "won";
-    phase = "done";
+  function startCampaignClear() {
+    if (state !== "playing") return;
+    phase = "campaignclear";
+    phaseTimer = CAMPAIGN_CLEAR_TIME;
+    bannerTimer = 0;
+    noticeTimer = 0;
+    enemyShots = [];
+    pickups = [];
+    w2Lanes = [];
+    shotQueue = [];
+    bullets = [];
     const baseWin = 500 * tuning.scoreMul;
     score += Math.round(baseWin);
     stageCheckpoint = null;
@@ -981,6 +1131,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     };
     const nextTune = cycleTuning(next);
     message = `CYCLE ${cycle} CLEAR - Kestrel Corridor open, ${evacueesSaved} evacuees saved. Next: CYCLE ${next} (enemy x${fmtMul(nextTune.enemyHpMul)}, bonus x${fmtMul(nextTune.bonusMul)}).`;
+  }
+
+  function finishCampaign() {
+    state = "won";
+    phase = "done";
+    stageCheckpoint = null;
     bannerTimer = 0;
     noticeTimer = 0;
   }
@@ -989,14 +1145,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (level < LEVEL_COUNT) {
       if (level === 3) {
         phase = "worldclear";
-        phaseTimer = 4.0;
+        phaseTimer = WORLD_CLEAR_TIME;
         enemyShots = [];
         pickups = [];
+        bullets = [];
       } else {
         startLevel(level + 1);
       }
     } else {
-      winGame();
+      startCampaignClear();
     }
   }
 
@@ -1165,7 +1322,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         divers.splice(i, 1);
         if (player.invuln <= 0) {
           damagePlayer("diver");
-          if (state !== "playing") return;
+          if (state !== "playing" || phase !== "play") return;
         }
       }
     }
@@ -1284,7 +1441,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         addFlash(e.x, BASE_LINE, "#ff7a6b", 8);
         swarm.splice(i, 1);
         damagePlayer("breach");
-        if (state !== "playing") return;
+        if (state !== "playing" || phase !== "play") return;
         continue;
       }
       if (Math.abs(e.x - player.x) <= 11 && Math.abs(e.y - player.y) <= 10) {
@@ -1292,7 +1449,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         swarm.splice(i, 1);
         if (player.invuln <= 0) {
           damagePlayer("swarm");
-          if (state !== "playing") return;
+          if (state !== "playing" || phase !== "play") return;
         }
       }
     }
@@ -1331,7 +1488,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         asteroids.splice(i, 1);
         if (player.invuln <= 0) {
           damagePlayer("asteroid");
-          if (state !== "playing") return;
+          if (state !== "playing" || phase !== "play") return;
         }
       }
     }
@@ -1361,7 +1518,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         Math.abs(player.x - laser.x) <= 13
       ) {
         laser.hit = true;
-        if (damagePlayer("laser") && state !== "playing") return;
+        if (damagePlayer("laser") && (state !== "playing" || phase !== "play")) return;
       }
       if (laser.timer <= 0) {
         laser.state = "idle";
@@ -1639,7 +1796,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         if (s.drainTimer <= 0) {
           s.drainTimer = pt(1.9);
           damageTender(target, 1, "siphon");
-          if (state !== "playing") return;
+          if (state !== "playing" || phase !== "play") return;
           if (target.hull <= 0) {
             s.state = "descend";
             s.baseX = s.x;
@@ -1840,7 +1997,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         if (a.beamDrainTimer <= 0) {
           a.beamDrainTimer = pt(1.15);
           damageTender(target, 1, "beam");
-          if (state !== "playing") return;
+          if (state !== "playing" || phase !== "play") return;
           if (target.hull <= 0) {
             a.beamState = "idle";
             a.scanTimer = pt(1.8);
@@ -1972,7 +2129,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       c.y = c.targetY;
       if (target) {
         damageTender(target, 1, "clamp");
-        if (state !== "playing") return;
+        if (state !== "playing" || phase !== "play") return;
       }
       addFlash(c.x, c.y, "#ff6b4a", 9);
       breaker.clamp = null;
@@ -2162,7 +2319,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         if (b.clampTimer <= 0) startClamp();
       } else {
         updateClamp(step);
-        if (state !== "playing") return;
+        if (state !== "playing" || phase !== "play") return;
       }
     } else if (b.clamp) {
       b.clamp = null;
@@ -2231,7 +2388,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (!e.done && w2Time >= e.t) {
         e.done = true;
         handleW2Event(e);
-        if (state !== "playing") return;
+        if (state !== "playing" || phase !== "play") return;
       }
     }
 
@@ -2261,19 +2418,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     updateTenders(step);
     updateW2Raiders(step);
-    if (state !== "playing") return;
+    if (state !== "playing" || phase !== "play") return;
     updateSiphons(step);
-    if (state !== "playing") return;
+    if (state !== "playing" || phase !== "play") return;
     updateW2Lanes(step);
     updateShotQueue(step);
 
     if (assayer) {
       updateAssayer(step);
-      if (state !== "playing") return;
+      if (state !== "playing" || phase !== "play") return;
     }
     if (breaker) {
       updateBreaker(step);
-      if (state !== "playing") return;
+      if (state !== "playing" || phase !== "play") return;
     }
 
     if (cfg.id === "2-1" && phase === "play" && w2Time >= pt(84) && siphons.length === 0) {
@@ -2592,7 +2749,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         enemyShots.splice(i, 1);
         if (player.invuln <= 0) {
           damagePlayer("shot");
-          if (state !== "playing") return;
+          if (state !== "playing" || phase !== "play") return;
         }
       }
     }
@@ -2699,14 +2856,34 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       bannerTimer = 0;
     }
     if (noticeTimer > 0) noticeTimer = Math.max(0, noticeTimer - step);
-    updateVisuals(step);
+    const inHitStop =
+      death &&
+      death.shipHit &&
+      (phase === "hit" || phase === "dying") &&
+      death.total - death.timer < HITSTOP_TIME;
+    if (!inHitStop) updateVisuals(step);
+
+    const hitAB =
+      input &&
+      typeof input.hit === "function" &&
+      (input.hit(BUTTON_BITS.A) || input.hit(BUTTON_BITS.B));
+
+    if (phase === "hit") {
+      if (death) death.timer -= step;
+      if (death && death.timer <= 0) respawnPlayer();
+      return;
+    }
+
+    if (phase === "dying") {
+      if (death) death.timer -= step;
+      if (death && death.timer <= 0) finishOver();
+      return;
+    }
 
     if (phase === "worldclear") {
       phaseTimer -= step;
-      const skip =
-        input &&
-        typeof input.hit === "function" &&
-        (input.hit(BUTTON_BITS.A) || input.hit(BUTTON_BITS.B));
+      const elapsed = WORLD_CLEAR_TIME - phaseTimer;
+      const skip = elapsed >= WORLD_CLEAR_SKIP_DELAY && hitAB;
       if (phaseTimer <= 0 || skip) {
         startLevel(level + 1);
       }
@@ -2715,11 +2892,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (phase === "clear") {
       phaseTimer -= step;
-      const skipClear =
-        input &&
-        typeof input.hit === "function" &&
-        (input.hit(BUTTON_BITS.A) || input.hit(BUTTON_BITS.B));
+      const elapsed = CLEAR_TIME - phaseTimer;
+      const skipClear = elapsed >= CLEAR_SKIP_DELAY && hitAB;
       if (phaseTimer <= 0 || skipClear) advanceLevel();
+      return;
+    }
+
+    if (phase === "campaignclear") {
+      phaseTimer -= step;
+      const elapsed = CAMPAIGN_CLEAR_TIME - phaseTimer;
+      const skip = elapsed >= CAMPAIGN_CLEAR_SKIP_DELAY && hitAB;
+      if (phaseTimer <= 0 || skip) finishCampaign();
       return;
     }
     if (phase !== "play") return;
@@ -2770,23 +2953,23 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     if (formation) {
       formationMove(step);
-      if (state !== "playing") return;
+      if (state !== "playing" || phase !== "play") return;
       formationFire(step);
     }
 
     if (diversToSpawn > 0 || divers.length > 0) {
       updateDivers(step);
-      if (state !== "playing") return;
+      if (state !== "playing" || phase !== "play") return;
     }
 
     if (boss) {
       updateBoss(step);
       updateSwarm(step);
-      if (state !== "playing") return;
+      if (state !== "playing" || phase !== "play") return;
       updateAsteroids(step);
-      if (state !== "playing") return;
+      if (state !== "playing" || phase !== "play") return;
       updateLaser(step);
-      if (state !== "playing") return;
+      if (state !== "playing" || phase !== "play") return;
     }
 
     if (cfg.world === 2) {
@@ -2834,12 +3017,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       if (touched && player.invuln <= 0) {
         damagePlayer("collision");
-        if (state !== "playing") return;
+        if (state !== "playing" || phase !== "play") return;
       }
     }
 
     updateEnemyShots(step);
-    if (state !== "playing") return;
+    if (state !== "playing" || phase !== "play") return;
 
     checkLevelClear();
   }
@@ -3678,6 +3861,237 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     txt(ctx, bannerSub, W / 2, 112, "#dcecff", 9, "center");
   }
 
+  function drawCardPanel(ctx, x, y, w, h, border, fill = "#040713") {
+    r(ctx, x + 2, y + 2, w, h, "#02040a");
+    r(ctx, x, y, w, h, fill);
+    r(ctx, x, y, w, 2, border);
+    r(ctx, x, y + h - 2, w, 2, border);
+    r(ctx, x, y, 2, h, border);
+    r(ctx, x + w - 2, y, 2, h, border);
+    r(ctx, x + 4, y + 4, w - 8, 1, "#1d3a57");
+    r(ctx, x + 4, y + h - 5, w - 8, 1, "#122036");
+    r(ctx, x + 4, y + 4, 5, 1, border);
+    r(ctx, x + w - 9, y + 4, 5, 1, border);
+    r(ctx, x + 4, y + h - 5, 5, 1, border);
+    r(ctx, x + w - 9, y + h - 5, 5, 1, border);
+  }
+
+  function drawDeathScene(ctx, d) {
+    const elapsed = Math.max(0, d.total - d.timer);
+    const active = Math.max(0, elapsed - HITSTOP_TIME);
+    const span = Math.max(0.01, d.total - HITSTOP_TIME);
+    const t = clamp(active / span, 0, 1);
+    const x = Math.round(d.x);
+    const y = Math.round(d.y);
+    const big = d.kind === "dying";
+
+    for (let ring = 0; ring < 2; ring += 1) {
+      const rt = clamp((active - ring * 0.16) / (span * 0.72), 0, 1);
+      if (rt <= 0) continue;
+      const rad = 8 + rt * (big ? 52 : 36);
+      const col = ring === 0 ? (rt < 0.55 ? "#ffd166" : "#ff8a5c") : "#8fe8ff";
+      for (let i = 0; i < 28; i += 1) {
+        const a = (i / 28) * Math.PI * 2 + ring * 0.2 + rt * 0.6;
+        const px = x + Math.cos(a) * rad;
+        const py = y + Math.sin(a) * rad * 0.82;
+        if (py < TOP_HUD + 2 || py > H) continue;
+        r(ctx, px - 1, py - 1, 2, 2, col);
+      }
+    }
+
+    const flashDur = big ? 0.55 : 0.4;
+    if (elapsed < HITSTOP_TIME + flashDur) {
+      const k = 1 - Math.max(0, elapsed - HITSTOP_TIME) / flashDur;
+      const rad = Math.max(2, Math.round(k * (big ? 19 : 14)));
+      disc(ctx, x, y - 2, rad, "#ff9f6b");
+      disc(ctx, x, y - 2, Math.max(1, rad - 4), "#fff3b0");
+      disc(ctx, x, y - 2, Math.max(1, rad - 9), "#ffffff");
+    }
+
+    for (let i = 0; i < d.shards.length; i += 1) {
+      const s = d.shards[i];
+      const dist = t * s.speed * (big ? 1.35 : 1.1) * 1.25;
+      const px = Math.round(x + s.originX + s.dx * dist + s.drift * t);
+      const py = Math.round(y + s.originY + s.dy * dist + 26 * t * t);
+      if (py < TOP_HUD || py > H || px < 0 || px > W) continue;
+      const size = s.size + (t > 0.55 ? -1 : 0);
+      if (size <= 0) continue;
+      r(ctx, px - Math.floor(size / 2), py - Math.floor(size / 2), size, size, s.color);
+    }
+
+    if (t < 0.9) {
+      r(ctx, x - 6, y + 1, 5, 3, "#123a6b");
+      r(ctx, x + 1, y + 2, 5, 3, "#123a6b");
+      r(ctx, x - 2, y - 1, 3, 6, "#0f2a3a");
+      r(ctx, x - 1, y - 2, 2, 3, "#2b7ca8");
+    }
+
+    for (let i = 0; i < 4; i += 1) {
+      const st = Math.max(0, t * 1.3 - i * 0.12);
+      if (st <= 0) continue;
+      const px = Math.round(x + Math.sin(i * 2.1 + d.x) * 12 + (i - 1.5) * 4);
+      const py = Math.round(y - 3 - st * 22 - i * 2);
+      const sz = i % 2 === 0 ? 3 : 2;
+      r(ctx, px, py, sz, sz, i % 2 === 0 ? "#6e2b25" : "#3a1410");
+    }
+  }
+
+  function drawDeathCallout(ctx, d) {
+    if (!d) return;
+    const elapsed = Math.max(0, d.total - d.timer);
+    if (d.kind === "hit") {
+      drawCardPanel(ctx, 52, 78, 216, 48, "#ff7a6b");
+      txt(ctx, "INTERCEPTOR DOWN", W / 2 + 1, 86, "#2b0d08", 16, "center");
+      txt(ctx, "INTERCEPTOR DOWN", W / 2, 85, "#ffd6c2", 16, "center");
+      txt(ctx, d.sub, W / 2, 108, "#dcecff", 9, "center");
+      return;
+    }
+    drawCardPanel(ctx, 12, 78, 296, 64, "#ff5548");
+    txt(ctx, d.title, W / 2 + 1, 87, "#2b0d08", 16, "center");
+    txt(ctx, d.title, W / 2, 86, "#ff8a7a", 16, "center");
+    txt(ctx, d.message || message, W / 2, 108, "#dcecff", 8, "center");
+    if (elapsed > 0.5) {
+      txt(ctx, d.sub, W / 2, 124, "#ff9f9f", 8, "center");
+    }
+  }
+
+  function drawStageClearCard(ctx) {
+    const elapsed = CLEAR_TIME - phaseTimer;
+    const canSkip = elapsed >= CLEAR_SKIP_DELAY;
+    const x = 12;
+    const y = 104;
+    const w = 296;
+    const h = 82;
+    drawCardPanel(ctx, x, y, w, h, cfg.accent2);
+    txt(ctx, "STAGE CLEAR", W / 2 + 1, 111, "#2b0d08", 18, "center");
+    txt(ctx, "STAGE CLEAR", W / 2, 110, "#ffd166", 18, "center");
+    txt(ctx, `${cfg.id} ${cfg.name}`, W / 2, 131, cfg.accent, 10, "center");
+    const story = CLEAR_STORIES[cfg.id] || "The sector is secure.";
+    txt(ctx, story, W / 2, 146, "#dcecff", 8, "center");
+    const evacText = cfg.world === 2 ? `  EVAC ${evacueesSaved}` : "";
+    txt(
+      ctx,
+      `SCORE ${score}  BONUS +${clearBonusGained}${evacText}`,
+      W / 2,
+      158,
+      "#ffd166",
+      8,
+      "center",
+    );
+    if (canSkip) {
+      const pulse = Math.floor(animTime * 4) % 2 === 0;
+      txt(ctx, "A / B  CONTINUE", W / 2, 172, pulse ? "#fff3b0" : "#ffb347", 8, "center");
+    } else {
+      txt(ctx, "STAGE SECURED - EXPLOSIONS RESOLVING", W / 2, 172, "#7f9cc4", 7, "center");
+    }
+  }
+
+  function drawCampaignCascade(ctx) {
+    const elapsed = Math.max(0, CAMPAIGN_CLEAR_TIME - phaseTimer);
+    const cx = 160;
+    const cy = 66;
+    for (let i = 0; i < 5; i += 1) {
+      const local = (elapsed * 0.85 + i * 0.23) % 1;
+      const bx = cx + Math.sin(i * 2.4 + 1) * 62 + Math.cos(i * 1.3) * 22;
+      const by = cy + Math.cos(i * 1.7) * 13;
+      if (local < 0.55) {
+        const k = local / 0.55;
+        const rad = Math.max(2, Math.round((1 - k) * 11));
+        disc(ctx, bx, by, rad, "#ff9f6b");
+        disc(ctx, bx, by, Math.max(1, rad - 4), "#fff3b0");
+      }
+      const ringR = 4 + local * 26;
+      const col = i % 2 === 0 ? "#ffd166" : "#8fe8ff";
+      for (let j = 0; j < 12; j += 1) {
+        const a = (j / 12) * Math.PI * 2 + i;
+        const px = bx + Math.cos(a) * ringR;
+        const py = by + Math.sin(a) * ringR * 0.8;
+        if (py < TOP_HUD + 2) continue;
+        r(ctx, px - 1, py - 1, 2, 2, col);
+      }
+    }
+  }
+
+  function drawCampaignClearCard(ctx) {
+    const elapsed = CAMPAIGN_CLEAR_TIME - phaseTimer;
+    const next = nextCycle(cycle);
+    const nextTune = cycleTuning(next);
+    const canSkip = elapsed >= CAMPAIGN_CLEAR_SKIP_DELAY;
+    const x = 12;
+    const y = 94;
+    const w = 296;
+    const h = 116;
+    drawCardPanel(ctx, x, y, w, h, "#ffd166");
+    txt(ctx, `CYCLE ${cycle} CLEAR`, W / 2 + 1, 101, "#2b0d08", 18, "center");
+    txt(ctx, `CYCLE ${cycle} CLEAR`, W / 2, 100, "#ffd166", 18, "center");
+    txt(ctx, "KESTREL CORRIDOR OPEN - EVACUATION COMPLETE", W / 2, 122, "#8fe8ff", 8, "center");
+    txt(ctx, "Cinder Breaker collapses; the tenders clear Lockjaw.", W / 2, 136, "#dcecff", 8, "center");
+    txt(ctx, "Helios and Kestrel crews are safe - Halcyon Yard awaits.", W / 2, 148, "#dcecff", 8, "center");
+    txt(
+      ctx,
+      `SCORE ${score}  HULL ${lives}  CYCLE ${cycle}`,
+      W / 2,
+      162,
+      "#ffb347",
+      8,
+      "center",
+    );
+    txt(
+      ctx,
+      `CYCLE ${cycle} CLEAR - NEXT: CYCLE ${next}`,
+      W / 2,
+      175,
+      "#7dffcf",
+      9,
+      "center",
+    );
+    if (canSkip) {
+      const pulse = Math.floor(animTime * 4) % 2 === 0;
+      txt(ctx, "A / B  CONTINUE", W / 2, 192, pulse ? "#fff3b0" : "#ffb347", 8, "center");
+    } else {
+      txt(
+        ctx,
+        `VICTORY CASCADE - ENEMY x${fmtMul(nextTune.enemyHpMul)} NEXT CYCLE`,
+        W / 2,
+        192,
+        "#7f9cc4",
+        7,
+        "center",
+      );
+    }
+  }
+
+  function drawOverPanel(ctx) {
+    const d = death;
+    const title = d && d.title ? d.title : "OUTPOST LOST";
+    const detail = message || (d && d.message) || "The line has fallen.";
+    const sub = d && d.sub ? d.sub : "REGROUP AND RETRY";
+    drawCardPanel(ctx, 12, 78, 296, 64, "#ff5548", "#0b0308");
+    txt(ctx, title, W / 2 + 1, 87, "#000000", 16, "center");
+    txt(ctx, title, W / 2, 86, "#ff8a7a", 16, "center");
+    txt(ctx, detail, W / 2, 108, "#ffd6c2", 8, "center");
+    txt(ctx, sub, W / 2, 124, "#ff9f9f", 8, "center");
+  }
+
+  function renderPlayfieldShaken(ctx) {
+    const d = death;
+    if (d && d.shipHit && (phase === "hit" || phase === "dying")) {
+      const elapsed = d.total - d.timer;
+      const shakeSpan = HITSTOP_TIME + 0.08;
+      if (elapsed >= 0 && elapsed < shakeSpan) {
+        const amp = Math.max(0, 1 - elapsed / shakeSpan) * 4;
+        const dx = Math.round(Math.sin(elapsed * 95) * amp);
+        const dy = Math.round(Math.cos(elapsed * 73) * amp);
+        ctx.save();
+        ctx.translate(dx, dy);
+        renderPlayfield(ctx);
+        ctx.restore();
+        return;
+      }
+    }
+    renderPlayfield(ctx);
+  }
+
   function renderPlayfield(ctx) {
     drawBackground(ctx);
     drawBase(ctx);
@@ -3753,7 +4167,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
 
-    drawPlayer(ctx);
+    if (death && death.shipHit && (phase === "hit" || phase === "dying" || state === "over")) {
+      drawDeathScene(ctx, death);
+    } else {
+      drawPlayer(ctx);
+    }
 
     for (let i = 0; i < flashes.length; i += 1) {
       const f = flashes[i];
@@ -3778,6 +4196,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     if (cfg.world === 2) drawWardPrompt(ctx);
+    if (death && (phase === "hit" || phase === "dying")) {
+      drawDeathCallout(ctx, death);
+    }
 
     drawHud(ctx);
   }
@@ -3974,8 +4395,17 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (cycle > 1) {
       txt(ctx, `CYCLE ${cycle}`, W / 2, 156, "#ffd166", 8, "center");
     }
+    const ready = WORLD_CLEAR_TIME - phaseTimer >= WORLD_CLEAR_SKIP_DELAY;
     const pulse = Math.floor(animTime * 2.5) % 2 === 0;
-    txt(ctx, "A / START  DEPLOY TO W2-1", W / 2, 170, pulse ? "#fff3b0" : "#ffb347", 9, "center");
+    txt(
+      ctx,
+      ready ? "A / B  DEPLOY TO W2-1" : "HELIOS HOLDING...",
+      W / 2,
+      170,
+      ready ? (pulse ? "#fff3b0" : "#ffb347") : "#7f9cc4",
+      9,
+      "center",
+    );
   }
 
   function renderWon(ctx) {
@@ -4030,20 +4460,20 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       renderWorld1Clear(ctx);
       return;
     }
-    renderPlayfield(ctx);
+    if (phase === "campaignclear") {
+      renderPlayfield(ctx);
+      drawCampaignCascade(ctx);
+      drawCampaignClearCard(ctx);
+      return;
+    }
+    if (phase === "clear") {
+      renderPlayfield(ctx);
+      drawStageClearCard(ctx);
+      return;
+    }
+    renderPlayfieldShaken(ctx);
     if (state === "over") {
-      r(ctx, 0, 82, W, 54, "#0b0308");
-      r(ctx, 0, 82, W, 2, "#ff5548");
-      r(ctx, 0, 134, W, 2, "#ff5548");
-      txt(ctx, message || "OUTPOST LOST", W / 2 + 2, 94, "#000000", 18, "center");
-      txt(ctx, message || "OUTPOST LOST", W / 2, 92, "#ff8a7a", 18, "center");
-      const sub =
-        message === "CONVOY LOST"
-          ? "THE EVACUATION CONVOY IS LOST"
-          : cfg.world === 2
-            ? "THE INTERCEPTOR IS LOST"
-            : "THE CINDER SWARM BREAKS THROUGH";
-      txt(ctx, sub, W / 2, 118, "#ffd6c2", 9, "center");
+      drawOverPanel(ctx);
     }
   }
 
@@ -4051,7 +4481,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state === "title") {
       return restoredCheckpoint ? { ...restoredCheckpoint } : null;
     }
-    if (state === "won") {
+    if (state === "won" || phase === "campaignclear") {
       return pendingNextCheckpoint ? { ...pendingNextCheckpoint } : null;
     }
     return stageCheckpoint ? { ...stageCheckpoint } : null;
@@ -4075,7 +4505,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
           ? "HELIOS OUTPOST"
           : phase === "worldclear"
             ? "WORLD 1 CLEAR"
-            : `W${world}-${stage} ${cfg.name}`,
+            : phase === "campaignclear"
+              ? `CYCLE ${cycle} CLEAR`
+              : phase === "clear"
+                ? "STAGE CLEAR"
+                : phase === "hit"
+                  ? "INTERCEPTOR DOWN"
+                  : phase === "dying"
+                    ? "INTERCEPTOR LOST"
+                    : `W${world}-${stage} ${cfg.name}`,
       message: state === "won" || state === "over" ? message : "",
       phase,
       evacueesSaved,
@@ -4083,7 +4521,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       checkpointAvailable: Boolean(
         state === "title"
           ? restoredCheckpoint
-          : state === "won"
+          : state === "won" || phase === "campaignclear"
             ? pendingNextCheckpoint
             : stageCheckpoint,
       ),

@@ -53,6 +53,17 @@ const CHECKPOINT_VERSION = 1;
 const SOFT_DROP = 0.055;
 const DAS_DELAY = 0.16;
 const DAS_REPEAT = 0.055;
+// Dramatic beat timings (seconds). Gameplay freezes while a beat is active.
+const FAIL_LOCKOUT_TIME = 1.8; // lockout/top-out failure beat before "over"
+const FAIL_JAM_TIME = 0.85; // life-loss jam beat before resuming
+const FAIL_SHIELD_TIME = 0.75; // shield-save feedback beat before resuming
+const FAIL_SHAKE_TIME = 0.24; // grid shake / hit-stop window
+const CLEAR_PRE_DELAY = 0.45; // let last clear particles/callout resolve
+const CLEAR_CARD_TIME = 2.4; // stage clear card hold
+const WORLD_CLEAR_CARD_TIME = 2.8; // world 1 clear card hold
+const CLEAR_SKIP_DELAY = 0.45; // A/B skip allowed after this age
+const COMPLETE_BEAT_TIME = 3.5; // Heart Forge victory beat before "won"
+const COMPLETE_SKIP_DELAY = 0.8; // A/B skip allowed after this age
 
 function shade(hex, factor) {
   const n = parseInt(hex.slice(1), 16);
@@ -156,6 +167,16 @@ const STAGE_SPECIAL_HINTS = {
   4: "PRISM = WILD ANY COLOR  |  ORB = 3x3 BLAST",
   5: "PRISM = WILD ANY COLOR  |  RECYCLER = ROW CLEAR",
   6: "GOLD INGOT = GOAL  |  FUSE 4+ OR FULL ROW",
+};
+
+// Short outcome/story line shown on each stage-clear card.
+const CLEAR_STORY = {
+  1: "Scrap Line is sorted; the alloy bay runs clean again.",
+  2: "Crucible Deck holds; slag is skimmed and molds stand ready.",
+  3: "Core Mold sealed; Foundry Station relights and the Underforge wakes.",
+  4: "Deep Vein mapped; prism alloy answers Vera's hammer.",
+  5: "Foreman Hest yields the trial; Vera's mark is set on the mold.",
+  6: "Heart Forge tempered; the Warden yields the Underforge.",
 };
 
 const fmtMul = (value) => {
@@ -712,6 +733,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let lockFlash;
   let flashMsg;
   let banner;
+  let failureBeat;
+  let completeBeat;
   let pendingLevel;
   let message;
   let blueprintsMade;
@@ -1056,27 +1079,122 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (removed.size > 0) spawnClearParticles(removed, false);
   };
 
-  const handleChuteJam = () => {
-    if (state !== "playing") return;
-    if (shield > 0) {
-      shield -= 1;
+  const countTopOverflow = () => {
+    let n = 0;
+    const depth = Math.min(3, ROWS);
+    for (let r = 0; r < depth; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (board[r][c]) n++;
+      }
+    }
+    return Math.max(1, n);
+  };
+
+  const spawnJamSparks = (saltBase) => {
+    // Deterministic sparks and slag debris bursting along the feed chute.
+    for (let c = 0; c < COLS; c += 2) {
+      pushBurst(
+        BX + c * CELL + 6,
+        BY + 4 + ((c * 3) % 10),
+        c % 4 === 0 ? "#ffd06a" : c % 4 === 2 ? "#ff8a7a" : "#b9876a",
+        4,
+        saltBase + c * 3
+      );
+    }
+    pushBurst(BX + 60, BY + 8, "#ffd06a", 12, saltBase + 91);
+  };
+
+  const startFailureBeat = (kind, duration, title, lines, accent, overflow) => {
+    failureBeat = {
+      kind,
+      timer: duration,
+      duration,
+      age: 0,
+      shake: FAIL_SHAKE_TIME,
+      shakeDuration: FAIL_SHAKE_TIME,
+      title,
+      lines,
+      accent,
+      overflow,
+      pulse: 0,
+    };
+    spawnJamSparks(kind === "lockout" ? 9 : kind === "shield" ? 61 : 33);
+  };
+
+  const finishFailureBeat = () => {
+    const fb = failureBeat;
+    failureBeat = null;
+    if (!fb) return;
+    if (fb.kind === "lockout") {
+      state = "over";
+      message = `Feed chute jammed on ${levelCfg.name}. ${fb.overflow} slag blocks overflowed the bay. Foundry Station goes cold... for now.`;
+      return;
+    }
+    if (fb.kind === "shield") {
       clearTopRows(3);
       addScore(50);
-      flash("SHIELD RECYCLED THE JAM!", "#b7c8ff");
+      flash("SHIELD RECYCLED THE JAM!", "#b7c8ff", 1.4);
+      message = "";
       spawnPiece();
+      return;
+    }
+    // Life-loss jam: vent the top rows, then feed the next fragment.
+    clearTopRows(4);
+    flash(`CHUTE JAM! ${lives} ${lives === 1 ? "LIFE" : "LIVES"} LEFT`, "#ff8a7a", 1.8);
+    message = "";
+    spawnPiece();
+  };
+
+  const handleChuteJam = () => {
+    if (state !== "playing") return;
+    if (banner || failureBeat || completeBeat) return;
+    const overflow = countTopOverflow();
+    if (shield > 0) {
+      shield -= 1;
+      startFailureBeat(
+        "shield",
+        FAIL_SHIELD_TIME,
+        "SHIELD ABSORBED THE JAM",
+        [
+          `${overflow} SLAG BLOCKS HIT THE FEED CHUTE`,
+          "SHIELD CELL SPENT - VENTING TOP 3 ROWS",
+        ],
+        "#9db4ff",
+        overflow
+      );
       return;
     }
     lives -= 1;
     if (lives <= 0) {
       lives = 0;
-      state = "over";
-      message = `Feed chute jammed on ${levelCfg.name}. Foundry Station goes cold... for now.`;
-      pushBurst(BX + 60, BY + 20, "#ff8a7a", 18, 9);
+      piece = null;
+      startFailureBeat(
+        "lockout",
+        FAIL_LOCKOUT_TIME,
+        "FOUNDRY LOCKOUT",
+        [
+          `CHUTE JAMMED - ${overflow} SLAG BLOCKS OVERFLOWED THE BAY`,
+          "CLEAN 4+ CLUSTERS OR FILL ROWS BEFORE THE CHUTE FILLS",
+          `${levelCfg.world}-${levelCfg.stage} ${levelCfg.name} GOES COLD - REFIT AND RETRY`,
+        ],
+        "#ff6a5a",
+        overflow
+      );
+      message = `Feed chute jammed on ${levelCfg.name}. ${overflow} slag blocks overflowed the bay. Foundry Station goes cold... for now.`;
       return;
     }
-    clearTopRows(4);
-    flash(`CHUTE JAM! ${lives} ${lives === 1 ? "LIFE" : "LIVES"} LEFT`, "#ff8a7a", 1.8);
-    spawnPiece();
+    startFailureBeat(
+      "jam",
+      FAIL_JAM_TIME,
+      "CHUTE JAM!",
+      [
+        `${lives} ${lives === 1 ? "LIFE" : "LIVES"} LEFT - ${overflow} SLAG BLOCKS OVERFLOWED`,
+        "VENTING TOP 4 ROWS - KEEP THE CHUTE CLEAR",
+      ],
+      "#ff8a7a",
+      overflow
+    );
+    message = `Chute jammed on ${levelCfg.name}; vented 4 slag rows. ${lives} ${lives === 1 ? "life" : "lives"} left.`;
   };
 
   const blueprintSpawn = (bp) => {
@@ -1308,7 +1426,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const checkLevelComplete = () => {
-    if (state !== "playing" || banner) return;
+    if (state !== "playing" || banner || failureBeat || completeBeat) return;
     const target = targetNow();
     const goldGoal = goldGoalNow();
     if (clears < target || goldCollected < goldGoal) return;
@@ -1322,29 +1440,54 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     addScore(clearBonus);
     const bonusAwarded = Math.round(clearBonus * tuning.scoreMul);
     if (level >= LEVELS_TOTAL) {
-      state = "won";
       const nextC = nextCycle(cycle);
-      message =
-        cycle >= MAX_CYCLE
-          ? "Underforge Warden yields! Heart Forge tempered and Smith Vera claims the Warden's Temper. Cycle 99 mastered!"
-          : `Underforge Warden yields! Heart Forge tempered; Smith Vera claims the Warden's Temper. Cycle ${cycle} cleared - Cycle ${nextC} awaits below!`;
-      stageCheckpoint = null;
-      pushBurst(BX + 60, BY + 96, "#ffe27a", 30, 41);
+      // Victory beat: forge glow + completion card BEFORE state becomes "won".
+      completeBeat = {
+        kind: "complete",
+        age: 0,
+        timer: COMPLETE_BEAT_TIME,
+        duration: COMPLETE_BEAT_TIME,
+        skipDelay: COMPLETE_SKIP_DELAY,
+        bonusAwarded,
+        nextCycle: nextC,
+        level,
+        clears,
+        target,
+        goldCollected,
+        goldGoal,
+        score,
+        elapsed,
+        lives,
+        shield,
+        cycle,
+        maxCycle: cycle >= MAX_CYCLE,
+      };
+      message = "";
+      piece = null;
+      pushBurst(BX + 60, BY + 42, "#ffe27a", 28, 41);
+      pushBurst(BX + 60, BY + 96, "#ff8a7a", 22, 57);
+      pushBurst(BX + 60, BY + 140, "#ffe27a", 18, 73);
       return;
     }
     pendingLevel = level + 1;
     const nextCfg = LEVELS[level];
+    const statLine = `CLEARS ${Math.min(clears, target)}/${target}${
+      goldGoal > 0 ? `  GOLD ${Math.min(goldCollected, goldGoal)}/${goldGoal}` : ""
+    }  |  +${bonusAwarded} BONUS`;
     if (level === 3) {
       banner = {
         kind: "clear",
         title: "WORLD 1 CLEAR",
-        subtitle: "CORE FORGED!",
+        subtitle: "CORE FORGED - FOUNDRY STATION RELIT",
         lines: [
-          `+${bonusAwarded} BONUS  |  FOUNDRY STATION LIVES`,
-          "The Underforge wakes below. Descend to 2-1 DEEP VEIN.",
+          statLine,
+          CLEAR_STORY[3],
+          `NEXT: ${nextCfg.world}-${nextCfg.stage} ${nextCfg.name} - ${nextCfg.subtitle}`,
         ],
-        timer: 3.0,
-        duration: 3.0,
+        timer: WORLD_CLEAR_CARD_TIME,
+        duration: WORLD_CLEAR_CARD_TIME,
+        preDelay: CLEAR_PRE_DELAY,
+        skipDelay: CLEAR_SKIP_DELAY,
         skippable: true,
         age: 0,
       };
@@ -1354,11 +1497,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         title: "STAGE CLEAR",
         subtitle: `${levelCfg.world}-${levelCfg.stage} ${levelCfg.name}`,
         lines: [
-          `+${bonusAwarded} BONUS`,
+          statLine,
+          CLEAR_STORY[level] || levelCfg.desc,
           `NEXT: ${nextCfg.world}-${nextCfg.stage} ${nextCfg.name} - ${nextCfg.subtitle}`,
         ],
-        timer: 2.2,
-        duration: 2.2,
+        timer: CLEAR_CARD_TIME,
+        duration: CLEAR_CARD_TIME,
+        preDelay: CLEAR_PRE_DELAY,
+        skipDelay: CLEAR_SKIP_DELAY,
         skippable: true,
         age: 0,
       };
@@ -1600,9 +1746,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       specialScore: bonusClears > 0 ? baseBonus : 0,
     });
     checkLevelComplete();
-    if (banner || state !== "playing") return;
+    if (banner || failureBeat || completeBeat || state !== "playing") return;
     maybeHazardAfterLock();
-    if (banner || state !== "playing") return;
+    if (banner || failureBeat || completeBeat || state !== "playing") return;
     spawnPiece();
   };
 
@@ -1672,6 +1818,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     tutorialTip = null;
     multTimer = 0;
     banner = null;
+    failureBeat = null;
+    completeBeat = null;
     pendingLevel = 0;
     message = "";
     nextPiece = makeBlueprint();
@@ -1724,6 +1872,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     pendingTips = [];
     seenSpecials = new Set();
     banner = null;
+    failureBeat = null;
+    completeBeat = null;
     pendingLevel = 0;
     message = "";
     flashMsg = null;
@@ -1748,6 +1898,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     pendingTips = [];
     seenSpecials = new Set();
     banner = null;
+    failureBeat = null;
+    completeBeat = null;
     pendingLevel = 0;
     message = "";
     flashMsg = null;
@@ -1805,6 +1957,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     pendingTips = [];
     seenSpecials = new Set();
     banner = null;
+    failureBeat = null;
+    completeBeat = null;
     pendingLevel = 0;
     message = "";
     blueprintsMade = 0;
@@ -1844,15 +1998,53 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     levelElapsed += dt;
     updateEffects(dt);
 
-    if (banner) {
-      banner.age = (banner.age || 0) + dt;
+    if (completeBeat) {
+      completeBeat.age += dt;
       if (
-        banner.skippable &&
-        banner.age > 0.35 &&
+        completeBeat.age >= completeBeat.skipDelay &&
         (isHit(input, A) || isHit(input, B) || isHit(input, X))
       ) {
-        banner.timer = 0;
+        completeBeat.timer = 0;
       } else {
+        completeBeat.timer -= dt;
+      }
+      if (completeBeat.timer <= 0) {
+        const cb = completeBeat;
+        completeBeat = null;
+        state = "won";
+        const nextC = nextCycle(cycle);
+        message =
+          cb.maxCycle || cycle >= MAX_CYCLE
+            ? "Underforge Warden yields! Heart Forge tempered and Smith Vera claims the Warden's Temper. Cycle 99 mastered!"
+            : `Underforge Warden yields! Heart Forge tempered; Smith Vera claims the Warden's Temper. Cycle ${cycle} cleared - Cycle ${nextC} awaits below!`;
+        stageCheckpoint = null;
+        pushBurst(BX + 60, BY + 96, "#ffe27a", 24, 41);
+      }
+      return;
+    }
+
+    if (failureBeat) {
+      failureBeat.age += dt;
+      if (failureBeat.shake > 0) {
+        failureBeat.shake = Math.max(0, failureBeat.shake - dt);
+      }
+      failureBeat.pulse = 0.5 + 0.5 * Math.sin(failureBeat.age * 14);
+      failureBeat.timer -= dt;
+      if (failureBeat.timer <= 0) finishFailureBeat();
+      return;
+    }
+
+    if (banner) {
+      banner.age = (banner.age || 0) + dt;
+      const preDelay = banner.preDelay || 0;
+      const skipDelay = banner.skipDelay ?? 0.35;
+      const wantsSkip =
+        banner.skippable &&
+        banner.age >= skipDelay &&
+        (isHit(input, A) || isHit(input, B) || isHit(input, X));
+      if (wantsSkip) {
+        banner.timer = 0;
+      } else if (banner.age >= preDelay) {
         banner.timer -= dt;
       }
       if (banner.timer <= 0) {
@@ -1881,7 +2073,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       if (pressure >= 100) triggerPressureBurst();
     }
     updateCrusher(dt);
-    if (state !== "playing" || banner) return;
+    if (state !== "playing" || banner || failureBeat || completeBeat) return;
     if (!piece) return;
 
     let horizontalHandled = false;
@@ -1926,7 +2118,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const interval = soft ? SOFT_DROP : gravityIntervalNow();
     dropTimer += dt;
     let guard = 0;
-    while (piece && state === "playing" && !banner && dropTimer >= interval && guard < 4) {
+    while (
+      piece &&
+      state === "playing" &&
+      !banner &&
+      !failureBeat &&
+      !completeBeat &&
+      dropTimer >= interval &&
+      guard < 4
+    ) {
       dropTimer -= interval;
       guard++;
       stepGravity(soft);
@@ -2515,49 +2715,51 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
   };
 
-  const drawBoardFrame = (ctx) => {
+  const drawBoardFrame = (ctx, ox = 0, oy = 0) => {
     const p = levelCfg.palette;
-    rect(ctx, 94, 23, 132, 202, p.frame);
-    rect(ctx, 96, 25, 128, 198, p.frameDark);
-    rect(ctx, 99, 27, 122, 194, p.field);
-    rect(ctx, BX, BY, COLS * CELL, ROWS * CELL, p.boardBg);
+    rect(ctx, 94 + ox, 23 + oy, 132, 202, p.frame);
+    rect(ctx, 96 + ox, 25 + oy, 128, 198, p.frameDark);
+    rect(ctx, 99 + ox, 27 + oy, 122, 194, p.field);
+    rect(ctx, BX + ox, BY + oy, COLS * CELL, ROWS * CELL, p.boardBg);
     for (let c = 1; c < COLS; c++) {
-      rect(ctx, BX + c * CELL, BY, 1, ROWS * CELL, p.grid);
+      rect(ctx, BX + ox + c * CELL, BY + oy, 1, ROWS * CELL, p.grid);
     }
     for (let r = 1; r < ROWS; r++) {
-      rect(ctx, BX, BY + r * CELL, COLS * CELL, 1, p.grid);
+      rect(ctx, BX + ox, BY + oy + r * CELL, COLS * CELL, 1, p.grid);
     }
   };
 
-  const drawPlayfield = (ctx) => {
+  const drawPlayfield = (ctx, ox = 0, oy = 0) => {
     const p = levelCfg.palette;
     const animate = elapsed + levelElapsed;
-    drawBoardFrame(ctx);
+    const bx = BX + ox;
+    const by = BY + oy;
+    drawBoardFrame(ctx, ox, oy);
 
     // Crusher warning beam behind settled blocks.
     if (crusher) {
-      const cx = BX + crusher.col * CELL;
+      const cx = bx + crusher.col * CELL;
       const blink = Math.floor(elapsed * 9) % 2 === 0;
-      rect(ctx, cx, BY, CELL, ROWS * CELL, blink ? "rgba(255,90,60,0.16)" : "rgba(255,90,60,0.07)");
+      rect(ctx, cx, by, CELL, ROWS * CELL, blink ? "rgba(255,90,60,0.16)" : "rgba(255,90,60,0.07)");
     }
 
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
         const cell = board[r][c];
         if (!cell) continue;
-        drawBlock(ctx, BX + c * CELL, BY + r * CELL, CELL, cell, false, animate);
+        drawBlock(ctx, bx + c * CELL, by + r * CELL, CELL, cell, false, animate);
       }
     }
 
     if (crusher) {
-      const cx = BX + crusher.col * CELL;
-      const cy = BY + Math.floor(crusher.y * CELL);
-      if (cy + CELL > BY && cy < BY + ROWS * CELL) {
-        rect(ctx, cx, Math.max(BY, cy), CELL, CELL, "#241315");
-        rect(ctx, cx + 1, Math.max(BY, cy) + 1, CELL - 2, CELL - 2, "#c8573a");
-        rect(ctx, cx + 2, Math.max(BY, cy) + 2, CELL - 4, 3, "#ffb066");
-        rect(ctx, cx + 2, Math.max(BY, cy) + CELL - 5, CELL - 4, 2, "#ff5a3a");
-        rect(ctx, cx + 5, Math.max(BY, cy) + 5, 2, 2, "#ffe0a8");
+      const cx = bx + crusher.col * CELL;
+      const cy = by + Math.floor(crusher.y * CELL);
+      if (cy + CELL > by && cy < by + ROWS * CELL) {
+        rect(ctx, cx, Math.max(by, cy), CELL, CELL, "#241315");
+        rect(ctx, cx + 1, Math.max(by, cy) + 1, CELL - 2, CELL - 2, "#c8573a");
+        rect(ctx, cx + 2, Math.max(by, cy) + 2, CELL - 4, 3, "#ffb066");
+        rect(ctx, cx + 2, Math.max(by, cy) + CELL - 5, CELL - 4, 2, "#ff5a3a");
+        rect(ctx, cx + 5, Math.max(by, cy) + 5, 2, 2, "#ffe0a8");
       }
     }
 
@@ -2660,7 +2862,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     if (lockFlash > 0) {
-      rect(ctx, BX, BY, COLS * CELL, ROWS * CELL, "rgba(255,240,180,0.12)");
+      rect(ctx, bx, by, COLS * CELL, ROWS * CELL, "rgba(255,240,180,0.12)");
     }
   };
 
@@ -2707,7 +2909,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const drawTutorialTip = (ctx) => {
-    if (!tutorialTip || banner) return;
+    if (!tutorialTip || banner || failureBeat || completeBeat) return;
     const p = levelCfg.palette;
     const x = 34;
     const y = 30;
@@ -2763,6 +2965,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const drawBanner = (ctx) => {
     if (!banner) return;
+    // Hold the last clear particles/callout briefly before the card appears.
+    if (banner.preDelay && (banner.age || 0) < banner.preDelay) return;
     const p = levelCfg.palette;
     rect(ctx, 0, 24, W, H - 24, "rgba(4,6,10,0.66)");
     rect(ctx, 30, 44, 260, 152, "#0c1018");
@@ -2788,6 +2992,162 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (banner.skippable) {
       text(ctx, "A / B / X SKIP", W / 2, 176, { color: p.dim, size: 6, align: "center" });
     }
+  };
+
+  const drawFailureBeat = (ctx) => {
+    if (!failureBeat) return;
+    const fb = failureBeat;
+    const pulse = fb.pulse || 0;
+    const accent = fb.accent || "#ff6a5a";
+    // Red warning wash over the bay and the whole field.
+    rect(ctx, 0, 24, W, H - 24, `rgba(255,48,40,${(0.10 + pulse * 0.12).toFixed(2)})`);
+    rect(ctx, 94, 23, 132, 202, `rgba(255,60,45,${(0.12 + pulse * 0.18).toFixed(2)})`);
+    // Chute-mouth warning strips.
+    const blink = Math.floor(fb.age * 16) % 2 === 0;
+    rect(ctx, BX, BY - 4, COLS * CELL, 4, blink ? accent : "#7a1d1d");
+    rect(ctx, BX, BY, COLS * CELL, 3, blink ? "#ffd06a" : accent);
+    // Deterministic sparks and slag debris tumbling out of the chute.
+    const sparks = ["#ffd06a", "#ff8a6a", "#ff5a4a", "#b9876a"];
+    for (let i = 0; i < 20; i++) {
+      const t = (fb.age * (1.7 + (i % 4) * 0.35) + i * 0.137) % 1;
+      const sx = BX + ((i * 41 + 7) % (COLS * CELL));
+      const sy = BY + 2 + Math.floor(t * (72 + ((i * 13) % 34)));
+      const sz = i % 3 === 0 ? 3 : 2;
+      if (sy < BY + ROWS * CELL) {
+        rect(ctx, sx, sy, sz, sz, sparks[i % sparks.length]);
+      }
+    }
+    // Readable callout card.
+    const cardX = 32;
+    const cardY = 64;
+    const cardW = 256;
+    const cardH = 112;
+    rect(ctx, cardX, cardY, cardW, cardH, "rgba(10,12,18,0.94)");
+    rect(ctx, cardX, cardY, cardW, 2, accent);
+    rect(ctx, cardX, cardY + cardH - 2, cardW, 2, accent);
+    rect(ctx, cardX + 2, cardY + 2, 2, cardH - 4, "#2a3542");
+    rect(ctx, cardX + cardW - 4, cardY + 2, 2, cardH - 4, "#2a3542");
+    text(ctx, fb.title, W / 2, cardY + 9, { color: accent, size: 15, align: "center" });
+    text(
+      ctx,
+      `STAGE ${levelCfg.world}-${levelCfg.stage} ${levelCfg.name}`,
+      W / 2,
+      cardY + 29,
+      { color: "#e8eef5", size: 7, align: "center" }
+    );
+    rect(ctx, W / 2 - 70, cardY + 40, 140, 1, "#3a4a5a");
+    for (let i = 0; i < fb.lines.length; i++) {
+      const line = fb.lines[i];
+      if (!line) continue;
+      text(ctx, line, W / 2, cardY + 46 + i * 12, {
+        color: i === 0 ? "#ffd9d0" : i === 1 ? "#e8eef5" : "#c9d5e0",
+        size: 7,
+        align: "center",
+      });
+    }
+    const prog = Math.max(0, Math.min(1, fb.timer / fb.duration));
+    rect(ctx, W / 2 - 70, cardY + cardH - 20, 140, 5, "#1c2430");
+    rect(ctx, W / 2 - 70, cardY + cardH - 20, Math.round(140 * prog), 5, accent);
+    const hint =
+      fb.kind === "lockout"
+        ? "FOUNDRY GOING COLD..."
+        : fb.kind === "shield"
+          ? "SHIELD VENTING..."
+          : "VENTING CHUTE...";
+    text(ctx, hint, W / 2, cardY + cardH - 12, { color: accent, size: 6, align: "center" });
+  };
+
+  const drawCompleteBeat = (ctx) => {
+    if (!completeBeat) return;
+    const cb = completeBeat;
+    const p = levelCfg.palette;
+    const nextC = cb.nextCycle;
+    const pulse = 0.5 + 0.5 * Math.sin(cb.age * 3.4);
+    rect(ctx, 0, 24, W, H - 24, "rgba(8,4,10,0.76)");
+    // Heart Forge glow rings.
+    const glowR = 74 + Math.floor(pulse * 24);
+    rect(ctx, 160 - glowR, 122 - glowR, glowR * 2, glowR * 2, "rgba(255,110,150,0.10)");
+    rect(
+      ctx,
+      160 - glowR + 18,
+      122 - glowR + 18,
+      glowR * 2 - 36,
+      glowR * 2 - 36,
+      "rgba(255,205,120,0.12)"
+    );
+    // Rising forge embers.
+    for (let i = 0; i < 24; i++) {
+      const t = (cb.age * (0.32 + (i % 4) * 0.08) + i * 0.117) % 1;
+      const ex = 26 + Math.floor((i * 53 + cb.age * 8) % 268);
+      const ey = 202 - Math.floor(t * 154);
+      const sz = i % 3 === 0 ? 3 : 2;
+      rect(ctx, ex, ey, sz, sz, i % 3 === 0 ? "#ffe27a" : i % 3 === 1 ? "#ff8a6a" : "#ffd0dc");
+    }
+    // Completion card with epilogue, stats, and next cycle.
+    const x = 24;
+    const y = 34;
+    const w = 272;
+    const h = 172;
+    rect(ctx, x, y, w, h, "rgba(12,10,18,0.95)");
+    rect(ctx, x, y, w, 2, "#ffd06a");
+    rect(ctx, x, y + h - 2, w, 2, p.hot);
+    rect(ctx, x + 2, y + 2, 2, h - 4, "#4a2a36");
+    rect(ctx, x + w - 4, y + 2, 2, h - 4, "#4a2a36");
+    const heading = cb.maxCycle ? `CYCLE ${cb.cycle} MASTERED` : `CYCLE ${cb.cycle} CLEAR`;
+    text(ctx, heading, W / 2, y + 7, { color: "#ffe27a", size: 16, align: "center" });
+    text(
+      ctx,
+      cb.maxCycle
+        ? "HEART FORGE TEMPERED - UNDERFORGE WARDEN YIELDS"
+        : "HEART FORGE TEMPERED - WARDEN'S TRIAL WON",
+      W / 2,
+      y + 25,
+      { color: "#ffb0c0", size: 7, align: "center" }
+    );
+    const cycleLine = cb.maxCycle
+      ? "CYCLE 99 MASTERED - FOUNDRY ETERNAL"
+      : `CYCLE ${cb.cycle} CLEAR - NEXT: CYCLE ${nextC}`;
+    text(ctx, cycleLine, W / 2, y + 37, { color: "#9fdfe8", size: 9, align: "center" });
+    rect(ctx, W / 2 - 96, y + 49, 192, 1, "#4a2a36");
+    const story = cb.maxCycle
+      ? [
+          "Underforge Warden yields. Heart Forge cools into a steady gold pulse.",
+          "Smith Vera claims the Warden's Temper at the deepest seam.",
+        ]
+      : [
+          "Underforge Warden yields. Heart Forge cools into a steady gold pulse.",
+          "Smith Vera claims the Warden's Temper; Hest salutes the mold.",
+        ];
+    text(ctx, story[0], W / 2, y + 55, { color: "#e8eef5", size: 7, align: "center" });
+    text(ctx, story[1], W / 2, y + 66, { color: "#e8eef5", size: 7, align: "center" });
+    rect(ctx, W / 2 - 96, y + 78, 192, 1, "#3a2a3a");
+    const stat1 = `CAMPAIGN ${LEVELS_TOTAL}/${LEVELS_TOTAL} STAGES  |  SCORE ${cb.score}`;
+    const stat2 = `STAGE CLEARS ${Math.min(cb.clears, cb.target)}/${cb.target}${
+      cb.goldGoal > 0 ? `  GOLD ${Math.min(cb.goldCollected, cb.goldGoal)}/${cb.goldGoal}` : ""
+    }  TIME ${Math.floor(cb.elapsed)}s`;
+    text(ctx, stat1, W / 2, y + 83, { color: "#c8fdff", size: 7, align: "center" });
+    text(ctx, stat2, W / 2, y + 94, { color: "#c8fdff", size: 7, align: "center" });
+    text(
+      ctx,
+      `SHIFT BONUS +${cb.bonusAwarded}  LIVES ${cb.lives}  SHIELD ${cb.shield}`,
+      W / 2,
+      y + 106,
+      { color: "#ffe27a", size: 7, align: "center" }
+    );
+    const nextT = tuningFor(nextC);
+    const tuneLine = cb.maxCycle
+      ? "MAX CYCLE REACHED - THE FOUNDRY STANDS TEMPERED"
+      : `NEXT CYCLE ${nextC}: QUOTA x${fmtMul(nextT.enemyHpMul)}  PRESSURE x${fmtMul(nextT.pressureMul)}  SCORE x${fmtMul(nextT.scoreMul)}`;
+    text(ctx, tuneLine, W / 2, y + 119, { color: "#ffd0dc", size: 6, align: "center" });
+    const prog = Math.max(0, Math.min(1, cb.timer / cb.duration));
+    rect(ctx, W / 2 - 96, y + 132, 192, 5, "#1c2430");
+    rect(ctx, W / 2 - 96, y + 132, Math.round(192 * prog), 5, p.hot);
+    const canSkip = cb.age >= cb.skipDelay;
+    text(ctx, canSkip ? "A / B SKIP" : "FORGE GLOW RISING...", W / 2, y + 143, {
+      color: canSkip ? "#ffe27a" : "#c08699",
+      size: 7,
+      align: "center",
+    });
   };
 
   const drawTitle = (ctx) => {
@@ -3032,11 +3392,21 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     drawHud(ctx);
     drawLeftPanel(ctx);
     drawRightPanel(ctx);
-    drawPlayfield(ctx);
+    let shakeX = 0;
+    let shakeY = 0;
+    if (failureBeat && failureBeat.shake > 0) {
+      const ratio = failureBeat.shake / (failureBeat.shakeDuration || FAIL_SHAKE_TIME);
+      const amp = Math.max(2, Math.round(4 * ratio));
+      shakeX = Math.round(Math.sin(failureBeat.age * 92) * amp);
+      shakeY = Math.round(Math.cos(failureBeat.age * 71) * amp * 0.6);
+    }
+    drawPlayfield(ctx, shakeX, shakeY);
     drawEffects(ctx);
     drawBottomStrip(ctx);
     drawTutorialTip(ctx);
-    drawBanner(ctx);
+    if (failureBeat) drawFailureBeat(ctx);
+    else if (completeBeat) drawCompleteBeat(ctx);
+    else drawBanner(ctx);
     if (state === "won" || state === "over") drawEnding(ctx, state === "won");
   };
 

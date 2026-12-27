@@ -72,9 +72,17 @@ const SLOW_TIME = 6.0;
 const MULT_TIME = 8.0;
 
 const BANNER_TIME = 2.2;
-const CLEAR_TIME = 1.8;
-const WORLD_CLEAR_TIME = 3.2;
-const FINAL_CLEAR_TIME = 2.8;
+const CLEAR_TIME = 2.4; // stage/wing clear card hold (2.0-3.0s band)
+const WORLD_CLEAR_TIME = 2.8; // World 1 story-bearing clear beat (still 2.0-3.0s)
+const FINAL_CLEAR_TIME = 3.6; // campaign-complete dawn beat before state = won
+const CLEAR_SKIP_AFTER = 0.4;
+const VICTORY_SKIP_AFTER = 0.8;
+const HIT_BEAT_TIME = 1.0; // life-loss callout before respawn with invuln
+const DEFEAT_BEAT_TIME = 1.8; // last-light beat before state = over
+const HIT_FLASH_TIME = 0.2;
+const HIT_DIM_TIME = 0.24;
+const HIT_SHAKE_TIME = 0.22;
+const CLEAR_FLASH_TIME = 0.45;
 const OVER_MESSAGE = "Wisp's lantern gutters out, and the Hollow Library falls dark... for now.";
 const WORLD1_CLEAR_MESSAGE =
   "The Heart Lantern blazes atop the Midnight Spire. Wisp's light wakes the Hollow Library, and the shadows melt back between the shelves.";
@@ -834,6 +842,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   let banner = null;
   let clearing = false;
   let clearTimer = 0;
+  let clearKind = "stage";
+  let clearAge = 0;
+  let hitBeat = null;
+  let hitFlash = 0;
+  let hitDim = 0;
+  let hitShake = 0;
+  let clearFlash = 0;
+  let sparks = [];
   let titleMotes = [];
 
   const moveBuffer = { x: 0, y: 0, timer: 0 };
@@ -911,6 +927,56 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const addBurst = (x, y, color = "#ffd67a") => {
     bursts.push({ x, y, color, timer: 0.45, max: 0.45 });
     if (bursts.length > 12) bursts.shift();
+  };
+
+  const rng01 = () => (rng && typeof rng.next === "function" ? rng.next() : 0.5);
+
+  const spawnSparks = (x, y, count, opts = {}) => {
+    const {
+      power = 60,
+      colors = ["#ffd66b", "#fff3b0", "#ffb24f"],
+      sizeMax = 2,
+      life = 0.55,
+      gravity = 30,
+      kind = "spark",
+      spread = 0,
+      baseVy = 0,
+    } = opts;
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / Math.max(1, count) + rng01() * 0.9;
+      const sp = power * (0.3 + rng01() * 0.85);
+      const maxLife = life * (0.65 + rng01() * 0.5);
+      sparks.push({
+        x,
+        y,
+        vx: Math.cos(ang) * sp + spread * (rng01() - 0.5),
+        vy: Math.sin(ang) * sp * 0.72 + baseVy + (rng01() - 0.5) * power * 0.2,
+        life: maxLife,
+        max: maxLife,
+        size: 1 + Math.floor(rng01() * Math.max(1, sizeMax)),
+        color: colors[i % colors.length],
+        gravity,
+        kind,
+      });
+    }
+    if (sparks.length > 90) sparks.splice(0, sparks.length - 90);
+  };
+
+  const updateSparks = (dt) => {
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const p = sparks[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        sparks.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += p.gravity * dt;
+      const drag = Math.max(0, 1 - 1.5 * dt);
+      p.vx *= drag;
+      if (p.kind !== "shard") p.vy *= drag;
+    }
   };
 
   // --- Gate rules ------------------------------------------------------------
@@ -1188,6 +1254,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     message = "";
     clearing = false;
     clearTimer = 0;
+    clearKind = "stage";
+    clearAge = 0;
     gateFlash = 0;
     invuln = 1.4;
     respawnFlash = 0.25;
@@ -1199,6 +1267,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     douseFx = 0;
     floats = [];
     bursts = [];
+    sparks = [];
+    hitBeat = null;
+    hitFlash = 0;
+    hitDim = 0;
+    hitShake = 0;
+    clearFlash = 0;
 
     beacons = level.beacons.map(([c, r]) => ({
       c,
@@ -1675,44 +1749,94 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const startClear = () => {
     if (clearing) return;
     const level = currentLevel();
+    const pal = level.palette;
     const isWorld1Final = level.world === 1 && level.stage === 3;
     const isFinal = levelIndex >= LEVELS_TOTAL - 1;
-    const duration = isWorld1Final ? WORLD_CLEAR_TIME : isFinal ? FINAL_CLEAR_TIME : CLEAR_TIME;
+    const duration = isFinal ? FINAL_CLEAR_TIME : isWorld1Final ? WORLD_CLEAR_TIME : CLEAR_TIME;
     clearing = true;
+    clearKind = isFinal ? "victory" : isWorld1Final ? "world" : "stage";
     clearTimer = duration;
+    clearAge = 0;
+    clearFlash = CLEAR_FLASH_TIME;
+    hitBeat = null;
     const bonus = scoreGain(200 * (levelIndex + 1));
     score += bonus;
-    addFloat(player.x, player.y - 16, `CLEAR BONUS +${bonus}`, level.palette.accent, 9);
+    addFloat(player.x, player.y - 16, `CLEAR BONUS +${bonus}`, pal.accent, 9);
+    // Let the beacon light resolve outward while play is frozen under the card.
+    for (const b of beacons) {
+      spawnSparks(b.x, b.y - 2, 5, {
+        power: 34,
+        colors: [pal.accentSoft, pal.accent, "#ffe27a"],
+        sizeMax: 2,
+        life: 0.85,
+        gravity: 8,
+        kind: "spark",
+      });
+    }
+    spawnSparks(player.x, player.y - 2, 12, {
+      power: 58,
+      colors: [pal.accentSoft, pal.accent, "#fff3b0"],
+      sizeMax: 3,
+      life: 0.8,
+      gravity: 14,
+      kind: "spark",
+    });
+    if (isFinal) {
+      // Dawn Ember reward resolves as the last wing clears, before the dawn beat.
+      score += scoreGain(2000);
+      lives = Math.min(MAX_LIVES, lives + 1);
+      shield = true;
+    }
+    const stageLabel = level.stageName || level.name.toUpperCase();
+    const stats = [`BEACONS ${litCount}/${beacons.length} · SCORE ${score} · BONUS +${bonus}`];
+    if (isFinal) {
+      stats.push(`STAGE ${level.world}-${level.stage} CLEAR · LIVES ${lives} · TIME ${Math.floor(elapsed)}s`);
+      stats.push(`CYCLE ${cycle} · DAWN EMBER +2000 · +1 LIFE · SHIELD`);
+    } else {
+      stats.push(`STAGE ${level.world}-${level.stage} CLEAR · CYCLE ${cycle} · TIME ${Math.floor(elapsed)}s`);
+    }
+    let title;
+    let subtitle;
+    let body;
+    if (isFinal) {
+      title = "DAWN BREAKS";
+      subtitle = `WORLD 2 CLEAR · ${stageLabel} · WING CLEAR`;
+      body = WIN_MESSAGE;
+    } else if (isWorld1Final) {
+      title = "WING CLEAR";
+      subtitle = `WORLD 1 CLEAR · ${stageLabel} · STAGE ${level.world}-${level.stage}`;
+      body = WORLD1_CLEAR_MESSAGE;
+    } else {
+      title = "WING CLEAR";
+      subtitle = `${stageLabel} · STAGE ${level.world}-${level.stage}`;
+      body = level.clearLine;
+    }
     banner = {
-      kind: "clear",
-      title: isWorld1Final
-        ? "THE HOLLOW LIBRARY WAKES"
-        : isFinal
-          ? "THE GLOAM UNDERCROFT GLOWS"
-          : `${level.name.toUpperCase()} RELIT`,
-      subtitle: isWorld1Final
-        ? `WORLD 1 CLEAR  ·  THE GLOAM UNDERCROFT OPENS${cycle > 1 ? `  ·  CYCLE ${cycle}` : ""}`
-        : `WORLD ${level.world}-${level.stage} CLEAR${cycle > 1 ? `  ·  CYCLE ${cycle}` : ""}  ·  +${bonus}`,
-      line: isWorld1Final ? WORLD1_CLEAR_MESSAGE : level.clearLine,
-      footer: isWorld1Final ? "THE HEART LANTERN BURNS  ·  A / B TO SKIP" : "A / B TO SKIP",
+      kind: isFinal ? "victory" : "clear",
+      title,
+      subtitle,
+      line: body,
+      stats,
+      cycleLine: isFinal ? `CYCLE ${cycle} CLEAR — NEXT: CYCLE ${nextCycle(cycle)}` : null,
+      footer: isFinal ? "A / B TO SKIP · DAWN HOLDS" : "A / B TO SKIP · PRESS ON, LAMPLIGHTER",
       timer: duration,
       max: duration,
       age: 0,
       skippable: true,
     };
     beep(880, 0.12, { slide: 1180 });
+    if (isFinal) beep(1040, 0.18, { slide: 1560, gain: 0.03 });
   };
 
   const finishClear = () => {
     clearing = false;
     clearTimer = 0;
+    clearAge = 0;
+    clearKind = "stage";
     if (levelIndex >= LEVELS_TOTAL - 1) {
       const finishedCycle = cycle;
-      // Eclipse Lectern reward: the Dawn Ember.
-      score += scoreGain(2000);
-      lives = Math.min(MAX_LIVES, lives + 1);
-      shield = true;
       state = "won";
+      banner = null;
       stageCheckpoint = {
         v: CHECKPOINT_VERSION,
         seed: currentSeed,
@@ -1832,18 +1956,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     addBurst(p.x, p.y, color);
   };
 
-  const loseLife = () => {
-    lives -= 1;
-    if (lives <= 0) {
-      lives = 0;
-      state = "over";
-      message = OVER_MESSAGE;
-      addFloat(player.x, player.y - 14, "LIGHT LOST", "#ff9b8a", 9);
-      beep(140, 0.3, { slide: 60 });
-      return;
-    }
-    addFloat(player.x, player.y - 14, "LANTERN DIM", "#ffb0a0", 8);
-    beep(180, 0.16, { slide: 90 });
+  const respawnAfterHit = () => {
     player.x = tileCenterX(startTile[0]);
     player.y = tileCenterY(startTile[1]);
     player.facingX = 0;
@@ -1861,8 +1974,75 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     resetRivalPos();
   };
 
+  const loseLife = (attacker) => {
+    if (hitBeat) return;
+    lives -= 1;
+    const level = currentLevel();
+    const px = player.x;
+    const py = player.y;
+    banner = null;
+    clearMoveBuffer();
+    hitFlash = HIT_FLASH_TIME;
+    hitDim = HIT_DIM_TIME;
+    hitShake = HIT_SHAKE_TIME;
+    const bossHit = !!(boss && attacker === boss);
+    const cause = bossHit && boss.name ? boss.name : bossHit ? "SHADOW WARDEN" : "shadow";
+    spawnSparks(px, py - 2, 18, {
+      power: 78,
+      colors: ["#ffd66b", "#fff3b0", "#ffb24f", "#ff8a7a", "#3a2c20"],
+      sizeMax: 3,
+      life: 0.85,
+      gravity: 70,
+      kind: "shard",
+      baseVy: -12,
+    });
+    spawnSparks(px, py - 2, 12, {
+      power: 110,
+      colors: ["#ffe9a6", "#ffd67a", "#ffffff"],
+      sizeMax: 2,
+      life: 0.45,
+      gravity: 0,
+      kind: "spark",
+    });
+    const stageLabel = level.stageName || level.name.toUpperCase();
+    if (lives <= 0) {
+      lives = 0;
+      hitBeat = {
+        kind: "defeat",
+        timer: DEFEAT_BEAT_TIME,
+        max: DEFEAT_BEAT_TIME,
+        age: 0,
+        cause,
+        stage: stageLabel,
+        livesAfter: 0,
+      };
+      message = OVER_MESSAGE;
+      spawnSparks(px, py - 2, 14, {
+        power: 120,
+        colors: ["#ff8a7a", "#ffd67a", "#b79ed8"],
+        sizeMax: 3,
+        life: 1.1,
+        gravity: 42,
+        kind: "shard",
+        baseVy: -18,
+      });
+      beep(140, 0.3, { slide: 60 });
+      return;
+    }
+    hitBeat = {
+      kind: "life",
+      timer: HIT_BEAT_TIME,
+      max: HIT_BEAT_TIME,
+      age: 0,
+      cause,
+      stage: stageLabel,
+      livesAfter: lives,
+    };
+    beep(180, 0.16, { slide: 90 });
+  };
+
   const onPlayerHit = (attacker) => {
-    if (invuln > 0) return;
+    if (invuln > 0 || hitBeat || clearing) return;
     if (shield) {
       shield = false;
       invuln = shieldInvulnNow();
@@ -1880,7 +2060,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
       return;
     }
-    loseLife();
+    loseLife(attacker);
   };
 
   // --- Shadow and boss AI ----------------------------------------------------
@@ -2191,13 +2371,13 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   const checkCollisions = () => {
-    if (invuln > 0 || douse > 0) return;
+    if (invuln > 0 || douse > 0 || hitBeat || clearing) return;
     for (const s of shadows) {
       if (s.stun > 0) continue;
       if (s.type === "blinker" && !s.blinkActive) continue;
       if (Math.hypot(player.x - s.x, player.y - s.y) <= 10) {
         onPlayerHit(s);
-        if (invuln > 0 || state !== "playing") return;
+        if (invuln > 0 || hitBeat || state !== "playing") return;
       }
     }
     if (boss && !boss.defeated && boss.stun <= 0) {
@@ -2231,7 +2411,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state !== "playing") return;
 
     elapsed += dt;
-    levelTime += dt;
+    if (!hitBeat) levelTime += dt;
 
     if (invuln > 0) invuln = Math.max(0, invuln - dt);
     if (respawnFlash > 0) respawnFlash = Math.max(0, respawnFlash - dt);
@@ -2244,6 +2424,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (aura > 0) aura = Math.max(0, aura - dt);
     if (slow > 0) slow = Math.max(0, slow - dt);
     if (multTimer > 0) multTimer = Math.max(0, multTimer - dt);
+    if (hitFlash > 0) hitFlash = Math.max(0, hitFlash - dt);
+    if (hitDim > 0) hitDim = Math.max(0, hitDim - dt);
+    if (hitShake > 0) hitShake = Math.max(0, hitShake - dt);
+    if (clearFlash > 0) clearFlash = Math.max(0, clearFlash - dt);
     for (const b of beacons) if (b.pulse > 0) b.pulse = Math.max(0, b.pulse - dt);
     for (const g of gates) if (g.flash > 0) g.flash = Math.max(0, g.flash - dt);
     if (boss) {
@@ -2261,6 +2445,53 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       b.timer -= dt;
       if (b.timer <= 0) bursts.splice(i, 1);
     }
+    updateSparks(dt);
+
+    // Life-loss / last-light beat: hold the playfield (Wisp stays visible in
+    // the shatter light) before respawning or entering the result overlay.
+    if (hitBeat) {
+      hitBeat.age += dt;
+      hitBeat.timer = Math.max(0, hitBeat.timer - dt);
+      if (hitBeat.timer <= 0) {
+        const finished = hitBeat;
+        hitBeat = null;
+        if (finished.kind === "defeat") {
+          state = "over";
+          message = OVER_MESSAGE;
+          beep(98, 0.24, { slide: 70, gain: 0.03 });
+        } else {
+          respawnAfterHit();
+          spawnSparks(player.x, player.y - 2, 8, {
+            power: 42,
+            colors: ["#ffe9a6", "#ffd67a", "#fff3b0"],
+            sizeMax: 2,
+            life: 0.5,
+            gravity: 6,
+            kind: "spark",
+          });
+        }
+      }
+      return;
+    }
+
+    // Clear / victory card beat: light particles resolve and play is frozen
+    // until the card finishes or is skipped with A/B after its skip delay.
+    if (clearing) {
+      syncGates(false);
+      clearAge += dt;
+      clearTimer = Math.max(0, clearTimer - dt);
+      const skipAfter = clearKind === "victory" ? VICTORY_SKIP_AFTER : CLEAR_SKIP_AFTER;
+      if (clearAge >= skipAfter && (isHit(input, A) || isHit(input, B))) {
+        clearTimer = 0;
+      }
+      if (banner) {
+        banner.age = clearAge;
+        banner.timer = clearTimer;
+      }
+      if (clearTimer <= 0) finishClear();
+      return;
+    }
+
     let skipBanner = false;
     if (banner) {
       banner.age = (banner.age || 0) + dt;
@@ -2279,15 +2510,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     syncGates(false);
 
-    if (clearing) {
-      clearTimer -= dt;
-      if (clearTimer <= 0) finishClear();
-      return;
-    }
-
     if (!skipBanner) {
       if (isHit(input, A) || (isDown(input, A) && flareCd <= 0)) tryFlare();
       if (isHit(input, B)) tryDouse();
+      if (clearing || hitBeat) return;
     }
 
     const rawAx = axisX(input);
@@ -2903,12 +3129,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const side = player.facingX < 0 ? -1 : 1;
     const lx = px + side * 7;
     const ly = py - 1;
+    const lightOut = !!hitBeat;
     rect(ctx, lx - side * 2, ly - 5, 1, 4, "#8a7355");
     rect(ctx, lx - 2, ly - 3, 5, 1, "#8a6a3a");
     rect(ctx, lx - 2, ly - 2, 5, 6, "#3a2c20");
-    rect(ctx, lx - 1, ly - 1, 3, 4, douse > 0 ? "#6a5aa8" : "#ffd66b");
-    rect(ctx, lx - 1, ly - 1, 3, 1, douse > 0 ? "#b8a8ff" : "#fff3c0");
-    if (douse > 0) {
+    rect(ctx, lx - 1, ly - 1, 3, 4, douse > 0 ? "#6a5aa8" : lightOut ? "#2c2638" : "#ffd66b");
+    rect(ctx, lx - 1, ly - 1, 3, 1, douse > 0 ? "#b8a8ff" : lightOut ? "#4a4058" : "#fff3c0");
+    if (lightOut) {
+      // The lantern is cracked and dark; keep Wisp's silhouette readable while
+      // shards of light scatter outward.
+      fillCircle(ctx, px, py, 11, "rgba(8,10,20,0.22)");
+      rect(ctx, lx - 2, ly + 1, 1, 1, "#ffd66b");
+      rect(ctx, lx + 2, ly + 2, 1, 1, "#ffb24f");
+    } else if (douse > 0) {
       fillCircle(ctx, px, py, 12, "rgba(120,100,220,0.14)");
       strokeCircle(ctx, px, py, 11 + Math.sin(elapsed * 6), "rgba(180,160,255,0.65)", 1);
       fillCircle(ctx, lx, ly + 1, 4, "rgba(160,140,255,0.14)");
@@ -3046,39 +3279,155 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   const drawBanner = (ctx, pal) => {
     if (!banner) return;
-    const alpha = Math.max(0, Math.min(1, Math.min(banner.timer / 0.3, (banner.max - banner.timer) / 0.2 + 0.35)));
-    const lines = wrapText(banner.line, 48).slice(0, 4);
-    const px = 26;
-    const pw = W - 52;
-    const lineStartY = 40;
-    const footerOffset = lineStartY + lines.length * 10 + 1;
-    const ph = footerOffset + 10;
-    const py = 84 - Math.min(14, (lines.length - 1) * 5);
-    rect(ctx, px, py, pw, ph, `rgba(6,10,22,${0.82 * alpha + 0.12})`);
+    const isVictory = banner.kind === "victory";
+    const isClear = banner.kind === "clear" || isVictory;
+    const age = banner.age || 0;
+    const fadeIn = banner.kind === "intro" ? 0.35 : 0.55;
+    const alpha = Math.max(0, Math.min(1, Math.min(banner.timer / 0.3, age / 0.2 + fadeIn)));
+    const maxChars = isVictory ? 47 : 48;
+    const lines = Array.isArray(banner.lines)
+      ? banner.lines.slice(0, 6)
+      : wrapText(banner.line, maxChars).slice(0, isVictory ? 5 : 4);
+    const stats = Array.isArray(banner.stats) ? banner.stats.slice(0, 3) : [];
+    const cycleLine = banner.cycleLine || "";
+    const px = 24;
+    const pw = W - 48;
+    const bodyStep = isVictory ? 9 : 10;
+    const bodyStart = 40;
+    let cursor = bodyStart + lines.length * bodyStep;
+    const statsStart = stats.length ? cursor + 2 : cursor;
+    if (stats.length) cursor = statsStart + stats.length * 9;
+    const cycleStart = cycleLine ? cursor + 3 : cursor;
+    if (cycleLine) cursor = cycleStart + 11;
+    const footerY = cursor + 2;
+    const ph = footerY + 12;
+    const py = Math.max(20, Math.min(H - ph - 22, Math.round((H - ph) / 2) - 2));
+    rect(ctx, px, py, pw, ph, `rgba(6,10,22,${0.84 * alpha + 0.1})`);
     rect(ctx, px, py, pw, 2, rgba(pal.accent, alpha));
     rect(ctx, px, py + ph - 2, pw, 2, rgba(pal.accent, alpha));
     rect(ctx, px, py, 2, ph, rgba(pal.accent, alpha));
     rect(ctx, px + pw - 2, py, 2, ph, rgba(pal.accent, alpha));
     drawText(ctx, banner.title, W / 2, py + 8, {
-      size: 14,
+      size: isVictory ? 13 : 14,
       align: "center",
-      color: rgba(banner.kind === "clear" ? pal.accentSoft : pal.hudText, alpha),
+      color: rgba(isClear ? pal.accentSoft : pal.hudText, alpha),
     });
-    drawText(ctx, banner.subtitle, W / 2, py + 26, {
+    drawText(ctx, banner.subtitle, W / 2, py + 25, {
       size: 8,
       align: "center",
       color: rgba(pal.accent, alpha),
     });
     for (let i = 0; i < lines.length; i++) {
-      drawText(ctx, lines[i], W / 2, py + lineStartY + i * 10, {
+      drawText(ctx, lines[i], W / 2, py + bodyStart + i * bodyStep, {
+        size: isVictory ? 7 : 8,
+        align: "center",
+        color: rgba(pal.hudText, alpha * 0.92),
+      });
+    }
+    if (stats.length) {
+      rect(ctx, px + 14, py + statsStart - 2, pw - 28, 1, rgba(pal.hudLine, alpha * 0.8));
+      for (let i = 0; i < stats.length; i++) {
+        drawText(ctx, stats[i], W / 2, py + statsStart + i * 9, {
+          size: 7,
+          align: "center",
+          color: rgba(pal.hudDim, alpha),
+        });
+      }
+    }
+    if (cycleLine) {
+      rect(ctx, px + 10, py + cycleStart - 1, pw - 20, 11, rgba(pal.accent, 0.16 * alpha));
+      drawText(ctx, cycleLine, W / 2, py + cycleStart + 1, {
+        size: 8,
+        align: "center",
+        color: rgba(pal.accentSoft, alpha),
+      });
+    }
+    const footer =
+      banner.footer || (isClear ? "PRESS ON, LAMPLIGHTER" : "A FLARE · B DOUSE");
+    drawText(ctx, footer, W / 2, py + footerY, {
+      size: 7,
+      align: "center",
+      color: rgba(pal.hudDim, alpha),
+    });
+  };
+
+  const drawSparks = (ctx) => {
+    for (const p of sparks) {
+      const k = Math.max(0, Math.min(1, p.life / p.max));
+      const px = Math.round(p.x);
+      const py = Math.round(p.y);
+      if (p.kind === "shard") {
+        const bx = Math.round(p.x - p.vx * 0.022);
+        const by = Math.round(p.y - p.vy * 0.022);
+        rect(ctx, bx, by, Math.max(1, p.size - 1), Math.max(1, p.size - 1), rgba(p.color, 0.55 * k));
+        rect(ctx, px, py, p.size, p.size, rgba(p.color, 0.35 + 0.65 * k));
+        rect(ctx, px, py, Math.max(1, p.size - 1), Math.max(1, p.size - 1), rgba("#ffffff", 0.55 * k));
+      } else {
+        rect(ctx, px, py, p.size, p.size, rgba(p.color, 0.25 + 0.75 * k));
+        if (k > 0.45) {
+          rect(ctx, px - 1, py, p.size + 2, 1, rgba(p.color, 0.25 * k));
+          rect(ctx, px, py - 1, 1, p.size + 2, rgba(p.color, 0.25 * k));
+        }
+      }
+    }
+  };
+
+  const drawHitCard = (ctx, pal) => {
+    if (!hitBeat) return;
+    const defeat = hitBeat.kind === "defeat";
+    const age = hitBeat.age || 0;
+    const alpha = Math.max(
+      0,
+      Math.min(1, (age / 0.1 + 0.3) * Math.min(1, (hitBeat.timer + 0.12) / 0.18))
+    );
+    const level = currentLevel();
+    const stage = hitBeat.stage || level.stageName || level.name.toUpperCase();
+    const sourceLines = defeat
+      ? [
+          `The ${hitBeat.cause || "shadow"} snuffs Wisp's last lantern in ${stage}.`,
+          "The Hollow Library falls dark... for now.",
+        ]
+      : ["Wisp's lantern scatters into shards of light."];
+    const wrapped = [];
+    for (const ln of sourceLines) {
+      for (const w of wrapText(ln, defeat ? 44 : 48)) wrapped.push(w);
+    }
+    const bodyStart = defeat ? 42 : 40;
+    const cursor = bodyStart + wrapped.length * 10;
+    const footerY = cursor + 2;
+    const ph = footerY + 12;
+    const py = Math.max(20, Math.round((H - ph) / 2) - 4);
+    const px = 18;
+    const pw = W - 36;
+    rect(ctx, px, py, pw, ph, `rgba(7,8,16,${0.88 * alpha})`);
+    rect(ctx, px, py, pw, 2, rgba("#ff9b8a", alpha));
+    rect(ctx, px, py + ph - 2, pw, 2, rgba("#ff9b8a", alpha));
+    rect(ctx, px, py, 2, ph, rgba("#ff9b8a", alpha));
+    rect(ctx, px + pw - 2, py, 2, ph, rgba("#ff9b8a", alpha));
+    const title = defeat
+      ? "LAST LIGHT SHATTERED"
+      : `LANTERN SHATTERED — ${hitBeat.livesAfter} ${hitBeat.livesAfter === 1 ? "life" : "lives"} left`;
+    drawText(ctx, title, W / 2, py + 8, {
+      size: defeat ? 13 : 10,
+      align: "center",
+      color: rgba("#ffd0a8", alpha),
+    });
+    drawText(ctx, "SHADOW STRIKE — light lost", W / 2, py + 26, {
+      size: 8,
+      align: "center",
+      color: rgba("#ff9b8a", alpha),
+    });
+    for (let i = 0; i < wrapped.length; i++) {
+      drawText(ctx, wrapped[i], W / 2, py + bodyStart + i * 10, {
         size: 8,
         align: "center",
         color: rgba(pal.hudText, alpha * 0.92),
       });
     }
-    const footer =
-      banner.footer || (banner.kind === "clear" ? "PRESS ON, LAMPLIGHTER" : "A FLARE · B DOUSE");
-    drawText(ctx, footer, W / 2, py + footerOffset, {
+    const footer = defeat
+      ? "The lamp must be relit from the wing entrance..."
+      : "Wisp will rekindle at the wing entrance...";
+    drawText(ctx, footer, W / 2, py + footerY, {
       size: 7,
       align: "center",
       color: rgba(pal.hudDim, alpha),
@@ -3471,6 +3820,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const level = currentLevel();
     const pal = level.palette;
     clear(ctx, pal.bg);
+    const shakeK = hitShake > 0 ? hitShake / HIT_SHAKE_TIME : 0;
+    const shakeX = shakeK > 0 ? Math.round(Math.sin(elapsed * 82) * 3 * shakeK) : 0;
+    const shakeY = shakeK > 0 ? Math.round(Math.cos(elapsed * 67) * 2 * shakeK) : 0;
+    const canShake = (shakeX !== 0 || shakeY !== 0) && typeof ctx.translate === "function";
+    if (canShake) {
+      ctx.save?.();
+      ctx.translate(shakeX, shakeY);
+    }
 
     // Floor and walls.
     for (let r = 0; r < ROWS; r++) {
@@ -3543,6 +3900,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     // Player.
     drawPlayer(ctx, pal);
 
+    // Lantern shards / beacon light sparks.
+    drawSparks(ctx);
+
     // Floating feedback text.
     for (const f of floats) {
       drawText(ctx, f.text, Math.round(f.x), Math.round(f.y), {
@@ -3552,8 +3912,26 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       });
     }
 
+    if (canShake) ctx.restore?.();
+
+    // Impact / light-out / clear light treatment over the playfield (HUD stays crisp).
+    if (hitDim > 0) {
+      rect(ctx, 0, 16, W, H - 32, `rgba(4,6,14,${0.32 * (hitDim / HIT_DIM_TIME)})`);
+    }
+    if (hitBeat && hitBeat.kind === "defeat") {
+      const progress = 1 - hitBeat.timer / hitBeat.max;
+      rect(ctx, 0, 16, W, H - 32, `rgba(4,5,12,${0.22 + progress * 0.24})`);
+    }
+    if (hitFlash > 0) {
+      rect(ctx, 0, 16, W, H - 32, `rgba(255,233,176,${0.48 * (hitFlash / HIT_FLASH_TIME)})`);
+    }
+    if (clearFlash > 0) {
+      rect(ctx, 0, 16, W, H - 32, `rgba(255,232,176,${0.3 * (clearFlash / CLEAR_FLASH_TIME)})`);
+    }
+
     drawHud(ctx, pal);
     drawBanner(ctx, pal);
+    drawHitCard(ctx, pal);
   };
 
   const getState = () => {
