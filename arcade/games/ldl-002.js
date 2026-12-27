@@ -1,15 +1,25 @@
-// LDL-002 Crystal Cascade - Lumina Caverns.
-// D-pad Left/Right moves the lamplighter paddle, A launches or boosts the ball.
-// Original crystal-breaker cartridge with a title screen, three themed caverns,
-// crystal bonus pickups, armored clusters, icicle hazards, and a Prism Core.
+// LDL-002 Crystal Cascade - Lumina Caverns and Aurora Abyss.
+// D-pad Left/Right moves the lamplighter paddle, A launches or boosts the ball,
+// B raises a Prism Ward that catches one falling ball and shatters icicle shards.
+// Two-world campaign slice (6 stages): classic Lumina Caverns in World 1 and
+// the Aurora Abyss in World 2, with cycles, checkpoints, and story beats.
+// Original crystal-breaker cartridge with a title screen, crystal bonus pickups,
+// armored clusters, icicle hazards, rival and boss cores, and cycle scaling.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+} from "../engine/progression.js";
 
 const W = 320;
 const H = 240;
 const TOP = 28;
 const SIDE = 8;
 const PADDLE_Y = 214;
+const WARD_Y = 228;
 const BASE_PADDLE_W = 54;
 const WIDE_PADDLE_W = 82;
 const PADDLE_H = 8;
@@ -18,8 +28,23 @@ const BALL_R = 4;
 const BOOST_MULT = 1.55;
 const BOOST_TIME = 0.45;
 const BOOST_COOLDOWN = 1.25;
-const LEVEL_COUNT = 3;
+const LEVEL_COUNT = 6;
 const MAX_LIVES = 5;
+const CHECKPOINT_VERSION = 1;
+
+// Prism Ward (B): optional mastery/defense verb introduced safely in 2-1.
+const WARD_TIME = 1.0;
+const WARD_COOLDOWN = 4.5;
+
+// Transition / story beat timings (seconds). Gameplay freezes during beats.
+const BALL_LOST_BEAT = 0.95;
+const DEFEAT_BEAT = 1.75;
+const STAGE_CLEAR_BEAT = 2.6;
+const WORLD_CLEAR_BEAT = 3.1;
+const COMPLETE_BEAT = 3.5;
+const CLEAR_SKIP_DELAY = 0.45;
+const COMPLETE_SKIP_DELAY = 0.8;
+const INTRO_TIME = 1.5;
 
 const COLS = 8;
 const BRICK_W = 28;
@@ -29,7 +54,8 @@ const BRICK_GAP_Y = 4;
 const BRICK_X0 = 34;
 const BRICK_Y0 = 42;
 
-const ENDING_MESSAGE = "THE LANTERNS BLAZE AGAIN - LUMINA CAVERNS RESTORED";
+const ENDING_MESSAGE = "THE DAWN LANTERN BURNS - LUMINA AND THE ABYSS RESTORED";
+const WORLD1_CLEAR_MESSAGE = "LUMINA CAVERNS RESTORED - THE AURORA ABYSS AWAITS";
 const OVER_MESSAGE = "THE LAST LANTERN FADES - TRY AGAIN";
 
 const PICKUP_TYPES = ["wide", "multi", "laser", "slow", "mult", "life"];
@@ -40,11 +66,16 @@ const PICKUPS = {
   slow: { label: "S", name: "SLOW CASCADE", color: "#8ab4ff", light: "#e4efff" },
   mult: { label: "X", name: "SCORE x2", color: "#7dffb2", light: "#e0ffec" },
   life: { label: "+", name: "EXTRA LANTERN", color: "#ff7b7b", light: "#ffe4e4" },
+  dawn: { label: "D", name: "DAWN LANTERN", color: "#fff0a8", light: "#ffffff" },
 };
 
 const LEVELS = [
   {
     name: "QUARTZ GALLERIA",
+    world: 1,
+    stage: 1,
+    worldName: "LUMINA CAVERNS",
+    stageName: "QUARTZ GALLERIA",
     subtitle: "Where the guild's first lanterns still burn.",
     hazardHint: "CLASSIC GRID - FIND THE BONUS CRYSTALS",
     clearLine: "The quartz gallery glows again.",
@@ -79,6 +110,10 @@ const LEVELS = [
   },
   {
     name: "AMETHYST DEEP",
+    world: 1,
+    stage: 2,
+    worldName: "LUMINA CAVERNS",
+    stageName: "AMETHYST DEEP",
     subtitle: "Armored clusters. Falling icicles. Deeper dark.",
     hazardHint: "ARMORED CRYSTALS + ICICLE SHARDS",
     clearLine: "The amethyst depths fall quiet.",
@@ -114,6 +149,10 @@ const LEVELS = [
   },
   {
     name: "PRISM CORE",
+    world: 1,
+    stage: 3,
+    worldName: "LUMINA CAVERNS",
+    stageName: "PRISM CORE",
     subtitle: "The Prism Core shields the heart of the cavern.",
     hazardHint: "PRISM CORE + MOVING DEFLECTOR",
     clearLine: "The Prism Core shatters into dawn.",
@@ -150,10 +189,225 @@ const LEVELS = [
       w: BRICK_W * 2 + BRICK_GAP_X,
       h: BRICK_H * 2 + BRICK_GAP_Y,
       hp: 8,
+      kind: "core",
+      name: "PRISM CORE",
     },
     dropChance: 0.15,
   },
+  {
+    name: "TIDAL GALLERY",
+    world: 2,
+    stage: 1,
+    worldName: "AURORA ABYSS",
+    stageName: "TIDAL GALLERY",
+    subtitle: "A calm tide cave to learn the Prism Ward.",
+    hazardHint: "NEW: B RAISES A PRISM WARD - CATCHES ONE BALL",
+    clearLine: "Tidal Gallery settles; the Prism Ward holds the tide.",
+    tutorialB: true,
+    grid: [
+      "111S1111",
+      "12222221",
+      "2S1221S2",
+      ".221122.",
+    ],
+    palette: [
+      { main: "#2fd0c0", light: "#c8fff8", dark: "#166f68" },
+      { main: "#4f8cff", light: "#cfe0ff", dark: "#23479a" },
+      { main: "#ff8a7a", light: "#ffd9d2", dark: "#964237" },
+      { main: "#f2c14e", light: "#fff0c2", dark: "#8a6214" },
+    ],
+    armorPal: { main: "#7fb6c8", light: "#eefcff", dark: "#3b6370" },
+    specialPal: { main: "#ffd166", light: "#fff8d6", dark: "#8f5e00" },
+    corePal: { main: "#ff8f6b", light: "#ffe9df", dark: "#7e2e3b" },
+    theme: {
+      bg: "#031318", bg2: "#062028", bg3: "#0a3038",
+      speck1: "#165a63", speck2: "#0e4048",
+      wall: "#1c6f78", wallDark: "#104850", topLine: "#36a0a8",
+      accent: "#4ff0d8", accent2: "#ffe066", hud: "#d9fff8", hudDim: "#7fb8b8",
+      paddleLight: "#d0fff8", hudBg: "#031318",
+    },
+    baseSpeed: 176,
+    maxSpeed: 288,
+    icicles: false,
+    deflector: false,
+    core: null,
+    dropChance: 0.16,
+  },
+  {
+    name: "MIRROR GROTTO",
+    world: 2,
+    stage: 2,
+    worldName: "AURORA ABYSS",
+    stageName: "MIRROR GROTTO",
+    subtitle: "Vesper the shard-thief guards the mirror seam.",
+    hazardHint: "RIVAL: VESPER + ICICLES + DEFLECTOR",
+    clearLine: "Vesper yields the mirror shard and slips into the dark.",
+    grid: [
+      "1AA22AA1",
+      "12A..A21",
+      "1S2..2S1",
+      "221AA122",
+      "11.22.11",
+    ],
+    palette: [
+      { main: "#a98cff", light: "#ece0ff", dark: "#513c99" },
+      { main: "#63e6b0", light: "#d2fff0", dark: "#25795a" },
+      { main: "#ff7fb0", light: "#ffd9e8", dark: "#94375f" },
+      { main: "#9fb6d6", light: "#eef5ff", dark: "#4a5d7a" },
+    ],
+    armorPal: { main: "#b1a3cf", light: "#f5efff", dark: "#574a78" },
+    specialPal: { main: "#ffd166", light: "#fff8d6", dark: "#8f5e00" },
+    corePal: { main: "#d59bff", light: "#f8ecff", dark: "#5e2a94" },
+    theme: {
+      bg: "#0a0716", bg2: "#140d26", bg3: "#22173d",
+      speck1: "#4a3670", speck2: "#332552",
+      wall: "#6a5299", wallDark: "#43336b", topLine: "#9378c9",
+      accent: "#c9a7ff", accent2: "#7dffd0", hud: "#f3ecff", hudDim: "#a797c7",
+      paddleLight: "#f0e4ff", hudBg: "#0a0716",
+    },
+    baseSpeed: 192,
+    maxSpeed: 304,
+    icicles: true,
+    deflector: true,
+    core: {
+      x: BRICK_X0 + 3 * (BRICK_W + BRICK_GAP_X),
+      y: BRICK_Y0 + 1 * (BRICK_H + BRICK_GAP_Y),
+      w: BRICK_W * 2 + BRICK_GAP_X,
+      h: BRICK_H * 2 + BRICK_GAP_Y,
+      hp: 5,
+      kind: "rival",
+      name: "VESPER",
+    },
+    dropChance: 0.14,
+  },
+  {
+    name: "RADIANT THRONE",
+    world: 2,
+    stage: 3,
+    worldName: "AURORA ABYSS",
+    stageName: "RADIANT THRONE",
+    subtitle: "The Aurora Sovereign guards the dawn lantern.",
+    hazardHint: "BOSS: AURORA SOVEREIGN + STORM OF SHARDS",
+    clearLine: "The Aurora Sovereign falls; the dawn lantern burns anew.",
+    grid: [
+      "1AA22AA1",
+      "12A..A21",
+      "SA2..2AS",
+      "123AA321",
+      "11.22.11",
+    ],
+    palette: [
+      { main: "#ffd166", light: "#fff3c4", dark: "#966814" },
+      { main: "#ff7a6b", light: "#ffd4cc", dark: "#953328" },
+      { main: "#f25ac2", light: "#ffc7ee", dark: "#852268" },
+      { main: "#6fe0ff", light: "#d6f8ff", dark: "#1c6f8f" },
+    ],
+    armorPal: { main: "#d79a86", light: "#ffe9df", dark: "#6f3a42" },
+    specialPal: { main: "#ffd166", light: "#fff8d6", dark: "#8f5e00" },
+    corePal: { main: "#ffcf6b", light: "#fff5d6", dark: "#96411f" },
+    theme: {
+      bg: "#170812", bg2: "#26101c", bg3: "#3a1626",
+      speck1: "#6a2c45", speck2: "#4d2036",
+      wall: "#a14a63", wallDark: "#6d2f44", topLine: "#d9798a",
+      accent: "#ffcf6b", accent2: "#ff8fa8", hud: "#fff0e0", hudDim: "#c79a9f",
+      paddleLight: "#ffe8c9", hudBg: "#170812",
+    },
+    baseSpeed: 204,
+    maxSpeed: 326,
+    icicles: true,
+    deflector: true,
+    core: {
+      x: BRICK_X0 + 3 * (BRICK_W + BRICK_GAP_X),
+      y: BRICK_Y0 + 1 * (BRICK_H + BRICK_GAP_Y),
+      w: BRICK_W * 2 + BRICK_GAP_X,
+      h: BRICK_H * 2 + BRICK_GAP_Y,
+      hp: 10,
+      kind: "boss",
+      name: "AURORA SOVEREIGN",
+    },
+    dropChance: 0.17,
+  },
 ];
+
+const CCD_CYCLE_OVERRIDES = Object.freeze({});
+function tuningFor(cycleValue) {
+  return cycleTuning(cycleValue, CCD_CYCLE_OVERRIDES);
+}
+
+function stageMixSeed(runSeedValue, stageLevel, stageCycle) {
+  return mixCycleSeed(`${runSeedValue}|${stageLevel}`, stageCycle);
+}
+
+function parseCheckpointCycle(value) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 99) {
+    return 1;
+  }
+  return normalizeCycle(value, 1);
+}
+
+function normalizeCheckpoint(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (raw.v !== CHECKPOINT_VERSION) return null;
+  if (typeof raw.level !== "number" || !Number.isInteger(raw.level)) return null;
+  if (raw.level < 1 || raw.level > LEVEL_COUNT) return null;
+  const level = raw.level;
+  const world = Math.floor((level - 1) / 3) + 1;
+  const stage = ((level - 1) % 3) + 1;
+  if (raw.world !== undefined && raw.world !== world) return null;
+  if (raw.stage !== undefined && raw.stage !== stage) return null;
+  const seed = raw.seed;
+  const seedOk =
+    (typeof seed === "number" && Number.isFinite(seed)) ||
+    (typeof seed === "string" && seed.length > 0 && seed.length <= 64);
+  if (!seedOk) return null;
+  if (typeof raw.score !== "number" || !Number.isFinite(raw.score) || raw.score < 0) {
+    return null;
+  }
+  const lives = raw.lives === undefined ? 3 : raw.lives;
+  if (typeof lives !== "number" || !Number.isInteger(lives) || lives < 1 || lives > MAX_LIVES) {
+    return null;
+  }
+  const rawStats =
+    raw.stats && typeof raw.stats === "object" && !Array.isArray(raw.stats) ? raw.stats : {};
+  const stat = (v, max = 1e9) => {
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return 0;
+    return Math.min(max, Math.floor(v));
+  };
+  return {
+    v: CHECKPOINT_VERSION,
+    world,
+    stage,
+    level,
+    cycle: parseCheckpointCycle(raw.cycle),
+    seed,
+    score: Math.min(1e9, Math.floor(raw.score)),
+    lives,
+    stats: {
+      stagesCleared: stat(rawStats.stagesCleared, LEVEL_COUNT),
+      bonusPoints: stat(rawStats.bonusPoints),
+      pickupsCollected: stat(rawStats.pickupsCollected),
+    },
+  };
+}
+
+function cloneCheckpoint(cp) {
+  if (!cp) return null;
+  return {
+    v: CHECKPOINT_VERSION,
+    world: cp.world,
+    stage: cp.stage,
+    level: cp.level,
+    cycle: parseCheckpointCycle(cp.cycle),
+    seed: cp.seed,
+    score: cp.score,
+    lives: cp.lives,
+    stats: {
+      stagesCleared: cp.stats.stagesCleared,
+      bonusPoints: cp.stats.bonusPoints,
+      pickupsCollected: cp.stats.pickupsCollected,
+    },
+  };
+}
 
 function r(ctx, x, y, w, h, color) {
   if (!(w > 0) || !(h > 0)) return;
@@ -171,6 +425,11 @@ function txt(ctx, str, x, y, color, size = 10, align = "left") {
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function fmtMul(value) {
+  const n = Math.round(Number(value) * 100) / 100;
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
 }
 
 function drawSpire(ctx, cx, baseY, height, halfW, pal, phase, time) {
@@ -256,9 +515,16 @@ function drawDiamond(ctx, cx, cy, size, main, light, dark) {
   }
 }
 
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   let rng = createRng(seed);
   let runSeed = seed;
+  let cycle = 1;
+  let tuning = tuningFor(1);
+  let postWinCheckpoint = null;
+  let pendingCheckpoint = null;
+  let stageSnapshot = null;
+  let titleChoice = "new";
+  let hasRun = false;
 
   let state = "title";
   let score = 0;
@@ -266,6 +532,10 @@ export function createGame({ seed = 1 } = {}) {
   let level = 1;
   let message = "PRESS A / START";
   let animTime = 0;
+  let runTime = 0;
+  let stagesCleared = 0;
+  let bonusPoints = 0;
+  let pickupsCollected = 0;
 
   let paddleX = (W - BASE_PADDLE_W) / 2;
   let waiting = true;
@@ -291,10 +561,38 @@ export function createGame({ seed = 1 } = {}) {
   let chillTimer = 0;
   let pendingMulti = 0;
   let effectToast = null;
+  let wardTimer = 0;
+  let wardCooldown = 0;
+  let wardFlash = 0;
 
   let introTimer = 0;
   let clearTimer = 0;
+  let clearTotal = 0;
+  let clearKind = "stage";
   let clearBonus = 0;
+  let clearReward = 0;
+
+  let loseTimer = 0;
+  let loseTotal = BALL_LOST_BEAT;
+  let loseX = W / 2;
+  let loseY = H - 8;
+  let loseCause = "";
+  let loseLives = 0;
+
+  let defeatTimer = 0;
+  let defeatTotal = DEFEAT_BEAT;
+  let defeatX = W / 2;
+  let defeatY = H - 8;
+  let defeatCause = "";
+
+  let completeTimer = 0;
+  let completeTotal = COMPLETE_BEAT;
+  let completeReward = 0;
+  let tutorialTimer = 0;
+
+  function refreshTuning() {
+    tuning = tuningFor(cycle);
+  }
 
   function currentCfg() {
     return LEVELS[Math.max(0, Math.min(LEVEL_COUNT - 1, level - 1))];
@@ -302,6 +600,47 @@ export function createGame({ seed = 1 } = {}) {
 
   function currentPaddleW() {
     return wideTimer > 0 ? WIDE_PADDLE_W : BASE_PADDLE_W;
+  }
+
+  function scaledHp(baseHp) {
+    return Math.max(1, Math.ceil(baseHp * tuning.enemyHpMul));
+  }
+
+  function writeStageSnapshot() {
+    const cf = currentCfg();
+    stageSnapshot = {
+      v: CHECKPOINT_VERSION,
+      world: cf.world,
+      stage: cf.stage,
+      level,
+      cycle,
+      seed: runSeed,
+      score: Math.min(1e9, Math.max(0, Math.floor(score))),
+      lives: clamp(Math.floor(lives), 1, MAX_LIVES),
+      stats: {
+        stagesCleared,
+        bonusPoints,
+        pickupsCollected,
+      },
+    };
+  }
+
+  function writeNextCycleCheckpoint() {
+    postWinCheckpoint = {
+      v: CHECKPOINT_VERSION,
+      world: 1,
+      stage: 1,
+      level: 1,
+      cycle: nextCycle(cycle),
+      seed: runSeed,
+      score: 0,
+      lives: 3,
+      stats: {
+        stagesCleared: 0,
+        bonusPoints: 0,
+        pickupsCollected: 0,
+      },
+    };
   }
 
   function spawnParticles(x, y, pal, count = 6, speedScale = 1) {
@@ -347,6 +686,8 @@ export function createGame({ seed = 1 } = {}) {
     const safeIndex = Math.max(0, Math.min(LEVEL_COUNT - 1, index));
     level = safeIndex + 1;
     const cfg = LEVELS[safeIndex];
+    rng = createRng(stageMixSeed(runSeed, level, cycle));
+    runTime = 0;
 
     bricks = [];
     remaining = 0;
@@ -356,20 +697,21 @@ export function createGame({ seed = 1 } = {}) {
         const ch = rowStr[cx] || ".";
         if (ch === "." || ch === " ") continue;
         let kind = "normal";
-        let hp = 1;
+        let baseHp = 1;
         let palIndex = 0;
         let drop = false;
         if (ch === "A") {
           kind = "armored";
-          hp = 2;
+          baseHp = 2;
         } else if (ch === "S") {
           kind = "special";
-          hp = 1;
+          baseHp = 1;
           drop = true;
         } else {
           const parsed = parseInt(ch, 10);
           palIndex = Number.isFinite(parsed) ? Math.max(0, parsed - 1) : 0;
         }
+        const hp = scaledHp(baseHp);
         bricks.push({
           col: cx,
           row: ry,
@@ -389,6 +731,7 @@ export function createGame({ seed = 1 } = {}) {
       }
     }
     if (cfg.core) {
+      const coreHp = scaledHp(cfg.core.hp);
       bricks.push({
         col: -1,
         row: -1,
@@ -397,9 +740,10 @@ export function createGame({ seed = 1 } = {}) {
         w: cfg.core.w,
         h: cfg.core.h,
         alive: true,
-        kind: "core",
-        hp: cfg.core.hp,
-        maxHp: cfg.core.hp,
+        kind: cfg.core.kind || "core",
+        name: cfg.core.name || "PRISM CORE",
+        hp: coreHp,
+        maxHp: coreHp,
         palIndex: 0,
         drop: true,
         flash: 0,
@@ -422,9 +766,18 @@ export function createGame({ seed = 1 } = {}) {
     multTimer = 0;
     chillTimer = 0;
     pendingMulti = 0;
+    wardTimer = 0;
+    wardCooldown = 0;
+    wardFlash = 0;
     clearTimer = 0;
+    clearTotal = 0;
     clearBonus = 0;
-    introTimer = showIntro ? 1.5 : 0;
+    clearReward = 0;
+    loseTimer = 0;
+    defeatTimer = 0;
+    completeTimer = 0;
+    introTimer = showIntro ? INTRO_TIME : 0;
+    tutorialTimer = cfg.tutorialB ? 5.0 : 0;
 
     if (cfg.icicles) {
       icicles = [];
@@ -435,7 +788,7 @@ export function createGame({ seed = 1 } = {}) {
           phase: i * 0.7,
         });
       }
-      shardTimer = 2.2;
+      shardTimer = Math.max(0.4, 2.2 / tuning.pressureMul);
     } else {
       icicles = [];
       shardTimer = 0;
@@ -457,28 +810,11 @@ export function createGame({ seed = 1 } = {}) {
 
     paddleX = clamp((W - BASE_PADDLE_W) / 2, SIDE, W - SIDE - BASE_PADDLE_W);
     resetBallWaiting();
+    writeStageSnapshot();
     message = "";
   }
 
-  function startRunInternal() {
-    rng = createRng(runSeed);
-    score = 0;
-    lives = 3;
-    animTime = 0;
-    paddleX = clamp((W - BASE_PADDLE_W) / 2, SIDE, W - SIDE - BASE_PADDLE_W);
-    loadLevel(0, true);
-    state = "playing";
-    message = "";
-  }
-
-  function reset(seedValue = 1, options = {}) {
-    runSeed = seedValue;
-    rng = createRng(runSeed);
-    score = 0;
-    lives = 3;
-    level = 1;
-    animTime = 0;
-    paddleX = clamp((W - BASE_PADDLE_W) / 2, SIDE, W - SIDE - BASE_PADDLE_W);
+  function clearTransientState() {
     particles = [];
     pickups = [];
     bolts = [];
@@ -498,19 +834,118 @@ export function createGame({ seed = 1 } = {}) {
     chillTimer = 0;
     pendingMulti = 0;
     effectToast = null;
+    wardTimer = 0;
+    wardCooldown = 0;
+    wardFlash = 0;
     introTimer = 0;
     clearTimer = 0;
+    clearTotal = 0;
+    clearKind = "stage";
     clearBonus = 0;
+    clearReward = 0;
+    loseTimer = 0;
+    defeatTimer = 0;
+    completeTimer = 0;
+    tutorialTimer = 0;
+  }
+
+  function startRunInternal() {
+    if (titleChoice === "continue" && pendingCheckpoint) {
+      restoreFromCheckpoint(pendingCheckpoint);
+      return;
+    }
+    cycle = 1;
+    refreshTuning();
+    rng = createRng(runSeed);
+    score = 0;
+    lives = 3;
+    level = 1;
+    animTime = 0;
+    runTime = 0;
+    stagesCleared = 0;
+    bonusPoints = 0;
+    pickupsCollected = 0;
+    clearTransientState();
+    paddleX = clamp((W - BASE_PADDLE_W) / 2, SIDE, W - SIDE - BASE_PADDLE_W);
+    hasRun = true;
+    pendingCheckpoint = null;
+    postWinCheckpoint = null;
+    titleChoice = "new";
+    stageSnapshot = null;
+    loadLevel(0, true);
+    state = "playing";
+    message = "";
+  }
+
+  function restoreFromCheckpoint(cp) {
+    runSeed = cp.seed;
+    cycle = parseCheckpointCycle(cp.cycle);
+    refreshTuning();
+    score = cp.score;
+    lives = cp.lives;
+    level = cp.level;
+    animTime = 0;
+    runTime = 0;
+    stagesCleared = cp.stats.stagesCleared;
+    bonusPoints = cp.stats.bonusPoints;
+    pickupsCollected = cp.stats.pickupsCollected;
+    clearTransientState();
+    paddleX = clamp((W - BASE_PADDLE_W) / 2, SIDE, W - SIDE - BASE_PADDLE_W);
+    hasRun = true;
+    pendingCheckpoint = null;
+    postWinCheckpoint = null;
+    titleChoice = "new";
+    stageSnapshot = null;
+    loadLevel(cp.level - 1, true);
+    state = "playing";
+    message = "";
+  }
+
+  function reset(seedValue = 1, options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    const cp = normalizeCheckpoint(opts.checkpoint);
+    runSeed = seedValue;
+    cycle = cp ? parseCheckpointCycle(cp.cycle) : 1;
+    refreshTuning();
+    rng = createRng(runSeed);
+    score = 0;
+    lives = 3;
+    level = cp ? cp.level : 1;
+    animTime = 0;
+    runTime = 0;
+    stagesCleared = 0;
+    bonusPoints = 0;
+    pickupsCollected = 0;
+    paddleX = clamp((W - BASE_PADDLE_W) / 2, SIDE, W - SIDE - BASE_PADDLE_W);
+    clearTransientState();
+    hasRun = false;
+    pendingCheckpoint = cp ? cloneCheckpoint(cp) : null;
+    postWinCheckpoint = null;
+    stageSnapshot = null;
+    titleChoice = cp ? "continue" : "new";
     message = "PRESS A / START";
 
-    if (options && options.skipTitle === true) {
-      loadLevel(0, false);
-      state = "playing";
-      message = "";
+    if (opts.skipTitle === true) {
+      if (cp) {
+        restoreFromCheckpoint(cp);
+      } else {
+        startRunInternal();
+      }
     } else {
       state = "title";
       balls = [];
     }
+  }
+
+  function getCheckpoint() {
+    if (state === "title") {
+      return pendingCheckpoint ? cloneCheckpoint(pendingCheckpoint) : null;
+    }
+    if ((state === "won" || (state === "playing" && completeTimer > 0)) && postWinCheckpoint) {
+      return cloneCheckpoint(postWinCheckpoint);
+    }
+    if (!hasRun || !stageSnapshot) return null;
+    return cloneCheckpoint(stageSnapshot);
   }
 
   function launch() {
@@ -562,6 +997,17 @@ export function createGame({ seed = 1 } = {}) {
       spawnPickup(br.x + br.w * 0.7, br.y + br.h * 0.5);
       return;
     }
+    if (br.kind === "rival") {
+      spawnPickup(br.x + br.w * 0.3, br.y + br.h * 0.5, "life");
+      spawnPickup(br.x + br.w * 0.7, br.y + br.h * 0.5);
+      return;
+    }
+    if (br.kind === "boss") {
+      spawnPickup(br.x + br.w * 0.25, br.y + br.h * 0.5, "life");
+      spawnPickup(br.x + br.w * 0.5, br.y + br.h * 0.5, "dawn");
+      spawnPickup(br.x + br.w * 0.75, br.y + br.h * 0.5);
+      return;
+    }
     if (br.kind === "special" || br.drop) {
       spawnPickup(br.x + br.w / 2, br.y + br.h / 2);
       return;
@@ -577,50 +1023,88 @@ export function createGame({ seed = 1 } = {}) {
   function brickPalette(br, cfg) {
     if (br.kind === "armored") return cfg.armorPal;
     if (br.kind === "special") return cfg.specialPal;
-    if (br.kind === "core") return cfg.corePal;
+    if (br.kind === "core" || br.kind === "rival" || br.kind === "boss") return cfg.corePal;
     return cfg.palette[br.palIndex % cfg.palette.length];
   }
 
   function beginClear() {
-    if (clearTimer > 0) return;
-    const bonus = 100 * level + lives * 25;
+    if (clearTimer > 0 || completeTimer > 0) return;
+    const cfg = currentCfg();
+    const bonus = Math.max(
+      1,
+      Math.round((100 * level + lives * 25) * tuning.bonusMul * tuning.scoreMul),
+    );
     clearBonus = bonus;
     score += bonus;
-    clearTimer = 1.6;
+    bonusPoints += bonus;
+    stagesCleared += 1;
     pickups = [];
     bolts = [];
     shards = [];
     shardWarn = null;
-    message = `${currentCfg().name} CLEARED`;
-    const cfg = currentCfg();
-    spawnParticles(W / 2, 90, { main: cfg.theme.accent, light: cfg.theme.paddleLight }, 14, 1.4);
+    wardTimer = 0;
+    spawnParticles(W / 2, 90, { main: cfg.theme.accent, light: cfg.theme.paddleLight }, 16, 1.4);
+
+    if (level >= LEVEL_COUNT) {
+      const reward = Math.max(1, Math.round(500 * tuning.bonusMul * tuning.scoreMul));
+      clearReward = reward;
+      completeReward = reward;
+      score += reward;
+      bonusPoints += reward;
+      writeNextCycleCheckpoint();
+      clearKind = "complete";
+      completeTotal = COMPLETE_BEAT;
+      completeTimer = completeTotal;
+      message = "";
+      spawnParticles(W / 2, 70, { main: "#fff3c4", light: "#ffffff" }, 20, 1.6);
+      return;
+    }
+
+    if (level === 3) {
+      clearKind = "world";
+      clearTotal = WORLD_CLEAR_BEAT;
+      clearTimer = clearTotal;
+      message = WORLD1_CLEAR_MESSAGE;
+    } else {
+      clearKind = "stage";
+      clearTotal = STAGE_CLEAR_BEAT;
+      clearTimer = clearTotal;
+      message = `${cfg.name} CLEARED`;
+    }
   }
 
   function damageBrick(br, source, hitX, hitY) {
     if (!br.alive) return false;
     const cfg = currentCfg();
     const pal = brickPalette(br, cfg);
+    const bigCore = br.kind === "core" || br.kind === "rival" || br.kind === "boss";
     br.hp--;
     br.flash = 0.14;
     if (br.hp > 0) {
-      spawnParticles(hitX, hitY, pal, 3, 0.7);
-      if (source === "bolt") score += 2;
+      spawnParticles(hitX, hitY, pal, bigCore ? 5 : 3, 0.7);
+      if (source === "bolt") score += Math.max(1, Math.round(2 * tuning.scoreMul));
       return false;
     }
     br.alive = false;
     remaining = Math.max(0, remaining - 1);
-    const base = br.kind === "core" ? 150 : br.kind === "armored" ? 30 : br.kind === "special" ? 20 : 10;
+    const base =
+      br.kind === "boss" ? 250 : br.kind === "rival" ? 200 : br.kind === "core" ? 150 :
+      br.kind === "armored" ? 30 : br.kind === "special" ? 20 : 10;
     const mult = (multTimer > 0 ? 2 : 1) * (boostTimer > 0 ? 2 : 1);
-    score += base * level * mult;
+    score += Math.round(base * level * mult * tuning.scoreMul);
     spawnParticles(
       br.x + br.w / 2,
       br.y + br.h / 2,
       pal,
-      br.kind === "core" ? 18 : br.kind === "armored" ? 10 : 6,
-      br.kind === "core" ? 1.5 : 1,
+      bigCore ? 20 : br.kind === "armored" ? 10 : 6,
+      bigCore ? 1.5 : 1,
     );
     if (br.kind === "core") {
       effectToast = { text: "PRISM CORE SHATTERED!", color: cfg.theme.accent2, timer: 1.3 };
+    } else if (br.kind === "rival") {
+      effectToast = { text: "VESPER YIELDS THE SEAM!", color: cfg.theme.accent2, timer: 1.4 };
+    } else if (br.kind === "boss") {
+      effectToast = { text: "AURORA SOVEREIGN SHATTERED!", color: cfg.theme.accent2, timer: 1.5 };
     }
     maybeDrop(br);
     if (remaining <= 0) {
@@ -633,8 +1117,9 @@ export function createGame({ seed = 1 } = {}) {
   function applyPickup(p) {
     const def = PICKUPS[p.type];
     const cfg = currentCfg();
+    const potency = Math.max(1, tuning.bonusMul);
     if (p.type === "wide") {
-      wideTimer = Math.max(wideTimer, 12);
+      wideTimer = Math.max(wideTimer, 12 * potency);
     } else if (p.type === "multi") {
       if (waiting) {
         pendingMulti = Math.min(2, pendingMulti + 2);
@@ -655,44 +1140,60 @@ export function createGame({ seed = 1 } = {}) {
         }
       }
     } else if (p.type === "laser") {
-      laserTimer = Math.max(laserTimer, 8);
+      laserTimer = Math.max(laserTimer, 8 * potency);
       laserFireTimer = 0.08;
     } else if (p.type === "slow") {
-      slowTimer = Math.max(slowTimer, 8);
+      slowTimer = Math.max(slowTimer, 8 * potency);
     } else if (p.type === "mult") {
-      multTimer = Math.max(multTimer, 10);
-    } else if (p.type === "life") {
+      multTimer = Math.max(multTimer, 10 * potency);
+    } else if (p.type === "life" || p.type === "dawn") {
       lives = Math.min(MAX_LIVES, lives + 1);
     }
-    score += 25 * level;
+    pickupsCollected += 1;
+    score += Math.max(1, Math.round(25 * level * tuning.bonusMul * tuning.scoreMul));
     effectToast = { text: def.name, color: def.light, timer: 1.4 };
     spawnParticles(p.x, p.y, { main: def.color, light: def.light }, 8, 1);
     // Extra sparkle above the paddle.
     spawnParticles(paddleX + currentPaddleW() / 2, PADDLE_Y - 4, { main: cfg.theme.accent, light: cfg.theme.paddleLight }, 5, 0.8);
   }
 
-  function loseLife() {
+  function loseLife(impactX, impactY) {
     lives--;
-    if (lives <= 0) {
-      lives = 0;
-      state = "over";
-      message = OVER_MESSAGE;
-      balls = [];
-      pickups = [];
-      shards = [];
-      shardWarn = null;
-      bolts = [];
-      return;
-    }
+    balls = [];
     pickups = [];
     bolts = [];
     shards = [];
     shardWarn = null;
     pendingMulti = 0;
     boostTimer = 0;
+    wardTimer = 0;
+    wardFlash = 0;
+    effectToast = null;
+    const cfg = currentCfg();
+    const ix = clamp(Number.isFinite(impactX) ? impactX : W / 2, SIDE + 4, W - SIDE - 4);
+    const iy = clamp(Number.isFinite(impactY) ? impactY : H - 5, TOP + 8, H - 4);
+    spawnParticles(ix, iy, { main: cfg.theme.accent2, light: "#fffbe8" }, 12, 1.15);
+
+    if (lives <= 0) {
+      lives = 0;
+      defeatX = ix;
+      defeatY = iy;
+      defeatTotal = DEFEAT_BEAT;
+      defeatTimer = defeatTotal;
+      defeatCause = "THE LAST BALL FELL PAST THE PADDLE - NO LANTERNS LEFT";
+      message = "LAST LANTERN SHATTERED";
+      return;
+    }
+
+    loseX = ix;
+    loseY = iy;
+    loseLives = lives;
+    loseCause = "THE BALL SLIPPED PAST YOUR PADDLE";
+    loseTotal = BALL_LOST_BEAT;
+    loseTimer = loseTotal;
+    message = `BALL LOST - ${lives} ${lives === 1 ? "LANTERN" : "LANTERNS"} LEFT`;
     const pw = currentPaddleW();
     paddleX = clamp(paddleX, SIDE, W - SIDE - pw);
-    resetBallWaiting();
   }
 
   function stepBall(b, step) {
@@ -733,6 +1234,24 @@ export function createGame({ seed = 1 } = {}) {
         b.uy = -Math.cos(angle);
         b.y = PADDLE_Y - BALL_R;
         b.speed = Math.min(cfg.maxSpeed, b.speed + 3);
+      }
+
+      // Prism Ward (B): catches one descending ball at the ward line.
+      if (
+        wardTimer > 0 &&
+        b.uy > 0 &&
+        b.y + BALL_R >= WARD_Y &&
+        b.y - BALL_R <= WARD_Y + 5
+      ) {
+        b.y = WARD_Y - BALL_R;
+        const off = clamp((b.x - W / 2) / (W / 2), -1, 1);
+        const wardAngle = off * 0.78;
+        b.ux = Math.sin(wardAngle);
+        b.uy = -Math.cos(wardAngle);
+        wardTimer = 0;
+        wardFlash = 0.32;
+        effectToast = { text: "PRISM WARD SAVE!", color: "#d6fff8", timer: 1.1 };
+        spawnParticles(b.x, WARD_Y, { main: cfg.theme.accent, light: cfg.theme.paddleLight }, 10, 1.1);
       }
 
       // Moving prism deflector (one-way top surface turns descending balls back up).
@@ -782,7 +1301,7 @@ export function createGame({ seed = 1 } = {}) {
           }
         }
         damageBrick(br, "ball", b.x, b.y);
-        if (clearTimer > 0) return "cleared";
+        if (clearTimer > 0 || completeTimer > 0) return "cleared";
         break;
       }
 
@@ -794,7 +1313,8 @@ export function createGame({ seed = 1 } = {}) {
   function updateDeflector(step) {
     if (!deflector) return;
     deflector.flash = Math.max(0, deflector.flash - step);
-    deflector.x += deflector.dir * deflector.speed * step;
+    const deflectorSpeed = Math.min(260, deflector.speed * tuning.pressureMul);
+    deflector.x += deflector.dir * deflectorSpeed * step;
     const minX = SIDE + 4;
     const maxX = W - SIDE - 4 - deflector.w;
     if (deflector.x <= minX) {
@@ -808,16 +1328,18 @@ export function createGame({ seed = 1 } = {}) {
 
   function updateIcicles(step, cfg) {
     if (!cfg.icicles) return;
+    const pressure = Math.max(1, tuning.pressureMul);
     shardTimer -= step;
     if (shardTimer <= 0 && !shardWarn && shards.length < 3 && icicles.length > 0) {
       const pick = icicles[rng.int(0, icicles.length - 1)];
-      shardWarn = { x: pick.x, t: 0.55 };
-      shardTimer = 2.5 + rng.next() * 1.8;
+      shardWarn = { x: pick.x, t: Math.max(0.25, 0.55 / pressure) };
+      shardTimer = Math.max(0.45, (2.5 + rng.next() * 1.8) / pressure);
     }
     if (shardWarn) {
       shardWarn.t -= step;
       if (shardWarn.t <= 0) {
-        shards.push({ x: shardWarn.x, y: TOP + 5, vy: 160 + (level - 1) * 14, len: 12 });
+        const fallSpeed = Math.min(520, (160 + (level - 1) * 14) * pressure);
+        shards.push({ x: shardWarn.x, y: TOP + 5, vy: fallSpeed, len: 12 });
         shardWarn = null;
       }
     }
@@ -825,6 +1347,13 @@ export function createGame({ seed = 1 } = {}) {
     for (let i = shards.length - 1; i >= 0; i--) {
       const sh = shards[i];
       sh.y += sh.vy * step;
+      if (wardTimer > 0 && sh.y >= WARD_Y - 2 && sh.y - 10 <= WARD_Y + 4) {
+        effectToast = { text: "WARD SHATTERED SHARD!", color: "#d6fff8", timer: 1.0 };
+        spawnParticles(sh.x, WARD_Y, { main: "#9fe8ff", light: "#f0fdff" }, 7, 0.9);
+        wardFlash = 0.22;
+        shards.splice(i, 1);
+        continue;
+      }
       if (
         sh.y + sh.len >= PADDLE_Y &&
         sh.y <= PADDLE_Y + PADDLE_H &&
@@ -844,6 +1373,7 @@ export function createGame({ seed = 1 } = {}) {
   function updateBolts(step) {
     for (let i = bolts.length - 1; i >= 0; i--) {
       const bolt = bolts[i];
+      if (!bolt) continue;
       bolt.y += bolt.vy * step;
       bolt.life -= step;
       if (bolt.y < TOP - 4 || bolt.life <= 0) {
@@ -865,7 +1395,8 @@ export function createGame({ seed = 1 } = {}) {
           break;
         }
       }
-      if (hit || clearTimer > 0) bolts.splice(i, 1);
+      if (clearTimer > 0 || completeTimer > 0) return;
+      if (hit) bolts.splice(i, 1);
     }
   }
 
@@ -896,11 +1427,22 @@ export function createGame({ seed = 1 } = {}) {
 
     if (state === "title") {
       animTime += step;
+      if (pendingCheckpoint) {
+        const toggle =
+          input.hit(BUTTON_BITS.UP) ||
+          input.hit(BUTTON_BITS.DOWN) ||
+          input.hit(BUTTON_BITS.LEFT) ||
+          input.hit(BUTTON_BITS.RIGHT);
+        if (toggle) {
+          titleChoice = titleChoice === "continue" ? "new" : "continue";
+        }
+      }
       return;
     }
     if (state !== "playing") return;
 
     animTime += step;
+    runTime += step;
     updateParticles(step);
 
     if (introTimer > 0) {
@@ -913,25 +1455,70 @@ export function createGame({ seed = 1 } = {}) {
       return;
     }
 
+    if (loseTimer > 0) {
+      loseTimer = Math.max(0, loseTimer - step);
+      wardFlash = Math.max(0, wardFlash - step);
+      if (loseTimer <= 0) {
+        loseTimer = 0;
+        resetBallWaiting();
+        message = "";
+      }
+      return;
+    }
+
+    if (defeatTimer > 0) {
+      defeatTimer = Math.max(0, defeatTimer - step);
+      if (defeatTimer <= 0) {
+        defeatTimer = 0;
+        state = "over";
+        message = OVER_MESSAGE;
+        balls = [];
+        pickups = [];
+        shards = [];
+        shardWarn = null;
+        bolts = [];
+      }
+      return;
+    }
+
     if (clearTimer > 0) {
       clearTimer -= step;
-      if (clearTimer <= 0) {
+      const elapsed = clearTotal - clearTimer;
+      const skip =
+        elapsed >= CLEAR_SKIP_DELAY &&
+        (input.hit(BUTTON_BITS.A) || input.hit(BUTTON_BITS.B));
+      if (clearTimer <= 0 || skip) {
         clearTimer = 0;
         if (level < LEVEL_COUNT) {
           loadLevel(level, true);
           state = "playing";
           message = "";
-        } else {
-          state = "won";
-          message = ENDING_MESSAGE;
-          balls = [];
-          pickups = [];
-          shards = [];
-          bolts = [];
-          const cfg = currentCfg();
-          spawnParticles(W / 2, 100, { main: cfg.theme.accent2, light: "#fff8d6" }, 18, 1.5);
-          updateParticles(0);
         }
+      }
+      return;
+    }
+
+    if (completeTimer > 0) {
+      completeTimer -= step;
+      const elapsed = completeTotal - completeTimer;
+      const skip =
+        elapsed >= COMPLETE_SKIP_DELAY &&
+        (input.hit(BUTTON_BITS.A) || input.hit(BUTTON_BITS.B));
+      if (completeTimer <= 0 || skip) {
+        completeTimer = 0;
+        const nextC = nextCycle(cycle);
+        message =
+          cycle > 1
+            ? `${ENDING_MESSAGE} Cycle ${cycle} cleared; Cycle ${nextC} awaits.`
+            : ENDING_MESSAGE;
+        state = "won";
+        balls = [];
+        pickups = [];
+        shards = [];
+        shardWarn = null;
+        bolts = [];
+        const cfg = currentCfg();
+        spawnParticles(W / 2, 100, { main: cfg.theme.accent2, light: "#fff8d6" }, 18, 1.5);
       }
       return;
     }
@@ -951,6 +1538,10 @@ export function createGame({ seed = 1 } = {}) {
     chillTimer = Math.max(0, chillTimer - step);
     boostTimer = Math.max(0, boostTimer - step);
     boostCooldown = Math.max(0, boostCooldown - step);
+    wardTimer = Math.max(0, wardTimer - step);
+    wardCooldown = Math.max(0, wardCooldown - step);
+    wardFlash = Math.max(0, wardFlash - step);
+    tutorialTimer = Math.max(0, tutorialTimer - step);
     if (effectToast) {
       effectToast.timer -= step;
       if (effectToast.timer <= 0) effectToast = null;
@@ -964,6 +1555,15 @@ export function createGame({ seed = 1 } = {}) {
     const ax = input.axisX();
     const paddleSpeed = PADDLE_SPEED * (chillTimer > 0 ? 0.42 : 1);
     paddleX = clamp(paddleX + ax * paddleSpeed * step, SIDE, W - SIDE - pw);
+
+    // Prism Ward (B): optional defense tool introduced in World 2-1.
+    if (input.hit(BUTTON_BITS.B) && wardCooldown <= 0 && wardTimer <= 0) {
+      wardTimer = WARD_TIME;
+      wardCooldown = WARD_COOLDOWN;
+      wardFlash = 0.28;
+      effectToast = { text: "PRISM WARD RAISED", color: "#d6fff8", timer: 1.0 };
+      spawnParticles(paddleX + pw / 2, WARD_Y, { main: cfg.theme.accent, light: cfg.theme.paddleLight }, 6, 0.9);
+    }
 
     // Launch or boost.
     if (input.hit(BUTTON_BITS.A)) {
@@ -998,25 +1598,28 @@ export function createGame({ seed = 1 } = {}) {
         balls[0].y = PADDLE_Y - BALL_R - 1;
       }
     } else {
-      let lost = false;
+      let lostBall = null;
       for (let i = balls.length - 1; i >= 0; i--) {
-        const res = stepBall(balls[i], step);
+        const b = balls[i];
+        const bx = b.x;
+        const by = Math.min(H - 4, b.y);
+        const res = stepBall(b, step);
         if (res === "cleared") return;
         if (res === "lost") {
           balls.splice(i, 1);
-          lost = true;
+          lostBall = { x: bx, y: by };
         }
       }
-      if (lost && balls.length === 0) {
-        loseLife();
-        if (state !== "playing") return;
+      if (lostBall && balls.length === 0) {
+        loseLife(lostBall.x, lostBall.y);
+        return;
       }
     }
 
-    if (clearTimer > 0) return;
+    if (clearTimer > 0 || completeTimer > 0) return;
 
     updateBolts(step);
-    if (clearTimer > 0) return;
+    if (clearTimer > 0 || completeTimer > 0) return;
 
     updatePickups(step);
   }
@@ -1115,6 +1718,19 @@ export function createGame({ seed = 1 } = {}) {
       r(ctx, x + 10, y + 6, w - 20, 3, "#ffffff");
       r(ctx, x + 8, y + 14, w - 16, 3, "#ffffff");
     }
+    if (br.kind === "boss") {
+      // Radiant crown spikes above the sovereign core.
+      r(ctx, x + 14, y - 5, 4, 6, "#fff3c4");
+      r(ctx, x + w / 2 - 2, y - 8, 4, 9, "#ffe08a");
+      r(ctx, x + w - 18, y - 5, 4, 6, "#fff3c4");
+      r(ctx, x + 12, y - 1, w - 24, 2, "#ffd166");
+    } else if (br.kind === "rival") {
+      // Vesper's mirrored mask glints across the core.
+      r(ctx, x + 18, y + 12, 6, 3, "#fff0ff");
+      r(ctx, x + w - 24, y + 12, 6, 3, "#fff0ff");
+      r(ctx, x + 20, y + 13, 2, 2, "#2a1440");
+      r(ctx, x + w - 22, y + 13, 2, 2, "#2a1440");
+    }
   }
 
   function drawTitle(ctx) {
@@ -1196,21 +1812,75 @@ export function createGame({ seed = 1 } = {}) {
     // Subtitle with flanking gems.
     drawDiamond(ctx, 92, 76, 4, "#5fe6ff", "#e0fcff", "#17617f");
     drawDiamond(ctx, 228, 76, 4, "#ff8fcf", "#ffe0f2", "#842b68");
-    txt(ctx, "LUMINA CAVERNS", W / 2, 69, "#ffd6f0", 11, "center");
+    txt(ctx, "LUMINA CAVERNS + AURORA ABYSS", W / 2, 69, "#ffd6f0", 10, "center");
 
     // Tagline and story.
     txt(ctx, "KEEP THE LANTERNS BURNING", W / 2, 145, "#e8fbff", 10, "center");
-    txt(ctx, "The guild's lanterns are fading in the crystal deep.", W / 2, 160, "#9fc2d8", 8, "center");
-    txt(ctx, "Shatter three crystal caverns and restore the light.", W / 2, 171, "#9fc2d8", 8, "center");
+    txt(ctx, "The guild's lanterns fade beneath two crystal worlds.", W / 2, 158, "#9fc2d8", 8, "center");
+    txt(ctx, "Shatter six caverns, best rivals, and relight the dawn.", W / 2, 169, "#9fc2d8", 8, "center");
 
     // Controls and feature line.
-    txt(ctx, "LEFT/RIGHT move  -  A launch / boost", W / 2, 186, "#ffd166", 9, "center");
-    txt(ctx, "3 CAVERNS  /  6 CRYSTAL BONUSES  /  3 LANTERNS", W / 2, 198, "#6f9ab5", 8, "center");
+    txt(ctx, "LEFT/RIGHT move - A launch/boost - B Prism Ward", W / 2, 182, "#ffd166", 8, "center");
+    txt(ctx, "6 STAGES  /  6 BONUS TYPES  /  3 LANTERNS", W / 2, 194, "#6f9ab5", 8, "center");
 
-    // Prompt pulses between gold and white, always visible.
-    const promptColor = Math.floor(animTime * 2.4) % 2 === 0 ? "#ffe08a" : "#ffffff";
-    txt(ctx, "PRESS A / START", W / 2, 213, promptColor, 12, "center");
-    txt(ctx, "LUMINA MINERS GUILD", W / 2, 230, "#3f607c", 7, "center");
+    const blink = Math.floor(animTime * 2.4) % 2 === 0;
+    if (pendingCheckpoint) {
+      const cp = pendingCheckpoint;
+      const cont = titleChoice === "continue";
+      const tc = cont ? parseCheckpointCycle(cp.cycle) : 1;
+      txt(
+        ctx,
+        `${tc > 1 ? `CYCLE ${tc}  ` : ""}SAVE: W${cp.world}-${cp.stage}  SCORE ${cp.score}`,
+        W / 2,
+        205,
+        "#7ce9ff",
+        7,
+        "center"
+      );
+      r(ctx, 34, 214, 252, 23, "#07141f");
+      const bcol = blink ? "#5fe6ff" : "#1d4a5a";
+      r(ctx, 34, 214, 252, 2, bcol);
+      r(ctx, 34, 235, 252, 2, bcol);
+      r(ctx, 34, 214, 2, 23, bcol);
+      r(ctx, 284, 214, 2, 23, bcol);
+      txt(
+        ctx,
+        `PRESS A / START: ${cont ? "CONTINUE" : "NEW RUN"}`,
+        W / 2,
+        217,
+        blink ? "#ffe08a" : "#9ff3e4",
+        8,
+        "center"
+      );
+      txt(
+        ctx,
+        `D-PAD: SWITCH TO ${cont ? "NEW RUN" : "CONTINUE"}`,
+        W / 2,
+        228,
+        cont ? "#7ce9ff" : "#ffd166",
+        6,
+        "center"
+      );
+    } else {
+      const tc = cycle > 1 ? cycle : 1;
+      const promptColor = blink ? "#ffe08a" : "#ffffff";
+      r(ctx, 78, 206, 164, 22, "#07141f");
+      const bcol = blink ? "#5fe6ff" : "#1d4a5a";
+      r(ctx, 78, 206, 164, 2, bcol);
+      r(ctx, 78, 226, 164, 2, bcol);
+      r(ctx, 78, 206, 2, 22, bcol);
+      r(ctx, 240, 206, 2, 22, bcol);
+      txt(ctx, "PRESS A / START", W / 2, 211, promptColor, 11, "center");
+      txt(
+        ctx,
+        tc > 1 ? `CYCLE ${tc} - LUMINA + AURORA ABYSS` : "LUMINA MINERS GUILD",
+        W / 2,
+        232,
+        tc > 1 ? "#9ff3e4" : "#3f607c",
+        7,
+        "center"
+      );
+    }
   }
 
   function drawBackground(ctx, cfg) {
@@ -1218,7 +1888,7 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, 0, 0, W, H, th.bg);
     r(ctx, 0, TOP, W, H - TOP, th.bg2);
 
-    if (level === 1) {
+    if (cfg.world === 1 && cfg.stage === 1) {
       r(ctx, 0, 92, W, 2, th.bg3);
       r(ctx, 0, 150, W, 2, th.bg3);
       r(ctx, 0, 194, W, 1, th.bg3);
@@ -1236,7 +1906,7 @@ export function createGame({ seed = 1 } = {}) {
         r(ctx, W - SIDE + 1, vy, 4, 10, th.wallDark);
         r(ctx, W - SIDE + 2, vy + 2, 2, 6, th.wall);
       }
-    } else if (level === 2) {
+    } else if (cfg.world === 1 && cfg.stage === 2) {
       r(ctx, 0, TOP, W, 56, th.bg3);
       for (let i = 0; i < 26; i++) {
         const sx = 12 + ((i * 71 + 29) % 296);
@@ -1253,7 +1923,7 @@ export function createGame({ seed = 1 } = {}) {
         const x2 = W - SIDE - 22 + i * 4;
         r(ctx, x2, TOP + 2, 21 - i * 4, h, th.wallDark);
       }
-    } else {
+    } else if (cfg.world === 1 && cfg.stage === 3) {
       // Prism Core: concentric glow and slanted prism rays.
       r(ctx, 96, 50, 128, 56, th.bg3);
       r(ctx, 112, 54, 96, 48, "#3a142c");
@@ -1268,6 +1938,57 @@ export function createGame({ seed = 1 } = {}) {
         const sy = 32 + ((i * 43 + 9) % 174);
         const gl = Math.sin(animTime * 3 + i) > 0.35;
         r(ctx, sx, sy, 2, 2, gl ? th.speck1 : th.speck2);
+      }
+    } else if (cfg.world === 2 && cfg.stage === 1) {
+      // Tidal Gallery: gentle tide bands and drifting foam specks.
+      for (let i = 0; i < 6; i++) {
+        const y = TOP + 16 + i * 32;
+        const sway = Math.round(Math.sin(animTime * 1.6 + i) * 6);
+        r(ctx, 16 + sway, y, W - 32, 1, th.bg3);
+        r(ctx, 34 - sway, y + 9, W - 68, 1, th.speck2);
+      }
+      for (let i = 0; i < 26; i++) {
+        const sx = 12 + ((i * 67 + 23) % 296);
+        const sy = 32 + ((i * 41 + 13) % 176);
+        const gl = Math.sin(animTime * 2.2 + i * 0.8) > 0.1;
+        r(ctx, sx, sy, i % 5 === 0 ? 2 : 1, i % 5 === 0 ? 2 : 1, gl ? th.speck1 : th.speck2);
+      }
+    } else if (cfg.world === 2 && cfg.stage === 2) {
+      // Mirror Grotto: mirrored vertical pillars and glints.
+      for (let i = 0; i < 7; i++) {
+        const x = 22 + i * 44;
+        const shimmer = Math.sin(animTime * 2.4 + i * 1.1) > 0.3;
+        r(ctx, x, TOP + 4, 4, H - TOP - 16, th.bg3);
+        r(ctx, x + 1, TOP + 12, 2, H - TOP - 32, shimmer ? th.speck1 : th.speck2);
+      }
+      for (let i = 0; i < 22; i++) {
+        const sx = 12 + ((i * 73 + 17) % 296);
+        const sy = 32 + ((i * 39 + 21) % 176);
+        const gl = Math.sin(animTime * 3 + i) > 0.45;
+        r(ctx, sx, sy, 2, 2, gl ? "#ffffff" : th.speck2);
+      }
+    } else {
+      // Radiant Throne: dawn rays and a warm halo behind the sovereign.
+      r(ctx, 84, 46, 152, 72, th.bg3);
+      r(ctx, 104, 52, 112, 60, th.speck2);
+      r(ctx, 124, 58, 72, 48, th.speck1);
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2 + animTime * 0.35;
+        const x1 = Math.round(W / 2 + Math.cos(a) * 58);
+        const y1 = Math.round(82 + Math.sin(a) * 34);
+        const x2 = Math.round(W / 2 + Math.cos(a) * 132);
+        const y2 = Math.round(82 + Math.sin(a) * 86);
+        const col = i % 2 === 0 ? th.bg3 : th.speck2;
+        for (let k = 0; k < 5; k++) {
+          const t = k / 5;
+          r(ctx, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 4, 2, col);
+        }
+      }
+      for (let i = 0; i < 26; i++) {
+        const sx = 12 + ((i * 71 + 37) % 296);
+        const sy = 32 + ((i * 43 + 11) % 174);
+        const gl = Math.sin(animTime * 3.2 + i * 1.2) > 0.25;
+        r(ctx, sx, sy, 2, 2, gl ? "#fff3c4" : th.speck2);
       }
     }
 
@@ -1369,41 +2090,54 @@ export function createGame({ seed = 1 } = {}) {
     const th = cfg.theme;
     r(ctx, 0, 0, W, TOP - 2, th.hudBg);
     r(ctx, 0, TOP - 2, W, 1, th.wallDark);
-    txt(ctx, `SCORE ${score}`, 7, 8, th.hud, 10, "left");
+    txt(ctx, `SCORE ${score}`, 6, 6, th.hud, 8, "left");
 
-    // Boost cooldown bar.
-    const barX = 105;
-    const barW = 44;
-    txt(ctx, "A", barX - 8, 9, th.hudDim, 8, "right");
-    r(ctx, barX - 1, 9, barW + 2, 7, "#0a1020");
-    if (boostTimer > 0) {
-      r(ctx, barX, 10, barW, 5, th.accent2);
-    } else if (boostCooldown > 0) {
-      r(ctx, barX, 10, barW * (1 - boostCooldown / BOOST_COOLDOWN), 5, th.wall);
-    } else {
-      r(ctx, barX, 10, barW, 5, th.accent);
-    }
-
-    // Level chip.
-    txt(ctx, `LV ${level}/${LEVEL_COUNT}`, 160, 9, th.accent, 9, "left");
+    const stageTag = `W${cfg.world}-${cfg.stage}${cycle > 1 ? `  CYCLE ${cycle}` : ""}`;
+    txt(ctx, stageTag, W / 2, 6, cycle > 1 ? "#ffe08a" : th.accent, 8, "center");
 
     // Lives lanterns.
     const slots = Math.max(3, lives);
-    const slotW = 13;
-    const startX = W - 14;
+    const slotW = 11;
+    const startX = W - 10;
     for (let i = 0; i < slots; i++) {
       const lx = startX - i * slotW;
-      drawLanternIcon(ctx, lx, 7, i < lives);
+      drawLanternIcon(ctx, lx, 3, i < lives);
     }
     const leftmost = startX - (slots - 1) * slotW;
-    txt(ctx, "LIVES", leftmost - 5, 9, th.hudDim, 8, "right");
+    txt(ctx, "LIVES", leftmost - 4, 6, th.hudDim, 7, "right");
+
+    // Boost (A) and Prism Ward (B) cooldown bars.
+    const barW = 26;
+    txt(ctx, "A", 66, 17, th.hudDim, 7, "right");
+    const aX = 70;
+    r(ctx, aX - 1, 16, barW + 2, 7, "#0a1020");
+    if (boostTimer > 0) {
+      r(ctx, aX, 17, barW, 5, th.accent2);
+    } else if (boostCooldown > 0) {
+      r(ctx, aX, 17, barW * (1 - boostCooldown / BOOST_COOLDOWN), 5, th.wall);
+    } else {
+      r(ctx, aX, 17, barW, 5, th.accent);
+    }
+
+    const bX = 132;
+    txt(ctx, "B", 128, 17, wardTimer > 0 ? "#d6fff8" : th.hudDim, 7, "right");
+    r(ctx, bX - 1, 16, barW + 2, 7, "#0a1020");
+    if (wardTimer > 0) {
+      r(ctx, bX, 17, barW, 5, "#9ff3e4");
+    } else if (wardCooldown > 0) {
+      r(ctx, bX, 17, barW * (1 - wardCooldown / WARD_COOLDOWN), 5, th.wall);
+    } else {
+      r(ctx, bX, 17, barW, 5, th.accent);
+    }
+    txt(ctx, "WARD", 163, 17, wardTimer > 0 ? "#d6fff8" : th.hudDim, 6, "left");
 
     // Active effect chips along the bottom.
+    const potency = Math.max(1, tuning.bonusMul);
     const chips = [];
-    if (wideTimer > 0) chips.push({ label: "W", frac: wideTimer / 12, color: PICKUPS.wide.color });
-    if (laserTimer > 0) chips.push({ label: "L", frac: laserTimer / 8, color: PICKUPS.laser.color });
-    if (slowTimer > 0) chips.push({ label: "S", frac: slowTimer / 8, color: PICKUPS.slow.color });
-    if (multTimer > 0) chips.push({ label: "X2", frac: multTimer / 10, color: PICKUPS.mult.color });
+    if (wideTimer > 0) chips.push({ label: "W", frac: wideTimer / (12 * potency), color: PICKUPS.wide.color });
+    if (laserTimer > 0) chips.push({ label: "L", frac: laserTimer / (8 * potency), color: PICKUPS.laser.color });
+    if (slowTimer > 0) chips.push({ label: "S", frac: slowTimer / (8 * potency), color: PICKUPS.slow.color });
+    if (multTimer > 0) chips.push({ label: "X2", frac: multTimer / (10 * potency), color: PICKUPS.mult.color });
     if (chillTimer > 0) chips.push({ label: "ICE", frac: chillTimer / 1.3, color: "#bfefff" });
     if (pendingMulti > 0) chips.push({ label: "M+", frac: 1, color: PICKUPS.multi.color });
     const totalW = chips.length * 34 - 2;
@@ -1446,6 +2180,23 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
+  function drawWard(ctx, cfg) {
+    if (wardTimer <= 0 && wardFlash <= 0) return;
+    const th = cfg.theme;
+    if (wardTimer > 0) {
+      r(ctx, SIDE + 2, WARD_Y - 3, W - SIDE * 2 - 4, 6, "#0b2f38");
+      r(ctx, SIDE + 4, WARD_Y - 1, W - SIDE * 2 - 8, 3, th.accent);
+      if (Math.floor(animTime * 18) % 2 === 0) {
+        r(ctx, SIDE + 10, WARD_Y - 2, W - SIDE * 2 - 20, 1, "#ffffff");
+      }
+      r(ctx, SIDE + 1, WARD_Y - 5, 3, 10, th.paddleLight);
+      r(ctx, W - SIDE - 4, WARD_Y - 5, 3, 10, th.paddleLight);
+    } else {
+      const w = Math.max(8, Math.round((W - SIDE * 2 - 8) * clamp(wardFlash / 0.32, 0, 1)));
+      r(ctx, W / 2 - w / 2, WARD_Y - 1, w, 2, th.paddleLight);
+    }
+  }
+
   function drawBalls(ctx) {
     const cfg = currentCfg();
     if (waiting && balls.length > 0) {
@@ -1456,7 +2207,15 @@ export function createGame({ seed = 1 } = {}) {
       r(ctx, b.x - 4, b.y - 2, 8, 4, "#ffb347");
       r(ctx, b.x - 2, b.y - 4, 4, 8, "#ffb347");
       r(ctx, b.x - 2, b.y - 2, 4, 4, "#fff3c4");
-      if (state === "playing" && introTimer <= 0 && clearTimer <= 0 && Math.floor(animTime * 3) % 2 === 0) {
+      if (
+        state === "playing" &&
+        introTimer <= 0 &&
+        clearTimer <= 0 &&
+        completeTimer <= 0 &&
+        loseTimer <= 0 &&
+        defeatTimer <= 0 &&
+        Math.floor(animTime * 3) % 2 === 0
+      ) {
         txt(ctx, "A  LAUNCH", W / 2, 166, cfg.theme.paddleLight, 10, "center");
       }
       return;
@@ -1506,29 +2265,219 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
+  function drawCardPanel(ctx, cfg, x, y, w, h, frameColor) {
+    ctx.fillStyle = "rgba(4,8,16,0.84)";
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    r(ctx, x, y, w, 2, frameColor);
+    r(ctx, x, y + h - 2, w, 2, frameColor);
+    r(ctx, x, y, 2, h, frameColor);
+    r(ctx, x + w - 2, y, 2, h, frameColor);
+    r(ctx, x + 10, y + 22, w - 20, 1, cfg.theme.wallDark);
+  }
+
+  function drawImpactBurst(ctx, x, y, color, life, total) {
+    const prog = clamp(1 - life / Math.max(0.01, total), 0, 1);
+    const rad = Math.max(5, Math.round(6 + prog * 42));
+    r(ctx, x - rad, y - 1, rad * 2, 2, color);
+    r(ctx, x - 1, y - rad, 2, rad * 2, color);
+    if (prog < 0.72) {
+      const r2 = Math.max(3, Math.round(rad * 0.55));
+      r(ctx, x - r2, y - 1, r2 * 2, 2, "#ffffff");
+      r(ctx, x - 1, y - r2, 2, r2 * 2, "#ffffff");
+    }
+    if (prog < 0.35) {
+      const r3 = Math.max(2, Math.round(8 * (1 - prog / 0.35)));
+      r(ctx, x - r3, y - r3, r3 * 2, r3 * 2, color);
+      r(ctx, x - 2, y - 2, 4, 4, "#ffffff");
+    }
+  }
+
+  function drawBeatProgress(ctx, cfg, x, y, w, frac, color) {
+    r(ctx, x - 1, y - 1, w + 2, 5, "#0a1020");
+    r(ctx, x, y, Math.max(1, Math.round(w * clamp(frac, 0, 1))), 3, color || cfg.theme.accent);
+  }
+
+  function drawLoseBeat(ctx, cfg) {
+    const th = cfg.theme;
+    drawImpactBurst(ctx, loseX, loseY, th.accent2, loseTimer, loseTotal);
+    const x = 24;
+    const y = 128;
+    const w = 272;
+    const h = 72;
+    drawCardPanel(ctx, cfg, x, y, w, h, th.accent2);
+    txt(ctx, "BALL LOST!", W / 2, y + 8, "#ffd166", 13, "center");
+    txt(ctx, loseCause, W / 2, y + 28, th.hud, 8, "center");
+    txt(
+      ctx,
+      `${loseLives} ${loseLives === 1 ? "LANTERN" : "LANTERNS"} LEFT - RESPAWNING...`,
+      W / 2,
+      y + 42,
+      th.accent,
+      8,
+      "center"
+    );
+    drawBeatProgress(ctx, cfg, x + 24, y + 57, w - 48, 1 - loseTimer / loseTotal, th.accent2);
+  }
+
+  function drawDefeatBeat(ctx, cfg) {
+    const th = cfg.theme;
+    drawImpactBurst(ctx, defeatX, defeatY, th.accent2, defeatTimer, defeatTotal);
+    const x = 20;
+    const y = 114;
+    const w = 280;
+    const h = 84;
+    drawCardPanel(ctx, cfg, x, y, w, h, "#ff7b8f");
+    txt(ctx, "THE LAST LANTERN FADES", W / 2, y + 8, "#ff9ec2", 12, "center");
+    txt(ctx, defeatCause, W / 2, y + 29, th.hud, 8, "center");
+    txt(ctx, "0 LANTERNS LEFT - THE CAVERNS FALL DARK", W / 2, y + 43, th.hudDim, 8, "center");
+    drawBeatProgress(ctx, cfg, x + 24, y + 63, w - 48, 1 - defeatTimer / defeatTotal, "#ff7b8f");
+  }
+
+  function drawClearCard(ctx, cfg) {
+    const th = cfg.theme;
+    const elapsed = clearTotal - clearTimer;
+    const skippable = elapsed >= CLEAR_SKIP_DELAY;
+    const x = 16;
+    const y = 34;
+    const w = 288;
+    const h = 174;
+    const frame = clearKind === "world" ? th.accent2 : th.accent;
+    drawCardPanel(ctx, cfg, x, y, w, h, frame);
+    const kicker =
+      clearKind === "world"
+        ? cycle > 1 ? `CYCLE ${cycle} - WORLD 1 CLEAR` : "WORLD 1 CLEAR"
+        : cycle > 1 ? `CYCLE ${cycle} - STAGE CLEAR` : "STAGE CLEAR";
+    txt(ctx, kicker, W / 2, y + 7, "#ffd166", 8, "center");
+    if (clearKind === "world") {
+      txt(ctx, "LUMINA SHINES AGAIN!", W / 2, y + 26, frame, 13, "center");
+      txt(ctx, `${cfg.name} cleared - the guild's lanterns blaze.`, W / 2, y + 48, th.hud, 8, "center");
+      txt(ctx, "World 1 restored; a new abyss calls from below.", W / 2, y + 61, th.hudDim, 8, "center");
+      txt(ctx, `SCORE ${score}  +${clearBonus} BONUS  LIVES ${lives}`, W / 2, y + 80, th.accent2, 9, "center");
+      txt(ctx, "WORLD 2: AURORA ABYSS", W / 2, y + 98, "#c9a7ff", 10, "center");
+      txt(ctx, "NEXT: 2-1 TIDAL GALLERY - LEARN THE PRISM WARD", W / 2, y + 113, th.accent, 7, "center");
+      if (cycle > 1) {
+        txt(ctx, `CYCLE ${cycle} CONTINUES INTO WORLD 2`, W / 2, y + 127, "#ffe08a", 8, "center");
+      }
+    } else {
+      txt(ctx, `${cfg.world}-${cfg.stage} ${cfg.stageName}`, W / 2, y + 26, frame, 13, "center");
+      txt(ctx, cfg.clearLine, W / 2, y + 48, th.hud, 8, "center");
+      txt(ctx, `SCORE ${score}  +${clearBonus} BONUS  LIVES ${lives}`, W / 2, y + 68, th.accent2, 9, "center");
+      const nextCfg = LEVELS[Math.min(LEVEL_COUNT - 1, level)];
+      txt(ctx, `NEXT: ${nextCfg.world}-${nextCfg.stage} ${nextCfg.stageName}`, W / 2, y + 88, th.accent, 9, "center");
+      if (cycle > 1) {
+        txt(ctx, `CYCLE ${cycle} - BONUS x${fmtMul(tuning.bonusMul)} SCORE x${fmtMul(tuning.scoreMul)}`, W / 2, y + 104, "#ffe08a", 8, "center");
+      }
+    }
+    const blink = Math.floor(animTime * 2.6) % 2 === 0;
+    txt(
+      ctx,
+      skippable ? "PRESS A / B TO CONTINUE" : (clearKind === "world" ? "THE LANTERNS BLAZE..." : "STAGE CLEARED..."),
+      W / 2,
+      y + h - 22,
+      skippable ? (blink ? "#ffe08a" : "#ffffff") : th.hudDim,
+      9,
+      "center"
+    );
+  }
+
+  function drawCompleteBeat(ctx, cfg) {
+    const th = cfg.theme;
+    const elapsed = completeTotal - completeTimer;
+    const skippable = elapsed >= COMPLETE_SKIP_DELAY;
+    const nextC = nextCycle(cycle);
+    const maxed = nextC === cycle;
+    const nextTuning = cycleTuning(nextC, CCD_CYCLE_OVERRIDES);
+    const x = 14;
+    const y = 26;
+    const w = 292;
+    const h = 188;
+    drawCardPanel(ctx, cfg, x, y, w, h, th.accent2);
+    txt(ctx, cycle > 1 ? `CYCLE ${cycle} COMPLETE` : "CAMPAIGN COMPLETE", W / 2, y + 7, "#ffd166", 9, "center");
+    txt(ctx, "LUMINA + ABYSS RESTORED", W / 2, y + 25, th.accent2, 14, "center");
+    txt(ctx, "The Aurora Sovereign shatters and the Dawn Lantern", W / 2, y + 51, th.hud, 8, "center");
+    txt(ctx, "burns through both caverns. The cascade is free.", W / 2, y + 64, th.hud, 8, "center");
+    txt(ctx, `DAWN LANTERN REWARD +${completeReward}`, W / 2, y + 82, "#ffe08a", 9, "center");
+    txt(
+      ctx,
+      `SCORE ${score}  STAGES ${stagesCleared}/${LEVEL_COUNT}  PICKUPS ${pickupsCollected}`,
+      W / 2,
+      y + 99,
+      th.accent,
+      8,
+      "center"
+    );
+    txt(ctx, `BONUS PTS ${bonusPoints}  LANTERNS ${lives}`, W / 2, y + 112, th.hudDim, 8, "center");
+    const cycleLine = maxed
+      ? "MAX CYCLE REACHED - THE LANTERNS BURN FOREVER"
+      : cycle > 1
+        ? `CYCLE ${cycle} CLEAR - NEXT: CYCLE ${nextC}`
+        : `CYCLE 1 CLEAR - NEXT: CYCLE ${nextC}`;
+    txt(ctx, cycleLine, W / 2, y + 130, "#9ff3e4", 9, "center");
+    if (!maxed) {
+      txt(
+        ctx,
+        `NEXT CYCLE: DURABILITY x${fmtMul(nextTuning.enemyHpMul)}  PRESSURE x${fmtMul(nextTuning.pressureMul)}  SCORE x${fmtMul(nextTuning.scoreMul)}`,
+        W / 2,
+        y + 145,
+        th.hudDim,
+        7,
+        "center"
+      );
+    }
+    const blink = Math.floor(animTime * 2.6) % 2 === 0;
+    txt(
+      ctx,
+      skippable ? "PRESS A / B FOR RESULTS" : "VICTORY - THE DAWN LANTERN BURNS...",
+      W / 2,
+      y + h - 20,
+      skippable ? (blink ? "#ffe08a" : "#ffffff") : th.hudDim,
+      8,
+      "center"
+    );
+  }
+
   function drawBanners(ctx, cfg) {
     if (state === "playing" && introTimer > 0) {
-      drawBanner(ctx, cfg, `CAVERN ${level} / ${LEVEL_COUNT}`, "#ffffff", [
+      const introTitle =
+        cycle > 1
+          ? `CYCLE ${cycle} - W${cfg.world}-${cfg.stage}`
+          : `WORLD ${cfg.world}-${cfg.stage} / 6`;
+      drawBanner(ctx, cfg, introTitle, "#ffffff", [
         { text: cfg.name, y: 30, color: cfg.theme.accent2, size: 12 },
         { text: cfg.subtitle, y: 47, color: cfg.theme.hudDim, size: 8 },
         { text: cfg.hazardHint, y: 64, color: cfg.theme.accent, size: 8 },
       ]);
+    } else if (state === "playing" && loseTimer > 0) {
+      drawLoseBeat(ctx, cfg);
+    } else if (state === "playing" && defeatTimer > 0) {
+      drawDefeatBeat(ctx, cfg);
     } else if (state === "playing" && clearTimer > 0) {
-      drawBanner(ctx, cfg, "CAVERN CLEAR!", cfg.theme.accent2, [
-        { text: cfg.clearLine, y: 36, color: cfg.theme.hud, size: 8 },
-        { text: `+${clearBonus} BONUS`, y: 55, color: cfg.theme.accent2, size: 10 },
-      ]);
+      drawClearCard(ctx, cfg);
+    } else if (state === "playing" && completeTimer > 0) {
+      drawCompleteBeat(ctx, cfg);
+    } else if (state === "playing" && tutorialTimer > 0 && introTimer <= 0) {
+      const x = 28;
+      const y = 116;
+      const w = 264;
+      const h = 30;
+      ctx.fillStyle = "rgba(4,8,16,0.86)";
+      ctx.fillRect(x, y, w, h);
+      r(ctx, x, y, w, 2, cfg.theme.accent);
+      r(ctx, x, y + h - 2, w, 2, cfg.theme.accent);
+      txt(ctx, "PRESS B: PRISM WARD", W / 2, y + 4, "#d6fff8", 9, "center");
+      txt(ctx, "CATCHES ONE FALLING BALL OR SHARD (OPTIONAL)", W / 2, y + 17, cfg.theme.hudDim, 7, "center");
     } else if (state === "won") {
+      const nextC = nextCycle(cycle);
       drawBanner(ctx, cfg, "LUMINA SHINES AGAIN!", cfg.theme.accent2, [
-        { text: "The guild's lanterns blaze through every cavern.", y: 34, color: cfg.theme.hud, size: 8 },
-        { text: "The Crystal Cascade is yours.", y: 46, color: cfg.theme.hud, size: 8 },
-        { text: `FINAL SCORE ${score}`, y: 62, color: cfg.theme.accent, size: 10 },
+        { text: "The Dawn Lantern burns through both caverns.", y: 34, color: cfg.theme.hud, size: 8 },
+        { text: cycle > 1 ? `Cycle ${cycle} cleared - Cycle ${nextC} awaits.` : "Both worlds restored - the cascade is yours.", y: 47, color: cfg.theme.hud, size: 8 },
+        { text: `FINAL SCORE ${score}  -  CYCLE ${cycle}`, y: 63, color: cfg.theme.accent, size: 9 },
       ]);
     } else if (state === "over") {
       drawBanner(ctx, cfg, "THE LANTERNS FADE", "#ff9ec2", [
         { text: "The cascade falls silent in the deep.", y: 34, color: cfg.theme.hudDim, size: 8 },
-        { text: "Relight the caverns and try again.", y: 46, color: cfg.theme.hudDim, size: 8 },
-        { text: `SCORE ${score}  -  CAVERN ${level}/${LEVEL_COUNT}`, y: 62, color: cfg.theme.hud, size: 9 },
+        { text: `W${cfg.world}-${cfg.stage} ${cfg.stageName} - CYCLE ${cycle}`, y: 47, color: cfg.theme.hudDim, size: 8 },
+        { text: `SCORE ${score}  -  RELIGHT AND TRY AGAIN`, y: 63, color: cfg.theme.hud, size: 9 },
       ]);
     }
   }
@@ -1557,7 +2506,7 @@ export function createGame({ seed = 1 } = {}) {
     for (let i = 0; i < bricks.length; i++) {
       const br = bricks[i];
       if (!br.alive) continue;
-      if (br.kind === "core") {
+      if (br.kind === "core" || br.kind === "rival" || br.kind === "boss") {
         drawCore(ctx, br, cfg.corePal);
       } else {
         drawBrick(ctx, br, brickPalette(br, cfg), cfg);
@@ -1582,6 +2531,7 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     drawPaddle(ctx, cfg);
+    drawWard(ctx, cfg);
     drawBalls(ctx);
 
     // HUD is drawn last so crystals never cover it.
@@ -1590,7 +2540,26 @@ export function createGame({ seed = 1 } = {}) {
     drawBanners(ctx, cfg);
   }
 
-  reset(seed);
+  function buildLabel() {
+    const cf = currentCfg();
+    const cyclePrefix = cycle > 1 ? `C${cycle} ` : "";
+    if (state === "title") {
+      return cycle > 1 ? `CYCLE ${cycle} - LUMINA CAVERNS` : "LUMINA CAVERNS";
+    }
+    if (state === "won") return `${cyclePrefix}DAWN LANTERN`;
+    if (state === "over") return `${cyclePrefix}LANTERNS OUT`;
+    if (defeatTimer > 0) return `${cyclePrefix}W${cf.world}-${cf.stage} LAST LANTERN`;
+    if (loseTimer > 0) return `${cyclePrefix}W${cf.world}-${cf.stage} BALL LOST`;
+    if (completeTimer > 0) return `${cyclePrefix}CAMPAIGN COMPLETE`;
+    if (clearTimer > 0) {
+      return clearKind === "world"
+        ? `${cyclePrefix}WORLD 1 CLEAR`
+        : `${cyclePrefix}W${cf.world}-${cf.stage} CLEAR`;
+    }
+    return `${cyclePrefix}W${cf.world}-${cf.stage} ${cf.stageName}`;
+  }
+
+  reset(seed, checkpoint ? { checkpoint } : {});
 
   return {
     reset(seedValue = 1, options = {}) {
@@ -1610,14 +2579,24 @@ export function createGame({ seed = 1 } = {}) {
         renderPlayfield(ctx);
       }
     },
+    getCheckpoint() {
+      return getCheckpoint();
+    },
     getState() {
+      const cf = currentCfg();
       return {
         state,
-        score,
+        score: Math.floor(score),
         level,
         levels: LEVEL_COUNT,
+        world: cf.world,
+        stage: cf.stage,
+        worldName: cf.worldName,
+        stageName: cf.stageName,
+        cycle,
         lives,
-        label: `LV ${level}/${LEVEL_COUNT}  SCORE ${score}  LIVES ${lives}`,
+        time: Number(runTime.toFixed(1)),
+        label: buildLabel(),
         message,
       };
     },

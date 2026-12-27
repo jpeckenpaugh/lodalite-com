@@ -1,25 +1,35 @@
 // LDL-015 Sky Lancers
 // "Sky Lancers — wind-rider Kestrel dueling the Clockwork Aviary."
 //
-// Three skies: Sunlit Cliffs (gentle updrafts + scout gliders), Storm Spire
-// (storm gusts, lightning, moving clouds, armored vultures + dive-bombers),
-// and Eclipse Roost (night eclipse + Storm Falcon boss with phases and escorts).
+// Six skies across two worlds: World 1 (Sunlit Cliffs, Storm Spire, Eclipse
+// Roost) and World 2 Monsoon Reach (Jade Terraces, Cyclone Gate, Sovereign
+// Rookery). World 2 introduces the X Talon Dash mastery verb for aerial duels.
 //
-// Controls: D-pad Left/Right lean, A flaps (tap/hold), B dives as a strike.
+// Controls: D-pad Left/Right lean, A flaps (tap/hold), B dives as a strike,
+// X talons forward as a short dueling dash (World 2; optional mastery verb).
 // Fly above a rival and hit it while descending or diving to knock it out of
 // the sky. Touching a rival/hazard/cloud from the side or below, or falling
 // into the spike bank, costs a life (three lives; Feather Shield absorbs one
-// hit). Collect floating feather orbs for powers. Clear all three skies to win.
+// hit). Collect floating feather orbs for powers. Clear all six stages to win.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 import { createRng } from "../engine/rng.js";
 import { clear, rect, text } from "../engine/draw.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+} from "../engine/progression.js";
 
 const LEFT = BUTTON_BITS.LEFT;
 const RIGHT = BUTTON_BITS.RIGHT;
+const UP = BUTTON_BITS.UP;
+const DOWN = BUTTON_BITS.DOWN;
 const A = BUTTON_BITS.A;
 const B = BUTTON_BITS.B;
+const X = BUTTON_BITS.X;
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
@@ -40,11 +50,29 @@ const DIVE_COOLDOWN = 0.42;
 const MAX_VX = 128;
 const MAX_VX_RAPID = 150;
 const DIVE_BOOST = 34;
+const TALON_SPEED = 255;
+const TALON_TIME = 0.22;
+const TALON_COOLDOWN = 0.95;
+const TALON_RANGE_X = 52;
+const TALON_RANGE_Y = 20;
 
 const START_LIVES = 3;
 const MAX_LIVES = 9;
-const TOTAL_LEVELS = 3;
+const TOTAL_LEVELS = 6;
 const PLAYER_HH = 6;
+
+const HIT_HOLD_TIME = 1.35;
+const DYING_TIME = 1.7;
+const STAGE_CLEAR_TIME = 2.8;
+const WORLD_CLEAR_TIME = 3.1;
+const CAMPAIGN_CLEAR_TIME = 3.5;
+const CLEAR_SKIP_DELAY = 0.4;
+const CAMPAIGN_SKIP_DELAY = 0.8;
+
+const WORLD_NAMES = {
+  1: "CLOCKWORK SKIES",
+  2: "MONSOON REACH",
+};
 
 const SPAWN_X = 56;
 const SPAWN_Y = 108;
@@ -56,9 +84,9 @@ const X2_TIME = 12;
 const SLOW_TIME = 8;
 
 const ENDING_MESSAGE =
-  "The Clockwork Aviary falls silent. Kestrel frees the four winds and rides the dawn home.";
+  "The Monsoon Matriarch falls; the Clockwork Aviary and the monsoon storms bow to Kestrel.";
 const OVER_MESSAGE =
-  "Wings clipped — the Clockwork Aviary still cages the clouds.";
+  "Wings clipped — the storm still cages the clouds.";
 
 // ---------------------------------------------------------------------------
 // Sprites & palettes (original pixel art)
@@ -232,6 +260,56 @@ const PAL_BOSS_HURT = {
   e: "#ffffff",
   o: "#fff4e0",
 };
+const PAL_SABLE = {
+  a: "#0d2a26",
+  A: "#1f6b56",
+  W: "#8ff0c4",
+  w: "#3fae86",
+  g: "#ffe17a",
+  G: "#fff6c4",
+  e: "#ff8f5a",
+  o: "#d9b04a",
+};
+const PAL_SABLE_HURT = {
+  a: "#f4fff8",
+  A: "#ffffff",
+  W: "#ffffff",
+  w: "#e2fff0",
+  g: "#ffffff",
+  G: "#ffffff",
+  e: "#ffffff",
+  o: "#fff6d8",
+};
+const PAL_MATRIARCH = {
+  a: "#1c1038",
+  A: "#5a2f8a",
+  W: "#7fe7ff",
+  w: "#2f7fa8",
+  g: "#ffd76b",
+  G: "#fff4d0",
+  e: "#ff5d7a",
+  o: "#ffb347",
+};
+const PAL_MATRIARCH_HURT = {
+  a: "#f2fbff",
+  A: "#ffffff",
+  W: "#ffffff",
+  w: "#d8f4ff",
+  g: "#ffffff",
+  G: "#ffffff",
+  e: "#ffffff",
+  o: "#fff4e0",
+};
+const PAL_W2_ESCORT = {
+  a: "#0e2430",
+  A: "#2f6a78",
+  W: "#a8e6d8",
+  w: "#4f9aa8",
+  g: "#ffd76b",
+  G: "#fff4c4",
+  e: "#ff8f6b",
+  o: "#c99444",
+};
 
 const PLAYER_COLORS = ["#bfe4ff", "#f7f3e3", "#ffd76b", "#ff9f43"];
 
@@ -296,7 +374,7 @@ const PICKUP_WEIGHTS = [
   [["shield", 18], ["rapid", 18], ["twin", 20], ["slow", 12], ["x2", 14], ["life", 18]],
 ];
 
-const ENEMY_SCORE = { scout: 100, vulture: 150, bomber: 200, boss: 1000 };
+const ENEMY_SCORE = { scout: 100, vulture: 150, bomber: 200, rival: 700, boss: 1000 };
 
 // ---------------------------------------------------------------------------
 // Sky / level definitions
@@ -304,6 +382,8 @@ const ENEMY_SCORE = { scout: 100, vulture: 150, bomber: 200, boss: 1000 };
 
 const LEVELS = [
   {
+    world: 1,
+    stage: 1,
     key: "sunlit",
     kind: "cliffs",
     weather: "sun",
@@ -356,6 +436,8 @@ const LEVELS = [
     ],
   },
   {
+    world: 1,
+    stage: 2,
     key: "storm",
     kind: "spires",
     weather: "storm",
@@ -418,6 +500,8 @@ const LEVELS = [
     ],
   },
   {
+    world: 1,
+    stage: 3,
     key: "eclipse",
     kind: "roost",
     weather: "eclipse",
@@ -479,6 +563,199 @@ const LEVELS = [
       },
     ],
   },
+  {
+    world: 2,
+    stage: 1,
+    key: "terraces",
+    kind: "terraces",
+    weather: "monsoon",
+    name: "JADE TERRACES",
+    subtitle: "After the rain, a new wing-technique",
+    introStory: "Try the new X TALON DASH on the training wisp; the ridge scouts are watching.",
+    clearStory: "The ridge scouts scatter into the monsoon mist.",
+    objective: "DEFEAT 3 RIDGE SCOUTS · TRY X TALON",
+    tutorialTalon: true,
+    skyBands: ["#0f3a44", "#15505a", "#1f6d72", "#2f8c86", "#55b39d", "#8fd6b1", "#c9ecc2", "#f2f3c8"],
+    accent: "#a8f0c4",
+    hudBg: "#0c2030",
+    hudLine: "#2f6a78",
+    floorMain: "#3f7a5a",
+    floorDark: "#12261f",
+    spikeA: "#4f8f68",
+    spikeB: "#79bf8a",
+    peakColors: ["#245c5a", "#2f7068", "#1c4b4c", "#3a8578"],
+    peakShade: "#123438",
+    cloudColor: "#d8f3e8",
+    cloudDark: "#5f9e96",
+    cloudHighlight: "#ffffff",
+    updraftTint: "rgba(168,240,196,0.10)",
+    updraftEdge: "rgba(168,240,196,0.38)",
+    updraftStreak: "#d8ffe8",
+    warnColor: "#ffe36b",
+    boltGlow: "rgba(168,240,196,0.55)",
+    shadow: "rgba(8,32,28,0.30)",
+    pickupInterval: 4.6,
+    dropChance: 0.48,
+    updrafts: [
+      { x: 48, w: 40, top: 104, bottom: FLOOR_Y, lift: 435 },
+      { x: 140, w: 42, top: 114, bottom: FLOOR_Y, lift: 445 },
+      { x: 238, w: 44, top: 100, bottom: FLOOR_Y, lift: 455 },
+    ],
+    clouds: [
+      { x: 104, baseY: 96, w: 42, h: 15, vx: 26, phase: 0.6 },
+    ],
+    lightning: null,
+    gusts: { interval: 6.2, strength: 68, duration: 1.3 },
+    startOrbs: [
+      { x: 150, y: 84, type: "shield" },
+      { x: 244, y: 112, type: "rapid" },
+      { x: 88, y: 146, type: "twin" },
+    ],
+    enemies: [
+      {
+        type: "scout", homeX: 228, center: 88, amp: 24, omega: 1.5, phase: 0.5,
+        speed: 72, dir: -1, palette: PAL_RIVAL_1, colors: ["#a878ff", "#6d43d6", "#ff8fb0", "#e6d8ff"],
+      },
+      {
+        type: "vulture", homeX: 246, center: 136, amp: 18, omega: 1.2, phase: 1.7,
+        speed: 50, dir: -1, hp: 2, palette: PAL_VULTURE, colors: ["#b9ccd8", "#6f8fa6", "#d08a3a", "#ffd447"],
+      },
+      {
+        type: "scout", homeX: 268, center: 104, amp: 26, omega: 1.7, phase: 3.2,
+        speed: 78, dir: -1, palette: PAL_RIVAL_2, colors: ["#ff9266", "#c94c3a", "#ffe27a", "#fff1a8"],
+      },
+    ],
+  },
+  {
+    world: 2,
+    stage: 2,
+    key: "gate",
+    kind: "gate",
+    weather: "aurora",
+    name: "CYCLONE GATE",
+    subtitle: "Sable the Gale guards the pass",
+    introStory: "Rival Wind-Captain Sable blocks the gate with two armored vultures.",
+    clearStory: "Sable's banner tumbles into the rain; the Cyclone Gate opens.",
+    objective: "DEFEAT SABLE THE GALE & HER VULTURES",
+    skyBands: ["#081a2c", "#0c263c", "#12374e", "#1a4c60", "#246578", "#338590", "#57a8a6", "#9bd6c4"],
+    accent: "#8ff0c4",
+    hudBg: "#071624",
+    hudLine: "#245666",
+    floorMain: "#1f4c52",
+    floorDark: "#081820",
+    spikeA: "#2f5f6a",
+    spikeB: "#4f8f92",
+    peakColors: ["#0f2c3c", "#153a4c", "#0b2231", "#1c4a5c"],
+    peakShade: "#071722",
+    cloudColor: "#4f7f8c",
+    cloudDark: "#22454f",
+    cloudHighlight: "#8fd6cc",
+    updraftTint: "rgba(143,240,196,0.10)",
+    updraftEdge: "rgba(143,240,196,0.38)",
+    updraftStreak: "#c8fff0",
+    warnColor: "#ffe36b",
+    boltGlow: "rgba(143,240,196,0.6)",
+    shadow: "rgba(3,14,20,0.38)",
+    pickupInterval: 4.2,
+    dropChance: 0.52,
+    updrafts: [
+      { x: 42, w: 42, top: 96, bottom: FLOOR_Y, lift: 470 },
+      { x: 244, w: 44, top: 104, bottom: FLOOR_Y, lift: 475 },
+    ],
+    clouds: [
+      { x: 76, baseY: 112, w: 46, h: 17, vx: 30, phase: 1.0 },
+      { x: 212, baseY: 68, w: 48, h: 18, vx: -28, phase: 2.8 },
+    ],
+    lightning: { interval: 5.2, warn: 0.85, active: 0.22, count: 1 },
+    gusts: { interval: 5.8, strength: 80, duration: 1.4 },
+    startOrbs: [
+      { x: 150, y: 92, type: "shield" },
+      { x: 92, y: 146, type: "twin" },
+      { x: 246, y: 110, type: "slow" },
+    ],
+    enemies: [
+      {
+        type: "rival", homeX: 232, homeY: 88, speed: 42, dir: -1,
+        hp: 8, phase: 0.4, name: "SABLE", hudName: "SABLE",
+        defeatToast: "SABLE DOWN!", phase2Msg: "SABLE: GALE STEP!", phase3Msg: "SABLE: LAST WIND!",
+        palette: PAL_SABLE, hurtPalette: PAL_SABLE_HURT,
+        colors: ["#8ff0c4", "#1f6b56", "#ffe17a", "#fff6c4"],
+      },
+      {
+        type: "vulture", homeX: 172, center: 116, amp: 18, omega: 1.3, phase: 0.9,
+        speed: 52, dir: 1, hp: 2, palette: PAL_VULTURE, colors: ["#b9ccd8", "#6f8fa6", "#d08a3a", "#ffd447"],
+      },
+      {
+        type: "vulture", homeX: 274, center: 138, amp: 20, omega: 1.45, phase: 2.5,
+        speed: 56, dir: -1, hp: 2, palette: PAL_W2_ESCORT, colors: ["#a8e6d8", "#4f9aa8", "#ffd76b", "#ff8f6b"],
+      },
+    ],
+  },
+  {
+    world: 2,
+    stage: 3,
+    key: "rookery",
+    kind: "rookery",
+    weather: "cyclone",
+    name: "SOVEREIGN ROOKERY",
+    subtitle: "Eye of the Monsoon Matriarch",
+    introStory: "The Monsoon Matriarch rises from the storm eye with two glide escorts.",
+    clearStory: "The storm eye closes; the monsoon winds bow to Kestrel.",
+    objective: "DEFEAT THE MONSOON MATRIARCH",
+    skyBands: ["#0d0a24", "#14103a", "#1c164e", "#282064", "#382c78", "#4b3a8a", "#66509a", "#8a6aa8"],
+    accent: "#7fe7ff",
+    hudBg: "#0a081e",
+    hudLine: "#3f3a78",
+    floorMain: "#23305e",
+    floorDark: "#090818",
+    spikeA: "#364a86",
+    spikeB: "#5572b4",
+    peakColors: ["#141436", "#1c1c4a", "#10102c", "#242458"],
+    peakShade: "#08081a",
+    cloudColor: "#534a8c",
+    cloudDark: "#28234e",
+    cloudHighlight: "#8a7fc8",
+    updraftTint: "rgba(127,231,255,0.10)",
+    updraftEdge: "rgba(127,231,255,0.38)",
+    updraftStreak: "#b8f2ff",
+    warnColor: "#ffe36b",
+    boltGlow: "rgba(127,231,255,0.6)",
+    shadow: "rgba(3,3,14,0.42)",
+    pickupInterval: 4.0,
+    dropChance: 0.56,
+    updrafts: [
+      { x: 44, w: 42, top: 100, bottom: FLOOR_Y, lift: 455 },
+      { x: 234, w: 42, top: 108, bottom: FLOOR_Y, lift: 460 },
+    ],
+    clouds: [
+      { x: 72, baseY: 114, w: 46, h: 18, vx: 32, phase: 1.2 },
+      { x: 206, baseY: 66, w: 50, h: 19, vx: -26, phase: 3.0 },
+    ],
+    lightning: null,
+    gusts: { interval: 5.6, strength: 84, duration: 1.4 },
+    startOrbs: [
+      { x: 150, y: 96, type: "shield" },
+      { x: 92, y: 148, type: "twin" },
+      { x: 244, y: 110, type: "slow" },
+    ],
+    enemies: [
+      {
+        type: "boss", homeX: 238, homeY: 90, speed: 38, dir: -1,
+        hp: 14, phase: 0.3, name: "MONSOON MATRIARCH", hudName: "MATRIARCH",
+        defeatToast: "MATRIARCH DOWN!", phase2Msg: "STORM EYE OPENS!", phase3Msg: "MONSOON FURY!",
+        palette: PAL_MATRIARCH, hurtPalette: PAL_MATRIARCH_HURT,
+        colors: ["#7fe7ff", "#5a2f8a", "#ffd76b", "#ff5d7a"],
+      },
+      {
+        type: "scout", homeX: 164, center: 74, amp: 18, omega: 1.85, phase: 0.7,
+        speed: 70, dir: 1, palette: PAL_W2_ESCORT, colors: ["#a8e6d8", "#4f9aa8", "#ffd76b", "#ff8f6b"],
+      },
+      {
+        type: "scout", homeX: 272, center: 132, amp: 20, omega: 1.65, phase: 2.6,
+        speed: 76, dir: -1, palette: PAL_W2_ESCORT, colors: ["#a8e6d8", "#4f9aa8", "#ffd76b", "#ff8f6b"],
+      },
+    ],
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -497,6 +774,15 @@ function mod(n, m) {
 function smooth(t) {
   const c = clamp(t, 0, 1);
   return c * c * (3 - 2 * c);
+}
+function mix32(v) {
+  let h = v >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+function fmtMul(v) {
+  return Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
 }
 
 function isDown(input, bit) {
@@ -563,12 +849,16 @@ function drawCloudPuff(ctx, x, y, w, h, body, shade, highlight) {
 // Game
 // ---------------------------------------------------------------------------
 
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null, skipTitle = false } = {}) {
   let rng;
   let baseSeed = seed;
   let state = "title";
   let phase = "title";
   let level = 1;
+  let world = 1;
+  let stage = 1;
+  let cycle = 1;
+  let tuning = cycleTuning(1);
   let score = 0;
   let lives = START_LIVES;
   let message = "";
@@ -591,6 +881,13 @@ export function createGame({ seed = 1 } = {}) {
   let flapAnim;
   let diveHoldLock;
   let hitFlash;
+  let screenShake = 0;
+
+  let talonCooldown = 0;
+  let talonTimer = 0;
+  let talonStamp = 0;
+  let tutorialTarget = null;
+  let tutorialDone = false;
 
   let shieldTime = 0;
   let rapidTime = 0;
@@ -605,14 +902,29 @@ export function createGame({ seed = 1 } = {}) {
   let gustDir = 1;
 
   let introTimer = 0;
-  let clearTimer = 0;
+  let phaseTimer = 0;
+  let beatTotal = 0;
   let clearBonus = 0;
+  let hitCause = "";
+
+  let stageCheckpoint = null;
+  let pendingNextCheckpoint = null;
+  let restoredCheckpoint = null;
+  let titleMenuSel = "new";
+
+  let noticeText = "";
+  let noticeColor = "#ffffff";
+  let noticeTimer = 0;
 
   let toastText = "";
   let toastColor = "#ffffff";
   let toastLife = 0;
 
   const scoreMult = () => (x2Time > 0 ? 2 : 1);
+  const pressure = () => tuning.pressureMul;
+  const enemyHpFor = (base) => Math.max(1, Math.round(base * tuning.enemyHpMul));
+  const clearBonusFor = (base) =>
+    Math.round(base * tuning.bonusMul * tuning.scoreMul);
 
   const addFloat = (x, y, txt, color) => {
     floatTexts.push({ x, y, text: txt, color, life: 0.95, maxLife: 0.95 });
@@ -625,6 +937,12 @@ export function createGame({ seed = 1 } = {}) {
     toastLife = 1.5;
   };
 
+  const showNotice = (txt, color, time = 3.2) => {
+    noticeText = txt;
+    noticeColor = color || "#ffffff";
+    noticeTimer = time;
+  };
+
   const makePlayer = () => ({
     x: SPAWN_X,
     y: SPAWN_Y,
@@ -633,6 +951,8 @@ export function createGame({ seed = 1 } = {}) {
     facing: 1,
     diving: false,
     diveTimer: 0,
+    talon: false,
+    talonTimer: 0,
   });
 
   const spawnFeathers = (x, y, colors, count, power) => {
@@ -662,7 +982,7 @@ export function createGame({ seed = 1 } = {}) {
   });
 
   const pickWeightedType = () => {
-    const weights = PICKUP_WEIGHTS[clamp(level - 1, 0, TOTAL_LEVELS - 1)];
+    const weights = PICKUP_WEIGHTS[clamp(level - 1, 0, PICKUP_WEIGHTS.length - 1)];
     let total = 0;
     for (const w of weights) total += w[1];
     let roll = rng.next() * total;
@@ -685,13 +1005,17 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const bossOf = () => {
-    for (const e of enemies) if (e.type === "boss" && e.alive) return e;
+    for (const e of enemies) {
+      if ((e.type === "boss" || e.type === "rival") && e.alive) return e;
+    }
     return null;
   };
 
   // -- Enemy factories ------------------------------------------------------
 
   const makeEnemy = (def, index) => {
+    const baseHp = def.hp || 1;
+    const hp = enemyHpFor(baseHp);
     const e = {
       ...def,
       alive: true,
@@ -703,15 +1027,16 @@ export function createGame({ seed = 1 } = {}) {
       dir: def.dir ?? -1,
       x: def.homeX,
       y: 0,
-      hp: def.hp || 1,
-      maxHp: def.hp || 1,
+      hp,
+      maxHp: hp,
+      talonStamp: -1,
       colors: def.colors || ["#ffd76b", "#ff9f43", "#fff1a8"],
     };
-    if (def.type === "boss") {
+    if (def.type === "boss" || def.type === "rival") {
       e.homeY = def.homeY ?? 92;
       e.y = e.homeY;
       e.phaseNum = 1;
-      e.attackTimer = 2.6;
+      e.attackTimer = (def.type === "rival" ? 2.4 : 2.6) / pressure();
       e.swoop = false;
       e.swoopT = 0;
       e.sx = 0;
@@ -724,7 +1049,7 @@ export function createGame({ seed = 1 } = {}) {
       e.y = e.baseY + Math.sin(def.phase || 0) * (def.amp || 0);
       e.swoopState = "none";
       e.swoopT = 0;
-      e.bombTimer = def.bombTimer ?? 2.0;
+      e.bombTimer = (def.bombTimer ?? 2.0) / pressure();
       e.tx = def.homeX;
       e.ty = e.baseY;
     } else {
@@ -732,7 +1057,7 @@ export function createGame({ seed = 1 } = {}) {
       e.amp = def.amp ?? 20;
       e.omega = def.omega ?? 1.4;
       e.phase = def.phase ?? index * 1.3;
-      e.speed = def.speed ?? 60;
+      e.speed = (def.speed ?? 60) * pressure();
       e.y = e.center + Math.sin(e.phase) * e.amp;
     }
     e.escort = def.escort === true;
@@ -741,6 +1066,7 @@ export function createGame({ seed = 1 } = {}) {
 
   const makeEscort = (boss) => {
     const n = boss.escortsSpawned + 1;
+    const w2 = world === 2;
     const def = {
       type: "scout",
       escort: true,
@@ -751,8 +1077,10 @@ export function createGame({ seed = 1 } = {}) {
       phase: rng.next() * 6.283,
       speed: 70 + n * 6,
       dir: boss.x < W / 2 ? 1 : -1,
-      palette: PAL_ESCORT,
-      colors: ["#8b74c4", "#594391", "#ffb86b", "#ff6b4a"],
+      palette: w2 ? PAL_W2_ESCORT : PAL_ESCORT,
+      colors: w2
+        ? ["#a8e6d8", "#4f9aa8", "#ffd76b", "#ff8f6b"]
+        : ["#8b74c4", "#594391", "#ffb86b", "#ff6b4a"],
     };
     const e = makeEnemy(def, enemies.length);
     e.x = clamp(boss.x + (boss.x < W / 2 ? 42 : -42), 34, W - 34);
@@ -771,15 +1099,32 @@ export function createGame({ seed = 1 } = {}) {
     diveCooldown = 0;
     flapAnim = 0;
     diveHoldLock = 0;
+    talonCooldown = 0;
+    talonTimer = 0;
   };
 
   const startLevel = (n) => {
-    level = n;
+    level = clamp(n, 1, TOTAL_LEVELS);
     cfg = LEVELS[level - 1];
+    world = cfg.world;
+    stage = cfg.stage;
+    tuning = cycleTuning(cycle);
     phase = "intro";
-    introTimer = 1.7;
-    clearTimer = 0;
+    introTimer = level === 4 ? 2.2 : 1.7;
+    phaseTimer = 0;
+    beatTotal = 0;
     clearBonus = 0;
+    hitCause = "";
+    pendingNextCheckpoint = null;
+    screenShake = 0;
+    hitFlash = 0;
+    tutorialTarget = null;
+    tutorialDone = false;
+    noticeTimer = 0;
+    noticeText = "";
+
+    const stageSeed = (mix32(((baseSeed >>> 0) ^ Math.imul(world * 10 + stage, 0x9e3779b9)) >>> 0) || 1) >>> 0;
+    rng = createRng(mixCycleSeed(stageSeed, cycle));
 
     enemies = cfg.enemies.map((d, i) => makeEnemy(d, i));
     pickups = cfg.startOrbs.map((o, i) => makePickup(o.x, o.y, o.type, i));
@@ -789,25 +1134,93 @@ export function createGame({ seed = 1 } = {}) {
     particles = [];
     floatTexts = [];
 
+    if (cfg.tutorialTalon) {
+      tutorialTarget = {
+        x: 176,
+        y: 98,
+        t: 0,
+        timer: 11,
+        alive: true,
+        radius: 15,
+      };
+      showNotice("NEW VERB: X TALON DASH — SLASH THE TRAINING WISP", "#a8f0c4", 4.2);
+    }
+
     pickupTimer = cfg.pickupInterval;
-    stormTimer = cfg.lightning ? cfg.lightning.interval * 0.7 : Infinity;
-    gustTimer = cfg.gusts ? cfg.gusts.interval * 0.85 : Infinity;
+    stormTimer = cfg.lightning ? (cfg.lightning.interval * 0.7) / pressure() : Infinity;
+    gustTimer = cfg.gusts ? (cfg.gusts.interval * 0.85) / pressure() : Infinity;
     gustActive = 0;
     gustDir = 1;
-    hitFlash = 0;
     toastLife = 0;
     resetPlayer();
     message = cfg.introStory;
+
+    stageCheckpoint = {
+      v: 1,
+      seed: baseSeed,
+      level,
+      world,
+      stage,
+      cycle,
+      score,
+      lives,
+    };
   };
 
-  const reset = (newSeed = 1, options = {}) => {
-    baseSeed = newSeed;
-    rng = createRng(newSeed);
+  const validateCheckpoint = (raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.v !== 1) return null;
+    const levelN = Number(raw.level);
+    if (!Number.isInteger(levelN) || levelN < 1 || levelN > TOTAL_LEVELS) return null;
+    const def = LEVELS[levelN - 1];
+    if (Number(raw.world) !== def.world || Number(raw.stage) !== def.stage) return null;
+    const seedN = Number(raw.seed);
+    if (!Number.isFinite(seedN)) return null;
+    const scoreN = Number(raw.score);
+    if (!Number.isFinite(scoreN) || scoreN < 0 || scoreN > 99999999) return null;
+    const livesN = Number(raw.lives);
+    if (!Number.isInteger(livesN) || livesN < 1 || livesN > MAX_LIVES) return null;
+    const cycleN = raw.cycle == null ? 1 : normalizeCycle(raw.cycle);
+    return {
+      v: 1,
+      seed: seedN,
+      level: levelN,
+      world: def.world,
+      stage: def.stage,
+      cycle: cycleN,
+      score: Math.floor(scoreN),
+      lives: livesN,
+    };
+  };
+
+  const applyCheckpoint = (cp) => {
+    baseSeed = cp.seed;
+    cycle = normalizeCycle(cp.cycle == null ? 1 : cp.cycle);
+    tuning = cycleTuning(cycle);
+    score = cp.score;
+    lives = cp.lives;
+    state = "playing";
+    restoredCheckpoint = null;
+    pendingNextCheckpoint = null;
+    startLevel(cp.level);
+  };
+
+  const resetAll = (seedValue) => {
+    baseSeed = seedValue;
+    rng = createRng(seedValue);
+    state = "title";
+    phase = "title";
+    level = 1;
+    world = 1;
+    stage = 1;
+    cycle = 1;
+    tuning = cycleTuning(1);
+    cfg = LEVELS[0];
     score = 0;
     lives = START_LIVES;
-    level = 1;
     elapsed = 0;
     titleT = 0;
+    message = "";
     shieldTime = 0;
     rapidTime = 0;
     twinTime = 0;
@@ -823,21 +1236,58 @@ export function createGame({ seed = 1 } = {}) {
     toastText = "";
     toastColor = "#ffffff";
     toastLife = 0;
+    noticeText = "";
+    noticeColor = "#ffffff";
+    noticeTimer = 0;
     introTimer = 0;
-    clearTimer = 0;
+    phaseTimer = 0;
+    beatTotal = 0;
     clearBonus = 0;
+    hitCause = "";
     hitFlash = 0;
+    screenShake = 0;
     invuln = 0;
     flapCooldown = 0;
     diveCooldown = 0;
     flapAnim = 0;
     diveHoldLock = 0;
+    talonCooldown = 0;
+    talonTimer = 0;
+    talonStamp = 0;
+    tutorialTarget = null;
+    tutorialDone = false;
     player = makePlayer();
-    cfg = LEVELS[0];
-    phase = "title";
-    if (options && options.skipTitle === true) {
-      state = "playing";
-      startLevel(1);
+    stageCheckpoint = null;
+    pendingNextCheckpoint = null;
+    restoredCheckpoint = null;
+    titleMenuSel = "new";
+  };
+
+  const reset = (newSeed = 1, options = {}) => {
+    const opts = options || {};
+    resetAll(newSeed);
+    const cp = validateCheckpoint(opts.checkpoint);
+    restoredCheckpoint = cp;
+    if (cp) {
+      level = cp.level;
+      world = cp.world;
+      stage = cp.stage;
+      cycle = cp.cycle;
+      tuning = cycleTuning(cp.cycle);
+      cfg = LEVELS[cp.level - 1];
+      score = cp.score;
+      lives = cp.lives;
+      titleMenuSel = "continue";
+    } else {
+      titleMenuSel = "new";
+    }
+    if (opts.skipTitle === true) {
+      if (cp) {
+        applyCheckpoint(cp);
+      } else {
+        state = "playing";
+        startLevel(1);
+      }
     } else {
       state = "title";
       message = "Kestrel vs. the Clockwork Aviary";
@@ -845,20 +1295,15 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const startRun = () => {
-    rng = createRng(baseSeed);
-    score = 0;
-    lives = START_LIVES;
-    level = 1;
-    elapsed = 0;
-    shieldTime = 0;
-    rapidTime = 0;
-    twinTime = 0;
-    x2Time = 0;
-    slowTime = 0;
-    particles = [];
-    floatTexts = [];
-    toastLife = 0;
-    message = "";
+    if (restoredCheckpoint && titleMenuSel === "continue") {
+      const cp = restoredCheckpoint;
+      resetAll(cp.seed);
+      applyCheckpoint(cp);
+      return;
+    }
+    const runSeed = baseSeed;
+    resetAll(runSeed);
+    titleMenuSel = "new";
     state = "playing";
     startLevel(1);
   };
@@ -869,8 +1314,11 @@ export function createGame({ seed = 1 } = {}) {
     shieldTime = 0;
     invuln = 1.0;
     hitFlash = 0.25;
+    screenShake = Math.max(screenShake, 0.18);
     player.diving = false;
     player.diveTimer = 0;
+    player.talon = false;
+    player.talonTimer = 0;
     const away = player.x < srcX ? -1 : 1;
     player.vx = away * 80;
     player.vy = -95;
@@ -879,28 +1327,60 @@ export function createGame({ seed = 1 } = {}) {
     showToast("FEATHER SHIELD BROKEN", "#8fe8ff");
   };
 
-  const loseLife = () => {
+  const spawnExplosion = (x, y, colors, count, power) => {
+    spawnFeathers(x, y, colors, count, power);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.2;
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * power * (0.5 + (i % 3) * 0.25),
+        vy: Math.sin(a) * power * (0.5 + (i % 3) * 0.25) - 20,
+        life: 0.45 + (i % 4) * 0.08,
+        maxLife: 0.8,
+        color: i % 2 === 0 ? "#fff1a8" : "#ff8a4a",
+        size: 2 + (i % 2),
+        grav: 36,
+      });
+    }
+    if (particles.length > 190) particles.splice(0, particles.length - 190);
+  };
+
+  const loseLife = (cause) => {
     lives -= 1;
-    hitFlash = 0.5;
-    spawnFeathers(player.x, player.y, PLAYER_COLORS, 14, 90);
+    hitFlash = 0.6;
+    screenShake = Math.max(screenShake, 0.55);
+    hitCause = cause || "STRUCK IN THE SKY";
+    player.diving = false;
+    player.diveTimer = 0;
+    player.talon = false;
+    player.talonTimer = 0;
+    player.vx *= 0.25;
+    player.vy = Math.max(player.vy, -40);
+    spawnExplosion(player.x, player.y, PLAYER_COLORS.concat(["#ff8a4a", "#fff1a8"]), 22, 125);
     if (lives <= 0) {
       lives = 0;
-      state = "over";
-      message = OVER_MESSAGE;
+      phase = "dying";
+      phaseTimer = DYING_TIME;
+      beatTotal = DYING_TIME;
+      message = `KESTREL DOWN: ${hitCause}`;
       return true;
     }
-    resetRound(1.45);
+    phase = "hit";
+    phaseTimer = HIT_HOLD_TIME;
+    beatTotal = HIT_HOLD_TIME;
+    message = `${hitCause} — ${lives} ${lives === 1 ? "LIFE" : "LIVES"} LEFT`;
     return true;
   };
 
   // Returns true when the player was sent back to spawn (skip other hits).
-  const hurtPlayer = (srcX, srcY) => {
+  const hurtPlayer = (srcX, srcY, cause) => {
     if (invuln > 0) return false;
     if (shieldTime > 0) {
       breakShield(srcX, srcY);
       return false;
     }
-    return loseLife();
+    return loseLife(cause);
   };
 
   const resetRound = (invulnTime) => {
@@ -911,11 +1391,14 @@ export function createGame({ seed = 1 } = {}) {
     player.facing = 1;
     player.diving = false;
     player.diveTimer = 0;
+    player.talon = false;
+    player.talonTimer = 0;
     invuln = invulnTime;
     flapCooldown = 0;
     diveCooldown = 0;
     flapAnim = 0;
     diveHoldLock = 0;
+    talonCooldown = Math.min(talonCooldown, 0.4);
     strikes = [];
     gustActive = 0;
     for (const e of enemies) {
@@ -924,17 +1407,17 @@ export function createGame({ seed = 1 } = {}) {
       e.dir = e.dir0;
       e.x = e.homeX;
       e.hurt = 0;
-      if (e.type === "boss") {
+      if (e.type === "boss" || e.type === "rival") {
         e.y = e.homeY;
         e.swoop = false;
         e.swoopT = 0;
-        e.attackTimer = 2.2;
+        e.attackTimer = 2.2 / pressure();
         e.invuln = 0.6;
       } else if (e.type === "bomber") {
         e.y = e.baseY;
         e.swoopState = "none";
         e.swoopT = 0;
-        e.bombTimer = 1.8;
+        e.bombTimer = 1.8 / pressure();
       } else {
         e.y = e.center + Math.sin(e.phase) * e.amp;
       }
@@ -953,22 +1436,23 @@ export function createGame({ seed = 1 } = {}) {
   const killEnemy = (e, fromDive) => {
     if (!e.alive) return;
     e.alive = false;
-    const base = ENEMY_SCORE[e.type] || 100;
-    const diveBonus = fromDive && e.type !== "boss";
-    const pts = Math.round(base * (diveBonus ? 1.5 : 1) * scoreMult());
+    const base = e.scoreValue || ENEMY_SCORE[e.type] || 100;
+    const isBig = e.type === "boss" || e.type === "rival";
+    const diveBonus = fromDive && !isBig;
+    const pts = Math.round(base * (diveBonus ? 1.5 : 1) * scoreMult() * tuning.scoreMul);
     score += pts;
-    const isBoss = e.type === "boss";
     addFloat(
       e.x,
       e.y - 14,
-      isBoss ? `+${pts} TYRANT!` : diveBonus ? `+${pts} DIVE!` : `+${pts}`,
-      isBoss ? "#ffb86b" : diveBonus ? "#fff1a8" : "#ffd76b"
+      isBig ? `+${pts} ${e.type === "rival" ? "RIVAL!" : "TYRANT!"}` : diveBonus ? `+${pts} DIVE!` : `+${pts}`,
+      isBig ? "#ffb86b" : diveBonus ? "#fff1a8" : "#ffd76b"
     );
-    spawnFeathers(e.x, e.y, e.colors, isBoss ? 38 : 18, isBoss ? 150 : 105);
-    hitFlash = Math.max(hitFlash, isBoss ? 0.5 : 0.2);
+    spawnExplosion(e.x, e.y, e.colors, isBig ? 40 : 18, isBig ? 155 : 108);
+    hitFlash = Math.max(hitFlash, isBig ? 0.5 : 0.2);
+    if (isBig) screenShake = Math.max(screenShake, 0.4);
 
-    if (isBoss) {
-      showToast("STORM FALCON DOWN!", "#ffb86b");
+    if (isBig) {
+      showToast(e.defeatToast || "BOSS DOWN!", e.type === "rival" ? "#8ff0c4" : "#ffb86b");
       scatterEscorts(e);
       spawnPickup(e.x - 14, e.y, "life");
       spawnPickup(e.x + 14, e.y + 6, "shield");
@@ -977,46 +1461,52 @@ export function createGame({ seed = 1 } = {}) {
     }
   };
 
-  const damageEnemy = (e, fromDive) => {
+  const damageEnemy = (e, fromDive, fromTalon = false) => {
+    if (!e.alive) return;
     const mult = scoreMult();
-    if (e.type === "boss") {
-      const dmg = 1 + (twinTime > 0 ? 1 : 0);
-      e.hp = Math.max(0, e.hp - dmg);
-      e.invuln = 0.55;
-      e.hitFlash = 0.25;
-      score += 50 * mult;
-      spawnFeathers(e.x, e.y, ["#ffd447", "#c9a7ff", "#ffffff"], 8, 80);
-      addFloat(e.x, e.y - 24, dmg > 1 ? "TWIN HIT!" : "HIT!", "#fff1a8");
-      if (e.hp <= 0) {
-        killEnemy(e, false);
-      }
+    const isBig = e.type === "boss" || e.type === "rival";
+    const dmgBase = fromTalon ? 1 + (e.type === "vulture" ? 1 : 0) : player.diving ? 2 : 1;
+    const dmg = dmgBase + (twinTime > 0 ? 1 : 0);
+    e.hp = Math.max(0, e.hp - dmg);
+    e.hurt = 0.4;
+    e.hitFlash = 0.25;
+    if (isBig) e.invuln = 0.55;
+    if (e.hp <= 0) {
+      killEnemy(e, fromDive || player.diving);
       return;
     }
-    if (e.type === "vulture") {
-      const dmg = (player.diving ? 2 : 1) + (twinTime > 0 ? 1 : 0);
-      e.hp -= dmg;
-      e.hurt = 0.4;
-      if (e.hp <= 0) {
-        killEnemy(e, fromDive);
-      } else {
-        score += 25 * mult;
-        spawnFeathers(e.x, e.y, ["#b9ccd8", "#ffd447", "#ffffff"], 10, 80);
-        addFloat(e.x, e.y - 14, "ARMOR CRACKED", "#ffe36b");
-      }
-      return;
-    }
-    killEnemy(e, fromDive);
+    const pts = Math.round((isBig ? 50 : 25) * mult * tuning.scoreMul);
+    score += pts;
+    const burstColors = isBig
+      ? [e.colors[0] || "#ffd447", "#ffffff", "#ffd76b"]
+      : e.type === "vulture"
+        ? ["#b9ccd8", "#ffd447", "#ffffff"]
+        : [e.colors[0] || "#ffd76b", "#fff1a8", "#ffffff"];
+    spawnFeathers(e.x, e.y, burstColors, isBig ? 8 : 10, 80);
+    const label = fromTalon
+      ? "TALON HIT!"
+      : isBig
+        ? dmg > 1
+          ? "TWIN HIT!"
+          : "HIT!"
+        : e.type === "vulture"
+          ? "ARMOR CRACKED"
+          : dmg > 1
+            ? "TWIN HIT!"
+            : "HIT!";
+    addFloat(e.x, e.y - (isBig ? 24 : 14), label, "#fff1a8");
   };
 
   const collectPickup = (p) => {
     const def = PICKUP_DEFS[p.type] || PICKUP_DEFS.shield;
     const mult = scoreMult();
+    const bonus = tuning.bonusMul;
     let msg = def.name;
-    if (p.type === "shield") shieldTime = SHIELD_TIME;
-    else if (p.type === "rapid") rapidTime = RAPID_TIME;
-    else if (p.type === "twin") twinTime = TWIN_TIME;
-    else if (p.type === "x2") x2Time = X2_TIME;
-    else if (p.type === "slow") slowTime = SLOW_TIME;
+    if (p.type === "shield") shieldTime = SHIELD_TIME * bonus;
+    else if (p.type === "rapid") rapidTime = RAPID_TIME * bonus;
+    else if (p.type === "twin") twinTime = TWIN_TIME * bonus;
+    else if (p.type === "x2") x2Time = X2_TIME * bonus;
+    else if (p.type === "slow") slowTime = SLOW_TIME * bonus;
     else if (p.type === "life") {
       if (lives < MAX_LIVES) {
         lives += 1;
@@ -1025,11 +1515,39 @@ export function createGame({ seed = 1 } = {}) {
         msg = "LIVES FULL";
       }
     }
-    const pts = 50 * mult;
+    const pts = Math.round(50 * mult * tuning.scoreMul);
     score += pts;
     spawnFeathers(p.x, p.baseY, def.colors, 12, 85);
     addFloat(p.x, p.baseY - 14, `${msg} +${pts}`, def.color);
     showToast(msg, def.color);
+  };
+
+  const updateParticles = (dt) => {
+    for (const p of particles) {
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += (p.grav ?? 42) * dt;
+      p.vx -= p.vx * Math.min(1, dt * 1.1);
+    }
+    particles = particles.filter((p) => p.life > 0);
+
+    for (const f of floatTexts) {
+      f.life -= dt;
+      f.y -= 15 * dt;
+    }
+    floatTexts = floatTexts.filter((f) => f.life > 0);
+  };
+
+  const slashTutorialTarget = () => {
+    if (!tutorialTarget || !tutorialTarget.alive) return;
+    tutorialTarget.alive = false;
+    tutorialDone = true;
+    const pts = Math.round(120 * scoreMult() * tuning.scoreMul);
+    score += pts;
+    spawnExplosion(tutorialTarget.x, tutorialTarget.y, ["#a8f0c4", "#e8fff0", "#ffd76b"], 14, 88);
+    addFloat(tutorialTarget.x, tutorialTarget.y - 16, `TALON MASTERED! +${pts}`, "#a8f0c4");
+    showToast("TALON MASTERED!", "#a8f0c4");
   };
 
   // -- Hazards --------------------------------------------------------------
@@ -1067,7 +1585,7 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const hitBoxFor = (e) => {
-    if (e.type === "boss") return { dx: 19, dy: 14, dyUp: 5 };
+    if (e.type === "boss" || e.type === "rival") return { dx: 19, dy: 14, dyUp: 5 };
     if (e.type === "vulture") return { dx: 17, dy: 12, dyUp: 4 };
     return { dx: 15, dy: 11, dyUp: 4 };
   };
@@ -1083,6 +1601,16 @@ export function createGame({ seed = 1 } = {}) {
     if (diveHoldLock > 0) diveHoldLock -= dt;
     if (hitFlash > 0) hitFlash -= dt;
     if (toastLife > 0) toastLife -= dt;
+    if (noticeTimer > 0) noticeTimer -= dt;
+    if (screenShake > 0) screenShake = Math.max(0, screenShake - dt);
+    if (talonCooldown > 0) talonCooldown -= dt;
+    if (talonTimer > 0) {
+      talonTimer -= dt;
+      if (talonTimer <= 0) {
+        player.talon = false;
+        player.talonTimer = 0;
+      }
+    }
 
     if (shieldTime > 0) shieldTime = Math.max(0, shieldTime - dt);
     if (rapidTime > 0) rapidTime = Math.max(0, rapidTime - dt);
@@ -1099,7 +1627,7 @@ export function createGame({ seed = 1 } = {}) {
       } else if (gustTimer <= 0) {
         gustActive = cfg.gusts.duration;
         gustDir = rng.chance(0.5) ? 1 : -1;
-        gustTimer = cfg.gusts.interval;
+        gustTimer = cfg.gusts.interval / pressure();
         showToast(gustDir > 0 ? "STORM GUST >>" : "<< STORM GUST", "#bfe4ff");
       }
     }
@@ -1112,13 +1640,13 @@ export function createGame({ seed = 1 } = {}) {
           const skew = (rng.next() - 0.5) * 30;
           spawnStrike(player.x + skew, cfg.lightning.warn);
         }
-        stormTimer = cfg.lightning.interval * (0.85 + rng.next() * 0.3);
+        stormTimer = (cfg.lightning.interval * (0.85 + rng.next() * 0.3)) / pressure();
       }
     }
 
     // ---- Moving storm clouds ----
     for (const c of clouds) {
-      c.x += c.vx * worldDt;
+      c.x += c.vx * pressure() * worldDt;
       if (c.x < 18) {
         c.x = 18;
         c.vx = Math.abs(c.vx);
@@ -1149,8 +1677,8 @@ export function createGame({ seed = 1 } = {}) {
         if (!s.hit && Math.abs(player.x - s.x) < 10 && player.y > HUD_H - 4 && player.y < FLOOR_Y) {
           s.hit = true;
           if (invuln <= 0) {
-            const sentBack = hurtPlayer(s.x, player.y);
-            if (state !== "playing") return;
+            const sentBack = hurtPlayer(s.x, player.y, "LIGHTNING STRIKE");
+            if (phase !== "combat") return;
             if (sentBack) {
               justReset = true;
               break;
@@ -1172,8 +1700,8 @@ export function createGame({ seed = 1 } = {}) {
           player.y > c.y + 3 &&
           player.y < c.y + c.h - 3
         ) {
-          const sentBack = hurtPlayer(c.x + c.w / 2, c.y + c.h / 2);
-          if (state !== "playing") return;
+          const sentBack = hurtPlayer(c.x + c.w / 2, c.y + c.h / 2, "STORM CLOUD");
+          if (phase !== "combat") return;
           if (sentBack) {
             justReset = true;
             break;
@@ -1223,11 +1751,12 @@ export function createGame({ seed = 1 } = {}) {
         } else if (e.swoopState === "down") {
           e.swoopT += worldDt;
           const dx = e.tx - e.x;
-          e.x += Math.sign(dx) * Math.min(Math.abs(dx), 90 * worldDt);
-          e.y += Math.min(155 * worldDt, Math.max(0, e.ty - e.y));
+          const p = pressure();
+          e.x += Math.sign(dx) * Math.min(Math.abs(dx), 90 * p * worldDt);
+          e.y += Math.min(155 * p * worldDt, Math.max(0, e.ty - e.y));
           if (e.y >= e.ty - 0.5 || e.swoopT > 1.25) e.swoopState = "up";
         } else {
-          e.y -= 88 * worldDt;
+          e.y -= 88 * pressure() * worldDt;
           e.x += e.dir * e.speed * 0.8 * worldDt;
           if (e.x < 28) {
             e.x = 28;
@@ -1239,28 +1768,34 @@ export function createGame({ seed = 1 } = {}) {
           if (e.y <= e.baseY) {
             e.y = e.baseY;
             e.swoopState = "none";
-            e.bombTimer = 2.3 + rng.next() * 1.4;
+            e.bombTimer = (2.3 + rng.next() * 1.4) / pressure();
           }
         }
-      } else if (e.type === "boss") {
+      } else if (e.type === "boss" || e.type === "rival") {
         e.t += worldDt;
+        const p = pressure();
         const third = e.maxHp / 3;
         const newPhase = e.hp > e.maxHp - third ? 1 : e.hp > third ? 2 : 3;
         if (newPhase !== e.phaseNum) {
           e.phaseNum = newPhase;
-          e.attackTimer = Math.min(e.attackTimer, 0.9);
-          spawnFeathers(e.x, e.y, ["#ffd447", "#ff6b4a", "#c9a7ff"], 16, 100);
-          addFloat(e.x, e.y - 24, newPhase === 2 ? "ROOST STIRS!" : "ECLIPSE FURY!", "#ffb86b");
+          e.attackTimer = Math.min(e.attackTimer, 0.9 / p);
+          spawnFeathers(e.x, e.y, e.colors, 16, 100);
+          const msg =
+            newPhase === 2
+              ? e.phase2Msg || "ROOST STIRS!"
+              : e.phase3Msg || "ECLIPSE FURY!";
+          addFloat(e.x, e.y - 24, msg, "#ffb86b");
           if (e.escortsSpawned < 2) makeEscort(e);
         }
         if (!e.swoop) {
-          const speed = 32 + e.phaseNum * 11;
+          const speed = (e.type === "rival" ? 38 : 32 + e.phaseNum * 11) * p;
           e.x += e.dir * speed * worldDt;
-          if (e.x < 70) {
-            e.x = 70;
+          const margin = e.type === "rival" ? 78 : 70;
+          if (e.x < margin) {
+            e.x = margin;
             e.dir = 1;
-          } else if (e.x > W - 70) {
-            e.x = W - 70;
+          } else if (e.x > W - margin) {
+            e.x = W - margin;
             e.dir = -1;
           }
           e.y =
@@ -1272,14 +1807,14 @@ export function createGame({ seed = 1 } = {}) {
             if (e.phaseNum === 1) {
               const skew = (rng.next() - 0.5) * 26;
               spawnStrike(player.x + skew, 0.8);
-              e.attackTimer = 4.2;
+              e.attackTimer = (e.type === "rival" ? 3.4 : 4.2) / p;
             } else if (e.phaseNum === 2) {
               if (rng.chance(0.5)) {
                 startSwoop(e);
               } else {
                 const skew = (rng.next() - 0.5) * 32;
                 spawnStrike(player.x + skew, 0.78);
-                e.attackTimer = 3.2;
+                e.attackTimer = (e.type === "rival" ? 2.8 : 3.2) / p;
               }
             } else {
               if (rng.chance(0.45)) {
@@ -1287,7 +1822,7 @@ export function createGame({ seed = 1 } = {}) {
               } else {
                 spawnStrike(player.x, 0.72);
                 spawnStrike(clamp(player.x + (rng.chance(0.5) ? 40 : -40), 24, W - 24), 0.9);
-                e.attackTimer = 2.6;
+                e.attackTimer = 2.6 / p;
               }
             }
           }
@@ -1306,7 +1841,7 @@ export function createGame({ seed = 1 } = {}) {
             e.y = lerp(e.ty, e.homeY + Math.sin(e.t * 1.7) * 10, k);
           } else {
             e.swoop = false;
-            e.attackTimer = e.phaseNum === 3 ? 2.2 : e.phaseNum === 2 ? 2.9 : 3.6;
+            e.attackTimer = (e.phaseNum === 3 ? 2.2 : e.phaseNum === 2 ? 2.9 : 3.6) / p;
           }
         }
       }
@@ -1374,8 +1909,34 @@ export function createGame({ seed = 1 } = {}) {
       );
     }
 
+    // X: Talon Dash (World 2 mastery verb) — forward duel slash with brief guard.
+    if (world >= 2 && isHit(input, X) && talonCooldown <= 0 && !player.talon) {
+      player.talon = true;
+      player.talonTimer = TALON_TIME;
+      talonTimer = TALON_TIME;
+      talonStamp += 1;
+      talonCooldown = TALON_COOLDOWN;
+      player.diving = false;
+      player.diveTimer = 0;
+      player.vx = player.facing * TALON_SPEED;
+      player.vy = Math.min(player.vy, -18);
+      invuln = Math.max(invuln, 0.3);
+      flapAnim = 0;
+      addFloat(player.x, player.y - 18, "TALON!", "#a8f0c4");
+      spawnFeathers(
+        player.x + player.facing * 12,
+        player.y,
+        ["#a8f0c4", "#e8fff0", "#ffd76b"],
+        6,
+        46
+      );
+    }
+
     // Vertical motion.
-    if (player.diving) {
+    if (player.talon) {
+      player.vx = player.facing * TALON_SPEED;
+      player.vy = Math.min(55, player.vy + GRAVITY * 0.18 * dt);
+    } else if (player.diving) {
       player.diveTimer -= dt;
       player.vy = DIVE_VY;
       if (player.diveTimer <= 0) {
@@ -1412,12 +1973,33 @@ export function createGame({ seed = 1 } = {}) {
       if (player.vy < 0) player.vy = 0;
     }
 
+    // Talon slash hits along the dash path.
+    if (player.talon && world >= 2) {
+      for (const e of enemies) {
+        if (!e.alive || e.talonStamp === talonStamp) continue;
+        if ((e.type === "boss" || e.type === "rival") && e.invuln > 0) continue;
+        const dx = (e.x - player.x) * player.facing;
+        const dy = e.y - player.y;
+        if (dx >= -8 && dx <= TALON_RANGE_X && Math.abs(dy) <= TALON_RANGE_Y) {
+          e.talonStamp = talonStamp;
+          damageEnemy(e, false, true);
+        }
+      }
+      if (tutorialTarget && tutorialTarget.alive) {
+        const dx = (tutorialTarget.x - player.x) * player.facing;
+        const dy = tutorialTarget.y - player.y;
+        if (dx >= -10 && dx <= 46 && Math.abs(dy) <= 24) {
+          slashTutorialTarget();
+        }
+      }
+    }
+
     // Floor: spike bank below FLOOR_Y.
     if (player.y + PLAYER_HH >= FLOOR_Y) {
       player.y = FLOOR_Y - PLAYER_HH;
       if (invuln <= 0) {
-        loseLife();
-        if (state !== "playing") return;
+        loseLife("SPIKE BANK");
+        if (phase !== "combat") return;
         justReset = true;
       } else if (player.vy > 0) {
         player.vy = -105;
@@ -1437,21 +2019,42 @@ export function createGame({ seed = 1 } = {}) {
         if (Math.abs(dx) >= hb.dx || Math.abs(dy) >= hb.dy) continue;
         if (dy > hb.dyUp && isStrikeFromAbove(dy)) {
           damageEnemy(e, player.diving);
-          if (state !== "playing") return;
+          if (phase !== "combat") return;
           player.vy = -122;
           player.diving = false;
           player.diveTimer = 0;
           invuln = Math.max(invuln, 0.35);
           flapAnim = 0.12;
         } else {
-          const sentBack = hurtPlayer(e.x, e.y);
-          if (state !== "playing") return;
+          const cause =
+            e.type === "bomber"
+              ? "DIVE-BOMBER RAM"
+              : e.type === "vulture"
+                ? "VULTURE STRIKE"
+                : e.type === "rival"
+                  ? `${e.name || "RIVAL"} STRIKE`
+                  : e.type === "boss"
+                    ? `${e.name || "BOSS"} STRIKE`
+                    : "RIVAL COLLISION";
+          const sentBack = hurtPlayer(e.x, e.y, cause);
+          if (phase !== "combat") return;
           if (sentBack) {
             justReset = true;
             break;
           }
           invuln = Math.max(invuln, 0.35);
         }
+      }
+    }
+
+    // ---- Tutorial wisp (World 2-1 safe verb intro) ----
+    if (tutorialTarget && tutorialTarget.alive) {
+      tutorialTarget.t += worldDt;
+      tutorialTarget.timer -= dt;
+      tutorialTarget.x = 176 + Math.sin(tutorialTarget.t * 1.2) * 34;
+      tutorialTarget.y = 96 + Math.sin(tutorialTarget.t * 1.6 + 0.5) * 18;
+      if (tutorialTarget.timer <= 0) {
+        tutorialTarget.alive = false;
       }
     }
 
@@ -1471,30 +2074,44 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     // ---- Particles & floating text ----
-    for (const p of particles) {
-      p.life -= dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += (p.grav ?? 42) * dt;
-      p.vx -= p.vx * Math.min(1, dt * 1.1);
-    }
-    particles = particles.filter((p) => p.life > 0);
-
-    for (const f of floatTexts) {
-      f.life -= dt;
-      f.y -= 15 * dt;
-    }
-    floatTexts = floatTexts.filter((f) => f.life > 0);
+    updateParticles(dt);
 
     // ---- Level clear check ----
     if (aliveCount() === 0 && phase === "combat") {
-      phase = "clear";
-      clearTimer = 1.7;
-      clearBonus = 150 + level * 100 + lives * 50;
+      clearBonus = clearBonusFor(150 + level * 100 + lives * 50);
       score += clearBonus;
-      message = `${cfg.name} cleared!`;
-      showToast(`SKY CLEARED +${clearBonus}`, cfg.accent);
-      for (let i = 0; i < 16; i++) {
+      beatTotal = 0;
+      if (level === 3) {
+        phase = "worldclear";
+        phaseTimer = WORLD_CLEAR_TIME;
+        beatTotal = WORLD_CLEAR_TIME;
+        message = "World 1 clear — the Clockwork Aviary falls silent.";
+        showToast(`WORLD 1 CLEAR +${clearBonus}`, cfg.accent);
+      } else if (level === TOTAL_LEVELS) {
+        phase = "campaignclear";
+        phaseTimer = CAMPAIGN_CLEAR_TIME;
+        beatTotal = CAMPAIGN_CLEAR_TIME;
+        const next = nextCycle(cycle);
+        pendingNextCheckpoint = {
+          v: 1,
+          seed: baseSeed,
+          level: 1,
+          world: 1,
+          stage: 1,
+          cycle: next,
+          score,
+          lives: Math.max(1, lives),
+        };
+        message = `Cycle ${cycle} clear — ${cfg.clearStory}`;
+        showToast(`CAMPAIGN CLEAR +${clearBonus}`, cfg.accent);
+      } else {
+        phase = "clear";
+        phaseTimer = STAGE_CLEAR_TIME;
+        beatTotal = STAGE_CLEAR_TIME;
+        message = `${cfg.name} cleared!`;
+        showToast(`SKY CLEARED +${clearBonus}`, cfg.accent);
+      }
+      for (let i = 0; i < 18; i++) {
         particles.push({
           x: 40 + rng.next() * (W - 80),
           y: 40 + rng.next() * 80,
@@ -1517,6 +2134,17 @@ export function createGame({ seed = 1 } = {}) {
 
     if (state === "title") {
       titleT += dt;
+      if (restoredCheckpoint && input) {
+        const toggle =
+          isHit(input, UP) ||
+          isHit(input, DOWN) ||
+          isHit(input, LEFT) ||
+          isHit(input, RIGHT) ||
+          isHit(input, X);
+        if (toggle) {
+          titleMenuSel = titleMenuSel === "continue" ? "new" : "continue";
+        }
+      }
       return;
     }
     if (state !== "playing") return;
@@ -1531,18 +2159,41 @@ export function createGame({ seed = 1 } = {}) {
       return;
     }
 
-    if (phase === "clear") {
-      clearTimer -= dt;
-      for (const p of particles) {
-        p.life -= dt;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.vy += (p.grav ?? 42) * dt;
-        p.vx -= p.vx * Math.min(1, dt * 1.1);
+    if (phase === "hit" || phase === "dying") {
+      updateParticles(dt);
+      if (hitFlash > 0) hitFlash -= dt;
+      if (screenShake > 0) screenShake = Math.max(0, screenShake - dt);
+      if (toastLife > 0) toastLife -= dt;
+      if (noticeTimer > 0) noticeTimer -= dt;
+      phaseTimer -= dt;
+      if (phaseTimer <= 0) {
+        if (phase === "hit") {
+          resetRound(1.45);
+          phase = "combat";
+          hitCause = "";
+          message = "";
+        } else {
+          state = "over";
+          message = OVER_MESSAGE;
+        }
       }
-      particles = particles.filter((p) => p.life > 0);
-      if (clearTimer <= 0) {
-        if (level < TOTAL_LEVELS) {
+      return;
+    }
+
+    if (phase === "clear" || phase === "worldclear" || phase === "campaignclear") {
+      updateParticles(dt);
+      if (hitFlash > 0) hitFlash -= dt;
+      if (screenShake > 0) screenShake = Math.max(0, screenShake - dt);
+      if (toastLife > 0) toastLife -= dt;
+      if (noticeTimer > 0) noticeTimer -= dt;
+      phaseTimer -= dt;
+      const beatElapsed = beatTotal - phaseTimer;
+      const hitAny =
+        isHit(input, A) || isHit(input, B) || isHit(input, X);
+      const skipDelay = phase === "campaignclear" ? CAMPAIGN_SKIP_DELAY : CLEAR_SKIP_DELAY;
+      const skip = hitAny && beatElapsed >= skipDelay;
+      if (phaseTimer <= 0 || skip) {
+        if (phase === "clear" || phase === "worldclear") {
           startLevel(level + 1);
         } else {
           state = "won";
@@ -1610,6 +2261,86 @@ export function createGame({ seed = 1 } = {}) {
         const x = mod(i * 163 + elapsed * (12 + i * 5), W + 120) - 60;
         drawCloudPuff(ctx, x, 84 + i * 32, w, 20, theme.cloudColor, theme.cloudDark, theme.cloudHighlight);
       }
+    } else if (theme.weather === "monsoon") {
+      // Rain-washed teal sky with slanting monsoon streaks and mist curtains.
+      for (let i = 0; i < 34; i++) {
+        const sp = 150 + (i % 4) * 26;
+        const yy = HUD_H + mod(i * 61 + elapsed * sp, H - HUD_H + 16);
+        const xx = mod(i * 97 + elapsed * 26 - yy * 0.2, W + 30) - 15;
+        rect(ctx, xx, yy, 1, 5, i % 3 === 0 ? "rgba(200,255,236,0.32)" : "rgba(160,230,214,0.18)");
+      }
+      for (let i = 0; i < 4; i++) {
+        const mx = mod(i * 113 + elapsed * (4 + i * 2), W + 100) - 50;
+        rect(ctx, mx, 70 + i * 30, 44 + i * 8, 1, "rgba(220,255,244,0.14)");
+      }
+      for (let i = 0; i < 3; i++) {
+        const w = 70 - i * 10;
+        const x = mod(i * 149 + 24 - elapsed * (7 + i * 3), W + 140) - 60;
+        drawCloudPuff(ctx, x, 54 + i * 28, w, 17, theme.cloudColor, theme.cloudDark, theme.cloudHighlight);
+      }
+    } else if (theme.weather === "aurora") {
+      // Deep polar night with ribbon aurora and bright rain-swept stars.
+      for (let i = 0; i < 40; i++) {
+        const sx = (i * 71 + 13) % W;
+        const sy = HUD_H + 2 + ((i * 41 + 7) % 108);
+        const tw = Math.floor(elapsed * 2 + i * 0.5) % 5 === 0;
+        rect(ctx, sx, sy, tw ? 2 : 1, tw ? 2 : 1, i % 4 === 0 ? "#a8f0c4" : tw ? "#f2fbff" : "#7f9ec4");
+      }
+      for (let band = 0; band < 3; band++) {
+        for (let x = 0; x < W; x += 4) {
+          const yy =
+            50 +
+            band * 20 +
+            Math.sin(x * 0.025 + elapsed * (0.5 + band * 0.16) + band * 1.7) * 12;
+          const h = 5 + Math.sin(x * 0.04 + elapsed * 0.8 + band) * 2;
+          rect(
+            ctx,
+            x,
+            yy,
+            4,
+            Math.max(2, h),
+            band === 0
+              ? "rgba(143,240,196,0.16)"
+              : band === 1
+                ? "rgba(127,231,255,0.14)"
+                : "rgba(201,167,255,0.11)"
+          );
+        }
+      }
+      for (let i = 0; i < 2; i++) {
+        const w = 88 - i * 16;
+        const x = mod(i * 173 + elapsed * (9 + i * 4), W + 120) - 60;
+        drawCloudPuff(ctx, x, 108 + i * 26, w, 18, theme.cloudColor, theme.cloudDark, theme.cloudHighlight);
+      }
+    } else if (theme.weather === "cyclone") {
+      // Storm eye vortex spinning over the rookery.
+      for (let i = 0; i < 44; i++) {
+        const sx = (i * 73 + 19) % W;
+        const sy = HUD_H + 2 + ((i * 37 + 11) % 120);
+        const tw = Math.floor(elapsed * 2 + i * 0.7) % 6 === 0;
+        rect(ctx, sx, sy, tw ? 2 : 1, tw ? 2 : 1, i % 5 === 0 ? "#7fe7ff" : tw ? "#f2ecff" : "#7f79c4");
+      }
+      const ex = 160;
+      const ey = 96;
+      for (let ring = 0; ring < 5; ring++) {
+        const r = 24 + ring * 15;
+        for (let k = 0; k < 22; k++) {
+          const a = (k / 22) * Math.PI * 2 + elapsed * (0.35 - ring * 0.04);
+          rect(
+            ctx,
+            ex + Math.cos(a) * r,
+            ey + Math.sin(a) * r * 0.55,
+            4,
+            2,
+            ring % 2 === 0 ? "rgba(127,231,255,0.20)" : "rgba(138,106,168,0.24)"
+          );
+        }
+      }
+      for (let i = 0; i < 3; i++) {
+        const w = 76 - i * 12;
+        const x = mod(i * 151 + elapsed * (14 + i * 5), W + 140) - 60;
+        drawCloudPuff(ctx, x, 52 + i * 28, w, 18, theme.cloudColor, theme.cloudDark, theme.cloudHighlight);
+      }
     } else {
       // Eclipse night: stars + dark eclipse ring.
       for (let i = 0; i < 48; i++) {
@@ -1675,6 +2406,65 @@ export function createGame({ seed = 1 } = {}) {
       for (let k = 0; k < 4; k++) {
         rect(ctx, 108, FLOOR_Y - 84 + k * 18, 4, 5, "rgba(127,231,255,0.35)");
       }
+    } else if (theme.kind === "terraces") {
+      // Stepped jade rice terraces with watch-lantern posts.
+      const cols = theme.peakColors;
+      for (let step = 0; step < 4; step++) {
+        const y = FLOOR_Y - 14 - step * 12;
+        const x = 20 + step * 26;
+        const w = W - 40 - step * 52;
+        rect(ctx, x, y, w, 12, step % 2 === 0 ? cols[0] : cols[1]);
+        rect(ctx, x, y, w, 2, cols[3]);
+        rect(ctx, x + 8, y + 4, w - 16, 1, theme.peakShade);
+      }
+      rect(ctx, 48, FLOOR_Y - 62, 10, 48, cols[3]);
+      rect(ctx, 44, FLOOR_Y - 68, 18, 6, cols[1]);
+      rect(ctx, 52, FLOOR_Y - 78, 2, 10, theme.accent);
+      rect(ctx, 260, FLOOR_Y - 54, 10, 40, cols[3]);
+      rect(ctx, 256, FLOOR_Y - 60, 18, 6, cols[1]);
+      rect(ctx, 264, FLOOR_Y - 70, 2, 10, theme.accent);
+    } else if (theme.kind === "gate") {
+      // Cyclone Gate: paired storm pylons framing a spinning vortex arch.
+      const cols = theme.peakColors;
+      const cx = 160;
+      const cy = 118;
+      for (let r = 34; r >= 16; r -= 9) {
+        for (let k = 0; k < 14; k++) {
+          const a = (k / 14) * Math.PI * 2 + elapsed * 0.25;
+          rect(ctx, cx + Math.cos(a) * r - 2, cy + Math.sin(a) * r * 0.8 - 1, 4, 2, r % 18 === 34 % 18 ? cols[3] : cols[0]);
+        }
+      }
+      rect(ctx, 74, FLOOR_Y - 126, 22, 126, cols[1]);
+      rect(ctx, 70, FLOOR_Y - 136, 30, 10, cols[3]);
+      rect(ctx, 82, FLOOR_Y - 152, 2, 16, theme.accent);
+      rect(ctx, 224, FLOOR_Y - 126, 22, 126, cols[1]);
+      rect(ctx, 220, FLOOR_Y - 136, 30, 10, cols[3]);
+      rect(ctx, 236, FLOOR_Y - 152, 2, 16, theme.accent);
+      for (let k = 0; k < 4; k++) {
+        rect(ctx, 82, FLOOR_Y - 96 + k * 20, 6, 5, "rgba(127,231,255,0.35)");
+        rect(ctx, 232, FLOOR_Y - 96 + k * 20, 6, 5, "rgba(127,231,255,0.35)");
+      }
+      drawTriangle(ctx, 38, FLOOR_Y, 54, 36, cols[2]);
+      drawTriangle(ctx, 284, FLOOR_Y, 60, 38, cols[2]);
+    } else if (theme.kind === "rookery") {
+      // Sovereign Rookery: crag spires ringing the storm eye nest.
+      const cols = theme.peakColors;
+      drawDisc(ctx, 160, FLOOR_Y - 40, 56, cols[0]);
+      drawDisc(ctx, 160, FLOOR_Y - 40, 40, theme.skyBands[4]);
+      drawDisc(ctx, 160, FLOOR_Y - 40, 24, cols[1]);
+      drawDisc(ctx, 160, FLOOR_Y - 40, 10, "#090818");
+      drawTriangle(ctx, 42, FLOOR_Y, 82, 44, cols[1]);
+      drawTriangle(ctx, 96, FLOOR_Y, 56, 40, cols[2]);
+      drawTriangle(ctx, 228, FLOOR_Y, 74, 44, cols[2]);
+      drawTriangle(ctx, 282, FLOOR_Y, 88, 46, cols[1]);
+      // Crown nest spires.
+      rect(ctx, 132, FLOOR_Y - 76, 14, 76, cols[3]);
+      drawTriangle(ctx, 139, FLOOR_Y - 76, 18, 12, cols[3]);
+      rect(ctx, 174, FLOOR_Y - 76, 14, 76, cols[3]);
+      drawTriangle(ctx, 181, FLOOR_Y - 76, 18, 12, cols[3]);
+      const glow = Math.floor(elapsed * 3) % 2 === 0;
+      rect(ctx, 135, FLOOR_Y - 62, 8, 4, glow ? theme.accent : "#2f2a5c");
+      rect(ctx, 177, FLOOR_Y - 62, 8, 4, glow ? theme.accent : "#2f2a5c");
     } else {
       // Eclipse Roost: giant clockwork gear rising behind obsidian spires.
       const gx = 160;
@@ -1812,6 +2602,20 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, p.x + Math.cos(ang) * 11 - 1, py + Math.sin(ang) * 8 - 1, 2, 2, "#fff9ec");
       rect(ctx, p.x - Math.cos(ang) * 11 - 1, py - Math.sin(ang) * 8 - 1, 1, 1, def.color);
     }
+    if (tutorialTarget && tutorialTarget.alive) {
+      const tx = Math.round(tutorialTarget.x);
+      const ty = Math.round(tutorialTarget.y);
+      const pulse = Math.floor(elapsed * 6) % 2;
+      rect(ctx, tx - 18, ty - pulse, 36, 1, "rgba(168,240,196,0.5)");
+      rect(ctx, tx - 18, ty + pulse, 36, 1, "rgba(168,240,196,0.5)");
+      rect(ctx, tx - pulse, ty - 18, 1, 36, "rgba(168,240,196,0.5)");
+      rect(ctx, tx + pulse, ty - 18, 1, 36, "rgba(168,240,196,0.5)");
+      drawDisc(ctx, tx, ty, 9, "#1f6d72");
+      drawDisc(ctx, tx, ty, 7, "#a8f0c4");
+      drawDisc(ctx, tx, ty, 3, "#f4fff8");
+      text(ctx, "X", tx, ty - 4, { color: "#0c2030", size: 8, align: "center" });
+      text(ctx, "TRAINING WISP", tx, ty - 26, { color: "#a8f0c4", size: 6, align: "center" });
+    }
   };
 
   const drawEnemies = (ctx, theme) => {
@@ -1863,12 +2667,14 @@ export function createGame({ seed = 1 } = {}) {
           rect(ctx, e.x - 5, py - 14, 10, 8, "rgba(20,10,20,0.65)");
           text(ctx, "!", e.x, py - 12, { color: "#ff9266", size: 9, align: "center" });
         }
-      } else if (e.type === "boss") {
+      } else if (e.type === "boss" || e.type === "rival") {
         const px = Math.round(e.x) - 16;
         const py = Math.round(e.y) - 12;
         const frame = Math.floor(e.t * 5 + (e.swoop ? 3 : 0)) % 2 === 0 ? SPR_BOSS_A : SPR_BOSS_B;
         const hurtFlash = e.hitFlash > 0 && Math.floor(e.hitFlash * 24) % 2 === 0;
-        const pal = hurtFlash ? PAL_BOSS_HURT : e.palette;
+        const pal = hurtFlash
+          ? e.hurtPalette || (e.type === "rival" ? PAL_SABLE_HURT : PAL_BOSS_HURT)
+          : e.palette;
         rect(ctx, e.x - 13, Math.min(FLOOR_Y - 4, e.y + 26), 26, 3, theme.shadow);
         if (e.phaseNum === 3 && !hurtFlash) {
           const pulse = Math.floor(elapsed * 8) % 2;
@@ -1883,10 +2689,10 @@ export function createGame({ seed = 1 } = {}) {
         drawSprite(ctx, frame, pal, px, py, 2, e.dir < 0);
         // Glowing eyes.
         if (!hurtFlash) {
-          rect(ctx, px + 13, py + 15, 4, 3, "#ff6b4a");
+          rect(ctx, px + 13, py + 15, 4, 3, e.type === "rival" ? "#ffe17a" : "#ff6b4a");
           rect(ctx, px + 14, py + 16, 2, 1, "#fff1a8");
         }
-        // Boss HP bar above sprite.
+        // Boss/rival HP bar above sprite.
         const bw = 38;
         const bx = Math.round(e.x) - bw / 2;
         const by = Math.max(HUD_H + 2, py - 9);
@@ -1922,6 +2728,18 @@ export function createGame({ seed = 1 } = {}) {
           rect(ctx, sx, py - 12 - i * 3, 2, 9, "rgba(255,241,168,0.45)");
           rect(ctx, sx, py - 20 - i * 2, 1, 5, "rgba(191,228,255,0.35)");
         }
+      }
+      if (player.talon) {
+        const dir = player.facing;
+        const bx = Math.round(player.x);
+        const by = Math.round(player.y);
+        for (let i = 0; i < 4; i++) {
+          const len = 26 - i * 4;
+          const off = dir * (16 + i * 4);
+          rect(ctx, bx + off - (dir < 0 ? len : 0), by - 10 + i * 6, len, 2, i % 2 ? "#a8f0c4" : "#e8fff0");
+          rect(ctx, bx + off - (dir < 0 ? len : 0) + 4, by - 12 + i * 6, Math.max(6, len - 10), 1, "rgba(168,240,196,0.5)");
+        }
+        rect(ctx, bx + dir * 30 - 3, by - 2, 6, 4, "rgba(255,255,255,0.55)");
       }
       const frame = flapAnim > 0 ? SPR_LANCER_B : SPR_LANCER_A;
       drawSprite(ctx, frame, PAL_PLAYER, px, py, 2, player.facing < 0);
@@ -1962,8 +2780,8 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, 0, HUD_H - 2, W, 2, theme.hudLine);
     rect(ctx, 0, HUD_H - 1, W, 1, theme.accent);
 
-    // Row 1: level name + score.
-    text(ctx, `L${level}/${TOTAL_LEVELS} ${theme.name}`, 5, 4, {
+    // Row 1: world-stage name + cycle badge + score.
+    text(ctx, `W${world}-${stage} ${theme.name}${cycle > 1 ? ` CYCLE ${cycle}` : ""}`, 5, 4, {
       color: theme.accent,
       size: 7,
       align: "left",
@@ -1978,7 +2796,11 @@ export function createGame({ seed = 1 } = {}) {
     // Row 2: status + lives.
     const boss = bossOf();
     if (boss) {
-      text(ctx, `ROOST ${boss.hp}/${boss.maxHp}`, 5, 13, { color: "#ffb86b", size: 7, align: "left" });
+      text(ctx, `${boss.hudName || "ROOST"} ${boss.hp}/${boss.maxHp}`, 5, 13, {
+        color: boss.type === "rival" ? "#8ff0c4" : "#ffb86b",
+        size: 7,
+        align: "left",
+      });
       const bw = 86;
       const bx = 105;
       rect(ctx, bx - 1, 13, bw + 2, 7, "#1a1030");
@@ -2040,6 +2862,35 @@ export function createGame({ seed = 1 } = {}) {
         text(ctx, toastText, W / 2, 54, { color: toastColor, size: 8, align: "center" });
       }
     }
+
+    // Verb / tutorial notice.
+    if (noticeTimer > 0 && noticeText) {
+      const tw = Math.min(W - 20, noticeText.length * 5 + 16);
+      const tx = Math.round((W - tw) / 2);
+      rect(ctx, tx, 70, tw, 14, "rgba(8,10,24,0.82)");
+      rect(ctx, tx, 70, tw, 1, noticeColor);
+      rect(ctx, tx, 83, tw, 1, noticeColor);
+      text(ctx, noticeText, W / 2, 73, { color: noticeColor, size: 7, align: "center" });
+    }
+  };
+
+  const drawCrashFx = (ctx) => {
+    const progress = beatTotal > 0 ? clamp(1 - phaseTimer / beatTotal, 0, 1) : 0;
+    const cx = Math.round(player.x);
+    const cy = Math.round(player.y);
+    const r = 8 + progress * 30;
+    const pulse = Math.floor(elapsed * 20) % 2;
+    drawDisc(ctx, cx, cy, Math.max(3, 15 - progress * 9), pulse ? "rgba(255,241,168,0.75)" : "rgba(255,138,74,0.65)");
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.3;
+      const r0 = 10 + progress * 18;
+      const r1 = 18 + progress * 32;
+      rect(ctx, cx + Math.cos(a) * r0, cy + Math.sin(a) * r0 * 0.75, Math.max(1, r1 - r0), 2, i % 2 ? "#ff8a4a" : "#fff1a8");
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + progress * 2;
+      rect(ctx, cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.8, 2, 2, "#ffffff");
+    }
   };
 
   const drawPlayfield = (ctx) => {
@@ -2064,6 +2915,7 @@ export function createGame({ seed = 1 } = {}) {
     drawPickups(ctx);
     drawEnemies(ctx, theme);
     drawPlayer(ctx, theme);
+    if (phase === "hit" || phase === "dying") drawCrashFx(ctx);
     drawStrikes(ctx, theme);
 
     // Particles & floating text.
@@ -2087,51 +2939,236 @@ export function createGame({ seed = 1 } = {}) {
     drawHud(ctx);
   };
 
+  const drawPlayfieldShaken = (ctx) => {
+    if (screenShake > 0) {
+      const amp = Math.min(4, screenShake * 9);
+      const sx = Math.round(Math.sin(elapsed * 74) * amp);
+      const sy = Math.round(Math.cos(elapsed * 61) * amp);
+      ctx.save();
+      ctx.translate(sx, sy);
+      drawPlayfield(ctx);
+      ctx.restore();
+    } else {
+      drawPlayfield(ctx);
+    }
+  };
+
   const drawIntroBanner = (ctx) => {
     const theme = cfg;
     rect(ctx, 0, HUD_H, W, H - HUD_H, "rgba(6,8,20,0.55)");
-    rect(ctx, 22, 62, W - 44, 118, "rgba(12,16,34,0.94)");
-    rect(ctx, 22, 62, W - 44, 2, theme.accent);
-    rect(ctx, 22, 178, W - 44, 2, theme.accent);
-    rect(ctx, 22, 62, 2, 118, theme.hudLine);
-    rect(ctx, W - 24, 62, 2, 118, theme.hudLine);
-    text(ctx, `SKY ${level} OF ${TOTAL_LEVELS}`, W / 2, 72, {
-      color: theme.accent,
+    rect(ctx, 18, 50, W - 36, 136, "rgba(12,16,34,0.94)");
+    rect(ctx, 18, 50, W - 36, 2, theme.accent);
+    rect(ctx, 18, 184, W - 36, 2, theme.accent);
+    rect(ctx, 18, 50, 2, 136, theme.hudLine);
+    rect(ctx, W - 20, 50, 2, 136, theme.hudLine);
+    text(
+      ctx,
+      `WORLD ${world} · ${WORLD_NAMES[world]}${cycle > 1 ? ` · CYCLE ${cycle}` : ""}`,
+      W / 2,
+      58,
+      { color: theme.accent, size: 7, align: "center" }
+    );
+    text(ctx, `STAGE ${world}-${stage} OF ${TOTAL_LEVELS}`, W / 2, 70, {
+      color: "#dfe7ff",
       size: 8,
       align: "center",
     });
-    text(ctx, theme.name, W / 2, 86, { color: "#fff4d8", size: 16, align: "center" });
-    text(ctx, theme.subtitle, W / 2, 110, { color: theme.accent, size: 8, align: "center" });
-    text(ctx, theme.introStory, W / 2, 128, { color: "#dfe7ff", size: 8, align: "center" });
-    text(ctx, theme.objective, W / 2, 143, { color: "#aab6dc", size: 7, align: "center" });
+    text(ctx, theme.name, W / 2, 82, { color: "#fff4d8", size: 15, align: "center" });
+    text(ctx, theme.subtitle, W / 2, 106, { color: theme.accent, size: 8, align: "center" });
+    text(ctx, theme.introStory, W / 2, 122, {
+      color: "#dfe7ff",
+      size: theme.introStory.length > 58 ? 6 : 7,
+      align: "center",
+    });
+    text(ctx, theme.objective, W / 2, 136, { color: "#aab6dc", size: 7, align: "center" });
+    if (level === 4) {
+      text(ctx, "NEW VERB: X TALON DASH — OPTIONAL DUEL MASTERY", W / 2, 150, {
+        color: "#a8f0c4",
+        size: 7,
+        align: "center",
+      });
+    } else if (cycle > 1) {
+      text(ctx, `CYCLE ${cycle}: ENEMY HP x${fmtMul(tuning.enemyHpMul)} BONUS x${fmtMul(tuning.bonusMul)}`, W / 2, 150, {
+        color: "#ffd76b",
+        size: 7,
+        align: "center",
+      });
+    }
     if (Math.floor(elapsed * 3) % 2 === 0) {
-      text(ctx, "GET READY", W / 2, 158, { color: theme.accent, size: 8, align: "center" });
+      text(ctx, "GET READY", W / 2, 166, { color: theme.accent, size: 8, align: "center" });
     }
   };
 
   const drawClearBanner = (ctx) => {
     const theme = cfg;
+    const beatElapsed = beatTotal - phaseTimer;
+    const canSkip = beatElapsed >= CLEAR_SKIP_DELAY;
+    const nextCfg = LEVELS[clamp(level, 0, TOTAL_LEVELS - 1)];
     rect(ctx, 0, HUD_H, W, H - HUD_H, "rgba(6,8,20,0.45)");
-    rect(ctx, 26, 70, W - 52, 104, "rgba(12,16,34,0.94)");
-    rect(ctx, 26, 70, W - 52, 2, theme.accent);
-    rect(ctx, 26, 172, W - 52, 2, theme.accent);
-    text(ctx, "SKY CLEARED", W / 2, 80, { color: theme.accent, size: 16, align: "center" });
-    text(ctx, theme.name, W / 2, 102, { color: "#fff4d8", size: 9, align: "center" });
-    text(ctx, `BONUS +${clearBonus}`, W / 2, 118, { color: "#ffd76b", size: 10, align: "center" });
-    if (level < TOTAL_LEVELS) {
-      text(ctx, `NEXT: ${LEVELS[level].name}`, W / 2, 138, {
-        color: "#dfe7ff",
-        size: 8,
-        align: "center",
-      });
-    } else {
-      text(ctx, "THE CLOCKWORK AVIARY FALLS SILENT", W / 2, 138, {
-        color: "#dfe7ff",
-        size: 8,
-        align: "center",
-      });
+    rect(ctx, 22, 62, W - 44, 130, "rgba(12,16,34,0.94)");
+    rect(ctx, 22, 62, W - 44, 2, theme.accent);
+    rect(ctx, 22, 190, W - 44, 2, theme.accent);
+    text(ctx, "STAGE CLEAR", W / 2, 72, { color: theme.accent, size: 16, align: "center" });
+    text(ctx, `W${world}-${stage} ${theme.name}`, W / 2, 94, { color: "#fff4d8", size: 9, align: "center" });
+    text(ctx, theme.clearStory, W / 2, 110, { color: "#dfe7ff", size: 7, align: "center" });
+    text(ctx, `SCORE ${score}  ·  BONUS +${clearBonus}  ·  LIVES ${lives}`, W / 2, 126, {
+      color: "#ffd76b",
+      size: 8,
+      align: "center",
+    });
+    if (cycle > 1) {
+      text(ctx, `CYCLE ${cycle}`, W / 2, 140, { color: "#ffb86b", size: 8, align: "center" });
     }
-    text(ctx, theme.clearStory, W / 2, 154, { color: theme.accent, size: 7, align: "center" });
+    text(ctx, `NEXT: W${nextCfg.world}-${nextCfg.stage} ${nextCfg.name}`, W / 2, 152, {
+      color: "#dfe7ff",
+      size: 8,
+      align: "center",
+    });
+    const hint = canSkip
+      ? Math.floor(elapsed * 4) % 2 === 0
+        ? "A / B / X  NEXT"
+        : "A / B / X  NEXT"
+      : "FINAL EXPLOSIONS...";
+    text(ctx, hint, W / 2, 172, {
+      color: canSkip ? "#fff1a8" : "#7f9cc4",
+      size: 8,
+      align: "center",
+    });
+  };
+
+  const drawWorldClearBanner = (ctx) => {
+    const theme = cfg;
+    const beatElapsed = beatTotal - phaseTimer;
+    const canSkip = beatElapsed >= CLEAR_SKIP_DELAY;
+    rect(ctx, 0, HUD_H, W, H - HUD_H, "rgba(6,8,20,0.58)");
+    rect(ctx, 18, 38, W - 36, 164, "rgba(12,16,34,0.94)");
+    rect(ctx, 18, 38, W - 36, 2, theme.accent);
+    rect(ctx, 18, 200, W - 36, 2, theme.accent);
+    text(ctx, "WORLD 1 CLEAR", W / 2, 48, { color: "#ffd76b", size: 17, align: "center" });
+    text(ctx, "CLOCKWORK SKIES FREED", W / 2, 70, { color: theme.accent, size: 10, align: "center" });
+    text(ctx, "The Clockwork Aviary falls silent on all three winds.", W / 2, 90, {
+      color: "#f2e6ff",
+      size: 7,
+      align: "center",
+    });
+    text(ctx, "Kestrel frees Sunlit Cliffs, Storm Spire and Eclipse Roost.", W / 2, 103, {
+      color: "#f2e6ff",
+      size: 7,
+      align: "center",
+    });
+    text(ctx, "Far south, storm clouds gather over Monsoon Reach.", W / 2, 116, {
+      color: "#ffd6a0",
+      size: 7,
+      align: "center",
+    });
+    text(ctx, `SCORE ${score}  ·  BONUS +${clearBonus}  ·  LIVES ${lives}`, W / 2, 134, {
+      color: "#ffd76b",
+      size: 8,
+      align: "center",
+    });
+    if (cycle > 1) {
+      text(ctx, `CYCLE ${cycle}`, W / 2, 148, { color: "#ffb86b", size: 8, align: "center" });
+    }
+    text(ctx, "NEXT: WORLD 2 — MONSOON REACH · 2-1 JADE TERRACES", W / 2, 162, {
+      color: "#a8f0c4",
+      size: 8,
+      align: "center",
+    });
+    text(ctx, "NEW VERB: X TALON DASH", W / 2, 175, { color: "#dfe7ff", size: 7, align: "center" });
+    text(ctx, canSkip ? "A / B / X  FLY SOUTH" : "THE STORM GATHERS...", W / 2, 189, {
+      color: canSkip ? "#fff1a8" : "#7f9cc4",
+      size: 8,
+      align: "center",
+    });
+  };
+
+  const drawCampaignClearBanner = (ctx) => {
+    const beatElapsed = beatTotal - phaseTimer;
+    const canSkip = beatElapsed >= CAMPAIGN_SKIP_DELAY;
+    const next = nextCycle(cycle);
+    const nextTune = cycleTuning(next);
+    rect(ctx, 0, HUD_H, W, H - HUD_H, "rgba(6,8,20,0.60)");
+    rect(ctx, 16, 34, W - 32, 172, "rgba(12,16,34,0.94)");
+    rect(ctx, 16, 34, W - 32, 2, "#ffd76b");
+    rect(ctx, 16, 204, W - 32, 2, "#ffd76b");
+    text(ctx, `CYCLE ${cycle} CLEAR`, W / 2, 44, { color: "#ffd76b", size: 16, align: "center" });
+    text(ctx, "TWO WORLDS FREED — THE WINDS ANSWER", W / 2, 66, { color: "#7fe7ff", size: 9, align: "center" });
+    text(ctx, "The Monsoon Matriarch falls and the storm eye closes.", W / 2, 86, {
+      color: "#f2e6ff",
+      size: 7,
+      align: "center",
+    });
+    text(ctx, "Kestrel frees the clockwork skies and the monsoon winds.", W / 2, 99, {
+      color: "#f2e6ff",
+      size: 7,
+      align: "center",
+    });
+    text(ctx, "The four winds breathe dawn — yet far storms stir again.", W / 2, 112, {
+      color: "#ffd6a0",
+      size: 7,
+      align: "center",
+    });
+    text(ctx, `SCORE ${score}  ·  LIVES ${lives}  ·  STAGES ${TOTAL_LEVELS}/${TOTAL_LEVELS}`, W / 2, 130, {
+      color: "#ffd76b",
+      size: 8,
+      align: "center",
+    });
+    text(ctx, `CYCLE ${cycle} CLEAR  //  NEXT: CYCLE ${next}`, W / 2, 146, {
+      color: "#8ff0c4",
+      size: 8,
+      align: "center",
+    });
+    text(
+      ctx,
+      `NEXT CYCLE ${next}: ENEMY HP x${fmtMul(nextTune.enemyHpMul)} · PRESSURE x${fmtMul(nextTune.pressureMul)}`,
+      W / 2,
+      160,
+      { color: "#ffb86b", size: 7, align: "center" }
+    );
+    text(
+      ctx,
+      `BONUS x${fmtMul(nextTune.bonusMul)} · SCORE x${fmtMul(nextTune.scoreMul)}`,
+      W / 2,
+      172,
+      { color: "#ffb86b", size: 7, align: "center" }
+    );
+    text(ctx, canSkip ? "A / B / X  CONTINUE" : "KESTREL RESTS ON THE DAWN...", W / 2, 190, {
+      color: canSkip ? "#fff1a8" : "#7f9cc4",
+      size: 8,
+      align: "center",
+    });
+  };
+
+  const drawCrashCallout = (ctx) => {
+    const failing = phase === "dying";
+    const progress = beatTotal > 0 ? clamp(1 - phaseTimer / beatTotal, 0, 1) : 0;
+    rect(ctx, 30, 132, W - 60, 66, "rgba(10,8,24,0.86)");
+    rect(ctx, 30, 132, W - 60, 2, failing ? "#ff6b6b" : "#ff8a6b");
+    rect(ctx, 30, 196, W - 60, 2, failing ? "#ff6b6b" : "#ff8a6b");
+    text(ctx, failing ? "KESTREL DOWN" : "WING HIT!", W / 2, 140, {
+      color: failing ? "#ff9b7a" : "#ffd76b",
+      size: 12,
+      align: "center",
+    });
+    text(ctx, hitCause || "STRUCK IN THE SKY", W / 2, 157, {
+      color: "#fff1d0",
+      size: 8,
+      align: "center",
+    });
+    text(
+      ctx,
+      failing ? "NO LIVES LEFT — FINAL DEFEAT" : `LIVES ${lives} ${lives === 1 ? "LIFE" : "LIVES"} LEFT`,
+      W / 2,
+      170,
+      { color: failing ? "#ffb86b" : "#dfe7ff", size: 9, align: "center" }
+    );
+    rect(ctx, 50, 184, W - 100, 4, "#2a1c44");
+    rect(ctx, 50, 184, Math.round((W - 100) * progress), 4, failing ? "#ff6b6b" : "#ffd76b");
+    text(ctx, failing ? "THE STORM CLOSES IN" : "RESPAWNING...", W / 2, 190, {
+      color: "#9fb0d8",
+      size: 6,
+      align: "center",
+    });
   };
 
   const renderTitle = (ctx) => {
@@ -2172,7 +3209,11 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     // Eyebrow.
-    text(ctx, "WIND RIDER", W / 2, 12, { color: "#ffd9a8", size: 8, align: "center" });
+    text(ctx, cycle > 1 ? `CYCLE ${cycle} · WIND RIDER` : "WIND RIDER", W / 2, 12, {
+      color: "#ffd9a8",
+      size: 8,
+      align: "center",
+    });
 
     // Logo lettering with pixel shadow.
     const drawLogo = (str, y, size, color, shadow, accent) => {
@@ -2198,12 +3239,12 @@ export function createGame({ seed = 1 } = {}) {
     });
 
     // Story.
-    text(ctx, "The Clockwork Aviary has caged the four winds.", W / 2, 107, {
+    text(ctx, "The Clockwork Aviary has caged the four winds.", W / 2, 106, {
       color: "#e6e6ff",
       size: 7,
       align: "center",
     });
-    text(ctx, "Ride updrafts, dive from above, and free all three skies!", W / 2, 119, {
+    text(ctx, "Free World 1, then ride Monsoon Reach in World 2!", W / 2, 118, {
       color: "#e6e6ff",
       size: 7,
       align: "center",
@@ -2233,39 +3274,71 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     // Controls panel.
-    rect(ctx, 28, 174, W - 56, 24, "rgba(12,10,32,0.78)");
-    rect(ctx, 28, 174, W - 56, 1, "#ffd76b");
-    rect(ctx, 28, 197, W - 56, 1, "#ffd76b");
-    text(ctx, "D-PAD lean    A FLAP    B DIVE", W / 2, 178, {
+    rect(ctx, 24, 172, W - 48, 24, "rgba(12,10,32,0.78)");
+    rect(ctx, 24, 172, W - 48, 1, "#ffd76b");
+    rect(ctx, 24, 195, W - 48, 1, "#ffd76b");
+    text(ctx, "D-PAD LEAN   A FLAP   B DIVE   X TALON", W / 2, 175, {
       color: "#fff4d8",
       size: 8,
       align: "center",
     });
-    text(ctx, "Strike rivals from above · Shield, Rapid, Twin, x2, Slow orbs", W / 2, 189, {
+    text(ctx, "TALON joins in World 2 · strike from above · power orbs", W / 2, 185, {
       color: "#bfc9f0",
       size: 6,
       align: "center",
     });
 
-    // Prompt.
+    // Prompt / continue menu.
     const promptOn = Math.floor(titleT * 2.2) % 2 === 0;
-    text(ctx, "PRESS A / START", W / 2, 205, {
-      color: promptOn ? "#fff1a8" : "#b98a5a",
-      size: 12,
-      align: "center",
-    });
-    // Blinking arrows beside prompt.
-    if (promptOn) {
-      rect(ctx, 56, 211, 6, 2, "#ffd76b");
-      rect(ctx, 59, 209, 4, 6, "#ffd76b");
-      rect(ctx, W - 62, 211, 6, 2, "#ffd76b");
-      rect(ctx, W - 63, 209, 4, 6, "#ffd76b");
+    if (restoredCheckpoint) {
+      const cp = restoredCheckpoint;
+      const cpDef = LEVELS[cp.level - 1];
+      const selContinue = titleMenuSel === "continue";
+      rect(ctx, 40, 198, W - 80, 12, selContinue ? "#14304a" : "#0c1024");
+      rect(ctx, 40, 198, W - 80, 1, selContinue ? "#8fe8ff" : "#2a3458");
+      text(
+        ctx,
+        `${selContinue ? ">" : " "} CONTINUE  C${cp.cycle} W${cp.world}-${cp.stage} ${cpDef.name}`,
+        W / 2,
+        200,
+        { color: selContinue ? "#fff3b0" : "#7f9cc4", size: 7, align: "center" }
+      );
+      rect(ctx, 40, 211, W - 80, 12, !selContinue ? "#14304a" : "#0c1024");
+      rect(ctx, 40, 211, W - 80, 1, !selContinue ? "#8fe8ff" : "#2a3458");
+      text(ctx, `${!selContinue ? ">" : " "} NEW RUN  START FROM W1-1`, W / 2, 213, {
+        color: !selContinue ? "#fff3b0" : "#7f9cc4",
+        size: 7,
+        align: "center",
+      });
+      text(ctx, "PRESS A / START · D-PAD/X SELECT", W / 2, 226, {
+        color: promptOn ? "#fff1a8" : "#b98a5a",
+        size: 8,
+        align: "center",
+      });
+      text(ctx, "6 STAGES · TWO WORLDS · MONSOON REACH", W / 2, 235, {
+        color: "#9f9bd0",
+        size: 5,
+        align: "center",
+      });
+    } else {
+      text(ctx, "PRESS A / START", W / 2, 203, {
+        color: promptOn ? "#fff1a8" : "#b98a5a",
+        size: 12,
+        align: "center",
+      });
+      // Blinking arrows beside prompt.
+      if (promptOn) {
+        rect(ctx, 56, 209, 6, 2, "#ffd76b");
+        rect(ctx, 59, 207, 4, 6, "#ffd76b");
+        rect(ctx, W - 62, 209, 6, 2, "#ffd76b");
+        rect(ctx, W - 63, 207, 4, 6, "#ffd76b");
+      }
+      text(ctx, "6 STAGES · 2 WORLDS · SUNLIT CLIFFS TO SOVEREIGN ROOKERY", W / 2, 227, {
+        color: "#9f9bd0",
+        size: 6,
+        align: "center",
+      });
     }
-    text(ctx, "3 SKIES · SUNLIT CLIFFS · STORM SPIRE · ECLIPSE ROOST", W / 2, 227, {
-      color: "#9f9bd0",
-      size: 6,
-      align: "center",
-    });
   };
 
   const renderEnding = (ctx) => {
@@ -2298,30 +3371,33 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, 24, 16, W - 48, 202, "rgba(10,10,28,0.72)");
     rect(ctx, 24, 16, W - 48, 2, "#ffd76b");
     rect(ctx, 24, 216, W - 48, 2, "#ffd76b");
-    text(ctx, "VICTORY", W / 2, 26, { color: "#ffd76b", size: 11, align: "center" });
-    text(ctx, "SKIES FREED", W / 2, 44, { color: "#fff6dc", size: 24, align: "center" });
-    text(ctx, "The Clockwork Aviary falls silent.", W / 2, 116, {
+    text(ctx, "VICTORY", W / 2, 24, { color: "#ffd76b", size: 11, align: "center" });
+    text(ctx, "TWO WORLDS FREED", W / 2, 40, { color: "#fff6dc", size: 20, align: "center" });
+    text(ctx, "The Clockwork Aviary falls silent.", W / 2, 108, {
       color: "#ffe9c4",
       size: 9,
       align: "center",
     });
-    text(ctx, "Kestrel rides the dawn wind home,", W / 2, 131, {
+    text(ctx, "The Monsoon Matriarch is beaten and the eye closes.", W / 2, 124, {
       color: "#f2e6ff",
       size: 8,
       align: "center",
     });
-    text(ctx, "and the four skies breathe free again.", W / 2, 144, {
+    text(ctx, "Kestrel rides the dawn wind home; the winds breathe free.", W / 2, 138, {
       color: "#f2e6ff",
       size: 8,
       align: "center",
     });
-    text(ctx, `FINAL SCORE ${score}`, W / 2, 166, { color: "#ffd76b", size: 11, align: "center" });
-    text(ctx, `LIVES LEFT ${lives}  ·  3 SKIES CLEARED`, W / 2, 184, {
-      color: "#dbe4ff",
-      size: 8,
-      align: "center",
-    });
-    text(ctx, "SKY LANCERS — Kestrel's oath kept.", W / 2, 202, {
+    text(ctx, `FINAL SCORE ${score}`, W / 2, 158, { color: "#ffd76b", size: 11, align: "center" });
+    const next = nextCycle(cycle);
+    text(
+      ctx,
+      `LIVES ${lives} · 6 STAGES · CYCLE ${cycle} CLEAR · NEXT CYCLE ${next}`,
+      W / 2,
+      176,
+      { color: "#dbe4ff", size: 7, align: "center" }
+    );
+    text(ctx, "SKY LANCERS — Kestrel's oath kept.", W / 2, 196, {
       color: "#ffb86b",
       size: 8,
       align: "center",
@@ -2339,28 +3415,39 @@ export function createGame({ seed = 1 } = {}) {
       renderEnding(ctx);
       return;
     }
-    drawPlayfield(ctx);
+    drawPlayfieldShaken(ctx);
 
     if (phase === "intro") {
       drawIntroBanner(ctx);
+    } else if (phase === "hit" || phase === "dying") {
+      drawCrashCallout(ctx);
     } else if (phase === "clear") {
       drawClearBanner(ctx);
+    } else if (phase === "worldclear") {
+      drawWorldClearBanner(ctx);
+    } else if (phase === "campaignclear") {
+      drawCampaignClearBanner(ctx);
     }
 
     if (state === "over") {
       rect(ctx, 0, HUD_H, W, H - HUD_H, "rgba(8,6,20,0.66)");
-      rect(ctx, 30, 82, W - 60, 78, "rgba(14,10,30,0.94)");
+      rect(ctx, 30, 82, W - 60, 86, "rgba(14,10,30,0.94)");
       rect(ctx, 30, 82, W - 60, 2, "#ff8a6b");
-      rect(ctx, 30, 158, W - 60, 2, "#ff8a6b");
-      text(ctx, "WINGS CLIPPED", W / 2, 94, { color: "#ff9b7a", size: 16, align: "center" });
-      text(ctx, "The Aviary still hums above the clouds...", W / 2, 122, {
+      rect(ctx, 30, 166, W - 60, 2, "#ff8a6b");
+      text(ctx, "WINGS CLIPPED", W / 2, 92, { color: "#ff9b7a", size: 16, align: "center" });
+      text(ctx, hitCause ? `LAST HIT: ${hitCause}` : OVER_MESSAGE, W / 2, 116, {
         color: "#e6e6ff",
+        size: 7,
+        align: "center",
+      });
+      text(ctx, `SCORE ${score} · W${world}-${stage} / ${TOTAL_LEVELS}${cycle > 1 ? ` · CYCLE ${cycle}` : ""}`, W / 2, 134, {
+        color: "#ffd76b",
         size: 8,
         align: "center",
       });
-      text(ctx, `SCORE ${score} · SKY ${level}/${TOTAL_LEVELS}`, W / 2, 138, {
-        color: "#ffd76b",
-        size: 8,
+      text(ctx, "A / START RETRY · SAVED STAGE CHECKPOINT", W / 2, 150, {
+        color: "#9fb0d8",
+        size: 6,
         align: "center",
       });
     }
@@ -2372,11 +3459,15 @@ export function createGame({ seed = 1 } = {}) {
     const boss = state === "playing" ? bossOf() : null;
     let label = "";
     if (state === "title") label = "TITLE";
-    else if (state === "won") label = "SKIES FREED";
+    else if (state === "won") label = `CYCLE ${cycle} CLEARED`;
     else if (state === "over") label = "DOWNED";
-    else if (phase === "intro") label = cfg.name;
-    else if (phase === "clear") label = "SKY CLEARED";
-    else if (boss) label = `ROOST ${boss.hp}/${boss.maxHp}`;
+    else if (phase === "intro") label = `W${world}-${stage} ${cfg.name}`;
+    else if (phase === "hit") label = "WING HIT";
+    else if (phase === "dying") label = "KESTREL DOWN";
+    else if (phase === "clear") label = "STAGE CLEAR";
+    else if (phase === "worldclear") label = "WORLD 1 CLEAR";
+    else if (phase === "campaignclear") label = `CYCLE ${cycle} CLEAR`;
+    else if (boss) label = `${boss.hudName || "ROOST"} ${boss.hp}/${boss.maxHp}`;
     else label = `FOES ${aliveCount()}`;
     return {
       state,
@@ -2384,13 +3475,46 @@ export function createGame({ seed = 1 } = {}) {
       lives,
       level,
       levels: TOTAL_LEVELS,
+      world,
+      stage,
+      cycle,
+      worldName: WORLD_NAMES[world] || WORLD_NAMES[1],
+      stageName: cfg ? cfg.name : LEVELS[0].name,
       time: Math.floor(elapsed),
       label,
       message: message || "",
+      phase,
+      verbReady: world >= 2 ? "talon" : null,
+      tutorialDone: cfg && cfg.tutorialTalon ? tutorialDone : null,
+      checkpointAvailable: Boolean(
+        state === "title"
+          ? restoredCheckpoint
+          : state === "won" || phase === "campaignclear"
+            ? pendingNextCheckpoint
+            : stageCheckpoint
+      ),
+      effects: {
+        shield: Math.round(shieldTime * 100) / 100,
+        rapid: Math.round(rapidTime * 100) / 100,
+        twin: Math.round(twinTime * 100) / 100,
+        x2: Math.round(x2Time * 100) / 100,
+        slow: Math.round(slowTime * 100) / 100,
+        talonCooldown: Math.round(talonCooldown * 100) / 100,
+      },
     };
   };
 
-  reset(seed);
+  const getCheckpoint = () => {
+    if (state === "title") {
+      return restoredCheckpoint ? { ...restoredCheckpoint } : null;
+    }
+    if (state === "won" || phase === "campaignclear") {
+      return pendingNextCheckpoint ? { ...pendingNextCheckpoint } : null;
+    }
+    return stageCheckpoint ? { ...stageCheckpoint } : null;
+  };
 
-  return { reset, startRun, update, render, getState };
+  reset(seed, { checkpoint, skipTitle });
+
+  return { reset, startRun, update, render, getState, getCheckpoint };
 }

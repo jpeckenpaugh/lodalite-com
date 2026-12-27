@@ -131,6 +131,16 @@ existing 6-stage behavior; Cycles can be applied to them in a follow-up pass.
 - `/arcade/` All Games and Favorites now list cartridges alphabetically by
   title; Recently Played keeps newest-first order.
 
+### Wave 3.3 — remaining 13 cartridges to campaign parity
+
+The remaining 13 original 3-stage demos were upgraded concurrently to full
+Wave 3/3.1/3.2 parity (6 stages / World 2 verb / Cycles / checkpoints /
+transition beats): Crystal Cascade, Drift Sector, Circuit Crawler, Skyshield,
+Garden Siege, Deep Excavation, Prism Hopper, Clocktower Climb, Sky Lancers,
+Frontier Patrol, Fuse Factory, Midnight Courier, and Iron Outpost. All 20
+cartridges now expose 2-world/6-stage campaign slices, 30 Hz presentation
+metadata, checkpoints/Continue, Cycles, and death/clear/completion beats.
+
 ### Tests & verification
 
 - Updated Wave 2 node contract test to allow X/Y gameplay reads (still forbids

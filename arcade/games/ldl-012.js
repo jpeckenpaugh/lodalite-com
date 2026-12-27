@@ -1,25 +1,33 @@
 // LDL-012 Deep Excavation — miner Flint beneath Undermine.
-// A three-stratum dig-and-drain adventure:
-//   1. Topsoil Tunnels  — gentle springs, six amber ore veins, two valves.
-//   2. Crystal Seam     — faster flood, cave bats and crabs, falling ceiling rock.
-//   3. Flooded Vault    — four valves, elite creatures, and the Guardian Core
-//                         sealing the exit until the core is cracked.
-// D-pad moves and digs through dirt. A swings the pick: it turns adjacent
-// valves, drives off adjacent cave creatures, cracks the core, or digs an
-// adjacent dirt/ore tile. Bonuses: Drill Speed, Lantern Reveal, Flood Shield,
-// Extra Life and Score x2. Three lives; water, creatures, rocks and the core
-// shockwave cost a life and respawn Flint at the shaft mouth. Timer per level.
+// Wave 3 campaign slice: 2 worlds / 6 stages.
+//   World 1 UPPER UNDERMINE: Topsoil Tunnels (1-1), Crystal Seam (1-2),
+//     Flooded Vault (1-3, Guardian Core).
+//   World 2 THE DROWNED WORKS: Brine Sluice (2-1, safe B Pump intro),
+//     Foreman Grask's Sump (2-2, named rival mini-boss),
+//     Abyssal Reservoir (2-3, Abyssal Warden climax + reward + story).
+// Wave 3.1: Cycles 1-99 scale ore/rock/guardian durability, hazards,
+//   bonuses and score, and mix the cycle into stage RNG.
+// Controls: D-pad moves/digs, A Dig/Valve, B Sluice Pump (World 2 mastery
+//   verb: vents nearby floodwater and staggers creatures; A alone clears).
+// START/Home are handled by the shell. Deterministic, pure module.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 import { createRng } from "../engine/rng.js";
 import { clear, rect, text } from "../engine/draw.js";
+import {
+  cycleTuning,
+  mixCycleSeed,
+  nextCycle,
+  normalizeCycle,
+} from "../engine/progression.js";
 
 const UP = BUTTON_BITS.UP;
 const DOWN = BUTTON_BITS.DOWN;
 const LEFT = BUTTON_BITS.LEFT;
 const RIGHT = BUTTON_BITS.RIGHT;
 const A = BUTTON_BITS.A;
+const B = BUTTON_BITS.B;
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
@@ -30,18 +38,46 @@ const TILE_W = 20;
 const TILE_H = 18;
 const OY = HUD_H;
 const START = { x: 1, y: 1 };
-const LEVEL_COUNT = 3;
+const NUM_LEVELS = 6;
+const LEVEL_COUNT = NUM_LEVELS;
+const WORLD1_LAST_INDEX = 2;
+const NUM_WORLDS = 2;
 const START_LIVES = 3;
 const MAX_LIVES = 6;
+const MAX_SCORE = 99999999;
 const MOVE_TIME = 0.105;
 const SPEED_MOVE_FACTOR = 0.62;
 const BUFFER_TIME = 0.22;
 const INVULN_TIME = 1.6;
 const ROCK_WARN = 0.62;
 const ROCK_FALL = 0.24;
+const WORLDS = [
+  { id: 1, name: "UPPER UNDERMINE" },
+  { id: 2, name: "THE DROWNED WORKS" },
+];
+// Transition / story beat timings (seconds). Gameplay freezes during beats.
+const LIFE_LOST_TIME = 0.95;
+const DEFEAT_BEAT_TIME = 1.75;
+const STAGE_CLEAR_TIME = 2.6;
+const WORLD_CLEAR_TIME = 3.2;
+const CAMPAIGN_CLEAR_TIME = 3.5;
+const CLEAR_SKIP_DELAY = 0.4;
+const CAMPAIGN_SKIP_DELAY = 0.8;
+const SHAKE_TIME = 0.34;
+const PUMP_COOLDOWN = 4.5;
+const PUMP_RADIUS = 2;
+const PUMP_STUN_TIME = 1.6;
+
+const WORLD1_CLEAR_TEXT =
+  "The Flooded Vault drains and the lift rises into daylight. World 1 is " +
+  "secured — but the guild's oldest maps mark a drowned lower works beneath " +
+  "the vault. Flint rides the ore-lift down into the Drowned Works.";
 
 const ENDING_MESSAGE =
-  "Flint cracks the Guardian Core, hauls the vault's last ore into the lift, and rises into daylight. The guild bells ring across Undermine — the Deep Excavation is complete!";
+  "The Abyssal Warden shatters and the Abyssal Reservoir drains into the deep " +
+  "sluice. The Drowned Works' lost ore and the guild's first engine rise to " +
+  "the surface. Flint climbs into daylight to the bells of Undermine — and a " +
+  "deeper seam still hums far below.";
 
 // ---------------------------------------------------------------------------
 // Original 5x7 pixel lettering for the title logo.
@@ -187,6 +223,32 @@ const SPR_LIFE = [
   "...........",
 ];
 
+const SPR_RIVAL = [
+  "....RRRR....",
+  "...RrRRrR...",
+  "..RRRRRRRR..",
+  "..RggggggR..",
+  "..RgYggYgR..",
+  "..RggggggR..",
+  "...RRRRRR...",
+  "..ooOOOOoo..",
+  ".oOOwOOwOOo.",
+  ".oOOOOOOOOo.",
+  "..oOOOOOOo..",
+  "...oo..oo...",
+  "..oo....oo..",
+  ".oo......oo.",
+];
+const PAL_RIVAL = {
+  R: "#d4552e",
+  r: "#8a2f1c",
+  g: "#2c3038",
+  Y: "#ffd166",
+  o: "#7a3b1f",
+  O: "#b85a2a",
+  w: "#ffe27a",
+};
+
 const PICKUP_COLORS = {
   speed: { c: "#2c9cff", W: "#d6f4ff", glow: "#8fe3ff", label: "DRILL SPEED!" },
   lantern: { y: "#b98b2a", Y: "#ffd447", W: "#fff6c2", w: "#6b4a1e", glow: "#ffe27a", label: "LANTERN REVEAL!" },
@@ -211,7 +273,8 @@ const LEVELS = [
     name: "TOPSOIL TUNNELS",
     style: "topsoil",
     story: "Flint enters the Undermine. Six amber ore veins hide beneath Topsoil Tunnels — dig them out and keep the spring floods off your boots.",
-    bannerTitle: "STRATUM 1 · TOPSOIL TUNNELS",
+    clearLine: "Topsoil Tunnels are cleared. Flint pockets the amber ore and heads for the Crystal Seam.",
+    bannerTitle: "STRATUM 1-1 · TOPSOIL TUNNELS",
     bannerLines: [
       "Six amber ore veins. Two valves, two drains, gentle springs.",
       "Dig every ore, then ride the lift at the far corner.",
@@ -316,7 +379,8 @@ const LEVELS = [
     name: "CRYSTAL SEAM",
     style: "crystal",
     story: "Deeper in, the Crystal Seam hums with gems, loose ceiling rock and cave vermin. The springs climb faster here — turn the valves and watch the ceiling.",
-    bannerTitle: "STRATUM 2 · CRYSTAL SEAM",
+    clearLine: "The Crystal Seam's gem-ore is hauled out and the cave vermin scatter into the dark.",
+    bannerTitle: "STRATUM 1-2 · CRYSTAL SEAM",
     bannerLines: [
       "Eight gem-ore seams. Faster flood, three valves, cave bats and crabs.",
       "Loose rock cracks above the tunnels — don't stand under the dust.",
@@ -433,7 +497,8 @@ const LEVELS = [
     name: "FLOODED VAULT",
     style: "vault",
     story: "The ancient vault floods from four springs while the Guardian Core guards its treasure. Crack the core, shut the valves, haul ten ore and unseal the lift.",
-    bannerTitle: "STRATUM 3 · FLOODED VAULT",
+    clearLine: "The Guardian Core falls silent and the Flooded Vault drains. The lift rises toward daylight — and toward the Drowned Works below.",
+    bannerTitle: "STRATUM 1-3 · FLOODED VAULT",
     bannerLines: [
       "Ten vault ore. Four valves. Elite bats and armored crabs.",
       "Crack the Guardian Core beside the vault — the lift stays sealed until it falls.",
@@ -483,7 +548,7 @@ const LEVELS = [
       { x: 7, y: 8 },
       { x: 9, y: 9 },
     ],
-    boss: { x: 8, y: 5, hp: 3, interval: 2.5, warn: 0.82, range: 4 },
+    boss: { name: "GUARDIAN CORE", x: 8, y: 5, hp: 3, interval: 2.5, warn: 0.82, range: 4 },
     waterColors: [
       { bright: "#2f8fe8", deep: "#173f7a", wave: "#b0d8ff", mid: "#5aa8f0" },
       { bright: "#7a6ff0", deep: "#352b82", wave: "#d0c4ff", mid: "#a08cf7" },
@@ -547,6 +612,351 @@ const LEVELS = [
       trim: "#0a1420",
     },
   },
+  {
+    name: "BRINE SLUICE",
+    style: "brine",
+    story: "Below the vault, old copper sluices still trickle brine into the Drowned Works. Flint tests his sluice hammer here — B vents nearby floodwater and staggers creatures; A and the D-pad still clear the way.",
+    clearLine: "Brine Sluice runs dry and its copper-veined ore is hauled out. Somewhere deeper in the Sump, a rival foreman has heard the pick.",
+    bannerTitle: "WORLD 2-1 · BRINE SLUICE",
+    bannerLines: [
+      "NEW: B SLUICE PUMP vents nearby floodwater and staggers creatures.",
+      "Eight ore veins. Two valves. D-pad + A alone still clears every stage.",
+    ],
+    time: 80,
+    ore: 8,
+    oreScore: 105,
+    clearBonus: 550,
+    waterRadius: 3,
+    spreadInterval: 0.78,
+    recedeInterval: 0.11,
+    drainInterval: 0.24,
+    map: [
+      "================",
+      "=....#...#....#=",
+      "=.#O#..#..#O#..=",
+      "=..#...#SV#....=",
+      "=.O#..#..O#..#.=",
+      "=..#..#.#.#..#.=",
+      "=.#O#.#...#.#O#=",
+      "=..#..D....D.#.=",
+      "=..#O#....#O#..=",
+      "=...#...#...#..=",
+      "=....#.....E...=",
+      "================",
+    ],
+    springs: [{ x: 8, y: 3, valve: { x: 9, y: 3 }, offset: 0.7 }],
+    drains: [{ x: 6, y: 7 }, { x: 11, y: 7 }],
+    pickups: [
+      { x: 2, y: 1, type: "speed" },
+      { x: 13, y: 1, type: "lantern" },
+      { x: 5, y: 9, type: "shield" },
+      { x: 13, y: 8, type: "life" },
+    ],
+    enemies: [{ x: 7, y: 8, type: "crab" }],
+    rocks: [],
+    boss: null,
+    rival: null,
+    waterColors: [
+      { bright: "#2bb8c9", deep: "#126273", wave: "#b8fbff", mid: "#63e0ea" },
+      { bright: "#3f9be0", deep: "#1b4d7a", wave: "#b8e4ff", mid: "#67b6f5" },
+    ],
+    pal: {
+      bg: "#061416",
+      hudBg: "#07181a",
+      hudLine: "#164a4a",
+      hudBright: "#2f8a82",
+      text: "#e2f6f0",
+      dim: "#86b3aa",
+      accent: "#ffcf6b",
+      danger: "#ff8a6b",
+      good: "#6ff0b0",
+      dirt: "#2a4038",
+      dirtTop: "#3d5f52",
+      dirtBot: "#172a24",
+      dirtSide: "#213830",
+      dirtSpeck: "#7ab39a",
+      dirtDark: "#122019",
+      floor: "#0a1b1c",
+      floorTop: "#123033",
+      floorBot: "#051012",
+      floorCrack: "#1b3f42",
+      bedrock: "#1b2c2e",
+      bedrockTop: "#2f4a4c",
+      bedrockBot: "#0c1819",
+      bedrockEdge: "#7ab8a8",
+      oreA: "#ffe9a8",
+      oreB: "#ffcf6b",
+      oreC: "#d49a3f",
+      oreD: "#96671e",
+      oreGlow: "#fffbe0",
+      springFrame: "#2a3d3a",
+      springRim: "#5d8a80",
+      springDark: "#0c1a1a",
+      valveOn: "#54cfa0",
+      valveOnHi: "#b6ffe2",
+      valveOff: "#c9664f",
+      valveOffHi: "#ffb6a0",
+      valveHub: "#ffd166",
+      drainFrame: "#243a3e",
+      drainInner: "#071012",
+      drainGrate: "#7aa6a0",
+      drainWet: "#1a4f5a",
+      exitReady: "#6ff0b0",
+      exitReadyHi: "#e0fff8",
+      exitDark: "#0b2420",
+      exitLock: "#6f8f88",
+      exitLockHi: "#b0cfc8",
+      bossA: "#ff8a5c",
+      bossB: "#ffd166",
+      bossGlow: "#fff1a8",
+      bossDark: "#2a1810",
+      bossDanger: "#ff5f5f",
+      rock: "#6f857c",
+      rockDark: "#354540",
+      rockHi: "#b6c9c0",
+      trim: "#07100f",
+    },
+  },
+  {
+    name: "FOREMAN GRASK'S SUMP",
+    style: "sump",
+    story: "Foreman Grask rigged the Sump's valves and turned its creatures loose to keep the lower ore for himself. Out-dig the rival foreman, crack his rig, and unseal the sump door.",
+    clearLine: "Foreman Grask's rig sputters out and he retreats up the old shaft. The Sump door grinds open onto the Abyssal Reservoir.",
+    bannerTitle: "WORLD 2-2 · FOREMAN GRASK'S SUMP",
+    bannerLines: [
+      "RIVAL: FOREMAN GRASK moves through the Sump and slams telegraphed floor tiles.",
+      "Drive him off with A (or stagger him with B), drain the springs, and unseal the exit.",
+    ],
+    time: 105,
+    ore: 9,
+    oreScore: 115,
+    clearBonus: 900,
+    waterRadius: 4,
+    spreadInterval: 0.6,
+    recedeInterval: 0.09,
+    drainInterval: 0.22,
+    map: [
+      "================",
+      "=....#...#....#=",
+      "=.#O#..#..#O#..=",
+      "=..#..SV.#.#...=",
+      "=.O#..#..#..#O.=",
+      "=..#..#SV#...#.=",
+      "=.#O#.#..#.#O#.=",
+      "=..#..D..#D..#.=",
+      "=.#O#..#O#..#O.=",
+      "=..#..SV..#....=",
+      "=....#....#..E.=",
+      "================",
+    ],
+    springs: [
+      { x: 6, y: 3, valve: { x: 7, y: 3 }, offset: 0.9 },
+      { x: 7, y: 5, valve: { x: 8, y: 5 }, offset: 1.25 },
+      { x: 6, y: 9, valve: { x: 7, y: 9 }, offset: 1.6 },
+    ],
+    drains: [{ x: 6, y: 7 }, { x: 10, y: 7 }],
+    pickups: [
+      { x: 2, y: 1, type: "speed" },
+      { x: 13, y: 1, type: "lantern" },
+      { x: 4, y: 4, type: "shield" },
+      { x: 10, y: 4, type: "life" },
+      { x: 14, y: 10, type: "x2" },
+    ],
+    enemies: [
+      { x: 8, y: 6, type: "bat" },
+      { x: 5, y: 8, type: "crab" },
+      { x: 11, y: 8, type: "bat" },
+    ],
+    rocks: [
+      { x: 7, y: 6 },
+      { x: 8, y: 4 },
+    ],
+    boss: null,
+    rival: { name: "FOREMAN GRASK", x: 10, y: 6, hp: 3, interval: 2.3, warn: 0.85, range: 4 },
+    waterColors: [
+      { bright: "#d08a3a", deep: "#6b3a12", wave: "#ffe0a8", mid: "#e8a850" },
+      { bright: "#3a8fa0", deep: "#164552", wave: "#b6f0ff", mid: "#62c0d0" },
+      { bright: "#c0662a", deep: "#5a2a10", wave: "#ffcf9a", mid: "#e09050" },
+    ],
+    pal: {
+      bg: "#150b08",
+      hudBg: "#1b0f0a",
+      hudLine: "#4d2a1a",
+      hudBright: "#a6643c",
+      text: "#f4e4d2",
+      dim: "#b39680",
+      accent: "#ffb347",
+      danger: "#ff6b5f",
+      good: "#8fe08f",
+      dirt: "#4a3226",
+      dirtTop: "#6b4835",
+      dirtBot: "#2b1c14",
+      dirtSide: "#3a271d",
+      dirtSpeck: "#b08060",
+      dirtDark: "#1f130d",
+      floor: "#1a100b",
+      floorTop: "#2b1a12",
+      floorBot: "#0d0805",
+      floorCrack: "#3a2418",
+      bedrock: "#33262a",
+      bedrockTop: "#4f3a3c",
+      bedrockBot: "#1a1214",
+      bedrockEdge: "#c98a5a",
+      oreA: "#ffd9a0",
+      oreB: "#ffb347",
+      oreC: "#d47a2a",
+      oreD: "#8f4a14",
+      oreGlow: "#fff2d0",
+      springFrame: "#3a2c28",
+      springRim: "#75594a",
+      springDark: "#160e0b",
+      valveOn: "#63c98c",
+      valveOnHi: "#c0ffd8",
+      valveOff: "#c44f44",
+      valveOffHi: "#ffb0a0",
+      valveHub: "#ffd166",
+      drainFrame: "#2c2428",
+      drainInner: "#0b0705",
+      drainGrate: "#8f7a70",
+      drainWet: "#3a3a52",
+      exitReady: "#8fe08f",
+      exitReadyHi: "#e6ffe6",
+      exitDark: "#102418",
+      exitLock: "#94755a",
+      exitLockHi: "#d4b490",
+      bossA: "#ff7043",
+      bossB: "#ffd166",
+      bossGlow: "#fff2b0",
+      bossDark: "#3a1410",
+      bossDanger: "#ff5f5f",
+      rock: "#7a665a",
+      rockDark: "#3c2f28",
+      rockHi: "#c4ad9c",
+      trim: "#0e0806",
+    },
+  },
+  {
+    name: "ABYSSAL RESERVOIR",
+    style: "abyss",
+    story: "At the bottom of the Drowned Works, the Abyssal Reservoir feeds every sluice above. Crack the Abyssal Warden, drain the reservoir, haul its twelve deep-ore veins, and claim the guild's lost engine.",
+    clearLine: "The Abyssal Warden shatters! Its deep ore is yours and the lost guild engine rises from the reservoir floor.",
+    bannerTitle: "WORLD 2-3 · ABYSSAL RESERVOIR",
+    bannerLines: [
+      "Twelve deep-ore veins. Four valves. Elite creatures and the ABYSSAL WARDEN.",
+      "Crack the Warden to unseal the lift — then ride the reservoir prize home.",
+    ],
+    time: 120,
+    ore: 12,
+    oreScore: 125,
+    clearBonus: 1500,
+    waterRadius: 4,
+    spreadInterval: 0.5,
+    recedeInterval: 0.085,
+    drainInterval: 0.2,
+    map: [
+      "================",
+      "=....#O#...#O#.=",
+      "=.O#..#VS#..#O#=",
+      "=..#O#...#O#..#=",
+      "=.#..#SV...#.#.=",
+      "=..#...#G..#...=",
+      "=.#O#.#VS#..#O.=",
+      "=..#O.DD...#O#.=",
+      "=.#..#SV...#.#.=",
+      "=..#O..D..D...#=",
+      "=.#O#..#..#..E.=",
+      "================",
+    ],
+    springs: [
+      { x: 8, y: 2, valve: { x: 7, y: 2 }, offset: 1.0 },
+      { x: 6, y: 4, valve: { x: 7, y: 4 }, offset: 1.3 },
+      { x: 8, y: 6, valve: { x: 7, y: 6 }, offset: 1.65 },
+      { x: 6, y: 8, valve: { x: 7, y: 8 }, offset: 2.0 },
+    ],
+    drains: [{ x: 6, y: 7 }, { x: 7, y: 7 }, { x: 7, y: 9 }, { x: 10, y: 9 }],
+    pickups: [
+      { x: 2, y: 1, type: "speed" },
+      { x: 14, y: 1, type: "lantern" },
+      { x: 2, y: 3, type: "shield" },
+      { x: 6, y: 3, type: "x2" },
+      { x: 10, y: 6, type: "life" },
+      { x: 6, y: 10, type: "speed" },
+    ],
+    enemies: [
+      { x: 9, y: 1, type: "bat", elite: true },
+      { x: 5, y: 6, type: "crab", elite: true },
+      { x: 8, y: 9, type: "bat", elite: true },
+    ],
+    rocks: [
+      { x: 8, y: 4 },
+      { x: 9, y: 8 },
+      { x: 5, y: 9 },
+    ],
+    boss: { name: "ABYSSAL WARDEN", x: 8, y: 5, hp: 4, interval: 2.2, warn: 0.8, range: 4 },
+    rival: null,
+    waterColors: [
+      { bright: "#6a7bff", deep: "#2a2f8a", wave: "#d0d6ff", mid: "#96a0ff" },
+      { bright: "#2bb8c9", deep: "#126273", wave: "#b8fbff", mid: "#63e0ea" },
+      { bright: "#a06bff", deep: "#4a2a8a", wave: "#e0d0ff", mid: "#c09cff" },
+      { bright: "#3a8fe8", deep: "#1b3c8c", wave: "#b0d6ff", mid: "#6ab0f5" },
+    ],
+    pal: {
+      bg: "#080a18",
+      hudBg: "#0a0d20",
+      hudLine: "#232c5c",
+      hudBright: "#4a5bb8",
+      text: "#e8ecff",
+      dim: "#929cd4",
+      accent: "#ffd166",
+      danger: "#ff7a8a",
+      good: "#6cf0d0",
+      dirt: "#2a2f52",
+      dirtTop: "#3f4675",
+      dirtBot: "#171a33",
+      dirtSide: "#212648",
+      dirtSpeck: "#8a94d0",
+      dirtDark: "#12152b",
+      floor: "#0d1026",
+      floorTop: "#181d3f",
+      floorBot: "#070917",
+      floorCrack: "#242b58",
+      bedrock: "#1a1e3a",
+      bedrockTop: "#2e3566",
+      bedrockBot: "#0c0f22",
+      bedrockEdge: "#8fa0ff",
+      oreA: "#a8f0ff",
+      oreB: "#6cd8ff",
+      oreC: "#c9a0ff",
+      oreD: "#7a5ad8",
+      oreGlow: "#ffffff",
+      springFrame: "#26305a",
+      springRim: "#5463a0",
+      springDark: "#0b0f24",
+      valveOn: "#5fd6c0",
+      valveOnHi: "#c0fff4",
+      valveOff: "#d4607a",
+      valveOffHi: "#ffb6c4",
+      valveHub: "#ffd166",
+      drainFrame: "#242a52",
+      drainInner: "#070917",
+      drainGrate: "#8090d0",
+      drainWet: "#1d3f70",
+      exitReady: "#6cf0d0",
+      exitReadyHi: "#e0fff8",
+      exitDark: "#0b2428",
+      exitLock: "#5d6a9a",
+      exitLockHi: "#a8b6e8",
+      bossA: "#a06bff",
+      bossB: "#6cf0ff",
+      bossGlow: "#f0f8ff",
+      bossDark: "#1a103a",
+      bossDanger: "#ff5f8a",
+      rock: "#5c6aa0",
+      rockDark: "#2a3258",
+      rockHi: "#b0beff",
+      trim: "#070914",
+    },
+  },
 ];
 
 const FAIL_MESSAGES = {
@@ -554,6 +964,7 @@ const FAIL_MESSAGES = {
   enemy: "Cave creatures drove Flint out of the Undermine. The shaft falls silent.",
   rock: "A falling ceiling rock ended Flint's shift in the Undermine.",
   boss: "The Guardian Core's shockwave sealed Flint out of the Flooded Vault.",
+  rival: "Foreman Grask's slam drove Flint out of the Sump. The lower ore stays locked.",
   time: "The shift horn sounded — Flint ran out of time in the Undermine.",
 };
 
@@ -619,31 +1030,69 @@ function drawPanel(ctx, x, y, w, h, fill, edge, accent) {
   rect(ctx, x + w - 1, y, 1, h, edge);
 }
 
+function wrapLines(str, maxChars = 42) {
+  const words = String(str || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = "";
+  for (const w of words) {
+    if (!line) line = w;
+    else if ((line + " " + w).length <= maxChars) line += " " + w;
+    else {
+      lines.push(line);
+      line = w;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function mix32(n) {
+  let x = (Number(n) || 0) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x7feb352d) >>> 0;
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b) >>> 0;
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
+function fmtMul(value) {
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0+$/, "");
+}
+
 // ---------------------------------------------------------------------------
 // Game factory.
 // ---------------------------------------------------------------------------
 
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   let runSeed = seed;
   let rng = createRng(runSeed);
   let state = "title";
   let level = 1;
+  let levelIndex = 0;
   let score = 0;
   let lives = START_LIVES;
   let timeLeft = LEVELS[0].time;
   let message = "PRESS A / START";
   let elapsed = 0;
+  let totalTime = 0;
+  let titleTime = 0;
   let cfg = LEVELS[0];
+  let world = 1;
+  let stage = 1;
+  let cycle = 1;
+  let tuning = cycleTuning(1);
   let tiles = makeEmptyGrid();
   let water = new Uint8Array(COLS * ROWS);
   let springs = [];
   let drains = [];
   let ore = 0;
   let oreTotal = LEVELS[0].ore;
+  let oreHp = new Int16Array(COLS * ROWS);
+  let oreHpMax = 1;
   let pickups = [];
   let enemies = [];
   let rocks = [];
   let boss = null;
+  let rival = null;
   let player = makePlayer();
   let particles = [];
   let floaters = [];
@@ -661,10 +1110,20 @@ export function createGame({ seed = 1 } = {}) {
   let lanternTimer = 0;
   let shieldTimer = 0;
   let multTimer = 0;
+  let pumpCd = 0;
+  let pumpFlash = 0;
+  let verbHintTimer = 0;
   let toast = null;
   let banner = null;
-  let pendingIntro = null;
-  let transition = null;
+  let beat = null;
+  let stageCheckpoint = null;
+  let winCheckpoint = null;
+  let restoredCheckpoint = null;
+  let titleMenuSel = "new";
+  let effSpread = 0.8;
+  let effRecede = 0.11;
+  let effDrain = 0.24;
+  let effWaterRadius = 3;
 
   function makeEmptyGrid() {
     return Array.from({ length: ROWS }, () => Array(COLS).fill("="));
@@ -692,16 +1151,30 @@ export function createGame({ seed = 1 } = {}) {
   const isFloorTile = (t) => t === "." || t === "E";
   const walkableTarget = (x, y) => {
     const t = tileAt(x, y);
-    return t !== null && (t === "." || t === "#" || t === "O" || t === "E");
+    if (t === "O") return oreHp[idxOf(x, y)] <= 1;
+    return t !== null && (t === "." || t === "#" || t === "E");
   };
-  const canExit = () => ore >= oreTotal && (!boss || !boss.alive);
+  const canExit = () =>
+    ore >= oreTotal && (!boss || !boss.alive) && (!rival || !rival.alive);
+
+  const worldNameOf = (w) => (WORLDS[w - 1] ? WORLDS[w - 1].name : WORLDS[0].name);
+  const stageNameOf = (idx) => (LEVELS[clampIndex(idx)] || LEVELS[0]).name;
+  const clampIndex = (idx) => Math.max(0, Math.min(NUM_LEVELS - 1, idx));
+  const scaledHp = (base) => Math.max(1, Math.ceil(base * tuning.enemyHpMul));
+  const clampScore = (v) => Math.max(0, Math.min(MAX_SCORE, Math.floor(v)));
+  const fmtMulSafe = (v) => fmtMul(v);
+
+  function setCycle(value) {
+    cycle = normalizeCycle(value, 1);
+    tuning = cycleTuning(cycle);
+  }
 
   // -- feedback helpers -----------------------------------------------------
 
   function addScore(base) {
     const mult = multTimer > 0 ? 2 : 1;
-    const gained = Math.round(base * mult);
-    score += gained;
+    const gained = clampScore(Math.round(base * mult * tuning.scoreMul));
+    score = clampScore(score + gained);
     return gained;
   }
 
@@ -772,19 +1245,53 @@ export function createGame({ seed = 1 } = {}) {
     };
   }
 
-  function loadLevel(index, opts = {}) {
-    const safe = Math.max(0, Math.min(LEVEL_COUNT - 1, index));
+  function loadLevel(index) {
+    const safe = clampIndex(index);
+    levelIndex = safe;
     cfg = LEVELS[safe];
     level = safe + 1;
+    world = Math.floor(safe / 3) + 1;
+    stage = (safe % 3) + 1;
+    const cycleSeed = mixCycleSeed(runSeed, cycle);
+    rng = createRng(
+      (mix32(cycleSeed ^ Math.imul(world, 0x9e3779b9) ^ stage) || 1) >>> 0,
+    );
     tiles = cfg.map.map((row) => row.split(""));
     water = new Uint8Array(COLS * ROWS);
     ore = 0;
     oreTotal = 0;
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        if (tiles[r][c] === "O") oreTotal += 1;
+    oreHp = new Int16Array(COLS * ROWS);
+    oreHpMax = Math.max(1, Math.ceil(tuning.enemyHpMul));
+    // Higher cycles add deep bonus veins (objective scales with enemyHpMul).
+    const extraOre = Math.max(0, Math.min(4, Math.ceil((tuning.enemyHpMul - 1) / 2)));
+    if (extraOre > 0) {
+      const candidates = [];
+      for (let r = 1; r < ROWS - 1; r++) {
+        for (let c = 1; c < COLS - 1; c++) {
+          if (tiles[r][c] !== ".") continue;
+          if (Math.abs(c - START.x) + Math.abs(r - START.y) <= 2) continue;
+          if (c === 13 && r === 10) continue;
+          candidates.push({ x: c, y: r });
+        }
+      }
+      for (let n = 0; n < extraOre && candidates.length > 0; n++) {
+        const pick = rng.int(0, candidates.length - 1);
+        const cell = candidates.splice(pick, 1)[0];
+        tiles[cell.y][cell.x] = "O";
       }
     }
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (tiles[r][c] === "O") {
+          oreTotal += 1;
+          oreHp[idxOf(c, r)] = oreHpMax;
+        }
+      }
+    }
+    effWaterRadius = cfg.waterRadius;
+    effSpread = cfg.spreadInterval / tuning.pressureMul;
+    effRecede = cfg.recedeInterval;
+    effDrain = cfg.drainInterval / tuning.pressureMul;
     springs = cfg.springs.map((s, i) => ({
       id: i + 1,
       x: s.x,
@@ -815,24 +1322,49 @@ export function createGame({ seed = 1 } = {}) {
       y: r.y,
       state: "idle",
       timer: 0,
-      cooldown: 0.7 + i * 0.55,
+      cooldown: (0.7 + i * 0.55) / tuning.pressureMul,
       impactFlash: 0,
+      hp: scaledHp(1),
+      maxHp: scaledHp(1),
     }));
     boss = cfg.boss
       ? {
+          name: cfg.boss.name || "GUARDIAN CORE",
           x: cfg.boss.x,
           y: cfg.boss.y,
-          hp: cfg.boss.hp,
-          maxHp: cfg.boss.hp,
+          hp: scaledHp(cfg.boss.hp),
+          maxHp: scaledHp(cfg.boss.hp),
           alive: true,
           attackTimer: 1.8,
           telegraph: 0,
           pulse: 0,
           dangerTiles: [],
           hitFlash: 0,
-          interval: cfg.boss.interval,
-          warn: cfg.boss.warn,
+          interval: cfg.boss.interval / tuning.pressureMul,
+          warn: cfg.boss.warn / Math.sqrt(tuning.pressureMul),
           range: cfg.boss.range,
+        }
+      : null;
+    rival = cfg.rival
+      ? {
+          name: cfg.rival.name || "FOREMAN GRASK",
+          x: cfg.rival.x,
+          y: cfg.rival.y,
+          spawnX: cfg.rival.x,
+          spawnY: cfg.rival.y,
+          hp: scaledHp(cfg.rival.hp),
+          maxHp: scaledHp(cfg.rival.hp),
+          alive: true,
+          hitFlash: 0,
+          stun: 0,
+          telegraph: 0,
+          pulse: 0,
+          dangerTiles: [],
+          moveTimer: 0.5,
+          attackTimer: 1.6,
+          interval: cfg.rival.interval / tuning.pressureMul,
+          warn: cfg.rival.warn / Math.sqrt(tuning.pressureMul),
+          range: cfg.rival.range,
         }
       : null;
     player = makePlayer();
@@ -841,6 +1373,7 @@ export function createGame({ seed = 1 } = {}) {
     bufferedDir = null;
     bufferTimer = 0;
     aBuffer = 0;
+    aPrevHeld = false;
     lock = 0;
     invuln = 0;
     hitFlash = 0;
@@ -851,31 +1384,22 @@ export function createGame({ seed = 1 } = {}) {
     lanternTimer = 0;
     shieldTimer = 0;
     multTimer = 0;
+    pumpCd = 0;
+    pumpFlash = 0;
+    verbHintTimer = world === 2 && stage === 1 ? 14 : 0;
     toast = null;
+    beat = null;
     timeLeft = cfg.time;
-    message = "";
-    if (opts.clearFrom) {
-      banner = {
-        kind: "clear",
-        title: "STRATUM CLEAR!",
-        lines: [`${opts.bonusText || ""}`.trim(), `NEXT: ${cfg.name}`],
-        accent: "#ffd166",
-        timer: 0.95,
-        duration: 0.95,
-      };
-      pendingIntro = makeIntroBanner(safe);
-      transition = { mode: "clear", timer: 0.95 };
-    } else {
-      banner = makeIntroBanner(safe);
-      pendingIntro = null;
-      transition = null;
-    }
+    banner = makeIntroBanner(safe);
+    message = cfg.story;
+    stageCheckpoint = makeStageCheckpoint();
   }
 
   function makeEnemy(e, i) {
     const elite = !!e.elite;
     const type = e.type || "bat";
-    const hp = elite ? 2 : 1;
+    const hp = scaledHp(elite ? 2 : 1);
+    const baseDur = type === "bat" ? (elite ? 0.29 : 0.38) : elite ? 0.45 : 0.56;
     return {
       x: e.x,
       y: e.y,
@@ -895,34 +1419,72 @@ export function createGame({ seed = 1 } = {}) {
       maxHp: hp,
       dirX: 0,
       dirY: 0,
-      moveTimer: 0.25 + i * 0.17,
-      moveDur: type === "bat" ? (elite ? 0.29 : 0.38) : elite ? 0.45 : 0.56,
+      moveTimer: (0.25 + i * 0.17) / tuning.pressureMul,
+      moveDur: Math.max(0.14, baseDur / tuning.pressureMul),
       stun: 0,
       flash: 0,
       dead: false,
     };
   }
 
-  function startRun() {
-    rng = createRng(runSeed);
-    score = 0;
-    lives = START_LIVES;
-    elapsed = 0;
-    loadLevel(0);
-    state = "playing";
-    message = "";
+  function makeStageCheckpoint() {
+    return {
+      v: 1,
+      seed: runSeed,
+      level: levelIndex + 1,
+      world,
+      stage,
+      score,
+      lives,
+      cycle,
+    };
   }
 
-  function reset(newSeed = 1, options = {}) {
+  function validateCheckpoint(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.v !== 1) return null;
+    const levelN = Number(raw.level);
+    if (!Number.isInteger(levelN) || levelN < 1 || levelN > NUM_LEVELS) return null;
+    const def = LEVELS[levelN - 1];
+    if (!def) return null;
+    const worldN = Math.floor((levelN - 1) / 3) + 1;
+    const stageN = ((levelN - 1) % 3) + 1;
+    if (Number(raw.world) !== worldN || Number(raw.stage) !== stageN) return null;
+    const seedN = Number(raw.seed);
+    if (!Number.isFinite(seedN)) return null;
+    const scoreN = Number(raw.score);
+    if (!Number.isFinite(scoreN) || scoreN < 0 || scoreN > MAX_SCORE) return null;
+    const livesN = Number(raw.lives);
+    if (!Number.isInteger(livesN) || livesN < 1 || livesN > MAX_LIVES) return null;
+    return {
+      v: 1,
+      seed: seedN,
+      level: levelN,
+      world: worldN,
+      stage: stageN,
+      score: Math.floor(scoreN),
+      lives: livesN,
+      cycle: normalizeCycle(raw.cycle, 1),
+    };
+  }
+
+  function resetRunState(newSeed) {
     runSeed = newSeed;
     rng = createRng(runSeed);
     score = 0;
     lives = START_LIVES;
     level = 1;
+    levelIndex = 0;
     cfg = LEVELS[0];
+    world = 1;
+    stage = 1;
     elapsed = 0;
+    totalTime = 0;
+    titleTime = 0;
     ore = 0;
     oreTotal = LEVELS[0].ore;
+    oreHp = new Int16Array(COLS * ROWS);
+    oreHpMax = 1;
     timeLeft = LEVELS[0].time;
     tiles = makeEmptyGrid();
     water = new Uint8Array(COLS * ROWS);
@@ -932,6 +1494,7 @@ export function createGame({ seed = 1 } = {}) {
     enemies = [];
     rocks = [];
     boss = null;
+    rival = null;
     player = makePlayer();
     particles = [];
     floaters = [];
@@ -949,26 +1512,176 @@ export function createGame({ seed = 1 } = {}) {
     lanternTimer = 0;
     shieldTimer = 0;
     multTimer = 0;
+    pumpCd = 0;
+    pumpFlash = 0;
+    verbHintTimer = 0;
     toast = null;
     banner = null;
-    pendingIntro = null;
-    transition = null;
-    if (options && options.skipTitle === true) {
-      loadLevel(0);
-      state = "playing";
-      message = "";
+    beat = null;
+    stageCheckpoint = null;
+    winCheckpoint = null;
+    restoredCheckpoint = null;
+    titleMenuSel = "new";
+    effSpread = LEVELS[0].spreadInterval;
+    effRecede = LEVELS[0].recedeInterval;
+    effDrain = LEVELS[0].drainInterval;
+    effWaterRadius = LEVELS[0].waterRadius;
+    setCycle(1);
+  }
+
+  function applyCheckpoint(cp) {
+    resetRunState(cp.seed);
+    setCycle(cp.cycle);
+    score = cp.score;
+    lives = cp.lives;
+    elapsed = 0;
+    totalTime = 0;
+    state = "playing";
+    restoredCheckpoint = null;
+    titleMenuSel = "new";
+    loadLevel(cp.level - 1);
+  }
+
+  function startRun() {
+    if (restoredCheckpoint && titleMenuSel === "continue") {
+      const cp = restoredCheckpoint;
+      applyCheckpoint(cp);
+      return;
+    }
+    const keepSeed = runSeed;
+    resetRunState(keepSeed);
+    state = "playing";
+    loadLevel(0);
+  }
+
+  function reset(newSeed = 1, options = {}) {
+    const opts = options || {};
+    resetRunState(newSeed);
+    state = "title";
+    levelIndex = 0;
+    cfg = LEVELS[0];
+    world = 1;
+    stage = 1;
+    restoredCheckpoint = validateCheckpoint(opts.checkpoint);
+    setCycle(restoredCheckpoint ? restoredCheckpoint.cycle : 1);
+    if (restoredCheckpoint) {
+      levelIndex = restoredCheckpoint.level - 1;
+      cfg = LEVELS[levelIndex] || LEVELS[0];
+      world = restoredCheckpoint.world;
+      stage = restoredCheckpoint.stage;
+      titleMenuSel = "continue";
+      message = "CONTINUE OR NEW RUN — PRESS A / START";
     } else {
-      state = "title";
+      titleMenuSel = "new";
       message = "PRESS A / START";
+    }
+    if (opts.skipTitle === true) {
+      if (restoredCheckpoint) {
+        applyCheckpoint(restoredCheckpoint);
+      } else {
+        state = "playing";
+        loadLevel(0);
+      }
     }
   }
 
   // -- player damage / progress --------------------------------------------
 
   function fail(cause) {
-    if (state !== "playing") return;
-    state = "over";
-    message = FAIL_MESSAGES[cause] || FAIL_MESSAGES.flood;
+    if (state !== "playing" || beat) return;
+    lives = 0;
+    startLifeBeat(cause, true);
+  }
+
+  function startLifeBeat(cause, final) {
+    const cell = playerCell();
+    hitFlash = final ? 0.6 : 0.45;
+    const colors = final
+      ? ["#ff8a6b", "#ffd166", "#ffffff", cfg.pal.danger]
+      : [cfg.pal.danger, "#ffd166", "#ffb08a"];
+    spawnBurst(cell.x, cell.y, colors, final ? 24 : 14, final ? 96 : 66);
+    spawnFloater(cell.x, cell.y, final ? "FLINT DOWN" : "-1 LIFE", cfg.pal.danger);
+    beat = {
+      type: final ? "defeat" : "hit",
+      timer: final ? DEFEAT_BEAT_TIME : LIFE_LOST_TIME,
+      dur: final ? DEFEAT_BEAT_TIME : LIFE_LOST_TIME,
+      cause: cause || "flood",
+      causeLabel: String(cause || "flood").toUpperCase(),
+      lives,
+      hitStop: 0.12,
+      emberTimer: 0.12,
+    };
+    if (final) {
+      lives = 0;
+      message = FAIL_MESSAGES[cause] || "Flint fell in the Undermine.";
+    } else {
+      message = `${beat.causeLabel} HIT — ${lives} ${lives === 1 ? "LIFE" : "LIVES"} LEFT`;
+    }
+  }
+
+  function respawnPlayer() {
+    player = makePlayer();
+    bufferedDir = null;
+    bufferTimer = 0;
+    aBuffer = 0;
+    lock = 0.32;
+    invuln = INVULN_TIME;
+    resetEnemiesToSpawns();
+    if (rival && rival.alive) {
+      rival.x = rival.spawnX;
+      rival.y = rival.spawnY;
+      rival.telegraph = 0;
+      rival.pulse = 0;
+      rival.dangerTiles = [];
+      rival.stun = 0;
+      rival.attackTimer = 1.4;
+      rival.moveTimer = 0.6;
+    }
+  }
+
+  function finishRun() {
+    state = "won";
+    beat = null;
+    banner = null;
+    toast = null;
+    stageCheckpoint = null;
+    message = ENDING_MESSAGE;
+  }
+
+  function startClearBeat(kind, bonus, pendingIndex) {
+    const dur =
+      kind === "campaign"
+        ? CAMPAIGN_CLEAR_TIME
+        : kind === "worldclear"
+          ? WORLD_CLEAR_TIME
+          : STAGE_CLEAR_TIME;
+    beat = {
+      type: kind,
+      timer: dur,
+      dur,
+      bonus,
+      pendingIndex,
+      cascadeTimer: 0.1,
+    };
+    banner = null;
+    toast = null;
+    if (kind === "campaign") {
+      winCheckpoint = {
+        v: 1,
+        seed: runSeed,
+        level: 1,
+        world: 1,
+        stage: 1,
+        score: 0,
+        lives: START_LIVES,
+        cycle: nextCycle(cycle),
+      };
+      message = ENDING_MESSAGE;
+    } else if (kind === "worldclear") {
+      message = WORLD1_CLEAR_TEXT;
+    } else {
+      message = cfg.clearLine || `${cfg.name} cleared.`;
+    }
   }
 
   function resetEnemiesToSpawns() {
@@ -993,34 +1706,14 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function hurtPlayer(cause) {
-    if (invuln > 0 || state !== "playing" || transition) return;
+    if (invuln > 0 || state !== "playing" || beat) return;
     lives -= 1;
-    hitFlash = 0.45;
-    const cell = playerCell();
-    spawnFloater(cell.x, cell.y, "-1 LIFE", cfg.pal.danger);
-    spawnBurst(cell.x, cell.y, [cfg.pal.danger, "#ffd166", "#ffb08a"], 12, 60);
     if (lives <= 0) {
       lives = 0;
-      fail(cause);
+      startLifeBeat(cause, true);
       return;
     }
-    player.cx = START.x;
-    player.cy = START.y;
-    player.px = START.x;
-    player.py = START.y;
-    player.fromX = START.x;
-    player.fromY = START.y;
-    player.toX = START.x;
-    player.toY = START.y;
-    player.moving = false;
-    player.t = 0;
-    bufferedDir = null;
-    bufferTimer = 0;
-    aBuffer = 0;
-    lock = 0.32;
-    invuln = INVULN_TIME;
-    resetEnemiesToSpawns();
-    showToast("KNOCKED BACK TO THE SHAFT!", cfg.pal.danger);
+    startLifeBeat(cause, false);
   }
 
   function collectOre(gx, gy) {
@@ -1030,7 +1723,9 @@ export function createGame({ seed = 1 } = {}) {
     spawnFloater(gx, gy, `+${gained}`, cfg.pal.oreGlow);
     if (ore === oreTotal) {
       if (boss && boss.alive) {
-        showToast("ALL ORE FOUND — BREAK THE GUARDIAN CORE!", cfg.pal.accent);
+        showToast(`ALL ORE FOUND — BREAK THE ${boss.name}!`, cfg.pal.accent);
+      } else if (rival && rival.alive) {
+        showToast("ALL ORE FOUND — BEAT FOREMAN GRASK!", cfg.pal.accent);
       } else {
         showToast("ALL ORE FOUND — REACH THE LIFT!", cfg.pal.good);
       }
@@ -1047,7 +1742,16 @@ export function createGame({ seed = 1 } = {}) {
       return true;
     }
     if (t === "O") {
+      const i = idxOf(gx, gy);
+      if (oreHp[i] > 1) {
+        oreHp[i] -= 1;
+        const chip = addScore(2);
+        spawnBurst(gx, gy, [cfg.pal.oreC, cfg.pal.oreD, cfg.pal.oreSpeck || cfg.pal.dirtSpeck], 7, 46);
+        spawnFloater(gx, gy, `+${chip}`, cfg.pal.oreB);
+        return true;
+      }
       tiles[gy][gx] = ".";
+      oreHp[i] = 0;
       collectOre(gx, gy);
       return true;
     }
@@ -1062,19 +1766,19 @@ export function createGame({ seed = 1 } = {}) {
     spawnFloater(p.x, p.y, `+${gained}`, info.glow);
     switch (p.type) {
       case "speed":
-        speedTimer = Math.max(speedTimer, 7);
+        speedTimer = Math.max(speedTimer, 7 * tuning.bonusMul);
         break;
       case "lantern":
-        lanternTimer = Math.max(lanternTimer, 10);
+        lanternTimer = Math.max(lanternTimer, 10 * tuning.bonusMul);
         break;
       case "shield":
-        shieldTimer = Math.max(shieldTimer, 9);
+        shieldTimer = Math.max(shieldTimer, 9 * tuning.bonusMul);
         break;
       case "life":
         lives = Math.min(MAX_LIVES, lives + 1);
         break;
       case "x2":
-        multTimer = Math.max(multTimer, 10);
+        multTimer = Math.max(multTimer, 10 * tuning.bonusMul);
         break;
       default:
         break;
@@ -1089,28 +1793,225 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function finishLevel() {
-    if (state !== "playing" || transition) return;
+    if (state !== "playing" || beat) return;
     const timeBonus = Math.ceil(Math.max(0, timeLeft)) * 5;
     const total = addScore((cfg.clearBonus || 250) + timeBonus);
-    spawnBurst(14, 10, [cfg.pal.accent, cfg.pal.oreGlow, "#ffffff"], 18, 78);
-    spawnFloater(14, 10, `+${total}`, cfg.pal.accent);
-    if (level >= LEVEL_COUNT) {
-      state = "won";
-      message = ENDING_MESSAGE;
-      banner = null;
-      transition = null;
-      return;
+    const cell = playerCell();
+    spawnBurst(cell.x, cell.y, [cfg.pal.accent, cfg.pal.oreGlow, cfg.pal.good, "#ffffff"], 20, 78);
+    spawnFloater(cell.x, cell.y, `+${total}`, cfg.pal.accent);
+    if (levelIndex >= NUM_LEVELS - 1) {
+      startClearBeat("campaign", total, -1);
+    } else if (levelIndex === WORLD1_LAST_INDEX) {
+      startClearBeat("worldclear", total, levelIndex + 1);
+    } else {
+      startClearBeat("stageclear", total, levelIndex + 1);
     }
-    const nextIndex = level;
-    const bonusText = `+${total} CLEAR BONUS`;
-    loadLevel(nextIndex, { clearFrom: true, bonusText });
-    state = "playing";
-    message = "";
   }
 
   function playerCell() {
     if (player.moving && player.t > 0.45) return { x: player.toX, y: player.toY };
     return { x: player.cx, y: player.cy };
+  }
+
+  // -- World 2 mastery verb: Sluice Pump (B) ---------------------------------
+
+  function tryPump(input) {
+    if (world !== 2 || pumpCd > 0 || state !== "playing" || beat) return false;
+    if (!isHit(input, B)) return false;
+    pumpCd = Math.max(1.2, PUMP_COOLDOWN / tuning.bonusMul);
+    pumpFlash = 0.45;
+    const cell = playerCell();
+    let cleared = 0;
+    for (let dy = -PUMP_RADIUS; dy <= PUMP_RADIUS; dy++) {
+      for (let dx = -PUMP_RADIUS; dx <= PUMP_RADIUS; dx++) {
+        if (Math.abs(dx) + Math.abs(dy) > PUMP_RADIUS) continue;
+        const nx = cell.x + dx;
+        const ny = cell.y + dy;
+        if (!inBounds(nx, ny)) continue;
+        const idx = idxOf(nx, ny);
+        if (water[idx] !== 0) {
+          water[idx] = 0;
+          cleared += 1;
+          spawnBurst(nx, ny, [cfg.waterColors[0]?.wave || "#b8fbff", "#ffffff", cfg.pal.good], 4, 34);
+        }
+      }
+    }
+    let stunned = 0;
+    for (const e of enemies) {
+      if (e.dead) continue;
+      const d = Math.abs(e.x - cell.x) + Math.abs(e.y - cell.y);
+      if (d <= PUMP_RADIUS + 0.5) {
+        e.stun = Math.max(e.stun, PUMP_STUN_TIME);
+        e.moving = false;
+        e.t = 0;
+        e.px = e.x;
+        e.py = e.y;
+        stunned += 1;
+      }
+    }
+    if (rival && rival.alive) {
+      const d = Math.abs(rival.x - cell.x) + Math.abs(rival.y - cell.y);
+      if (d <= PUMP_RADIUS + 1) {
+        rival.stun = Math.max(rival.stun, PUMP_STUN_TIME + 0.4);
+        rival.telegraph = 0;
+        rival.pulse = 0;
+        rival.dangerTiles = [];
+        rival.attackTimer = Math.max(rival.attackTimer, 1.2);
+        stunned += 1;
+      }
+    }
+    if (boss && boss.alive) {
+      const d = Math.abs(boss.x - cell.x) + Math.abs(boss.y - cell.y);
+      if (d <= 1) {
+        boss.telegraph = 0;
+        boss.pulse = 0;
+        boss.dangerTiles = [];
+        boss.attackTimer = Math.max(boss.attackTimer, 1.1);
+      }
+    }
+    const reward = cleared > 0 ? addScore(cleared * 5) : 0;
+    spawnBurst(cell.x, cell.y, ["#8fe3ff", "#ffffff", cfg.pal.good], 10, 58);
+    spawnFloater(
+      cell.x,
+      cell.y,
+      reward > 0 ? `PUMP +${reward}` : stunned > 0 ? "PUMP STAGGER!" : "PUMP!",
+      "#8fe3ff",
+    );
+    showToast(
+      cleared > 0 ? "SLUICE PUMP — FLOOD VENTED!" : stunned > 0 ? "SLUICE PUMP — CREATURES STAGGERED!" : "SLUICE PUMP!",
+      "#8fe3ff",
+    );
+    return true;
+  }
+
+  // -- World 2-2 rival: Foreman Grask ----------------------------------------
+
+  function buildRivalDanger() {
+    const list = [];
+    if (!rival) return list;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const md = Math.abs(dx) + Math.abs(dy);
+        if (md < 1 || md > 2) continue;
+        const x = rival.x + dx;
+        const y = rival.y + dy;
+        if (!inBounds(x, y)) continue;
+        const t = tiles[y][x];
+        if (t === "=" || t === "S" || t === "V" || t === "D" || t === "G" || t === "E" || t === "O" || t === "#") continue;
+        list.push({ x, y });
+      }
+    }
+    return list;
+  }
+
+  function moveRival() {
+    if (!rival || !rival.alive) return;
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    const pc = playerCell();
+    const options = [];
+    for (const [dx, dy] of dirs) {
+      const nx = rival.x + dx;
+      const ny = rival.y + dy;
+      if (!inBounds(nx, ny)) continue;
+      if (tileAt(nx, ny) !== ".") continue;
+      if (nx === pc.x && ny === pc.y) continue;
+      if (boss && boss.alive && nx === boss.x && ny === boss.y) continue;
+      if (enemies.some((e) => !e.dead && e.x === nx && e.y === ny)) continue;
+      options.push({ x: nx, y: ny, d: Math.abs(nx - pc.x) + Math.abs(ny - pc.y) });
+    }
+    if (options.length === 0) return;
+    options.sort((a, b) => a.d - b.d);
+    const currentD = Math.abs(rival.x - pc.x) + Math.abs(rival.y - pc.y);
+    const bestD = options[0].d;
+    let pick;
+    if (bestD < currentD) {
+      const best = options.filter((o) => o.d === bestD);
+      pick = best[rng.int(0, best.length - 1)];
+    } else {
+      pick = options[rng.int(0, options.length - 1)];
+    }
+    rival.x = pick.x;
+    rival.y = pick.y;
+  }
+
+  function updateRival(dt) {
+    if (!rival) return;
+    if (rival.hitFlash > 0) rival.hitFlash -= dt;
+    if (!rival.alive) return;
+    if (rival.stun > 0) {
+      rival.stun -= dt;
+      return;
+    }
+    if (rival.telegraph > 0) {
+      rival.telegraph -= dt;
+      if (rival.telegraph <= 0) {
+        rival.telegraph = 0;
+        rival.pulse = 0.32;
+        for (const t of rival.dangerTiles) {
+          spawnBurst(t.x, t.y, [cfg.pal.bossA, cfg.pal.bossB, "#ffffff"], 2, 36);
+        }
+        const pc = playerCell();
+        if (rival.dangerTiles.some((t) => t.x === pc.x && t.y === pc.y) && invuln <= 0) {
+          hurtPlayer("rival");
+          if (state !== "playing" || beat) return;
+        }
+        rival.attackTimer = rival.interval;
+      }
+      return;
+    }
+    if (rival.pulse > 0) {
+      rival.pulse -= dt;
+      if (rival.pulse <= 0) {
+        rival.pulse = 0;
+        rival.dangerTiles = [];
+      }
+    }
+    rival.moveTimer -= dt;
+    if (rival.moveTimer <= 0) {
+      moveRival();
+      rival.moveTimer = 0.95 / tuning.pressureMul;
+    }
+    rival.attackTimer -= dt;
+    if (rival.attackTimer <= 0) {
+      const pc = playerCell();
+      if (Math.abs(pc.x - rival.x) + Math.abs(pc.y - rival.y) <= rival.range) {
+        rival.dangerTiles = buildRivalDanger();
+        rival.telegraph = rival.warn;
+      } else {
+        rival.attackTimer = 0.6;
+      }
+    }
+  }
+
+  function hitRival() {
+    if (!rival || !rival.alive) return;
+    rival.hp -= 1;
+    rival.hitFlash = 0.35;
+    rival.telegraph = 0;
+    rival.pulse = 0;
+    rival.dangerTiles = [];
+    const gained = addScore(130);
+    spawnFloater(rival.x, rival.y, `+${gained}`, "#ffd166");
+    spawnBurst(rival.x, rival.y, [cfg.pal.bossA, cfg.pal.bossB, "#ffffff"], 12, 66);
+    if (rival.hp <= 0) {
+      rival.hp = 0;
+      rival.alive = false;
+      const bonus = addScore(420);
+      spawnBurst(rival.x, rival.y, [cfg.pal.bossA, cfg.pal.bossB, "#ffffff", cfg.pal.accent], 28, 98);
+      spawnFloater(rival.x, rival.y, `+${bonus}`, cfg.pal.accent);
+      pickups.push({ x: rival.x, y: rival.y, type: "x2", taken: false, phase: 2.1 });
+      showToast("FOREMAN GRASK DRIVEN OFF — SUMP UNSEALED!", cfg.pal.accent);
+      message = cfg.clearLine || "Foreman Grask retreats up the old shaft.";
+    } else {
+      rival.stun = 0.9;
+      rival.attackTimer = Math.max(rival.attackTimer, 1.3);
+      showToast(`FOREMAN GRASK RIG ${rival.hp}/${rival.maxHp}`, cfg.pal.danger);
+    }
   }
 
   // -- water simulation -----------------------------------------------------
@@ -1138,7 +2039,7 @@ export function createGame({ seed = 1 } = {}) {
     while (head < queue.length) {
       const i = queue[head++];
       const d = dist[i];
-      if (d >= cfg.waterRadius) continue;
+      if (d >= effWaterRadius) continue;
       const x = i % COLS;
       const y = (i / COLS) | 0;
       for (const [dx, dy] of dirs) {
@@ -1162,8 +2063,8 @@ export function createGame({ seed = 1 } = {}) {
       if (src.on) {
         src.timer -= dt;
         if (src.timer <= 0) {
-          src.timer += cfg.spreadInterval;
-          src.floodDepth = Math.min(cfg.waterRadius, src.floodDepth + 1);
+          src.timer += effSpread;
+          src.floodDepth = Math.min(effWaterRadius, src.floodDepth + 1);
           const dist = computeDistances(src);
           for (let i = 0; i < dist.length; i++) {
             if (
@@ -1179,7 +2080,7 @@ export function createGame({ seed = 1 } = {}) {
       } else {
         src.recedeTimer -= dt;
         if (src.recedeTimer <= 0) {
-          src.recedeTimer += cfg.recedeInterval;
+          src.recedeTimer += effRecede;
           let bestIdx = -1;
           let bestD = -1;
           for (let i = 0; i < water.length; i++) {
@@ -1206,7 +2107,7 @@ export function createGame({ seed = 1 } = {}) {
       if (d.flash > 0) d.flash -= dt;
       d.timer -= dt;
       if (d.timer <= 0) {
-        d.timer += cfg.drainInterval;
+        d.timer += effDrain;
         for (const [dx, dy] of drainDirs) {
           const nx = d.x + dx;
           const ny = d.y + dy;
@@ -1234,7 +2135,7 @@ export function createGame({ seed = 1 } = {}) {
             Math.max(Math.abs(player.px - r.x), Math.abs(player.py - r.y)) <= 2.15;
           if (near && isFloorTile(tileAt(r.x, r.y))) {
             r.state = "shake";
-            r.timer = ROCK_WARN;
+            r.timer = ROCK_WARN / Math.sqrt(tuning.pressureMul);
             spawnBurst(r.x, r.y - 1, [cfg.pal.rockHi, cfg.pal.dirtSpeck, cfg.pal.rockDark], 4, 26);
           }
         }
@@ -1248,13 +2149,22 @@ export function createGame({ seed = 1 } = {}) {
         r.timer -= dt;
         if (r.timer <= 0) {
           r.state = "cooldown";
-          r.cooldown = 3.4;
+          r.cooldown = 3.4 / tuning.pressureMul;
           r.impactFlash = 0.36;
           spawnBurst(r.x, r.y, [cfg.pal.rock, cfg.pal.rockDark, cfg.pal.rockHi], 12, 66);
           const pc = playerCell();
           if (pc.x === r.x && pc.y === r.y && invuln <= 0) {
             hurtPlayer("rock");
-            if (state !== "playing") return;
+            if (state !== "playing" || beat) return;
+          }
+          // Rock durability (scaled by enemyHpMul): durable ceiling rock
+          // re-shakes for another drop before collapsing into cooldown.
+          if (r.hp > 1) {
+            r.hp -= 1;
+            r.state = "cooldown";
+            r.cooldown = 0.55;
+          } else {
+            r.hp = r.maxHp;
           }
         }
       } else if (r.state === "cooldown") {
@@ -1298,7 +2208,7 @@ export function createGame({ seed = 1 } = {}) {
         }
         if (boss.dangerTiles.some((t) => t.x === pc.x && t.y === pc.y) && invuln <= 0) {
           hurtPlayer("boss");
-          if (state !== "playing") return;
+          if (state !== "playing" || beat) return;
         }
       }
     } else if (boss.pulse > 0) {
@@ -1338,10 +2248,14 @@ export function createGame({ seed = 1 } = {}) {
       const bonus = addScore(300);
       spawnBurst(boss.x, boss.y, [cfg.pal.bossA, cfg.pal.bossB, cfg.pal.bossGlow, "#ffffff"], 26, 96);
       spawnFloater(boss.x, boss.y, `+${bonus}`, cfg.pal.accent);
-      showToast("GUARDIAN CORE OFFLINE — VAULT UNSEALED!", cfg.pal.accent);
+      showToast(`${boss.name} OFFLINE — EXIT UNSEALED!`, cfg.pal.accent);
       pickups.push({ x: boss.x, y: boss.y, type: "x2", taken: false, phase: 2.5 });
+      if (lives < MAX_LIVES) {
+        pickups.push({ x: boss.x, y: boss.y, type: "life", taken: false, phase: 3.1 });
+      }
+      message = cfg.clearLine || `${boss.name} defeated — exit unsealed!`;
     } else {
-      showToast(`GUARDIAN CORE ARMOR ${boss.hp}/${boss.maxHp}`, cfg.pal.danger);
+      showToast(`${boss.name} ARMOR ${boss.hp}/${boss.maxHp}`, cfg.pal.danger);
       boss.telegraph = 0;
       boss.pulse = 0;
       boss.dangerTiles = [];
@@ -1423,7 +2337,7 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function checkEnemyHits() {
-    if (state !== "playing" || invuln > 0) return;
+    if (state !== "playing" || invuln > 0 || beat) return;
     for (const e of enemies) {
       if (e.dead || e.stun > 0) continue;
       if (Math.abs(player.px - e.px) < 0.58 && Math.abs(player.py - e.py) < 0.58) {
@@ -1555,7 +2469,7 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function tryAction() {
-    if (state !== "playing" || transition) return false;
+    if (state !== "playing" || beat) return false;
     const src = adjacentValve();
     if (src) {
       toggleValve(src);
@@ -1565,6 +2479,13 @@ export function createGame({ seed = 1 } = {}) {
     if (enemy) {
       hitEnemy(enemy);
       return true;
+    }
+    if (rival && rival.alive) {
+      const d = Math.abs(player.cx - rival.x) + Math.abs(player.cy - rival.y);
+      if (d <= 1) {
+        hitRival();
+        return true;
+      }
     }
     if (boss && boss.alive) {
       const d = Math.abs(player.cx - boss.x) + Math.abs(player.cy - boss.y);
@@ -1576,7 +2497,6 @@ export function createGame({ seed = 1 } = {}) {
     const dig = adjacentDigTarget();
     if (dig) {
       if (digTile(dig.x, dig.y)) {
-        if (player.faceX === 0) player.faceX = 0;
         return true;
       }
     }
@@ -1597,6 +2517,7 @@ export function createGame({ seed = 1 } = {}) {
       spawnBurst(player.cx, player.cy, [cfg.pal.dirt, cfg.pal.dirtTop, cfg.pal.dirtSpeck], 5, 36);
     } else if (t === "O") {
       tiles[player.cy][player.cx] = ".";
+      oreHp[idxOf(player.cx, player.cy)] = 0;
       collectOre(player.cx, player.cy);
     } else if (t === "E") {
       if (canExit()) {
@@ -1604,50 +2525,99 @@ export function createGame({ seed = 1 } = {}) {
         return;
       }
       exitHint = 1.6;
-      if (boss && boss.alive) exitHintText = "VAULT SEALED — BREAK THE CORE";
+      if (boss && boss.alive) exitHintText = `EXIT SEALED — BREAK THE ${boss.name}`;
+      else if (rival && rival.alive) exitHintText = "SUMP SEALED — BEAT FOREMAN GRASK";
       else if (ore < oreTotal) exitHintText = `NEED ${oreTotal - ore} MORE ORE`;
-      else exitHintText = "VAULT STILL SEALED";
+      else exitHintText = "EXIT STILL SEALED";
     }
-    if (state === "playing" && !transition) {
+    if (state === "playing" && !beat) {
       collectPickupsAt(player.cx, player.cy);
+    }
+  }
+
+  function updateBeat(input, dt) {
+    const b = beat;
+    if (!b) return;
+    if (b.hitStop > 0) b.hitStop = Math.max(0, b.hitStop - dt);
+    if (hitFlash > 0) hitFlash = Math.max(0, hitFlash - dt);
+    b.timer -= dt;
+    const elapsedBeat = b.dur - b.timer;
+    const skippable =
+      b.type === "stageclear" || b.type === "worldclear" || b.type === "campaign";
+    const skipDelay = b.type === "campaign" ? CAMPAIGN_SKIP_DELAY : CLEAR_SKIP_DELAY;
+    const skip =
+      skippable && elapsedBeat >= skipDelay && (isHit(input, A) || isHit(input, B));
+    if (b.type === "defeat" && b.timer > 0.08) {
+      b.emberTimer = (b.emberTimer ?? 0.12) - dt;
+      if (b.emberTimer <= 0) {
+        b.emberTimer = 0.14;
+        const cell = playerCell();
+        spawnBurst(
+          Math.max(0, Math.min(COLS - 1, cell.x + (rng.next() - 0.5) * 1.2)),
+          Math.max(0, Math.min(ROWS - 1, cell.y + (rng.next() - 0.5) * 1.2)),
+          ["#ff8a6b", "#ffd166", "#ffffff"],
+          3,
+          46,
+        );
+      }
+    } else if (skippable && b.timer > 0.12) {
+      b.cascadeTimer = (b.cascadeTimer ?? 0.1) - dt;
+      if (b.cascadeTimer <= 0) {
+        b.cascadeTimer = 0.12;
+        spawnBurst(
+          1 + rng.next() * (COLS - 2),
+          1 + rng.next() * 7,
+          [cfg.pal.accent, cfg.pal.oreGlow, cfg.pal.good, "#ffffff"],
+          4,
+          52,
+        );
+      }
+    }
+    updateParticles(dt);
+    updateFloaters(dt);
+    if (!skip && b.timer > 0) return;
+    if (b.type === "hit") {
+      beat = null;
+      respawnPlayer();
+      showToast("KNOCKED BACK TO THE SHAFT!", cfg.pal.danger);
+      message = `${cfg.name} — ${cfg.bannerLines[0] || "keep digging."}`;
+    } else if (b.type === "defeat") {
+      beat = null;
+      state = "over";
+      message = FAIL_MESSAGES[b.cause] || "Flint fell in the Undermine.";
+    } else if (b.type === "stageclear" || b.type === "worldclear") {
+      const pending = b.pendingIndex;
+      beat = null;
+      loadLevel(pending);
+    } else if (b.type === "campaign") {
+      beat = null;
+      finishRun();
     }
   }
 
   // -- main update ----------------------------------------------------------
 
   function update(input, dtRaw) {
-    if (state === "title") {
-      elapsed += Math.min(Math.max(dtRaw || 1 / 60, 0), 0.05);
-      return;
-    }
-    if (state !== "playing") return;
     const dt = Math.min(Math.max(dtRaw || 1 / 60, 0), 0.05);
-    elapsed += dt;
-
-    if (transition && transition.mode === "clear") {
-      transition.timer -= dt;
-      if (banner) {
-        banner.timer -= dt;
-        if (banner.timer <= 0) banner = null;
-      }
-      updateParticles(dt);
-      updateFloaters(dt);
-      if (transition.timer <= 0) {
-        transition = null;
-        if (pendingIntro) {
-          banner = pendingIntro;
-          pendingIntro = null;
+    if (state === "title") {
+      titleTime += dt;
+      elapsed += dt;
+      if (restoredCheckpoint && input && typeof input.hit === "function") {
+        if (
+          input.hit(UP) || input.hit(DOWN) || input.hit(LEFT) || input.hit(RIGHT)
+        ) {
+          titleMenuSel = titleMenuSel === "continue" ? "new" : "continue";
         }
       }
       return;
     }
-
-    timeLeft -= dt;
-    if (timeLeft <= 0) {
-      timeLeft = 0;
-      fail("time");
+    if (state !== "playing") return;
+    elapsed += dt;
+    if (beat) {
+      updateBeat(input, dt);
       return;
     }
+    totalTime += dt;
     if (invuln > 0) invuln -= dt;
     if (hitFlash > 0) hitFlash -= dt;
     if (exitHint > 0) exitHint -= dt;
@@ -1656,6 +2626,9 @@ export function createGame({ seed = 1 } = {}) {
     if (lanternTimer > 0) lanternTimer = Math.max(0, lanternTimer - dt);
     if (shieldTimer > 0) shieldTimer = Math.max(0, shieldTimer - dt);
     if (multTimer > 0) multTimer = Math.max(0, multTimer - dt);
+    if (pumpCd > 0) pumpCd = Math.max(0, pumpCd - dt);
+    if (pumpFlash > 0) pumpFlash = Math.max(0, pumpFlash - dt);
+    if (verbHintTimer > 0) verbHintTimer = Math.max(0, verbHintTimer - dt);
     if (toast) {
       toast.timer -= dt;
       if (toast.timer <= 0) toast = null;
@@ -1666,13 +2639,26 @@ export function createGame({ seed = 1 } = {}) {
     }
     if (aBuffer > 0) aBuffer -= dt;
 
+    timeLeft -= dt;
+    if (timeLeft <= 0) {
+      timeLeft = 0;
+      fail("time");
+      return;
+    }
+
     updateWater(dt);
     updateRocks(dt);
-    if (state !== "playing") return;
+    if (beat || state !== "playing") return;
     updateBoss(dt);
-    if (state !== "playing") return;
+    if (beat || state !== "playing") return;
+    updateRival(dt);
+    if (beat || state !== "playing") return;
     updateEnemies(dt);
-    if (state !== "playing") return;
+    if (beat || state !== "playing") return;
+
+    // World 2 mastery verb: B Sluice Pump (optional; A-alone still clears).
+    tryPump(input);
+    if (beat || state !== "playing") return;
 
     // Edge-triggered pick swing (buffered briefly so it fires on tile arrival).
     const aHit = isHit(input, A);
@@ -1691,7 +2677,7 @@ export function createGame({ seed = 1 } = {}) {
 
     if (aBuffer > 0 && !player.moving && lock <= 0) {
       if (tryAction()) aBuffer = 0;
-      if (state !== "playing" || transition) return;
+      if (state !== "playing" || beat) return;
     }
 
     if (lock <= 0 && !player.moving) {
@@ -1708,14 +2694,14 @@ export function createGame({ seed = 1 } = {}) {
       if (player.t >= 1) {
         player.t = 1;
         arrive();
-        if (state !== "playing" || transition) return;
+        if (state !== "playing" || beat) return;
       } else {
         player.px = player.fromX + (player.toX - player.fromX) * player.t;
         player.py = player.fromY + (player.toY - player.fromY) * player.t;
       }
     }
 
-    if (state !== "playing" || transition) return;
+    if (state !== "playing" || beat) return;
 
     if (!player.moving) {
       collectPickupsAt(player.cx, player.cy);
@@ -1726,12 +2712,12 @@ export function createGame({ seed = 1 } = {}) {
       // Try a buffered action once the miner has landed.
       if (aBuffer > 0) {
         if (tryAction()) aBuffer = 0;
-        if (state !== "playing" || transition) return;
+        if (state !== "playing" || beat) return;
       }
     }
 
     checkEnemyHits();
-    if (state !== "playing") return;
+    if (state !== "playing" || beat) return;
 
     // Water contact on the occupied cell (Flood Shield keeps Flint dry).
     if (invuln <= 0 && shieldTimer <= 0) {
@@ -1739,7 +2725,7 @@ export function createGame({ seed = 1 } = {}) {
       if (water[idxOf(cell.x, cell.y)] !== 0) {
         spawnBurst(cell.x, cell.y, [cfg.waterColors[0]?.wave || "#9fe4ff", "#5fc7ff", "#bfeaff"], 10, 55);
         hurtPlayer("flood");
-        if (state !== "playing") return;
+        if (state !== "playing" || beat) return;
       }
     }
 
@@ -1772,6 +2758,17 @@ export function createGame({ seed = 1 } = {}) {
     } else if (cfg.style === "vault") {
       if ((c + r) % 3 === 0) rect(ctx, x + 2, y + 11, TILE_W - 4, 1, p.dirtDark);
       if ((c * 3 + r * 5) % 7 === 0) rect(ctx, x + 4, y + 6, 2, 1, p.dirtSpeck);
+    } else if (cfg.style === "brine") {
+      if ((c + r) % 3 === 0) rect(ctx, x + 2, y + 12, TILE_W - 4, 1, p.dirtDark);
+      if ((c * 5 + r) % 6 === 0) rect(ctx, x + 3, y + 7, 3, 1, p.oreB);
+    } else if (cfg.style === "sump") {
+      if ((c * 3 + r) % 5 === 0) rect(ctx, x + 4, y + 13, TILE_W - 8, 1, p.dirtDark);
+      if ((c + r * 2) % 4 === 0) rect(ctx, x + 12, y + 5, 2, 2, p.dirtSpeck);
+    } else if (cfg.style === "abyss") {
+      if ((c * 7 + r * 3) % 5 === 0) {
+        rect(ctx, x + 8, y + 4, 1, 4, p.oreD);
+        rect(ctx, x + 7, y + 6, 3, 1, p.dirtTop);
+      }
     }
   }
 
@@ -1794,6 +2791,15 @@ export function createGame({ seed = 1 } = {}) {
       if ((c + r) % 4 === 0) rect(ctx, x + 10, y + 2, 1, 1, p.dim);
     } else if (cfg.style === "topsoil") {
       if ((c * 5 + r) % 6 === 0) rect(ctx, x + 15, y + 11, 3, 2, p.floorCrack);
+    } else if (cfg.style === "brine") {
+      if ((c + r) % 4 === 0) rect(ctx, x + 3, y + 12, TILE_W - 6, 1, p.floorCrack);
+      if ((c * 3 + r) % 5 === 0) rect(ctx, x + 14, y + 5, 2, 1, p.dim);
+    } else if (cfg.style === "sump") {
+      if ((c + r * 2) % 4 === 0) rect(ctx, x + 14, y + 12, 2, 2, p.dirt);
+      if ((c * 5 + r) % 6 === 0) rect(ctx, x + 4, y + 4, 4, 1, p.floorCrack);
+    } else if (cfg.style === "abyss") {
+      if ((c * 3 + r * 5) % 7 === 0) rect(ctx, x + 13, y + 12, 1, 1, p.oreA);
+      if ((c + r) % 3 === 0) rect(ctx, x + 5, y + 11, TILE_W - 10, 1, p.floorCrack);
     }
   }
 
@@ -1817,6 +2823,17 @@ export function createGame({ seed = 1 } = {}) {
       if ((c + r) % 4 === 0) rect(ctx, x + 9, y + 14, 2, 2, p.bedrockEdge);
     } else if (cfg.style === "topsoil") {
       if ((c + r * 2) % 5 === 0) rect(ctx, x + 3, y + 12, 2, 2, p.floorCrack);
+    } else if (cfg.style === "brine") {
+      if ((c + r) % 4 === 0) rect(ctx, x + 4, y + 11, TILE_W - 8, 1, p.dirtDark);
+      if ((c * 3 + r) % 5 === 0) rect(ctx, x + 10, y + 5, 2, 2, p.oreB);
+    } else if (cfg.style === "sump") {
+      if ((c * 5 + r * 3) % 4 === 0) rect(ctx, x + 2, y + 8, TILE_W - 4, 1, p.dirtDark);
+      if ((c + r) % 3 === 0) rect(ctx, x + 13, y + 4, 2, 2, p.bedrockEdge);
+    } else if (cfg.style === "abyss") {
+      if ((c * 3 + r) % 4 === 0) {
+        rect(ctx, x + 8, y + 6, 1, 4, p.oreD);
+        rect(ctx, x + 6, y + 8, 5, 1, p.oreB);
+      }
     }
   }
 
@@ -1847,6 +2864,37 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, x + 12, y + 11, 2, 2, p.oreD);
       if (glint) rect(ctx, x + 11, y + 8, 1, 1, p.oreGlow);
       else rect(ctx, x + 8, y + 10, 1, 1, p.oreGlow);
+    } else if (cfg.style === "brine") {
+      // Copper-veined brine ore.
+      rect(ctx, x + 5, y + 6, 10, 8, p.oreD);
+      rect(ctx, x + 6, y + 5, 5, 4, p.oreA);
+      rect(ctx, x + 10, y + 7, 4, 6, p.oreB);
+      rect(ctx, x + 7, y + 9, 3, 3, p.oreC);
+      rect(ctx, x + 6, y + 6, 2, 2, p.oreGlow);
+      rect(ctx, x + 12, y + 12, 2, 2, p.oreD);
+      if (glint) rect(ctx, x + 11, y + 6, 1, 1, "#ffffff");
+      else rect(ctx, x + 8, y + 8, 1, 1, "#ffffff");
+    } else if (cfg.style === "sump") {
+      // Rusted amber-sump ore chunk.
+      rect(ctx, x + 4, y + 6, 12, 8, p.oreD);
+      rect(ctx, x + 5, y + 5, 6, 5, p.oreC);
+      rect(ctx, x + 10, y + 7, 5, 6, p.oreB);
+      rect(ctx, x + 7, y + 9, 4, 4, p.oreA);
+      rect(ctx, x + 6, y + 6, 2, 2, p.oreGlow);
+      rect(ctx, x + 12, y + 11, 2, 2, p.oreD);
+      if (glint) rect(ctx, x + 11, y + 8, 1, 1, p.oreGlow);
+      else rect(ctx, x + 8, y + 10, 1, 1, p.oreGlow);
+    } else if (cfg.style === "abyss") {
+      // Deep violet/cyan abyssal crystal ore.
+      rect(ctx, x + 4, y + 8, 12, 6, p.oreD);
+      rect(ctx, x + 5, y + 5, 4, 8, p.oreC);
+      rect(ctx, x + 9, y + 3, 5, 10, p.oreB);
+      rect(ctx, x + 12, y + 7, 3, 6, p.oreD);
+      rect(ctx, x + 6, y + 6, 2, 4, p.oreA);
+      rect(ctx, x + 10, y + 5, 2, 5, p.oreA);
+      rect(ctx, x + 10, y + 9, 2, 2, p.oreGlow);
+      if (glint) rect(ctx, x + 10, y + 5, 1, 1, p.oreGlow);
+      else rect(ctx, x + 7, y + 8, 1, 1, p.oreGlow);
     } else {
       // Amber/gold topsoil nugget.
       rect(ctx, x + 5, y + 5, 10, 9, p.oreC);
@@ -1856,6 +2904,19 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, x + 11, y + 11, 2, 2, p.oreD);
       if (glint) rect(ctx, x + 7, y + 5, 1, 1, "#ffffff");
       else rect(ctx, x + 11, y + 7, 1, 1, "#ffffff");
+    }
+    // Ore durability (scaled by enemyHpMul at higher cycles): show cracks
+    // and a compact hardness bar while the vein still needs more pick hits.
+    const hp = oreHp[idxOf(c, r)];
+    if (oreHpMax > 1) {
+      const ratio = Math.max(0, Math.min(1, hp / oreHpMax));
+      rect(ctx, x + 3, y + TILE_H - 4, TILE_W - 6, 1, p.dirtDark);
+      rect(ctx, x + 3, y + TILE_H - 4, Math.max(1, Math.round((TILE_W - 6) * ratio)), 1, p.oreB);
+      if (hp < oreHpMax) {
+        rect(ctx, x + 9, y + 5, 1, 5, p.dirtDark);
+        rect(ctx, x + 10, y + 9, 3, 1, p.dirtDark);
+        rect(ctx, x + 6, y + 8, 3, 1, p.dirtDark);
+      }
     }
   }
 
@@ -1953,7 +3014,7 @@ export function createGame({ seed = 1 } = {}) {
     const p = cfg.pal;
     const x = c * TILE_W;
     const y = OY + r * TILE_H;
-    const bossLock = boss && boss.alive;
+    const bossLock = (boss && boss.alive) || (rival && rival.alive);
     const ready = canExit();
     const pulse = ready && Math.floor(elapsed * 5) % 2 === 0;
     rect(ctx, x, y, TILE_W, TILE_H, p.exitDark);
@@ -2200,6 +3261,331 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
+  function drawRival(ctx) {
+    if (!rival) return;
+    const p = cfg.pal;
+    const cx = rival.x * TILE_W + TILE_W / 2;
+    const cy = OY + rival.y * TILE_H + TILE_H / 2;
+    if (rival.alive && (rival.telegraph > 0 || rival.pulse > 0)) {
+      for (const t of rival.dangerTiles) {
+        const tx = t.x * TILE_W;
+        const ty = OY + t.y * TILE_H;
+        if (rival.telegraph > 0) {
+          const blink = Math.floor(elapsed * 16) % 2 === 0;
+          rect(ctx, tx + 1, ty + 1, TILE_W - 2, TILE_H - 2, blink ? "rgba(255,138,76,0.3)" : "rgba(255,180,80,0.14)");
+          rect(ctx, tx + 2, ty + 2, TILE_W - 4, 1, p.bossDanger);
+          rect(ctx, tx + 2, ty + TILE_H - 3, TILE_W - 4, 1, p.bossDanger);
+          rect(ctx, tx + 2, ty + 2, 1, TILE_H - 4, p.bossDanger);
+          rect(ctx, tx + TILE_W - 3, ty + 2, 1, TILE_H - 4, p.bossDanger);
+        } else {
+          rect(ctx, tx + 1, ty + 1, TILE_W - 2, TILE_H - 2, "rgba(255,140,80,0.4)");
+        }
+      }
+    }
+    if (!rival.alive) {
+      // Wrecked rig remains on the Sump floor.
+      rect(ctx, cx - 6, cy + 2, 12, 4, "#3a241c");
+      rect(ctx, cx - 4, cy, 5, 3, "#7a3b1f");
+      rect(ctx, cx + 1, cy + 1, 4, 2, "#b85a2a");
+      return;
+    }
+    const bob = Math.round(Math.sin(elapsed * 5) * 1);
+    const flash = rival.hitFlash > 0;
+    const pal = flash
+      ? { R: "#ffffff", r: "#ffd0b0", g: "#ffffff", Y: "#ffffff", o: "#ffffff", O: "#ffd0b0", w: "#ffffff" }
+      : PAL_RIVAL;
+    if (rival.stun > 0 && Math.floor(rival.stun * 18) % 2 === 0) {
+      // flicker while staggered
+    } else {
+      drawSprite(ctx, SPR_RIVAL, pal, cx - 6, cy - 8 + bob);
+      rect(ctx, cx - 1, cy - 5 + bob, 2, 2, "#fff6c2");
+    }
+    if (rival.stun > 0) {
+      const sx = Math.round(cx + Math.sin(elapsed * 30) * 1.5);
+      rect(ctx, sx - 2, cy - 14, 2, 2, "#ffe27a");
+      rect(ctx, sx + 1, cy - 16, 2, 2, "#ffd166");
+    }
+    const pipY = Math.max(OY + 1, cy - 15);
+    rect(ctx, cx - 9, pipY, 18, 2, p.hudLine);
+    rect(ctx, cx - 9, pipY, Math.max(1, Math.round(18 * (rival.hp / rival.maxHp))), 2, p.bossA);
+    if (rival.telegraph > 0 || rival.pulse > 0) {
+      text(ctx, rival.name, cx, Math.max(OY + 12, cy - 24), {
+        color: p.danger,
+        size: 6,
+        align: "center",
+      });
+    }
+  }
+
+  function drawPumpFx(ctx) {
+    const cell = playerCell();
+    const cx = cell.x * TILE_W + TILE_W / 2;
+    const cy = OY + cell.y * TILE_H + TILE_H / 2;
+    if (pumpFlash > 0) {
+      const prog = 1 - Math.max(0, Math.min(1, pumpFlash / 0.45));
+      const r = Math.round(6 + prog * (PUMP_RADIUS * TILE_W + 8));
+      const col = pumpFlash > 0.22 ? "#b8fbff" : "#5fd6e8";
+      rect(ctx, cx - r, cy - 1, r * 2, 2, col);
+      rect(ctx, cx - 1, cy - r, 2, r * 2, col);
+      const r2 = Math.max(2, r - 7);
+      rect(ctx, cx - r2, cy - 1, r2 * 2, 2, "rgba(184,251,255,0.5)");
+      rect(ctx, cx - 1, cy - r2, 2, r2 * 2, "rgba(184,251,255,0.5)");
+    }
+    if (beat && (beat.type === "hit" || beat.type === "defeat")) {
+      // Visible impact flash + debris halo around the downed miner.
+      const e = beat.dur - beat.timer;
+      const blink = Math.floor(e * 26) % 2 === 0;
+      if (blink) {
+        rect(ctx, cx - 11, cy - 10, 22, 20, "rgba(255,138,107,0.22)");
+        rect(ctx, cx - 13, cy - 12, 26, 1, cfg.pal.danger);
+        rect(ctx, cx - 13, cy + 11, 26, 1, cfg.pal.danger);
+      }
+      if (beat.type === "defeat") {
+        text(ctx, "!", cx, cy - 18, {
+          color: Math.floor(e * 12) % 2 === 0 ? "#ffffff" : cfg.pal.danger,
+          size: 14,
+          align: "center",
+        });
+      }
+    }
+  }
+
+  function drawBeatOverlay(ctx) {
+    if (!beat) return;
+    const p = cfg.pal;
+    const b = beat;
+    const e = b.dur - b.timer;
+    if (b.type === "hit" || b.type === "defeat") {
+      const isFinal = b.type === "defeat";
+      rect(ctx, 0, OY, W, H - OY, isFinal ? "rgba(20,6,4,0.5)" : "rgba(12,6,4,0.32)");
+      const bw = Math.min(288, Math.max(220, (b.message || "").length * 4 + 40));
+      const bx = W / 2 - bw / 2;
+      const by = 68;
+      const lines = isFinal ? wrapLines(message, 46).slice(0, 3) : [];
+      const bh = 62 + lines.length * 10;
+      drawPanel(ctx, bx, by, bw, bh, "rgba(20,9,8,0.93)", "#6b2e2e", isFinal ? p.danger : p.accent);
+      const blink = Math.floor(e * 14) % 2 === 0;
+      text(
+        ctx,
+        isFinal ? "FLINT DOWN" : `LIFE LOST — ${b.lives} ${b.lives === 1 ? "LIFE" : "LIVES"} LEFT`,
+        W / 2,
+        by + 8,
+        { color: blink || !isFinal ? p.danger : "#ffd6b0", size: isFinal ? 15 : 12, align: "center" },
+      );
+      text(ctx, `CAUSE: ${b.causeLabel}`, W / 2, by + 27, {
+        color: p.accent,
+        size: 9,
+        align: "center",
+      });
+      if (isFinal) {
+        for (let i = 0; i < lines.length; i++) {
+          text(ctx, lines[i], W / 2, by + 41 + i * 10, {
+            color: p.text,
+            size: 7,
+            align: "center",
+          });
+        }
+        text(ctx, "SHIFT FAILED — RETRY FROM STAGE CHECKPOINT", W / 2, by + bh - 14, {
+          color: p.dim,
+          size: 7,
+          align: "center",
+        });
+      } else {
+        text(ctx, "RESPAWNING AT THE SHAFT MOUTH...", W / 2, by + 42, {
+          color: p.text,
+          size: 8,
+          align: "center",
+        });
+      }
+      return;
+    }
+    if (b.type === "stageclear") {
+      const nextIdx = clampIndex(b.pendingIndex);
+      const nextCfg = LEVELS[nextIdx];
+      const nw = Math.floor(nextIdx / 3) + 1;
+      const ns = (nextIdx % 3) + 1;
+      rect(ctx, 0, OY, W, H - OY, "rgba(4,8,10,0.36)");
+      const bx = 18;
+      const by = 52;
+      const bw = 284;
+      const bh = 132;
+      drawPanel(ctx, bx, by, bw, bh, "rgba(9,14,15,0.93)", "#4b3a1e", p.accent);
+      text(ctx, "STAGE CLEAR", W / 2, by + 8, { color: p.accent, size: 16, align: "center" });
+      text(ctx, `W${world}-${stage} · ${cfg.name}`, W / 2, by + 29, {
+        color: "#ffffff",
+        size: 9,
+        align: "center",
+      });
+      const story = wrapLines(cfg.clearLine || `${cfg.name} cleared.`, 48).slice(0, 3);
+      for (let i = 0; i < story.length; i++) {
+        text(ctx, story[i], W / 2, by + 45 + i * 10, {
+          color: p.text,
+          size: 7,
+          align: "center",
+        });
+      }
+      const statY = by + 82;
+      text(ctx, `SCORE ${score} · CLEAR BONUS +${b.bonus}`, W / 2, statY, {
+        color: p.accent,
+        size: 9,
+        align: "center",
+      });
+      text(ctx, `NEXT: W${nw}-${ns} · ${nextCfg.name}`, W / 2, statY + 15, {
+        color: p.good,
+        size: 8,
+        align: "center",
+      });
+      if (cycle > 1) {
+        text(ctx, `CYCLE ${cycle} · DEEP ORE NEEDS ${oreHpMax} PICKS`, W / 2, statY + 28, {
+          color: p.accent,
+          size: 6,
+          align: "center",
+        });
+      }
+      if (e >= CLEAR_SKIP_DELAY) {
+        const blink = Math.floor(elapsed * 4) % 2 === 0;
+        text(ctx, "A / B SKIP", W / 2, by + bh - 14, {
+          color: blink ? "#e8fdff" : "#5f8898",
+          size: 8,
+          align: "center",
+        });
+      } else {
+        text(ctx, "HAULING ORE TO THE LIFT...", W / 2, by + bh - 14, {
+          color: "#7fa2b8",
+          size: 7,
+          align: "center",
+        });
+      }
+      return;
+    }
+    if (b.type === "worldclear") {
+      rect(ctx, 0, OY, W, H - OY, "rgba(4,8,12,0.4)");
+      const bx = 14;
+      const by = 26;
+      const bw = 292;
+      const bh = 174;
+      drawPanel(ctx, bx, by, bw, bh, "rgba(9,14,18,0.94)", "#6b4a2a", p.accent);
+      text(ctx, "WORLD 1 CLEAR", W / 2, by + 8, { color: p.accent, size: 18, align: "center" });
+      text(ctx, "UPPER UNDERMINE SECURED", W / 2, by + 31, {
+        color: p.good,
+        size: 9,
+        align: "center",
+      });
+      const story = wrapLines(WORLD1_CLEAR_TEXT, 50).slice(0, 5);
+      for (let i = 0; i < story.length; i++) {
+        text(ctx, story[i], W / 2, by + 47 + i * 10, {
+          color: p.text,
+          size: 7,
+          align: "center",
+        });
+      }
+      text(ctx, `SCORE ${score} · CLEAR BONUS +${b.bonus} · LIVES ${lives}`, W / 2, by + 104, {
+        color: p.accent,
+        size: 9,
+        align: "center",
+      });
+      if (cycle > 1) {
+        text(ctx, `CYCLE ${cycle}`, W / 2, by + 118, { color: p.accent, size: 8, align: "center" });
+      }
+      text(ctx, "NEXT: WORLD 2 — THE DROWNED WORKS", W / 2, by + 132, {
+        color: "#8fe3ff",
+        size: 8,
+        align: "center",
+      });
+      text(ctx, "2-1 BRINE SLUICE · NEW VERB: B SLUICE PUMP", W / 2, by + 145, {
+        color: "#cfe6ff",
+        size: 7,
+        align: "center",
+      });
+      if (e >= CLEAR_SKIP_DELAY) {
+        const blink = Math.floor(elapsed * 4) % 2 === 0;
+        text(ctx, "A / B SKIP — DESCEND TO THE DROWNED WORKS", W / 2, by + bh - 14, {
+          color: blink ? "#e8fdff" : "#5f8898",
+          size: 7,
+          align: "center",
+        });
+      } else {
+        text(ctx, "FLINT RIDES THE ORE-LIFT DOWN...", W / 2, by + bh - 14, {
+          color: "#7fa2b8",
+          size: 7,
+          align: "center",
+        });
+      }
+      return;
+    }
+    if (b.type === "campaign") {
+      rect(ctx, 0, OY, W, H - OY, "rgba(4,8,14,0.42)");
+      const bx = 10;
+      const by = 12;
+      const bw = 300;
+      const bh = 212;
+      const next = nextCycle(cycle);
+      const nextTuning = cycleTuning(next);
+      drawPanel(ctx, bx, by, bw, bh, "rgba(8,12,22,0.95)", "#3f4a6a", p.accent);
+      text(ctx, `CAMPAIGN COMPLETE — CYCLE ${cycle} CLEAR`, W / 2, by + 8, {
+        color: p.accent,
+        size: 13,
+        align: "center",
+      });
+      text(ctx, "WORLD 2 CLEAR · THE DROWNED WORKS", W / 2, by + 26, {
+        color: p.good,
+        size: 8,
+        align: "center",
+      });
+      const story = wrapLines(ENDING_MESSAGE, 52).slice(0, 6);
+      for (let i = 0; i < story.length; i++) {
+        text(ctx, story[i], W / 2, by + 42 + i * 10, {
+          color: i === story.length - 1 ? "#c9b8ff" : p.text,
+          size: 7,
+          align: "center",
+        });
+      }
+      text(
+        ctx,
+        `FINAL SCORE ${score} · TIME ${Math.floor(totalTime)}s · LIVES ${lives}`,
+        W / 2,
+        by + 112,
+        { color: "#ffffff", size: 9, align: "center" },
+      );
+      text(ctx, `CLEAR BONUS +${b.bonus}`, W / 2, by + 127, {
+        color: p.accent,
+        size: 8,
+        align: "center",
+      });
+      text(ctx, `CYCLE ${cycle} CLEAR — NEXT: CYCLE ${next}`, W / 2, by + 145, {
+        color: p.accent,
+        size: 10,
+        align: "center",
+      });
+      text(
+        ctx,
+        `NEXT: ENEMY HP x${fmtMulSafe(nextTuning.enemyHpMul)} · PRESSURE x${fmtMulSafe(nextTuning.pressureMul)} · BONUS x${fmtMulSafe(nextTuning.bonusMul)}`,
+        W / 2,
+        by + 161,
+        { color: "#8fe3ff", size: 6, align: "center" },
+      );
+      text(ctx, next > cycle ? `NEXT CYCLE START: W1-1 TOPSOIL TUNNELS` : "MAX CYCLE — DEEPER RECORD RUNS", W / 2, by + 174, {
+        color: "#cfe6ff",
+        size: 7,
+        align: "center",
+      });
+      if (e >= CAMPAIGN_SKIP_DELAY) {
+        const blink = Math.floor(elapsed * 4) % 2 === 0;
+        text(ctx, `A / B SKIP — BEGIN CYCLE ${next}`, W / 2, by + bh - 13, {
+          color: blink ? "#e8fdff" : "#5f8898",
+          size: 8,
+          align: "center",
+        });
+      } else {
+        text(ctx, "THE GUILD BELLS RING OVER UNDERMINE...", W / 2, by + bh - 13, {
+          color: "#7fa2b8",
+          size: 7,
+          align: "center",
+        });
+      }
+    }
+  }
+
   function drawPlayfield(ctx) {
     const p = cfg.pal;
     clear(ctx, p.bg);
@@ -2239,12 +3625,14 @@ export function createGame({ seed = 1 } = {}) {
     drawLanternReveal(ctx);
     drawPickups(ctx);
     drawEnemies(ctx);
+    drawRival(ctx);
 
     for (const pcl of particles) {
       rect(ctx, Math.round(pcl.x), Math.round(pcl.y), pcl.size, pcl.size, pcl.color);
     }
 
     drawPlayer(ctx);
+    drawPumpFx(ctx);
 
     for (const f of floaters) {
       const alpha = Math.max(0, Math.min(1, f.life / f.max));
@@ -2290,36 +3678,53 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, 0, HUD_H - 2, W, 2, p.hudLine);
     rect(ctx, 0, HUD_H - 1, W, 1, p.hudBright);
     text(ctx, `ORE ${ore}/${oreTotal}`, 6, 6, { color: p.accent, size: 8, align: "left" });
-    text(ctx, `LV ${level}/${LEVEL_COUNT}`, 68, 6, { color: p.dim, size: 8, align: "left" });
+    text(ctx, `W${world}-${stage}`, 52, 6, { color: p.dim, size: 8, align: "left" });
+    if (cycle > 1) {
+      text(ctx, `CYCLE ${cycle}`, 84, 6, { color: p.accent, size: 7, align: "left" });
+    }
 
     // Life pips.
     for (let i = 0; i < MAX_LIVES; i++) {
       const on = i < lives;
-      const px = 112 + i * 9;
+      const px = 128 + i * 8;
       const py = 6;
       const c1 = on ? (i < START_LIVES ? "#8fd4ff" : "#ff9bc2") : "#2c3038";
       const c2 = on ? (i < START_LIVES ? "#4aa8e0" : "#d05f85") : "#22262d";
-      rect(ctx, px + 1, py, 5, 1, c1);
-      rect(ctx, px, py + 1, 7, 3, c2);
-      rect(ctx, px + 1, py + 4, 5, 2, c2);
-      rect(ctx, px + 2, py + 6, 3, 1, c1);
+      rect(ctx, px + 1, py, 4, 1, c1);
+      rect(ctx, px, py + 1, 6, 3, c2);
+      rect(ctx, px + 1, py + 4, 4, 2, c2);
+      rect(ctx, px + 2, py + 6, 2, 1, c1);
     }
 
-    // Active bonus chips with countdown bars.
+    // Active bonus chips with countdown bars (duration scales with bonusMul).
     const effects = [];
-    if (speedTimer > 0) effects.push({ label: "SPD", timer: speedTimer, max: 7, color: "#8fe3ff" });
-    if (lanternTimer > 0) effects.push({ label: "LNT", timer: lanternTimer, max: 10, color: "#ffe27a" });
-    if (shieldTimer > 0) effects.push({ label: "SHD", timer: shieldTimer, max: 9, color: "#7ef2d0" });
-    if (multTimer > 0) effects.push({ label: "x2", timer: multTimer, max: 10, color: "#f5a6ff" });
-    for (let i = 0; i < effects.length; i++) {
+    if (speedTimer > 0) effects.push({ label: "SPD", timer: speedTimer, max: 7 * tuning.bonusMul, color: "#8fe3ff" });
+    if (lanternTimer > 0) effects.push({ label: "LNT", timer: lanternTimer, max: 10 * tuning.bonusMul, color: "#ffe27a" });
+    if (shieldTimer > 0) effects.push({ label: "SHD", timer: shieldTimer, max: 9 * tuning.bonusMul, color: "#7ef2d0" });
+    if (multTimer > 0) effects.push({ label: "x2", timer: multTimer, max: 10 * tuning.bonusMul, color: "#f5a6ff" });
+    for (let i = 0; i < effects.length && i < 4; i++) {
       const ef = effects[i];
-      const ex = 172 + i * 24;
-      rect(ctx, ex, 4, 21, 12, "rgba(8,10,14,0.75)");
-      rect(ctx, ex, 4, 21, 1, ef.color);
-      text(ctx, ef.label, ex + 10, 5, { color: ef.color, size: 7, align: "center" });
+      const ex = 180 + i * 21;
+      rect(ctx, ex, 4, 19, 12, "rgba(8,10,14,0.75)");
+      rect(ctx, ex, 4, 19, 1, ef.color);
+      text(ctx, ef.label, ex + 9, 5, { color: ef.color, size: 6, align: "center" });
       const ratio = Math.max(0, Math.min(1, ef.timer / ef.max));
-      rect(ctx, ex + 1, 15, 19, 2, "#222a33");
-      rect(ctx, ex + 1, 15, Math.max(1, Math.round(19 * ratio)), 2, ef.color);
+      rect(ctx, ex + 1, 15, 17, 2, "#222a33");
+      rect(ctx, ex + 1, 15, Math.max(1, Math.round(17 * ratio)), 2, ef.color);
+    }
+
+    // World 2 Sluice Pump status chip on the top border row.
+    if (world === 2 && !beat) {
+      const ready = pumpCd <= 0;
+      rect(ctx, 5, 22, 76, 9, "rgba(6,12,16,0.8)");
+      rect(ctx, 5, 22, 2, 9, ready ? "#8fe3ff" : "#395a66");
+      text(
+        ctx,
+        ready ? "B SLUICE PUMP READY" : `B SLUICE PUMP ${pumpCd.toFixed(1)}s`,
+        10,
+        23,
+        { color: ready ? "#d8fbff" : "#7fa2b8", size: 6, align: "left" },
+      );
     }
 
     const urgent = timeLeft <= 12;
@@ -2341,26 +3746,59 @@ export function createGame({ seed = 1 } = {}) {
       text(ctx, toast.text, W / 2, ty + 3, { color: toast.color, size: 8, align: "center" });
     }
 
-    // Level intro / clear banner.
-    if (banner && banner.timer > 0) {
-      const bw = 280;
-      const bh = 50;
+    // Level intro banner (world/stage/cycle + story lines).
+    if (banner && banner.timer > 0 && !beat) {
+      const bw = 288;
+      const extra = cycle > 1 ? 10 : 0;
+      const bh = 34 + banner.lines.length * 11 + extra;
       const bx = W / 2 - bw / 2;
-      const by = 74;
-      const blink = banner.kind === "clear" && Math.floor(elapsed * 10) % 2 === 0;
-      rect(ctx, bx, by, bw, bh, "rgba(7,8,12,0.86)");
-      rect(ctx, bx, by, bw, 1, blink ? "#ffffff" : banner.accent);
+      const by = 64;
+      rect(ctx, bx, by, bw, bh, "rgba(7,8,12,0.88)");
+      rect(ctx, bx, by, bw, 1, banner.accent);
       rect(ctx, bx, by + bh - 1, bw, 1, banner.accent);
       rect(ctx, bx, by, 1, bh, banner.accent);
       rect(ctx, bx + bw - 1, by, 1, bh, banner.accent);
-      text(ctx, banner.title, W / 2, by + 7, { color: banner.accent, size: 10, align: "center" });
+      text(ctx, banner.title, W / 2, by + 6, { color: banner.accent, size: 9, align: "center" });
       for (let i = 0; i < banner.lines.length; i++) {
-        text(ctx, banner.lines[i], W / 2, by + 22 + i * 11, {
+        text(ctx, banner.lines[i], W / 2, by + 20 + i * 11, {
           color: p.text,
           size: 7,
           align: "center",
         });
       }
+      if (cycle > 1) {
+        text(
+          ctx,
+          `CYCLE ${cycle} — ENEMY HP x${fmtMulSafe(tuning.enemyHpMul)} · PRESSURE x${fmtMulSafe(tuning.pressureMul)} · BONUS x${fmtMulSafe(tuning.bonusMul)}`,
+          W / 2,
+          by + 22 + banner.lines.length * 11,
+          { color: p.accent, size: 6, align: "center" },
+        );
+      }
+    }
+
+    // World 2-1 safe tutorial prompt for the new B verb.
+    if (
+      world === 2 &&
+      stage === 1 &&
+      verbHintTimer > 0 &&
+      !banner &&
+      !beat &&
+      state === "playing"
+    ) {
+      const blink = Math.floor(elapsed * 4) % 2 === 0;
+      rect(ctx, 24, 40, 272, 22, "rgba(6,12,16,0.86)");
+      rect(ctx, 24, 40, 2, 22, "#8fe3ff");
+      text(ctx, "NEW: B SLUICE PUMP", W / 2, 44, {
+        color: blink ? "#e8fdff" : "#8fe3ff",
+        size: 8,
+        align: "center",
+      });
+      text(ctx, "VENTS NEARBY FLOOD & STAGGERS CREATURES — A ALONE CLEARS", W / 2, 54, {
+        color: "#9fc8d8",
+        size: 6,
+        align: "center",
+      });
     }
 
     // Damage flash frame.
@@ -2371,32 +3809,45 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, W - 2, OY, 2, H - OY, p.danger);
     }
 
+    if (beat) drawBeatOverlay(ctx);
     if (state === "won") drawEndingOverlay(ctx);
     else if (state === "over") drawOverOverlay(ctx);
   }
 
   function drawEndingOverlay(ctx) {
     const p = cfg.pal;
-    rect(ctx, 0, OY, W, H - OY, "rgba(4,8,12,0.6)");
-    const bw = 276;
-    const bh = 118;
+    rect(ctx, 0, OY, W, H - OY, "rgba(4,8,12,0.62)");
+    const bw = 284;
+    const bh = 150;
     const bx = W / 2 - bw / 2;
-    const by = 56;
-    drawPanel(ctx, bx, by, bw, bh, "rgba(11,14,20,0.94)", "#6b4a2a", "#ffd166");
-    text(ctx, "UNDERMINE SAVED!", W / 2, by + 10, { color: "#ffd166", size: 13, align: "center" });
-    text(ctx, "Flint cracks the Guardian Core and rides the lift into daylight.", W / 2, by + 31, {
-      color: p.text,
+    const by = 44;
+    drawPanel(ctx, bx, by, bw, bh, "rgba(11,14,20,0.95)", "#6b4a2a", "#ffd166");
+    text(ctx, "UNDERMINE SAVED!", W / 2, by + 9, { color: "#ffd166", size: 13, align: "center" });
+    const story = wrapLines(ENDING_MESSAGE, 50).slice(0, 4);
+    for (let i = 0; i < story.length; i++) {
+      text(ctx, story[i], W / 2, by + 27 + i * 10, {
+        color: p.text,
+        size: 7,
+        align: "center",
+      });
+    }
+    const next = nextCycle(cycle);
+    text(ctx, `FINAL SCORE ${score}  ·  LIVES ${lives}`, W / 2, by + 76, {
+      color: "#ffe27a",
+      size: 10,
+      align: "center",
+    });
+    text(ctx, `CYCLE ${cycle} CLEAR — NEXT: CYCLE ${next}`, W / 2, by + 93, {
+      color: "#8fe3ff",
+      size: 8,
+      align: "center",
+    });
+    text(ctx, `NEXT CYCLE START: W1-1 TOPSOIL TUNNELS`, W / 2, by + 108, {
+      color: p.good,
       size: 7,
       align: "center",
     });
-    text(ctx, "The guild bells ring across all three strata.", W / 2, by + 43, {
-      color: p.text,
-      size: 7,
-      align: "center",
-    });
-    text(ctx, `FINAL SCORE ${score}`, W / 2, by + 62, { color: "#ffe27a", size: 10, align: "center" });
-    text(ctx, `LIVES LEFT ${lives}`, W / 2, by + 78, { color: p.good, size: 8, align: "center" });
-    text(ctx, "PRESS A / START TO DIG AGAIN", W / 2, by + 96, {
+    text(ctx, "PRESS A / START TO DIG AGAIN", W / 2, by + 128, {
       color: Math.floor(elapsed * 2.5) % 2 === 0 ? "#ffe27a" : "#c9963f",
       size: 8,
       align: "center",
@@ -2406,18 +3857,26 @@ export function createGame({ seed = 1 } = {}) {
   function drawOverOverlay(ctx) {
     const p = cfg.pal;
     rect(ctx, 0, OY, W, H - OY, "rgba(6,4,4,0.55)");
-    const bw = 240;
-    const bh = 66;
+    const bw = 272;
+    const lines = wrapLines(message || FAIL_MESSAGES.flood, 48).slice(0, 3);
+    const bh = 72 + lines.length * 10;
     const bx = W / 2 - bw / 2;
-    const by = 84;
+    const by = 66;
     drawPanel(ctx, bx, by, bw, bh, "rgba(18,9,9,0.94)", "#6b2e2e", p.danger);
-    text(ctx, "SHIFT OVER", W / 2, by + 9, { color: p.danger, size: 12, align: "center" });
-    text(ctx, `STRATUM ${level}/${LEVEL_COUNT}  ·  SCORE ${score}`, W / 2, by + 29, {
-      color: p.text,
-      size: 8,
+    text(ctx, "SHIFT OVER", W / 2, by + 8, { color: p.danger, size: 12, align: "center" });
+    for (let i = 0; i < lines.length; i++) {
+      text(ctx, lines[i], W / 2, by + 25 + i * 10, {
+        color: p.text,
+        size: 7,
+        align: "center",
+      });
+    }
+    text(ctx, `W${world}-${stage} ${cfg.name}  ·  SCORE ${score}${cycle > 1 ? `  ·  CYCLE ${cycle}` : ""}`, W / 2, by + bh - 24, {
+      color: p.accent,
+      size: 7,
       align: "center",
     });
-    text(ctx, "RETRY TO REDIG THE UNDERMINE", W / 2, by + 44, {
+    text(ctx, "RETRY RESUMES THE STAGE CHECKPOINT", W / 2, by + bh - 12, {
       color: p.dim,
       size: 7,
       align: "center",
@@ -2483,40 +3942,104 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, W / 2 - 4, 88, 8, 4, "#b98b2a");
     rect(ctx, W / 2 - 2, 89, 4, 2, "#ffe27a");
 
-    text(ctx, "The old guild sealed Undermine for a reason.", W / 2, 97, {
+    text(ctx, "The old guild sealed Undermine for a reason.", W / 2, 95, {
       color: "#cdbfa8",
       size: 8,
       align: "center",
     });
-    text(ctx, "Three strata. Rising floodwater. One stubborn miner.", W / 2, 108, {
+    text(ctx, "Two worlds. Six strata. Rising floodwater. One stubborn miner.", W / 2, 105, {
       color: "#cdbfa8",
       size: 8,
       align: "center",
     });
 
+    if (cycle > 1) {
+      rect(ctx, 22, 112, 276, 11, "rgba(8,14,24,0.86)");
+      rect(ctx, 22, 112, 276, 1, "#8fe3ff");
+      text(
+        ctx,
+        `CYCLE ${cycle} — ENEMY HP x${fmtMulSafe(tuning.enemyHpMul)} · PRESSURE x${fmtMulSafe(tuning.pressureMul)} · BONUS x${fmtMulSafe(tuning.bonusMul)}`,
+        W / 2,
+        114,
+        { color: "#ffe27a", size: 6, align: "center" },
+      );
+    }
+
     // Controls reminder.
-    rect(ctx, W / 2 - 132, 122, 264, 17, "rgba(10,12,16,0.8)");
-    rect(ctx, W / 2 - 132, 122, 264, 1, "#2c3a44");
-    rect(ctx, W / 2 - 132, 138, 264, 1, "#2c3a44");
-    text(ctx, "D-PAD MOVE / DIG     A DIG / VALVE", W / 2, 126, {
+    rect(ctx, W / 2 - 132, 124, 264, 22, "rgba(10,12,16,0.8)");
+    rect(ctx, W / 2 - 132, 124, 264, 1, "#2c3a44");
+    rect(ctx, W / 2 - 132, 145, 264, 1, "#2c3a44");
+    text(ctx, "D-PAD MOVE / DIG    A DIG / VALVE", W / 2, 127, {
       color: "#dce9f2",
       size: 8,
       align: "center",
     });
-
-    // Start prompt.
-    const promptBlink = Math.floor(elapsed * 2.5) % 2 === 0;
-    text(ctx, "PRESS A / START", W / 2, 147, {
-      color: promptBlink ? "#fff3c4" : "#c9963f",
-      size: 11,
+    text(ctx, "B SLUICE PUMP (WORLD 2) · 6 STAGES · 2 WORLDS", W / 2, 136, {
+      color: "#9fc8d8",
+      size: 6,
       align: "center",
     });
 
-    // Underground strata cross-section scene.
+    const promptBlink = Math.floor(elapsed * 2.5) % 2 === 0;
+    if (restoredCheckpoint) {
+      text(ctx, "CHOOSE CONTINUE OR NEW RUN BELOW", W / 2, 149, {
+        color: promptBlink ? "#fff3c4" : "#c9963f",
+        size: 8,
+        align: "center",
+      });
+    } else {
+      text(ctx, "PRESS A / START", W / 2, 149, {
+        color: promptBlink ? "#fff3c4" : "#c9963f",
+        size: 11,
+        align: "center",
+      });
+    }
+
+    // Underground strata cross-section scene, or Continue/New Run menu.
     const px = 12;
     const py = 166;
     const pw = 296;
     const ph = 62;
+    if (restoredCheckpoint) {
+      const cp = restoredCheckpoint;
+      const cpCfg = LEVELS[cp.level - 1] || LEVELS[0];
+      const selContinue = titleMenuSel === "continue";
+      drawPanel(ctx, px, py, pw, ph, "#0a0c0f", "#1d1410", "#6b4a2a");
+      text(ctx, "CAMPAIGN CHECKPOINT FOUND", W / 2, py + 5, {
+        color: "#ffe27a",
+        size: 8,
+        align: "center",
+      });
+      rect(ctx, px + 14, py + 17, pw - 28, 13, selContinue ? "#16324a" : "#0d1118");
+      rect(ctx, px + 14, py + 17, 2, 13, selContinue ? "#8fe3ff" : "#33414f");
+      text(
+        ctx,
+        `${selContinue ? ">" : " "} CONTINUE  ·  CYCLE ${cp.cycle}  ·  W${cp.world}-${cp.stage} ${cpCfg.name}`,
+        W / 2,
+        py + 20,
+        { color: selContinue ? "#e8fdff" : "#8fa4b8", size: 7, align: "center" },
+      );
+      rect(ctx, px + 14, py + 32, pw - 28, 13, !selContinue ? "#16324a" : "#0d1118");
+      rect(ctx, px + 14, py + 32, 2, 13, !selContinue ? "#8fe3ff" : "#33414f");
+      text(
+        ctx,
+        `${!selContinue ? ">" : " "} NEW RUN  ·  CYCLE 1  ·  START AT W1-1 TOPSOIL TUNNELS`,
+        W / 2,
+        py + 35,
+        { color: !selContinue ? "#e8fdff" : "#8fa4b8", size: 7, align: "center" },
+      );
+      text(ctx, "PRESS A / START TO CONFIRM  ·  D-PAD SWITCH", W / 2, py + 50, {
+        color: promptBlink ? "#ffe27a" : "#8f7a3a",
+        size: 7,
+        align: "center",
+      });
+      text(ctx, "2 WORLDS · 6 STAGES · CYCLE 1-99", W / 2, 232, {
+        color: "#6f6252",
+        size: 5,
+        align: "center",
+      });
+      return;
+    }
     drawPanel(ctx, px, py, pw, ph, "#0a0c0f", "#1d1410", "#6b4a2a");
 
     const ix = px + 2;
@@ -2596,7 +4119,7 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, 92 + i * 88, py + 8 + drop, 1, 3, "#bfeaff");
     }
 
-    text(ctx, "PRESS A / START TO ENTER THE SHAFT", W / 2, 232, {
+    text(ctx, "2 WORLDS · 6 STAGES · PRESS A / START TO ENTER THE SHAFT", W / 2, 232, {
       color: "#6f6252",
       size: 5,
       align: "center",
@@ -2605,53 +4128,131 @@ export function createGame({ seed = 1 } = {}) {
 
   // -- public interface -----------------------------------------------------
 
-  reset(seed);
+  reset(seed, { checkpoint });
+
+  const render = (ctx) => {
+    if (!ctx) return;
+    if (state === "title") {
+      drawTitle(ctx);
+      return;
+    }
+    let shakeX = 0;
+    let shakeY = 0;
+    if (beat && (beat.type === "hit" || beat.type === "defeat")) {
+      const e = beat.dur - beat.timer;
+      if (e < SHAKE_TIME) {
+        const mag = 4 * (1 - e / SHAKE_TIME);
+        shakeX = Math.round(Math.sin(elapsed * 93) * mag);
+        shakeY = Math.round(Math.cos(elapsed * 71) * mag);
+      }
+    }
+    if (shakeX || shakeY) {
+      clear(ctx, cfg.pal.bg);
+      ctx.save();
+      ctx.translate(shakeX, shakeY);
+      drawPlayfield(ctx);
+      ctx.restore();
+    } else {
+      drawPlayfield(ctx);
+    }
+  };
+
+  const getState = () => {
+    if (state === "title") {
+      const cp = restoredCheckpoint;
+      const w = cp ? cp.world : 1;
+      const s = cp ? cp.stage : 1;
+      const lv = cp ? cp.level : 1;
+      const def = LEVELS[lv - 1] || LEVELS[0];
+      return {
+        state: "title",
+        score: 0,
+        level: lv,
+        levels: NUM_LEVELS,
+        world: w,
+        stage: s,
+        worldName: worldNameOf(w),
+        stageName: def.name,
+        lives: START_LIVES,
+        time: LEVELS[0].time,
+        cycle,
+        label: cycle > 1 ? `CYCLE ${cycle}` : "DEEP EXCAVATION",
+        message: message || "PRESS A / START",
+        checkpointAvailable: Boolean(cp),
+      };
+    }
+    let label;
+    if (beat) {
+      if (beat.type === "hit") label = "FLINT HIT — RESPAWNING";
+      else if (beat.type === "defeat") label = "FLINT DOWN";
+      else if (beat.type === "stageclear") label = "STAGE CLEAR";
+      else if (beat.type === "worldclear") label = "WORLD 1 CLEAR";
+      else label = `CYCLE ${cycle} CLEAR`;
+    } else if (state === "won") {
+      label = "UNDERMINE SAVED";
+    } else if (state === "over") {
+      label = "SHIFT OVER";
+    } else {
+      label = `ORE ${ore}/${oreTotal}`;
+      if (boss) {
+        label += boss.alive
+          ? ` · ${boss.name} ${boss.hp}/${boss.maxHp}`
+          : ` · ${boss.name} DOWN`;
+      } else if (rival) {
+        label += rival.alive
+          ? ` · GRASK ${rival.hp}/${rival.maxHp}`
+          : " · GRASK DRIVEN OFF";
+      } else {
+        label += ` · W${world}-${stage} ${cfg.name}`;
+      }
+    }
+    return {
+      state,
+      score,
+      level,
+      levels: NUM_LEVELS,
+      world,
+      stage,
+      worldName: worldNameOf(world),
+      stageName: cfg.name,
+      lives,
+      time: Math.max(0, Math.round(timeLeft * 10) / 10),
+      cycle,
+      label,
+      message: message || "",
+      phase: beat ? beat.type : state === "playing" ? "play" : state,
+      pumpReady: world === 2 ? pumpCd <= 0 : false,
+      checkpointAvailable: Boolean(
+        state === "won"
+          ? winCheckpoint
+          : beat && beat.type === "campaign"
+            ? winCheckpoint
+            : stageCheckpoint,
+      ),
+    };
+  };
+
+  const getCheckpoint = () => {
+    if (state === "title") {
+      return restoredCheckpoint ? { ...restoredCheckpoint } : null;
+    }
+    if (state === "won") {
+      return winCheckpoint ? { ...winCheckpoint } : null;
+    }
+    if (beat && beat.type === "campaign") {
+      return winCheckpoint ? { ...winCheckpoint } : null;
+    }
+    return stageCheckpoint ? { ...stageCheckpoint } : null;
+  };
 
   return {
-    reset(seedValue = 1, options = {}) {
-      reset(seedValue, options);
-    },
-    startRun() {
-      startRun();
-    },
+    reset,
+    startRun,
     update(input, dt) {
       update(input, dt);
     },
-    render(ctx) {
-      if (!ctx) return;
-      if (state === "title") {
-        drawTitle(ctx);
-      } else {
-        drawPlayfield(ctx);
-      }
-    },
-    getState() {
-      if (state === "title") {
-        return {
-          state: "title",
-          score: 0,
-          level: 1,
-          levels: LEVEL_COUNT,
-          lives: START_LIVES,
-          time: LEVELS[0].time,
-          label: "DEEP EXCAVATION",
-          message: "PRESS A / START",
-        };
-      }
-      let label = `ORE ${ore}/${oreTotal}`;
-      if (boss) {
-        label += boss.alive ? `  CORE ${boss.hp}/${boss.maxHp}` : "  VAULT OPEN";
-      }
-      return {
-        state,
-        score,
-        level,
-        levels: LEVEL_COUNT,
-        lives,
-        time: Math.max(0, Math.round(timeLeft * 10) / 10),
-        label,
-        message: message || "",
-      };
-    },
+    render,
+    getState,
+    getCheckpoint,
   };
 }

@@ -3,60 +3,101 @@
 // four orthogonal neighbors through three colors. Restore each mosaic's target
 // pattern before the move budget runs out.
 //
-// Three mosaics:
-//   1. DAWN TILES   — 5x5 two-color checkerboard, gentle move budget.
-//   2. PRISM REEF   — 6x6 three-color diagonal bands, drifting board, brine
-//                     hazard tiles, tide pulse tiles, patrolling shadow blotch.
-//   3. STAR MOSAIC  — 6x6 three-color diamond rings, void hazard tiles, blight
-//                     pulse tiles, homing shadow blotch, and the Prism Warden.
+// Wave 3 campaign slice: World 1 (DAWN ARCHIPELAGO) preserves the three
+// original mosaics as 1-1/1-2/1-3; World 2 (CLOUDLIT CITADEL) adds
+//   2-1 EMBER GALLERY    — safe B Pin tutorial, gentle ember mosaic.
+//   2-2 MIRROR SPIRE DUEL — rival Vesper the Mirror, a named mastery duel.
+//   2-3 CROWN GUARDIAN   — Crown Guardian trial + reward + story transition.
 //
 // D-pad hop mapping (isometric; documented here and on the canvas legend):
 //   UP    -> up-right    (c,   r-1)
 //   RIGHT -> down-right  (c+1, r  )
 //   DOWN  -> down-left   (c,   r+1)
 //   LEFT  -> up-left     (c-1, r  )
-// Only the D-pad is used; taps are buffered while a hop is in the air.
+// World 2 adds the optional mastery verb B: PIN/UNPIN the tile Hue stands on
+// so future hops, pulses and lashes cannot shift its color. D-pad alone clears
+// every stage; pins are a helpful economy tool, never required.
 //
-// Bonuses: Starlight (+4 moves), Wildcard Hop (next hop paints target),
-// Shield (blocks a hazard or blotch), Score x2 (10s), Reveal (hints).
+// Bonuses: Starlight (+moves), Wildcard Hop (next hop paints target),
+// Shield (blocks a hazard or blotch), Score x2, Reveal (hints), Pin Light.
 // The scramble is built from a closed walk avoiding hazard tiles; replaying
 // that walk twice restores the target because every landing is +1 mod 3.
+//
+// Cycles: clearing the 6-stage campaign advances to the next Cycle with
+// scaled guardian HP, hazards/pressure, move budgets, bonuses and score.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 import { createRng } from "../engine/rng.js";
 import { clear, rect, text } from "../engine/draw.js";
+import { beep } from "../engine/audio.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+} from "../engine/progression.js";
 
 const UP = BUTTON_BITS.UP;
 const DOWN = BUTTON_BITS.DOWN;
 const LEFT = BUTTON_BITS.LEFT;
 const RIGHT = BUTTON_BITS.RIGHT;
+const A = BUTTON_BITS.A;
+const B = BUTTON_BITS.B;
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
 const HUD_H = 22;
 const PANEL_Y = 186;
 const HOP_TIME = 0.13;
-const LEVELS_COUNT = 3;
+const LEVELS_COUNT = 6;
+const CHECKPOINT_VERSION = 1;
+const STAGE_SEED_MIX = 0x9e3779b1;
+
+const START_LIVES = 3;
+const MAX_LIVES = 5;
+
+// Transition / story beat timings (seconds, fixed-step deterministic).
+const HIT_BEAT_TIME = 0.8;
+const LIFE_BEAT_TIME = 1.05;
+const DEFEAT_BEAT_TIME = 1.75;
+const STAGE_CLEAR_TIME = 2.5;
+const WORLD_CLEAR_TIME = 3.05;
+const COMPLETE_BEAT_TIME = 3.5;
+const CLEAR_SKIP_DELAY = 0.45;
+const COMPLETE_SKIP_DELAY = 0.8;
 
 const TITLE_STORY = [
   "Star-sprite Hue glides across the floating mosaics.",
   "Land to shift a tile and its four neighbors' colors.",
-  "Restore three mosaics and banish the Prism Warden.",
+  "Restore six mosaics across dawn skies and the Cloudlit Citadel.",
+];
+
+const WORLD1_CLEAR_LINES = [
+  "The Prism Warden dissolves into dawn light.",
+  "Dawn Tiles, Prism Reef, and Star Mosaic glow as one.",
+  "A stair of cloud opens toward the Cloudlit Citadel...",
 ];
 
 const ENDING_LINES = [
-  "The Prism Warden dissolves into dawn light.",
-  "Dawn Tiles, Prism Reef, and Star Mosaic glow as one.",
+  "The Crown Guardian bows and the Prism Crown blooms.",
+  "Dawn, reef, star, ember, mirror and crown light as one.",
   "Hue's glider hums home across a sky made whole.",
 ];
 
+const WORLD1_CLEAR_MESSAGE =
+  "The Prism Warden dissolves into dawn light! World 1 is restored, and a cloud stair rises toward the Cloudlit Citadel...";
+
 const ENDING_MESSAGE =
-  "All three floating mosaics shine again! Hue banished the Prism Warden and restored the sky's prism light.";
+  "The Crown Guardian yields the Prism Crown! Hue restores all six floating mosaics, earns the Citadel's Crown Light, and the sky's prism glow returns. A harder Cycle awaits beyond the clouds!";
 
 const LEVELS = [
   {
     id: "dawn",
+    world: 1,
+    stage: 1,
+    worldName: "DAWN ARCHIPELAGO",
+    stageName: "DAWN TILES",
     name: "DAWN TILES",
     short: "DAWN",
     sub: "MOSAIC I · FIRST LIGHT",
@@ -122,6 +163,10 @@ const LEVELS = [
   },
   {
     id: "reef",
+    world: 1,
+    stage: 2,
+    worldName: "DAWN ARCHIPELAGO",
+    stageName: "PRISM REEF",
     name: "PRISM REEF",
     short: "REEF",
     sub: "MOSAIC II · TIDAL COLORS",
@@ -196,6 +241,10 @@ const LEVELS = [
   },
   {
     id: "star",
+    world: 1,
+    stage: 3,
+    worldName: "DAWN ARCHIPELAGO",
+    stageName: "STAR MOSAIC",
     name: "STAR MOSAIC",
     short: "STAR",
     sub: "MOSAIC III · THE PRISM WARDEN",
@@ -270,16 +319,249 @@ const LEVELS = [
       { top: "#6fa8ff", side: "#3c64b8", dark: "#243f85", light: "#c8dcff" },
     ],
   },
+  {
+    id: "ember",
+    world: 2,
+    stage: 1,
+    worldName: "CLOUDLIT CITADEL",
+    stageName: "EMBER GALLERY",
+    name: "EMBER GALLERY",
+    short: "EMBER",
+    sub: "MOSAIC IV · PIN OF LIGHT",
+    theme: "ember",
+    n: 5,
+    pattern: (c, r) => (c * 2 + r) % 3,
+    moveBudget: 34,
+    scrambleExcursions: [2, 3],
+    scrambleSteps: 2,
+    clearBonus: 300,
+    introLines: [
+      "The Cloudlit Citadel glows in ember light.",
+      "Press B to PIN a tile: hops will not shift it.",
+    ],
+    clearLines: [
+      "Ember lanterns steady into a bright triad.",
+      "A rival's mirror glints on the upper spire.",
+    ],
+    hazards: [],
+    hazardStyle: "none",
+    pulses: [],
+    pulseInterval: 7,
+    blotches: 0,
+    blotchMoveEvery: 2,
+    blotchHoming: false,
+    boss: null,
+    pickups: ["moves", "wild", "shield", "pin"],
+    drift: false,
+    pinTokens: 3,
+    maxPins: 2,
+    starCount: 48,
+    geo: { halfW: 26, halfH: 14, originY: 48, side: 7 },
+    palette: {
+      sky: ["#1b0a14", "#2b0f1a", "#421621", "#5c1e27", "#7a2b2c", "#9c4330"],
+      star1: "#fff0c8",
+      star2: "#ffb06b",
+      starDim: "#a86a63",
+      slab: "#2a0f1a",
+      slabShade: "#190811",
+      slabEdge: "#6b2a2f",
+      slabUnder: "#8a3b35",
+      panel: "#170912",
+      panelLine: "#4a1f2b",
+      panelEdge: "#a04a45",
+      panelText: "#ffd9c2",
+      panelDim: "#d09a8a",
+      hudBg: "#140811",
+      hudLine: "#451b27",
+      hudEdge: "#c76a4a",
+      accent: "#ffd166",
+      hazard: "#ffb347",
+      blotch: "#3a1530",
+      blotchLight: "#8a3f88",
+      blotchEye: "#ff7b9c",
+      bannerBg: "#200c17",
+      bannerEdge: "#ffb06b",
+      bannerAccent: "#ffe08a",
+      hint: "#fff2b8",
+    },
+    tiles: [
+      { top: "#ff9f43", side: "#b35f24", dark: "#7a3c14", light: "#ffe0b0" },
+      { top: "#ff5da2", side: "#ad2f66", dark: "#711b41", light: "#ffc4dc" },
+      { top: "#ffd166", side: "#b3862b", dark: "#7a5515", light: "#fff4c2" },
+    ],
+  },
+  {
+    id: "mirror",
+    world: 2,
+    stage: 2,
+    worldName: "CLOUDLIT CITADEL",
+    stageName: "MIRROR SPIRE DUEL",
+    name: "MIRROR SPIRE DUEL",
+    short: "MIRROR",
+    sub: "MOSAIC V · RIVAL VESPER",
+    theme: "mirror",
+    n: 6,
+    pattern: (c, r) => (c + 2 * r) % 3,
+    moveBudget: 36,
+    scrambleExcursions: [2, 3],
+    scrambleSteps: 2,
+    clearBonus: 390,
+    introLines: [
+      "Vesper the Mirror twists the spire tiles to match.",
+      "Match the mosaic and shatter Vesper's reflection!",
+    ],
+    clearLines: [
+      "Vesper's mirror cracks into a thousand sparks.",
+      "The Citadel's crown chamber unlocks above.",
+    ],
+    hazards: [
+      { c: 0, r: 2 },
+      { c: 2, r: 0 },
+      { c: 5, r: 3 },
+      { c: 3, r: 5 },
+    ],
+    hazardStyle: "mirror",
+    pulses: [
+      { c: 1, r: 4, kind: "tide" },
+      { c: 4, r: 1, kind: "tide" },
+    ],
+    pulseInterval: 6.8,
+    blotches: 1,
+    blotchMoveEvery: 1.7,
+    blotchHoming: true,
+    boss: { hp: 2, moveEvery: 1.9, name: "VESPER THE MIRROR", kind: "rival" },
+    pickups: ["moves", "wild", "shield", "x2", "hint", "pin"],
+    drift: true,
+    pinTokens: 2,
+    maxPins: 2,
+    starCount: 54,
+    geo: { halfW: 22, halfH: 12, originY: 42, side: 6 },
+    palette: {
+      sky: ["#071426", "#0b1e36", "#102a47", "#173759", "#1f466b", "#2a587e"],
+      star1: "#e8fbff",
+      star2: "#9fd8ff",
+      starDim: "#5d84a8",
+      slab: "#0d1e36",
+      slabShade: "#071225",
+      slabEdge: "#2a5a8a",
+      slabUnder: "#3f78a8",
+      panel: "#07131f",
+      panelLine: "#173a55",
+      panelEdge: "#3f87b8",
+      panelText: "#cdeeff",
+      panelDim: "#86b4d2",
+      hudBg: "#06101c",
+      hudLine: "#163650",
+      hudEdge: "#58a8d8",
+      accent: "#ffe6a0",
+      hazard: "#ff8fc4",
+      blotch: "#24163f",
+      blotchLight: "#6f55b8",
+      blotchEye: "#ff7bd0",
+      bannerBg: "#0a1828",
+      bannerEdge: "#9fd8ff",
+      bannerAccent: "#ffb8e0",
+      hint: "#fff4c8",
+    },
+    tiles: [
+      { top: "#a5e8ff", side: "#4a91b8", dark: "#2d5e80", light: "#e4fbff" },
+      { top: "#ff8fc4", side: "#b84a7f", dark: "#7d2d54", light: "#ffd3e8" },
+      { top: "#8f8cff", side: "#5148b8", dark: "#332a85", light: "#d6d4ff" },
+    ],
+  },
+  {
+    id: "crown",
+    world: 2,
+    stage: 3,
+    worldName: "CLOUDLIT CITADEL",
+    stageName: "CROWN GUARDIAN",
+    name: "CROWN GUARDIAN",
+    short: "CROWN",
+    sub: "MOSAIC VI · THE PRISM CROWN",
+    theme: "crown",
+    n: 6,
+    pattern: (c, r, size) =>
+      Math.max(Math.abs(2 * c - (size - 1)), Math.abs(2 * r - (size - 1))) % 3,
+    moveBudget: 40,
+    scrambleExcursions: [2, 3],
+    scrambleSteps: 2,
+    clearBonus: 540,
+    introLines: [
+      "The Crown Guardian hoards the last prism light.",
+      "Restore the crown mosaic and claim the Citadel's reward!",
+    ],
+    clearLines: [
+      "The Crown Guardian bows to Hue's steady light.",
+      "The Prism Crown blooms over the restored sky.",
+    ],
+    hazards: [
+      { c: 0, r: 0 },
+      { c: 5, r: 0 },
+      { c: 0, r: 5 },
+      { c: 5, r: 5 },
+      { c: 0, r: 3 },
+      { c: 5, r: 2 },
+    ],
+    hazardStyle: "void",
+    pulses: [
+      { c: 1, r: 2, kind: "blight" },
+      { c: 4, r: 3, kind: "blight" },
+    ],
+    pulseInterval: 5.8,
+    blotches: 1,
+    blotchMoveEvery: 1.4,
+    blotchHoming: true,
+    boss: { hp: 3, moveEvery: 2.0, name: "CROWN GUARDIAN", kind: "guardian", yieldOnMosaic: true },
+    pickups: ["moves", "wild", "shield", "x2", "hint", "pin"],
+    drift: true,
+    pinTokens: 3,
+    maxPins: 2,
+    starCount: 72,
+    geo: { halfW: 22, halfH: 12, originY: 42, side: 6 },
+    palette: {
+      sky: ["#12071f", "#1c0b30", "#291043", "#381656", "#4a1e6a", "#60287c"],
+      star1: "#fff8d6",
+      star2: "#ffc4ec",
+      starDim: "#8f6fb8",
+      slab: "#1b1038",
+      slabShade: "#100822",
+      slabEdge: "#5a3a98",
+      slabUnder: "#7d55c0",
+      panel: "#0f0820",
+      panelLine: "#3c2a6a",
+      panelEdge: "#8a6fe0",
+      panelText: "#e8dcff",
+      panelDim: "#b09ad8",
+      hudBg: "#0c061a",
+      hudLine: "#35265f",
+      hudEdge: "#a98af0",
+      accent: "#ffd166",
+      hazard: "#ff8fb8",
+      blotch: "#2a1145",
+      blotchLight: "#7a45c8",
+      blotchEye: "#ff5da2",
+      bannerBg: "#150a2a",
+      bannerEdge: "#ffd166",
+      bannerAccent: "#ffb8e0",
+      hint: "#fff3c0",
+    },
+    tiles: [
+      { top: "#ffd166", side: "#b8862b", dark: "#7a5515", light: "#fff0b8" },
+      { top: "#ff7ad9", side: "#b03f92", dark: "#74245e", light: "#ffc6ee" },
+      { top: "#7fd8ff", side: "#3a85b8", dark: "#22547d", light: "#d2f2ff" },
+    ],
+  },
 ];
 
 const BOSS_NAME = "PRISM WARDEN";
 
 const PICKUP_STYLES = {
-  moves: { label: "STARLIGHT +4 MOVES", color: "#ffe066", light: "#fff8cc" },
+  moves: { label: "STARLIGHT +MOVES", color: "#ffe066", light: "#fff8cc" },
   wild: { label: "WILDCARD READY", color: "#ff7ad9", light: "#d6f6ff" },
   shield: { label: "SHIELD UP", color: "#6cc8ff", light: "#d6f6ff" },
   x2: { label: "SCORE x2", color: "#ff9f43", light: "#fff0c8" },
   hint: { label: "REVEAL HINTS", color: "#a5f7ec", light: "#ffffff" },
+  pin: { label: "PIN LIGHT RESTORED", color: "#ffe6a0", light: "#fff8d6" },
 };
 
 const SPR_HOPPER = [
@@ -317,6 +599,40 @@ function isHit(input, bit) {
   return !!((input.active ?? ((input.held || 0) | (input.pressed || 0))) & bit);
 }
 
+function stageSeed(seed, lvl, cycleValue) {
+  let s = Number(seed);
+  if (!Number.isFinite(s)) s = 1;
+  let h = (Math.floor(s) >>> 0) ^ Math.imul(lvl | 0, STAGE_SEED_MIX);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return mixCycleSeed((h >>> 0) || 1, cycleValue);
+}
+
+function sanitizeCheckpoint(cp) {
+  if (!cp || typeof cp !== "object" || Array.isArray(cp)) return null;
+  if (cp.v !== CHECKPOINT_VERSION) return null;
+  const lvl = cp.level;
+  if (!Number.isInteger(lvl) || lvl < 1 || lvl > LEVELS_COUNT) return null;
+  const seedNum = Number(cp.seed);
+  if (!Number.isFinite(seedNum)) return null;
+  const scoreNum = Number(cp.score);
+  if (!Number.isFinite(scoreNum) || scoreNum < 0) return null;
+  const livesNum = Number(cp.lives);
+  if (!Number.isFinite(livesNum) || livesNum < 1) return null;
+  const stageCfg = LEVELS[lvl - 1];
+  return {
+    v: CHECKPOINT_VERSION,
+    seed: Math.floor(seedNum) >>> 0,
+    level: lvl,
+    world: stageCfg.world,
+    stage: stageCfg.stage,
+    cycle: normalizeCycle(cp.cycle, 1),
+    score: Math.floor(scoreNum),
+    lives: Math.max(1, Math.min(MAX_LIVES, Math.floor(livesNum))),
+  };
+}
+
 function drawSprite(ctx, rows, palette, x, y) {
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r];
@@ -350,19 +666,28 @@ function fillDiamond(ctx, cx, cy, hw, hh, colorLeft, colorRight = null) {
   }
 }
 
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   let rng = createRng(seed);
   let seedValue = seed;
+  let baseSeed = seed;
 
   let state = "title";
   let phase = "play";
   let level = 1;
   let score = 0;
+  let lives = START_LIVES;
   let movesLeft = 0;
   let matched = 0;
   let total = 25;
   let n = 5;
   let cfg = LEVELS[0];
+
+  let cycle = 1;
+  let tuning = cycleTuning(1);
+  let titleCheckpoint = null;
+  let titleChoice = "new";
+  let stageCheckpoint = null;
+  let nextCycleCheckpoint = null;
 
   let target = [];
   let colors = [];
@@ -371,6 +696,9 @@ export function createGame({ seed = 1 } = {}) {
   let blotches = [];
   let boss = null;
   let pickups = [];
+  let pinned = new Set();
+  let pinTokens = 0;
+  let scramblePath = [];
 
   let player = { c: 2, r: 2 };
   let hop = { active: false, fromC: 2, fromR: 2, toC: 2, toR: 2, t: 0 };
@@ -382,9 +710,14 @@ export function createGame({ seed = 1 } = {}) {
   let runTime = 0;
   let introTimer = 0;
   let clearTimer = 0;
+  let clearAge = 0;
+  let clearKind = "stage";
+  let clearDuration = 0;
   let clearBonusShown = 0;
-  let ending = false;
   let warnedBossMosaic = false;
+  let hitBeat = null;
+  let completeBeat = null;
+  let pendingImpactCause = "";
 
   let wildcard = false;
   let shield = 0;
@@ -430,11 +763,32 @@ export function createGame({ seed = 1 } = {}) {
     return cells;
   };
 
+  const isPinned = (c, r) => pinned.has(tileIndex(c, r));
+
   const applyCycle = (c, r) => {
     for (const cell of affectedCells(c, r)) {
       const i = tileIndex(cell.c, cell.r);
+      if (pinned.has(i)) continue;
       colors[i] = (colors[i] + 1) % 3;
     }
+  };
+
+  const bossName = () => (cfg.boss && cfg.boss.name) || BOSS_NAME;
+  const budgetNow = () => Math.max(10, Math.round(cfg.moveBudget / tuning.pressureMul));
+  const pulseIntervalNow = () => cfg.pulseInterval / tuning.pressureMul;
+  const blotchStepNow = () => cfg.blotchMoveEvery / tuning.pressureMul;
+  const bossStepNow = () => (cfg.boss ? cfg.boss.moveEvery / tuning.pressureMul : 2);
+  const bossHpNow = () => (cfg.boss ? Math.max(1, Math.ceil(cfg.boss.hp * tuning.enemyHpMul)) : 0);
+  const movesPickupNow = () => Math.min(16, Math.max(4, Math.round(4 * tuning.bonusMul)));
+  const multTimeNow = () => Math.round(10 * Math.min(3, tuning.bonusMul));
+  const hintTimeNow = () => Math.round(8 * Math.min(3, tuning.bonusMul));
+  const pinPickupNow = () => Math.max(1, Math.round(2 * tuning.bonusMul));
+  const extraHazardsNow = () => Math.min(4, Math.floor((tuning.pressureMul - 1) * 4));
+  const extraExcursionsNow = () => Math.min(2, Math.floor((tuning.pressureMul - 1) * 4));
+
+  const refreshTuning = () => {
+    cycle = normalizeCycle(cycle, 1);
+    tuning = cycleTuning(cycle);
   };
 
   const countMatched = () => {
@@ -494,7 +848,7 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const addScore = (base) => {
-    const gain = Math.round(base * (multTimer > 0 ? 2 : 1));
+    const gain = Math.round(base * (multTimer > 0 ? 2 : 1) * tuning.scoreMul);
     score += gain;
     return gain;
   };
@@ -557,7 +911,10 @@ export function createGame({ seed = 1 } = {}) {
     let attempts = 0;
     do {
       colors = target.slice();
-      const excursions = rng.int(cfg.scrambleExcursions[0], cfg.scrambleExcursions[1]);
+      scramblePath = [];
+      const minEx = cfg.scrambleExcursions[0];
+      const maxEx = cfg.scrambleExcursions[1] + extraExcursionsNow();
+      const excursions = rng.int(minEx, maxEx);
       let moves = 0;
       for (let e = 0; e < excursions; e++) {
         let c = startC();
@@ -579,33 +936,46 @@ export function createGame({ seed = 1 } = {}) {
           c = chosen.toC;
           r = chosen.toR;
           applyCycle(c, r);
+          scramblePath.push({ c, r });
           moves += 1;
         }
         for (let s = steps.length - 1; s >= 0; s--) {
           const st = steps[s];
           applyCycle(st.fromC, st.fromR);
+          scramblePath.push({ c: st.fromC, r: st.fromR });
           moves += 1;
         }
       }
       if (moves === 0) {
         applyCycle(startC(), startR());
+        scramblePath.push({ c: startC(), r: startR() });
       }
       attempts += 1;
       if (attempts >= 16 && countMatched() === total) break;
     } while (countMatched() === total && attempts < 16);
-    if (countMatched() === total) applyCycle(startC(), startR());
+    if (countMatched() === total) {
+      applyCycle(startC(), startR());
+      scramblePath.push({ c: startC(), r: startR() });
+    }
     matched = countMatched();
   };
 
   const buildLevel = (index) => {
     cfg = LEVELS[Math.max(0, Math.min(LEVELS_COUNT - 1, index))];
+    level = Math.max(1, Math.min(LEVELS_COUNT, index + 1));
+    rng = createRng(stageSeed(seedValue, level, cycle));
     n = cfg.n;
     total = n * n;
-    ending = false;
     phase = "play";
     introTimer = 0;
     clearTimer = 0;
+    clearAge = 0;
+    clearKind = "stage";
+    clearDuration = 0;
     clearBonusShown = 0;
+    hitBeat = null;
+    completeBeat = null;
+    pendingImpactCause = "";
     queuedDir = null;
     lastDir = null;
     landTimer = 0;
@@ -628,7 +998,9 @@ export function createGame({ seed = 1 } = {}) {
     shield = 0;
     multTimer = 0;
     hintTimer = 0;
-    movesLeft = cfg.moveBudget;
+    movesLeft = budgetNow();
+    pinned = new Set();
+    pinTokens = Math.max(0, Math.floor(cfg.pinTokens || 0));
     blotches = [];
     boss = null;
     pickups = [];
@@ -649,9 +1021,28 @@ export function createGame({ seed = 1 } = {}) {
       c: p.c,
       r: p.r,
       kind: p.kind,
-      interval: cfg.pulseInterval,
+      interval: pulseIntervalNow(),
       timer: 2.2 + i * 1.5 + rng.next() * 1.2,
     }));
+
+    // Cycle pressure adds a few extra hazard tiles on free cells.
+    const extraHaz = extraHazardsNow();
+    if (extraHaz > 0) {
+      const pool = [];
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (c === startC() && r === startR()) continue;
+          if (isHazard(c, r)) continue;
+          if (cfg.pulses.some((p) => p.c === c && p.r === r)) continue;
+          pool.push({ c, r });
+        }
+      }
+      for (let i = 0; i < extraHaz && pool.length > 0; i++) {
+        const pickIdx = rng.int(0, pool.length - 1);
+        const cell = pool.splice(pickIdx, 1)[0];
+        hazardSet.add(tileIndex(cell.c, cell.r));
+      }
+    }
 
     scramble();
 
@@ -671,7 +1062,7 @@ export function createGame({ seed = 1 } = {}) {
         prevC: cell.c,
         prevR: cell.r,
         timer: 0.9 + rng.next() * 1.1,
-        moveEvery: cfg.blotchMoveEvery,
+        moveEvery: blotchStepNow(),
         homing: cfg.blotchHoming,
         phase: rng.next() * Math.PI * 2,
       });
@@ -688,14 +1079,15 @@ export function createGame({ seed = 1 } = {}) {
         3
       );
       if (cell) {
+        const hpNow = bossHpNow();
         boss = {
           c: cell.c,
           r: cell.r,
-          hp: cfg.boss.hp,
-          maxHp: cfg.boss.hp,
+          hp: hpNow,
+          maxHp: hpNow,
           alive: true,
-          timer: cfg.boss.moveEvery * 0.9,
-          moveEvery: cfg.boss.moveEvery,
+          timer: bossStepNow() * 0.9,
+          moveEvery: bossStepNow(),
           hitFlash: 0,
           phase: rng.next() * Math.PI * 2,
         };
@@ -720,41 +1112,102 @@ export function createGame({ seed = 1 } = {}) {
         phase: rng.next() * Math.PI * 2,
       });
     }
+    stageCheckpoint = {
+      v: CHECKPOINT_VERSION,
+      seed: seedValue,
+      level,
+      world: cfg.world,
+      stage: cfg.stage,
+      cycle,
+      score: Math.max(0, Math.floor(score)),
+      lives: Math.max(1, Math.min(MAX_LIVES, Math.floor(lives))),
+    };
   };
 
-  const reset = (newSeed = 1, options = {}) => {
-    seedValue = newSeed;
-    rng = createRng(seedValue);
-    score = 0;
-    level = 1;
+  const restoreCheckpoint = (cp, showIntro) => {
+    const clean = sanitizeCheckpoint(cp);
+    if (!clean) {
+      beginRun(showIntro, baseSeed);
+      return;
+    }
+    seedValue = clean.seed;
+    cycle = clean.cycle;
+    refreshTuning();
+    score = clean.score;
+    lives = clean.lives;
     animTime = 0;
     runTime = 0;
     message = "";
+    nextCycleCheckpoint = null;
+    state = "playing";
+    buildLevel(clean.level - 1);
+    introTimer = showIntro ? 2.4 : 0;
+  };
+
+  const beginRun = (showIntro = true, runSeed = baseSeed) => {
+    seedValue = Number.isFinite(Number(runSeed)) ? Math.floor(Number(runSeed)) : 1;
+    cycle = 1;
+    refreshTuning();
+    score = 0;
+    lives = START_LIVES;
+    animTime = 0;
+    runTime = 0;
+    message = "";
+    nextCycleCheckpoint = null;
+    state = "playing";
     buildLevel(0);
+    introTimer = showIntro ? 2.4 : 0;
+  };
+
+  const reset = (newSeed = 1, options = {}) => {
+    const opts = options && typeof options === "object" ? options : {};
+    const parsedSeed = Number(newSeed);
+    baseSeed = Number.isFinite(parsedSeed) ? Math.floor(parsedSeed) : 1;
+    seedValue = baseSeed;
+    let cp = null;
+    if (Object.prototype.hasOwnProperty.call(opts, "checkpoint")) {
+      cp = sanitizeCheckpoint(opts.checkpoint);
+    }
+    animTime = 0;
+    runTime = 0;
+    score = 0;
+    lives = START_LIVES;
+    cycle = cp ? cp.cycle : 1;
+    refreshTuning();
+    level = cp ? cp.level : 1;
+    message = "";
+    nextCycleCheckpoint = null;
+    stageCheckpoint = cp;
+    titleCheckpoint = cp;
+    titleChoice = cp ? "continue" : "new";
+    if (cp) {
+      seedValue = cp.seed;
+      score = cp.score;
+      lives = cp.lives;
+    }
+    buildLevel(level - 1);
     phase = "play";
     introTimer = 0;
     clearTimer = 0;
-    if (options && options.skipTitle === true) {
-      state = "playing";
-    } else {
-      state = "title";
-      animTime = 0;
+    hitBeat = null;
+    completeBeat = null;
+    state = "title";
+    if (opts.skipTitle === true) {
+      if (cp) {
+        restoreCheckpoint(cp, false);
+      } else {
+        beginRun(false, baseSeed);
+      }
     }
   };
 
   const startRun = () => {
-    rng = createRng(seedValue);
-    score = 0;
-    level = 1;
-    animTime = 0;
-    runTime = 0;
-    message = "";
-    buildLevel(0);
-    state = "playing";
-    phase = "play";
-    introTimer = 2.4;
-    clearTimer = 0;
-    queuedDir = null;
+    if (titleCheckpoint && titleChoice === "continue") {
+      restoreCheckpoint(titleCheckpoint, true);
+    } else {
+      beginRun(true, baseSeed);
+    }
+    titleCheckpoint = null;
   };
 
   const relocateBlotchFar = (b) => {
@@ -821,17 +1274,19 @@ export function createGame({ seed = 1 } = {}) {
 
     applyCycle(player.c, player.r);
     for (const cell of affectedCells(player.c, player.r)) {
-      spawnSpark(cell.c, cell.r, colors[tileIndex(cell.c, cell.r)] ?? 0, true);
+      if (!isPinned(cell.c, cell.r)) {
+        spawnSpark(cell.c, cell.r, colors[tileIndex(cell.c, cell.r)] ?? 0, true);
+      }
     }
     movesLeft = Math.max(0, movesLeft - 1);
-    notice(
+    const cause =
       sourceKind === "boss"
-        ? "WARDEN BLAST! TILES SCRAMBLED, -1 MOVE"
-        : "BLOTCH LASH! TILES SCRAMBLED, -1 MOVE",
-      "#ff9b7a"
-    );
+        ? `${bossName()} LASH`
+        : "BLOTCH LASH";
+    notice(`${cause}! TILES SCRAMBLED, -1 MOVE`, "#ff9b7a");
+    pendingImpactCause = cause;
     const p = centerOf(player.c, player.r);
-    spawnBurst(p.x, p.y, [cfg.palette.blotch, cfg.palette.blotchEye], 9, 50);
+    spawnBurst(p.x, p.y, [cfg.palette.blotch, cfg.palette.blotchEye, "#ffffff"], 12, 55);
     if (sourceKind === "blotch" && source) relocateBlotchFar(source);
     else if (sourceKind === "boss" && boss) relocateBossFar();
     resolveBoard();
@@ -847,10 +1302,12 @@ export function createGame({ seed = 1 } = {}) {
     spawnBurst(pos.x, pos.y - 6, [style.color, style.light, "#ffffff"], 12, 65);
     spawnFloater(pos.x, pos.y - 16, `+${gain}`, style.light);
     switch (p.type) {
-      case "moves":
-        movesLeft += 4;
-        notice(style.label, style.light);
+      case "moves": {
+        const add = movesPickupNow();
+        movesLeft += add;
+        notice(`STARLIGHT +${add} MOVES`, style.light);
         break;
+      }
       case "wild":
         wildcard = true;
         notice(style.label, style.light);
@@ -859,17 +1316,29 @@ export function createGame({ seed = 1 } = {}) {
         shield = 1;
         notice(style.label, style.light);
         break;
-      case "x2":
-        multTimer = 10;
-        notice(style.label, style.light);
+      case "x2": {
+        const add = multTimeNow();
+        multTimer = add;
+        notice(`SCORE x2 · ${add}s`, style.light);
         break;
-      case "hint":
-        hintTimer = 8;
-        notice(style.label, style.light);
+      }
+      case "hint": {
+        const add = hintTimeNow();
+        hintTimer = add;
+        notice(`REVEAL HINTS · ${add}s`, style.light);
         break;
-      default:
-        movesLeft += 4;
-        notice(style.label, style.light);
+      }
+      case "pin": {
+        const add = pinPickupNow();
+        pinTokens += add;
+        notice(`PIN LIGHT +${add}`, style.light);
+        break;
+      }
+      default: {
+        const add = movesPickupNow();
+        movesLeft += add;
+        notice(`STARLIGHT +${add} MOVES`, style.light);
+      }
     }
   };
 
@@ -879,6 +1348,7 @@ export function createGame({ seed = 1 } = {}) {
     boss.hitFlash = 0.5;
     const pos = centerOf(boss.c, boss.r);
     const gain = addScore(80);
+    const name = bossName();
     spawnFloater(pos.x, pos.y - 18, `+${gain}`, "#ffd166");
     spawnBurst(pos.x, pos.y, [cfg.palette.bannerAccent, "#ffd166", "#ffffff"], 14, 70);
     if (boss.hp <= 0) {
@@ -886,43 +1356,142 @@ export function createGame({ seed = 1 } = {}) {
       addScore(150);
       wildcard = true;
       movesLeft += 3;
-      notice("PRISM WARDEN BANISHED! +3 MOVES, WILD READY", "#ffd166");
+      notice(`${name} DEFEATED! +3 MOVES, WILD READY`, "#ffd166");
       spawnBurst(pos.x, pos.y, ["#ffd166", "#ff5da2", "#6fa8ff", "#ffffff"], 26, 90);
     } else {
-      notice(`WARDEN STRUCK! ${boss.hp} HP LEFT`, "#ffd166");
+      notice(`${name} STRUCK! ${boss.hp} HP LEFT`, "#ffd166");
       relocateBossFar();
+    }
+  };
+
+  const spawnImpactBurst = () => {
+    const p = centerOf(player.c, player.r);
+    spawnBurst(
+      p.x,
+      p.y,
+      [cfg.palette.hazard, cfg.palette.blotchEye, "#ffe6a0", "#ffffff"],
+      18,
+      72
+    );
+    spawnBurst(p.x, p.y, [cfg.tiles[0].light, cfg.tiles[1].light, "#ffffff"], 10, 52);
+  };
+
+  const beginHitBeat = (kind, cause) => {
+    if (phase !== "play" || state !== "playing") return;
+    hop.active = false;
+    hop.t = 0;
+    queuedDir = null;
+    let timer = HIT_BEAT_TIME;
+    if (kind === "life") timer = LIFE_BEAT_TIME;
+    else if (kind === "defeat") timer = DEFEAT_BEAT_TIME;
+    hitBeat = {
+      kind,
+      age: 0,
+      timer,
+      duration: timer,
+      cause,
+      livesAfter: lives,
+      tile: { c: player.c, r: player.r },
+    };
+    spawnImpactBurst();
+    if (kind === "defeat") {
+      spawnBurst(
+        centerOf(player.c, player.r).x,
+        centerOf(player.c, player.r).y,
+        ["#ff8a7a", "#ffd166", "#ff5da2", "#ffffff"],
+        26,
+        96
+      );
+      beep(120, 0.32, { slide: 54, gain: 0.03 });
+    } else if (kind === "life") {
+      beep(160, 0.22, { slide: 74, gain: 0.03 });
+    } else {
+      beep(210, 0.12, { slide: 130, gain: 0.025 });
+    }
+  };
+
+  const beginLifeLoss = (cause) => {
+    if (phase !== "play" || state !== "playing" || hitBeat) return;
+    lives = Math.max(0, lives - 1);
+    if (lives <= 0) {
+      beginHitBeat("defeat", cause);
+    } else {
+      beginHitBeat("life", cause);
     }
   };
 
   const resolveBoard = () => {
     matched = countMatched();
+    if (matched === total && boss && boss.alive && cfg.boss && cfg.boss.yieldOnMosaic) {
+      const pos = centerOf(boss.c, boss.r);
+      boss.alive = false;
+      addScore(220);
+      spawnBurst(pos.x, pos.y, [cfg.palette.bannerAccent, "#ffd166", "#ffffff"], 22, 82);
+      notice(`${bossName()} YIELDS TO THE RESTORED MOSAIC!`, "#ffe27a");
+    }
     if (matched === total && (!boss || !boss.alive)) {
-      beginClear();
+      if (level >= LEVELS_COUNT) beginCompleteBeat();
+      else beginClear();
       return;
     }
     if (boss && boss.alive && matched === total && !warnedBossMosaic) {
       warnedBossMosaic = true;
-      notice("MOSAIC RESTORED! BANISH THE WARDEN TO WIN", "#ffe27a");
+      notice(`MOSAIC RESTORED! DEFEAT ${bossName()} TO WIN`, "#ffe27a");
     }
     if (movesLeft <= 0) {
-      state = "over";
-      message = `Out of moves on ${cfg.name}. ${matched}/${total} tiles matched.`;
-      hop.active = false;
-      queuedDir = null;
+      pendingImpactCause = "";
+      beginLifeLoss("MOVE BUDGET EXHAUSTED");
+      return;
     }
+    if (pendingImpactCause) {
+      const cause = pendingImpactCause;
+      pendingImpactCause = "";
+      beginHitBeat("impact", cause);
+    }
+  };
+
+  const finishHitBeat = () => {
+    const finished = hitBeat;
+    hitBeat = null;
+    if (finished.kind === "defeat") {
+      state = "over";
+      phase = "play";
+      message = `Out of moves on ${cfg.name}. ${matched}/${total} tiles matched.`;
+      return;
+    }
+    if (finished.kind === "life") {
+      // Respawn on the same stage with fresh scramble and move budget.
+      const keepScore = score;
+      buildLevel(level - 1);
+      score = keepScore;
+      phase = "play";
+      introTimer = 1.6;
+      notice(`RESPAWNED · ${cfg.name} RESCRAMBLED`, cfg.palette.bannerAccent);
+      return;
+    }
+    // Minor impact beat ends; live play resumes where the player stands.
+    introTimer = 0;
+  };
+
+  const computeClearBonus = () => {
+    const mult = multTimer > 0 ? 2 : 1;
+    const base = (cfg.clearBonus + movesLeft * 20) * tuning.bonusMul;
+    return Math.round(base * mult * tuning.scoreMul);
   };
 
   const beginClear = () => {
     phase = "clear";
-    ending = level >= LEVELS_COUNT;
-    clearTimer = ending ? 2.8 : 1.7;
+    clearKind = level === 3 ? "world" : "stage";
+    clearDuration = clearKind === "world" ? WORLD_CLEAR_TIME : STAGE_CLEAR_TIME;
+    clearTimer = clearDuration;
+    clearAge = 0;
     queuedDir = null;
     hop.active = false;
     hop.t = 0;
-    const mult = multTimer > 0 ? 2 : 1;
-    const base = cfg.clearBonus + movesLeft * 20;
-    clearBonusShown = base * mult;
+    pendingImpactCause = "";
+    clearBonusShown = computeClearBonus();
     score += clearBonusShown;
+    noticeTimer = 0;
     const mid = centerOf((n - 1) / 2, (n - 1) / 2);
     spawnBurst(
       mid.x,
@@ -931,13 +1500,58 @@ export function createGame({ seed = 1 } = {}) {
       22,
       85
     );
+    spawnBurst(mid.x, mid.y - 18, ["#ffd166", "#ff8ac4", "#7fd8ff", "#ffffff"], 18, 64);
+    beep(520, 0.16, { slide: 780, gain: 0.025 });
+  };
+
+  const beginCompleteBeat = () => {
+    phase = "complete";
+    queuedDir = null;
+    hop.active = false;
+    hop.t = 0;
+    pendingImpactCause = "";
+    const clearBonus = computeClearBonus();
+    const rewardBonus = Math.round(1800 * tuning.bonusMul * tuning.scoreMul);
+    clearBonusShown = clearBonus + rewardBonus;
+    score += clearBonusShown;
+    lives = Math.min(MAX_LIVES, lives + 1);
+    shield = 1;
+    wildcard = true;
+    pinTokens += 2;
+    completeBeat = {
+      age: 0,
+      timer: COMPLETE_BEAT_TIME,
+      duration: COMPLETE_BEAT_TIME,
+      skipDelay: COMPLETE_SKIP_DELAY,
+      bonusAwarded: clearBonusShown,
+      stageName: cfg.stageName,
+      cycle,
+      nextCycle: nextCycle(cycle),
+      maxCycle: cycle >= 99,
+      score,
+      lives,
+      runTime,
+    };
+    noticeTimer = 0;
+    const mid = centerOf((n - 1) / 2, (n - 1) / 2);
+    spawnBurst(
+      mid.x,
+      mid.y,
+      [cfg.tiles[0].light, cfg.tiles[2].light, "#ffd166", "#ffffff"],
+      26,
+      92
+    );
+    spawnBurst(mid.x, mid.y - 20, ["#ffd166", "#ff7ad9", "#7fd8ff", "#fff8d6"], 22, 68);
+    beep(620, 0.2, { slide: 920, gain: 0.03 });
   };
 
   const finishBanner = () => {
-    if (ending) {
-      state = "won";
+    if (clearKind === "world") {
+      level += 1;
+      buildLevel(level - 1);
       phase = "play";
-      message = ENDING_MESSAGE;
+      introTimer = 2.6;
+      clearTimer = 0;
       return;
     }
     level += 1;
@@ -945,6 +1559,59 @@ export function createGame({ seed = 1 } = {}) {
     phase = "play";
     introTimer = 2.4;
     clearTimer = 0;
+  };
+
+  const finishCompleteBeat = () => {
+    const cb = completeBeat;
+    completeBeat = null;
+    phase = "play";
+    state = "won";
+    message = cb && cb.maxCycle
+      ? `Crown Guardian yielded! The Prism Crown blooms and all six mosaics shine. Cycle ${cycle} mastered!`
+      : ENDING_MESSAGE;
+    nextCycleCheckpoint = {
+      v: CHECKPOINT_VERSION,
+      seed: seedValue,
+      level: 1,
+      world: 1,
+      stage: 1,
+      cycle: nextCycle(cycle),
+      score: 0,
+      lives: START_LIVES,
+    };
+    beep(720, 0.24, { slide: 1040, gain: 0.03 });
+  };
+
+  const togglePin = () => {
+    if (!cfg.pinTokens && cfg.pinTokens !== 0) return;
+    const idx = tileIndex(player.c, player.r);
+    if (pinned.has(idx)) {
+      pinned.delete(idx);
+      pinTokens = Math.min(Math.max(1, cfg.pinTokens || 0), pinTokens + 1);
+      notice("PIN RELEASED", cfg.palette.bannerAccent);
+      const pos = centerOf(player.c, player.r);
+      spawnBurst(pos.x, pos.y, ["#ffe6a0", "#ffffff"], 6, 38);
+      return;
+    }
+    if (!cfg.pinTokens) {
+      notice("PIN LIGHT UNLOCKS IN WORLD 2", cfg.palette.panelDim);
+      return;
+    }
+    const maxPins = cfg.maxPins || 2;
+    if (pinned.size >= maxPins) {
+      notice(`MAX ${maxPins} PINS — RELEASE ONE FIRST`, "#ff9b7a");
+      return;
+    }
+    if (pinTokens <= 0) {
+      notice("NO PIN LIGHT LEFT", "#ff9b7a");
+      return;
+    }
+    pinned.add(idx);
+    pinTokens -= 1;
+    notice("TILE PINNED — HOPS WILL NOT SHIFT IT", cfg.palette.bannerAccent);
+    const pos = centerOf(player.c, player.r);
+    spawnBurst(pos.x, pos.y, ["#ffe6a0", "#fff8d6", "#ffffff"], 10, 48);
+    beep(480, 0.08, { slide: 620, gain: 0.02 });
   };
 
   const landHop = () => {
@@ -958,10 +1625,15 @@ export function createGame({ seed = 1 } = {}) {
     const r = player.r;
     const wasWild = wildcard;
     wildcard = false;
+    pendingImpactCause = "";
 
     let newlyMatched = 0;
     for (const cell of affectedCells(c, r)) {
       const i = tileIndex(cell.c, cell.r);
+      if (pinned.has(i)) {
+        spawnSpark(cell.c, cell.r, colors[i], false);
+        continue;
+      }
       const before = colors[i] === target[i];
       if (wasWild) colors[i] = target[i];
       else colors[i] = (colors[i] + 1) % 3;
@@ -1005,7 +1677,8 @@ export function createGame({ seed = 1 } = {}) {
       } else {
         movesLeft = Math.max(0, movesLeft - 1);
         notice("HAZARD TILE! -1 MOVE", "#ff9b7a");
-        spawnBurst(landPos.x, landPos.y, [cfg.palette.hazard, "#0a0a1f"], 8, 45);
+        pendingImpactCause = "HAZARD TILE";
+        spawnBurst(landPos.x, landPos.y, [cfg.palette.hazard, "#ffe6a0", "#0a0a1f"], 12, 55);
       }
     }
 
@@ -1032,6 +1705,7 @@ export function createGame({ seed = 1 } = {}) {
 
   const tickPulseTiles = (dt) => {
     for (const p of pulseTiles) {
+      if (hitBeat) return;
       p.timer -= dt;
       if (p.timer > 0 || hop.active) continue;
       p.timer += p.interval;
@@ -1047,13 +1721,13 @@ export function createGame({ seed = 1 } = {}) {
         pulseColor
       );
       resolveBoard();
-      if (state !== "playing" || phase !== "play") return;
+      if (state !== "playing" || phase !== "play" || hitBeat) return;
     }
   };
 
   const tickBlotches = (dt) => {
     for (const b of blotches.slice()) {
-      if (state !== "playing" || phase !== "play") return;
+      if (state !== "playing" || phase !== "play" || hitBeat) return;
       b.timer -= dt;
       if (b.timer > 0) continue;
       b.timer += b.moveEvery;
@@ -1095,12 +1769,13 @@ export function createGame({ seed = 1 } = {}) {
 
       if (!hop.active && b.c === player.c && b.r === player.r) {
         lashPlayer("blotch", b);
+        if (hitBeat) return;
       }
     }
   };
 
   const tickBoss = (dt) => {
-    if (!boss || !boss.alive) return;
+    if (!boss || !boss.alive || hitBeat) return;
     if (boss.hitFlash > 0) boss.hitFlash = Math.max(0, boss.hitFlash - dt);
     boss.timer -= dt;
     if (boss.timer > 0) return;
@@ -1144,10 +1819,22 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const update = (input, dtRaw) => {
-    const dt = Math.min(Math.max(dtRaw || 1 / 60, 0), 0.05);
+    const dt = Math.min(Math.max(Number(dtRaw) || 1 / 60, 0), 0.05);
     animTime += dt;
 
-    if (state === "title") return;
+    if (state === "title") {
+      if (
+        titleCheckpoint &&
+        (isHit(input, LEFT) ||
+          isHit(input, RIGHT) ||
+          isHit(input, UP) ||
+          isHit(input, DOWN) ||
+          isHit(input, B))
+      ) {
+        titleChoice = titleChoice === "continue" ? "new" : "continue";
+      }
+      return;
+    }
     if (state !== "playing") return;
 
     runTime += dt;
@@ -1180,32 +1867,72 @@ export function createGame({ seed = 1 } = {}) {
       }
     }
 
+    if (hitBeat) {
+      hitBeat.age += dt;
+      hitBeat.timer = Math.max(0, hitBeat.timer - dt);
+      if (hitBeat.timer <= 0) finishHitBeat();
+      return;
+    }
+
     if (phase === "clear") {
-      clearTimer -= dt;
-      if (pressedDir) clearTimer = 0;
+      clearAge += dt;
+      clearTimer = Math.max(0, clearTimer - dt);
+      if (
+        clearAge >= CLEAR_SKIP_DELAY &&
+        (isHit(input, A) || isHit(input, B))
+      ) {
+        clearTimer = 0;
+      }
       if (clearTimer <= 0) finishBanner();
       return;
     }
+
+    if (phase === "complete") {
+      if (!completeBeat) {
+        finishCompleteBeat();
+        return;
+      }
+      completeBeat.age += dt;
+      if (
+        completeBeat.age >= completeBeat.skipDelay &&
+        (isHit(input, A) || isHit(input, B))
+      ) {
+        completeBeat.timer = 0;
+      } else {
+        completeBeat.timer = Math.max(0, completeBeat.timer - dt);
+      }
+      if (completeBeat.timer <= 0) finishCompleteBeat();
+      return;
+    }
+
     if (phase !== "play") return;
 
     if (hop.active) {
       hop.t += dt / HOP_TIME;
       if (hop.t >= 1) landHop();
     }
-    if (state !== "playing" || phase !== "play") return;
+    if (state !== "playing" || phase !== "play" || hitBeat) return;
 
     if (hop.active) {
       if (pressedDir) queuedDir = pressedDir;
     } else {
+      if (isHit(input, B)) togglePin();
       const want = pressedDir || queuedDir;
       queuedDir = null;
-      if (want) startHop(want);
+      if (want) {
+        const hopped = startHop(want);
+        if (!hopped && movesLeft > 0) {
+          notice("EDGE OF THE MOSAIC — HOP BLOCKED", cfg.palette.panelDim);
+          beginHitBeat("impact", "EDGE OF THE MOSAIC");
+        }
+      }
     }
+    if (state !== "playing" || phase !== "play" || hitBeat) return;
 
     tickPulseTiles(dt);
-    if (state !== "playing" || phase !== "play") return;
+    if (state !== "playing" || phase !== "play" || hitBeat) return;
     tickBlotches(dt);
-    if (state !== "playing" || phase !== "play") return;
+    if (state !== "playing" || phase !== "play" || hitBeat) return;
     tickBoss(dt);
   };
 
@@ -1261,6 +1988,17 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, x - 3, y - 1, 6, 2, "#0c0e24");
       rect(ctx, x - 2, y + 1, 4, 1, "#0c0e24");
       rect(ctx, x - 1, y - 1, 2, 2, def.light);
+    }
+
+    if (pinned.has(i)) {
+      const pp = Math.floor(animTime * 5) % 2 === 0;
+      const pc = pp ? "#fff8d6" : "#ffd166";
+      rect(ctx, x - 5, y - 6, 10, 1, pc);
+      rect(ctx, x - 6, y - 5, 2, 4, pc);
+      rect(ctx, x + 4, y - 5, 2, 4, pc);
+      rect(ctx, x - 4, y - 1, 8, 1, pc);
+      rect(ctx, x - 1, y - 4, 2, 6, pc);
+      rect(ctx, x - 2, y, 4, 2, "#ffffff");
     }
 
     if (hazardSet.has(i)) {
@@ -1346,6 +2084,13 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, x - 4, y - 5, 8, 10, "#ffe066");
       rect(ctx, x - 3, y - 4, 6, 7, "#7a1e3f");
       text(ctx, "x2", x, y - 3, { color: "#fff8cc", size: 6, align: "center" });
+    } else if (p.type === "pin") {
+      // pin — golden light needle
+      rect(ctx, x - 1, y - 6, 2, 9, "#ffd166");
+      rect(ctx, x - 4, y - 5, 8, 2, style.light);
+      rect(ctx, x - 3, y - 3, 6, 2, style.color);
+      rect(ctx, x - 2, y + 3, 4, 2, "#b8862b");
+      rect(ctx, x - 1, y - 2, 2, 3, "#ffffff");
     } else {
       // hint — glowing lens
       rect(ctx, x - 4, y - 4, 7, 7, style.light);
@@ -1569,7 +2314,52 @@ export function createGame({ seed = 1 } = {}) {
       );
     }
 
-    if (cfg.theme === "dawn") {
+    if (cfg.theme === "ember") {
+      // ember braziers and warm rising sparks
+      for (let i = 0; i < 14; i++) {
+        const ex = (i * 61 + 17) % W;
+        const ey = 168 - ((time * (10 + (i % 4) * 4) + i * 29) % 124);
+        rect(ctx, ex, ey, 2, 2, i % 2 ? "#ffb06b" : "#ffe08a");
+      }
+      for (let i = 0; i < 5; i++) {
+        const bx = 28 + i * 66;
+        const by = 162 + Math.round(Math.sin(time * 2 + i * 1.4) * 1);
+        rect(ctx, bx - 9, by + 8, 18, 3, "#421621");
+        rect(ctx, bx - 5, by, 10, 8, "#7a2b2c");
+        rect(ctx, bx - 3, by - 3, 6, 12, "#ff9f43");
+        rect(ctx, bx - 1, by - 5, 2, 7, "#ffe08a");
+        fillDiamond(ctx, bx, by - 1, 3, 3, "#ffd166", "#ff7a59");
+      }
+    } else if (cfg.theme === "mirror") {
+      // mirrored pillars and shimmering reflection shards
+      for (let i = 0; i < 8; i++) {
+        const mx = 10 + i * 43;
+        const hgt = 28 + ((i * 19) % 28);
+        rect(ctx, mx, 178 - hgt, 4, hgt, "#173759");
+        rect(ctx, mx + 1, 178 - hgt + 4, 2, Math.max(4, hgt - 8), "#3f87b8");
+        const glint = Math.floor(time * 2 + i) % 3 === 0;
+        if (glint) rect(ctx, mx, 178 - hgt + 6, 4, 2, "#cdeeff");
+      }
+      for (let i = 0; i < 12; i++) {
+        const sx = (i * 53 + 21) % W;
+        const sy = 40 + ((i * 31 + Math.floor(time * 8)) % 120);
+        fillDiamond(ctx, sx, sy, 3, 5, "#9fd8ff", "#ff8fc4");
+      }
+    } else if (cfg.theme === "crown") {
+      // crown arches and orbiting prism gems
+      for (let i = 0; i < 3; i++) {
+        const cx = 80 + i * 80;
+        const cy = 116 + Math.round(Math.sin(time * 1.3 + i) * 3);
+        rect(ctx, cx - 22, cy, 44, 3, "#5a3a98");
+        rect(ctx, cx - 18, cy - 8, 4, 11, "#8a6fe0");
+        rect(ctx, cx + 14, cy - 8, 4, 11, "#8a6fe0");
+        rect(ctx, cx - 22, cy + 3, 4, 42, "#3c2a6a");
+        rect(ctx, cx + 18, cy + 3, 4, 42, "#3c2a6a");
+        fillDiamond(ctx, cx, cy - 12, 7, 6, "#ffd166", "#ff7ad9");
+        const gem = Math.floor(time * 3 + i) % 2 === 0;
+        rect(ctx, cx - 1, cy - 14, 2, 4, gem ? "#fff8d6" : "#7fd8ff");
+      }
+    } else if (cfg.theme === "dawn") {
       // rising sun glow bands
       const sunY = 154;
       rect(ctx, W / 2 - 60, sunY, 120, 2, "#ffb07a");
@@ -1687,11 +2477,17 @@ export function createGame({ seed = 1 } = {}) {
     drawTargetPreview(ctx);
     rect(ctx, 45, PANEL_Y + 5, 1, 40, pal.panelLine);
 
-    text(ctx, "D-PAD: DIAGONAL HOPS", 52, 194, {
-      color: pal.panelText,
-      size: 8,
-      align: "left",
-    });
+    text(
+      ctx,
+      cfg.pinTokens ? `D-PAD HOPS  B PIN (${pinTokens}/${cfg.pinTokens})` : "D-PAD: DIAGONAL HOPS",
+      52,
+      194,
+      {
+        color: pal.panelText,
+        size: cfg.pinTokens ? 7 : 8,
+        align: "left",
+      }
+    );
     text(ctx, "U:NE  R:SE  D:SW  L:NW", 52, 207, {
       color: pal.panelDim,
       size: 7,
@@ -1699,8 +2495,8 @@ export function createGame({ seed = 1 } = {}) {
     });
 
     const status = [];
-    if (wildcard) status.push("WILD READY");
-    if (shield > 0) status.push("SHIELD ON");
+    if (wildcard) status.push("WILD");
+    if (shield > 0) status.push("SHIELD");
     if (multTimer > 0) status.push(`x2 ${Math.ceil(multTimer)}s`);
     if (hintTimer > 0) status.push(`HINT ${Math.ceil(hintTimer)}s`);
     if (status.length > 0) {
@@ -1717,19 +2513,19 @@ export function createGame({ seed = 1 } = {}) {
       });
     }
 
-    text(ctx, `${level}/${LEVELS_COUNT} ${cfg.short}`, W - 8, 194, {
+    text(ctx, `${cfg.world}-${cfg.stage} ${cfg.short}`, W - 8, 194, {
       color: pal.bannerAccent,
       size: 7,
       align: "right",
     });
     if (boss && boss.alive) {
-      text(ctx, `${BOSS_NAME} ${boss.hp}HP`, W - 8, 206, {
+      text(ctx, `${bossName()} ${boss.hp}HP`, W - 8, 206, {
         color: pal.accent,
         size: 7,
         align: "right",
       });
     } else if (boss && !boss.alive) {
-      text(ctx, "WARDEN GONE", W - 8, 206, {
+      text(ctx, `${bossName()} GONE`, W - 8, 206, {
         color: pal.bannerAccent,
         size: 7,
         align: "right",
@@ -1745,7 +2541,7 @@ export function createGame({ seed = 1 } = {}) {
     // Move budget bar.
     const bx = 52;
     const bw = W - bx - 10;
-    const denom = Math.max(cfg.moveBudget, movesLeft, 1);
+    const denom = Math.max(budgetNow(), movesLeft, 1);
     const frac = Math.max(0, Math.min(1, movesLeft / denom));
     rect(ctx, bx, 232, bw, 3, pal.panelLine);
     rect(
@@ -1763,9 +2559,9 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, 0, 0, W, HUD_H, pal.hudBg);
     rect(ctx, 0, HUD_H - 2, W, 2, pal.hudLine);
     rect(ctx, 0, HUD_H - 1, W, 1, pal.hudEdge);
-    text(ctx, `MOVES ${movesLeft}`, 6, 7, {
+    text(ctx, `MOVES ${movesLeft}  LIVES ${lives}`, 6, 7, {
       color: movesLeft <= 6 ? "#ff9b7a" : pal.accent,
-      size: 8,
+      size: 7,
       align: "left",
     });
     text(ctx, `MATCH ${matched}/${total}`, W / 2, 7, {
@@ -1773,20 +2569,16 @@ export function createGame({ seed = 1 } = {}) {
       size: 8,
       align: "center",
     });
-    const tags = [];
-    if (wildcard) tags.push("WILD");
-    if (shield > 0) tags.push("SHLD");
-    if (multTimer > 0) tags.push("x2");
-    if (hintTimer > 0) tags.push("HINT");
-    text(ctx, tags.length > 0 ? tags.join(" ") : `LV ${level}/${LEVELS_COUNT}`, W - 6, 7, {
-      color: tags.length > 0 ? pal.bannerAccent : pal.panelDim,
-      size: 8,
+    const tagBits = `LV ${cfg.world}-${cfg.stage}${cycle > 1 ? ` CYCLE ${cycle}` : ""}`;
+    text(ctx, tagBits, W - 6, 7, {
+      color: cycle > 1 ? pal.bannerAccent : pal.panelDim,
+      size: 7,
       align: "right",
     });
   };
 
   const drawNotice = (ctx) => {
-    if (noticeTimer <= 0 || !noticeText || phase !== "play") return;
+    if (noticeTimer <= 0 || !noticeText || phase !== "play" || hitBeat) return;
     const tw = Math.ceil(noticeText.length * 4.9) + 12;
     const x = Math.max(4, Math.round(W / 2 - tw / 2));
     const y = 24;
@@ -1801,20 +2593,20 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const drawIntroBanner = (ctx) => {
-    if (phase !== "play" || introTimer <= 0) return;
+    if (phase !== "play" || introTimer <= 0 || hitBeat) return;
     const pal = cfg.palette;
     const bx = 16;
     const bw = W - 32;
     const by = 27;
-    const bh = 42;
+    const bh = cycle > 1 ? 52 : 42;
     rect(ctx, bx, by, bw, bh, pal.bannerBg);
     rect(ctx, bx, by, bw, 1, pal.bannerEdge);
     rect(ctx, bx, by + bh - 1, bw, 1, pal.bannerEdge);
     rect(ctx, bx, by, 1, bh, pal.bannerEdge);
     rect(ctx, bx + bw - 1, by, 1, bh, pal.bannerEdge);
-    text(ctx, cfg.name, W / 2, by + 4, {
+    text(ctx, `${cfg.world}-${cfg.stage} ${cfg.name}`, W / 2, by + 4, {
       color: pal.bannerAccent,
-      size: 11,
+      size: 10,
       align: "center",
     });
     text(ctx, cfg.introLines[0] || "", W / 2, by + 19, {
@@ -1827,88 +2619,222 @@ export function createGame({ seed = 1 } = {}) {
       size: 7,
       align: "center",
     });
+    if (cycle > 1) {
+      text(
+        ctx,
+        `CYCLE ${cycle}: BUDGET x${(1 / tuning.pressureMul).toFixed(2)}  BONUS x${tuning.bonusMul}`,
+        W / 2,
+        by + 41,
+        {
+          color: pal.accent,
+          size: 7,
+          align: "center",
+        }
+      );
+    }
+  };
+
+  const drawCardFrame = (ctx, bx, by, bw, bh, edge, fill) => {
+    rect(ctx, bx, by, bw, bh, fill);
+    rect(ctx, bx, by, bw, 2, edge);
+    rect(ctx, bx, by + bh - 2, bw, 2, edge);
+    rect(ctx, bx, by, 2, bh, edge);
+    rect(ctx, bx + bw - 2, by, 2, bh, edge);
+  };
+
+  const drawHitBeat = (ctx) => {
+    if (!hitBeat) return;
+    const pal = cfg.palette;
+    const age = hitBeat.age || 0;
+    const flash = Math.max(0, 1 - age / 0.22);
+    if (flash > 0) {
+      rect(ctx, 0, 0, W, H, `rgba(255,235,190,${Math.round(flash * 0.42 * 100) / 100})`);
+    }
+    const defeat = hitBeat.kind === "defeat";
+    const life = hitBeat.kind === "life";
+    const edge = defeat || life ? "#ff8a6b" : pal.bannerEdge;
+    const bx = 24;
+    const bw = W - 48;
+    const by = 64;
+    const bh = 104;
+    rect(ctx, 0, 0, W, H, "rgba(4,5,16,0.34)");
+    drawCardFrame(ctx, bx, by, bw, bh, edge, "rgba(8,7,20,0.9)");
+    const title = defeat
+      ? "OUT OF MOVES — MOSAIC DARK"
+      : life
+        ? `LIFE LOST — ${hitBeat.livesAfter} ${hitBeat.livesAfter === 1 ? "LIFE" : "LIVES"} LEFT`
+        : `${hitBeat.cause}!`;
+    text(ctx, title, W / 2, by + 9, {
+      color: defeat || life ? "#ffb09a" : pal.bannerAccent,
+      size: defeat ? 10 : 11,
+      align: "center",
+    });
+    const causeLine = defeat
+      ? `${hitBeat.cause} on ${cfg.name} — ${matched}/${total} tiles matched`
+      : life
+        ? `${hitBeat.cause}! Hue's glider scatters into prism sparks...`
+        : `Cause: ${hitBeat.cause} — tiles scrambled, -1 move`;
+    text(ctx, causeLine, W / 2, by + 31, {
+      color: pal.panelText,
+      size: 7,
+      align: "center",
+    });
+    text(ctx, `LIVES ${hitBeat.livesAfter}  ·  MOVES ${movesLeft}  ·  SCORE ${score}`, W / 2, by + 48, {
+      color: "#ffe066",
+      size: 8,
+      align: "center",
+    });
+    text(
+      ctx,
+      defeat
+        ? "The floating mosaics dim beneath the clouds..."
+        : life
+          ? "Hue rekindles at the center with a fresh scramble."
+          : "Hue steadies the glider and keeps hopping.",
+      W / 2,
+      by + 66,
+      {
+        color: pal.panelDim,
+        size: 7,
+        align: "center",
+      }
+    );
+    const barW = Math.round((bw - 24) * Math.max(0, hitBeat.timer / hitBeat.duration));
+    rect(ctx, bx + 12, by + 82, bw - 24, 3, pal.panelLine);
+    rect(ctx, bx + 12, by + 82, barW, 3, edge);
+    text(ctx, defeat ? "LAST LIGHT FADING..." : "HOLD ON...", W / 2, by + 90, {
+      color: pal.panelDim,
+      size: 6,
+      align: "center",
+    });
   };
 
   const drawBanner = (ctx) => {
-    if (phase !== "clear") return;
     const pal = cfg.palette;
-    const bx = 30;
-    const bw = W - 60;
-    const by = 52;
-    const bh = 130;
-    rect(ctx, 0, 0, W, H, "rgba(4,5,16,0.62)");
-    rect(ctx, bx, by, bw, bh, pal.bannerBg);
-    rect(ctx, bx, by, bw, 2, pal.bannerEdge);
-    rect(ctx, bx, by + bh - 2, bw, 2, pal.bannerEdge);
-    rect(ctx, bx, by, 2, bh, pal.bannerEdge);
-    rect(ctx, bx + bw - 2, by, 2, bh, pal.bannerEdge);
-
-    if (ending) {
-      text(ctx, "THE SKY SHINES WHOLE!", W / 2, by + 8, {
+    if (phase === "complete" && completeBeat) {
+      const bx = 20;
+      const bw = W - 40;
+      const by = 32;
+      const bh = 160;
+      const cb = completeBeat;
+      rect(ctx, 0, 0, W, H, "rgba(4,5,16,0.42)");
+      drawCardFrame(ctx, bx, by, bw, bh, pal.bannerEdge, "rgba(10,8,24,0.92)");
+      text(ctx, cb.maxCycle ? "CYCLE 99 MASTERED!" : "SKY SHINES WHOLE!", W / 2, by + 8, {
         color: pal.bannerAccent,
-        size: 12,
+        size: 13,
+        align: "center",
+      });
+      text(ctx, "CROWN GUARDIAN YIELDS THE PRISM CROWN", W / 2, by + 25, {
+        color: pal.accent,
+        size: 7,
         align: "center",
       });
       for (let i = 0; i < ENDING_LINES.length; i++) {
-        text(ctx, ENDING_LINES[i], W / 2, by + 29 + i * 11, {
+        text(ctx, ENDING_LINES[i], W / 2, by + 39 + i * 10, {
           color: pal.panelText,
           size: 7,
           align: "center",
         });
       }
-      text(ctx, "PRISM WARDEN BANISHED!", W / 2, by + 68, {
-        color: pal.accent,
-        size: 8,
-        align: "center",
-      });
-      text(ctx, `+ ${clearBonusShown} CLEAR BONUS`, W / 2, by + 83, {
+      text(ctx, `REWARD: +1 LIFE · SHIELD · PIN LIGHT · +${cb.bonusAwarded}`, W / 2, by + 75, {
         color: "#ffe066",
-        size: 9,
-        align: "center",
-      });
-      text(ctx, "D-PAD: CONTINUE", W / 2, by + 105, {
-        color: pal.panelDim,
         size: 7,
         align: "center",
       });
-    } else {
-      text(ctx, "MOSAIC RESTORED!", W / 2, by + 8, {
-        color: pal.bannerAccent,
-        size: 13,
-        align: "center",
-      });
-      text(ctx, cfg.name, W / 2, by + 27, {
+      text(ctx, `SCORE ${cb.score}  ·  LIVES ${cb.lives}  ·  TIME ${Math.floor(cb.runTime)}s`, W / 2, by + 91, {
         color: pal.panelText,
         size: 8,
         align: "center",
       });
-      text(ctx, cfg.clearLines[0] || "", W / 2, by + 43, {
-        color: pal.panelDim,
-        size: 7,
-        align: "center",
-      });
-      text(ctx, cfg.clearLines[1] || "", W / 2, by + 54, {
-        color: pal.panelDim,
-        size: 7,
-        align: "center",
-      });
-      text(ctx, `+ ${clearBonusShown} CLEAR BONUS`, W / 2, by + 70, {
-        color: "#ffe066",
+      const cycLine = cb.maxCycle
+        ? "CYCLE 99 COMPLETE · THE PRISM CROWN ETERNAL"
+        : `CYCLE ${cb.cycle} COMPLETE · NEXT CYCLE ${cb.nextCycle}`;
+      text(ctx, cycLine, W / 2, by + 109, {
+        color: pal.bannerAccent,
         size: 9,
         align: "center",
       });
-      const nextCfg = LEVELS[level];
-      text(ctx, `NEXT: ${nextCfg ? nextCfg.name : ""}`, W / 2, by + 88, {
-        color: pal.bannerAccent,
-        size: 8,
-        align: "center",
-      });
-      text(ctx, "D-PAD: CONTINUE", W / 2, by + 106, {
+      text(
+        ctx,
+        cb.age >= cb.skipDelay ? "A / B: SKIP TO EPILOGUE" : "THE CROWN LIGHT GATHERS...",
+        W / 2,
+        by + 134,
+        {
+          color: pal.panelDim,
+          size: 7,
+          align: "center",
+        }
+      );
+      const barW = Math.round((bw - 24) * Math.max(0, cb.timer / cb.duration));
+      rect(ctx, bx + 12, by + 147, bw - 24, 3, pal.panelLine);
+      rect(ctx, bx + 12, by + 147, barW, 3, pal.bannerAccent);
+      return;
+    }
+    if (phase !== "clear") return;
+
+    const world = clearKind === "world";
+    const bx = 24;
+    const bw = W - 48;
+    const by = 42;
+    const bh = 140;
+    rect(ctx, 0, 0, W, H, "rgba(4,5,16,0.4)");
+    drawCardFrame(ctx, bx, by, bw, bh, pal.bannerEdge, "rgba(10,8,24,0.92)");
+    const title = world ? "WORLD 1 CLEAR!" : "MOSAIC RESTORED!";
+    text(ctx, title, W / 2, by + 7, {
+      color: pal.bannerAccent,
+      size: world ? 13 : 14,
+      align: "center",
+    });
+    text(ctx, `${cfg.world}-${cfg.stage} ${cfg.name}`, W / 2, by + 24, {
+      color: pal.panelText,
+      size: 8,
+      align: "center",
+    });
+    const lines = world ? WORLD1_CLEAR_LINES : [cfg.clearLines[0] || "", cfg.clearLines[1] || ""];
+    for (let i = 0; i < lines.length; i++) {
+      text(ctx, lines[i], W / 2, by + 39 + i * 10, {
         color: pal.panelDim,
         size: 7,
         align: "center",
       });
     }
+    text(
+      ctx,
+      `MATCH ${matched}/${total}  ·  MOVES ${movesLeft}  ·  +${clearBonusShown} BONUS`,
+      W / 2,
+      by + (world ? 74 : 64),
+      {
+        color: "#ffe066",
+        size: 7,
+        align: "center",
+      }
+    );
+    text(ctx, `SCORE ${score}${cycle > 1 ? `  ·  CYCLE ${cycle}` : ""}`, W / 2, by + (world ? 88 : 78), {
+      color: pal.panelText,
+      size: 8,
+      align: "center",
+    });
+    const nextCfg = LEVELS[Math.min(LEVELS_COUNT - 1, level)];
+    const nextLabel = nextCfg ? `${nextCfg.world}-${nextCfg.stage} ${nextCfg.name}` : "";
+    text(ctx, world ? `NEXT WORLD: 2-1 ${nextLabel.replace(/^2-1 /, "")}` : `NEXT: ${nextLabel}`, W / 2, by + (world ? 104 : 96), {
+      color: pal.bannerAccent,
+      size: 8,
+      align: "center",
+    });
+    text(
+      ctx,
+      clearAge >= CLEAR_SKIP_DELAY ? "A / B: SKIP" : "CLEAR CARD...",
+      W / 2,
+      by + 120,
+      {
+        color: pal.panelDim,
+        size: 7,
+        align: "center",
+      }
+    );
+    const barW = Math.round((bw - 24) * Math.max(0, clearTimer / Math.max(0.01, clearDuration)));
+    rect(ctx, bx + 12, by + 132, bw - 24, 3, pal.panelLine);
+    rect(ctx, bx + 12, by + 132, barW, 3, pal.bannerEdge);
   };
 
   const drawEndOverlay = (ctx) => {
@@ -1936,16 +2862,24 @@ export function createGame({ seed = 1 } = {}) {
           align: "center",
         });
       }
-      text(ctx, `FINAL SCORE ${score}`, W / 2, by + 78, {
+      text(ctx, `FINAL SCORE ${score}${cycle > 1 ? ` · CYCLE ${cycle}` : ""}`, W / 2, by + 78, {
         color: "#ffe066",
         size: 10,
         align: "center",
       });
-      text(ctx, "Hue's prism light returns to every floating tile.", W / 2, by + 102, {
-        color: pal.bannerAccent,
-        size: 7,
-        align: "center",
-      });
+      text(
+        ctx,
+        cycle >= 99
+          ? "All cycles mastered. Hue's prism light is eternal."
+          : `Cycle ${cycle} cleared · Cycle ${nextCycle(cycle)} awaits on retry.`,
+        W / 2,
+        by + 102,
+        {
+          color: pal.bannerAccent,
+          size: 7,
+          align: "center",
+        }
+      );
       text(ctx, "THANK YOU FOR PLAYING", W / 2, by + 118, {
         color: pal.panelDim,
         size: 7,
@@ -2029,6 +2963,7 @@ export function createGame({ seed = 1 } = {}) {
     drawNotice(ctx);
     drawIntroBanner(ctx);
     drawBanner(ctx);
+    drawHitBeat(ctx);
     if (state === "won" || state === "over") {
       drawEndOverlay(ctx);
     }
@@ -2195,65 +3130,211 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, Math.round(hx) + 12, Math.round(hyBase + hopArc) - 12, 3, 3, "#a5f7ec");
     }
 
+    const titleCycle = titleCycleNow();
+    if (titleCycle > 1) {
+      text(ctx, `CYCLE ${titleCycle}`, 10, 10, {
+        color: "#ffd166",
+        size: 8,
+        align: "left",
+      });
+    }
+
     // controls strip
-    rect(ctx, 40, 182, W - 80, 14, "rgba(8,6,24,0.8)");
-    rect(ctx, 40, 182, W - 80, 1, "#47539a");
-    rect(ctx, 40, 195, W - 80, 1, "#47539a");
-    text(ctx, "D-PAD: DIAGONAL HOPS    START: PAUSE", W / 2, 185, {
+    rect(ctx, 30, 178, W - 60, 14, "rgba(8,6,24,0.8)");
+    rect(ctx, 30, 178, W - 60, 1, "#47539a");
+    rect(ctx, 30, 191, W - 60, 1, "#47539a");
+    text(ctx, "D-PAD HOPS  B PIN  START PAUSE", W / 2, 181, {
       color: "#d8e0ff",
       size: 7,
       align: "center",
     });
 
-    // PRESS START prompt (A is hidden on the D-pad-only profile)
     const promptBlink = Math.floor(time * 2.4) % 2 === 0;
-    const promptShadow = promptBlink ? "#3b1550" : "#14524e";
-    text(ctx, "PRESS START", W / 2 + 2, 210 + 2, {
-      color: "#05040f",
-      size: 15,
-      align: "center",
-    });
-    text(ctx, "PRESS START", W / 2, 210, {
-      color: promptShadow,
-      size: 15,
-      align: "center",
-    });
-    text(ctx, "PRESS START", W / 2, 209, {
-      color: promptBlink ? "#ffe27a" : "#9ff5ea",
-      size: 15,
-      align: "center",
-    });
-
-    text(ctx, "D-PAD ONLY  ·  THREE MOSAICS  ·  ONE PRISM WARDEN", W / 2, 230, {
-      color: "#8f86c8",
-      size: 6,
-      align: "center",
-    });
+    if (titleCheckpoint) {
+      const cpCfg = LEVELS[Math.max(0, Math.min(LEVELS_COUNT - 1, titleCheckpoint.level - 1))];
+      const contSel = titleChoice === "continue";
+      rect(ctx, 16, 196, 140, 16, contSel ? "#2e244e" : "#101a30");
+      rect(ctx, 16, 196, 140, 1, contSel ? "#c4a8ff" : "#2e4a72");
+      rect(ctx, 16, 211, 140, 1, contSel ? "#c4a8ff" : "#2e4a72");
+      rect(ctx, 164, 196, 140, 16, !contSel ? "#2e244e" : "#101a30");
+      rect(ctx, 164, 196, 140, 1, !contSel ? "#c4a8ff" : "#2e4a72");
+      rect(ctx, 164, 211, 140, 1, !contSel ? "#c4a8ff" : "#2e4a72");
+      text(
+        ctx,
+        `CONTINUE ${cpCfg.world}-${cpCfg.stage}${titleCheckpoint.cycle > 1 ? ` C${titleCheckpoint.cycle}` : ""}`,
+        86,
+        200,
+        {
+          color: contSel ? "#e4dcff" : "#7f8fb8",
+          size: 8,
+          align: "center",
+        }
+      );
+      text(ctx, "NEW RUN", 234, 200, {
+        color: !contSel ? "#e4dcff" : "#7f8fb8",
+        size: 8,
+        align: "center",
+      });
+      text(ctx, "A / START CONFIRM  ·  D-PAD / B TOGGLE", W / 2, 216, {
+        color: promptBlink ? "#ffe9a6" : "#c4a8ff",
+        size: 7,
+        align: "center",
+      });
+      text(ctx, "SIX MOSAICS  ·  TWO WORLDS  ·  ENDLESS CYCLES", W / 2, 230, {
+        color: "#8f86c8",
+        size: 6,
+        align: "center",
+      });
+    } else {
+      text(ctx, "PRESS A / START", W / 2 + 2, 205 + 2, {
+        color: "#05040f",
+        size: 14,
+        align: "center",
+      });
+      text(ctx, "PRESS A / START", W / 2, 205, {
+        color: promptBlink ? "#3b1550" : "#14524e",
+        size: 14,
+        align: "center",
+      });
+      text(ctx, "PRESS A / START", W / 2, 204, {
+        color: promptBlink ? "#ffe27a" : "#9ff5ea",
+        size: 14,
+        align: "center",
+      });
+      text(ctx, "SIX MOSAICS  ·  TWO WORLDS  ·  ENDLESS CYCLES", W / 2, 228, {
+        color: "#8f86c8",
+        size: 6,
+        align: "center",
+      });
+    }
   };
 
-  const render = (ctx) => {
+  const render = (ctx, alpha) => {
+    void alpha;
     if (!ctx) return;
     if (state === "title") renderTitle(ctx);
     else renderWorld(ctx);
   };
 
-  const getState = () => ({
-    state,
-    score,
-    level,
-    levels: LEVELS_COUNT,
-    time: Math.floor(runTime),
-    label:
+  const titleCycleNow = () => {
+    if (titleCheckpoint && titleChoice === "continue") {
+      return normalizeCycle(titleCheckpoint.cycle, 1);
+    }
+    return 1;
+  };
+
+  const getState = () => {
+    const displayLevel =
       state === "title"
-        ? "PRESS START"
-        : state === "won"
-          ? "COMPLETE"
-          : state === "over"
-            ? "SCRAMBLED"
-            : `MOVES ${movesLeft}`,
-    message: state === "won" || state === "over" ? message : "",
+        ? titleCheckpoint && titleChoice === "continue"
+          ? titleCheckpoint.level
+          : 1
+        : level;
+    const dCfg = LEVELS[Math.max(0, Math.min(LEVELS_COUNT - 1, displayLevel - 1))] || LEVELS[0];
+    const shownCycle = state === "title" ? titleCycleNow() : normalizeCycle(cycle, 1);
+    let label;
+    if (state === "title") {
+      if (titleCheckpoint && titleChoice === "continue") {
+        label = `CONTINUE ${dCfg.world}-${dCfg.stage}`;
+      } else if (titleCheckpoint) {
+        label = "NEW RUN 1-1";
+      } else {
+        label = "PRESS A / START";
+      }
+    } else if (state === "won") {
+      label = "COMPLETE";
+    } else if (state === "over") {
+      label = "SCRAMBLED";
+    } else if (phase === "complete") {
+      label = "SKY SHINES WHOLE";
+    } else if (phase === "clear") {
+      label = clearKind === "world" ? "WORLD 1 CLEAR" : "STAGE CLEAR";
+    } else if (hitBeat) {
+      label = hitBeat.kind === "defeat" ? "LAST LIGHT" : "IMPACT";
+    } else {
+      label = `MOVES ${movesLeft}`;
+    }
+    return {
+      state,
+      score,
+      level: displayLevel,
+      levels: LEVELS_COUNT,
+      world: dCfg.world,
+      stage: dCfg.stage,
+      worldName: dCfg.worldName,
+      stageName: dCfg.stageName,
+      cycle: shownCycle,
+      lives: state === "title" && !(titleCheckpoint && titleChoice === "continue") ? START_LIVES : lives,
+      time: Math.floor(runTime),
+      label,
+      message: state === "won" || state === "over" ? message : "",
+    };
+  };
+
+  const getCheckpoint = () => {
+    if (state === "title") {
+      return titleCheckpoint ? { ...titleCheckpoint } : null;
+    }
+    if (state === "won") {
+      if (nextCycleCheckpoint) return { ...nextCycleCheckpoint };
+      return {
+        v: CHECKPOINT_VERSION,
+        seed: seedValue,
+        level: 1,
+        world: LEVELS[0].world,
+        stage: LEVELS[0].stage,
+        cycle: nextCycle(cycle),
+        score: 0,
+        lives: START_LIVES,
+      };
+    }
+    if (!stageCheckpoint) return null;
+    return { ...stageCheckpoint };
+  };
+
+  const getDebugState = () => ({
+    state,
+    phase,
+    level,
+    world: cfg.world,
+    stage: cfg.stage,
+    cycle,
+    tuning: {
+      enemyHpMul: tuning.enemyHpMul,
+      pressureMul: tuning.pressureMul,
+      bonusMul: tuning.bonusMul,
+      scoreMul: tuning.scoreMul,
+    },
+    score,
+    lives,
+    movesLeft,
+    matched,
+    total,
+    n,
+    colors: colors.slice(),
+    target: target.slice(),
+    player: { c: player.c, r: player.r },
+    hop: { active: hop.active, toC: hop.toC, toR: hop.toR, t: hop.t },
+    pinned: Array.from(pinned),
+    pinTokens,
+    hazards: Array.from(hazardSet),
+    pulses: pulseTiles.map((p) => ({ c: p.c, r: p.r, kind: p.kind, timer: p.timer, interval: p.interval })),
+    blotches: blotches.map((b) => ({ c: b.c, r: b.r, moveEvery: b.moveEvery })),
+    boss: boss
+      ? { c: boss.c, r: boss.r, hp: boss.hp, maxHp: boss.maxHp, alive: boss.alive, moveEvery: boss.moveEvery }
+      : null,
+    pickups: pickups.map((p) => ({ c: p.c, r: p.r, type: p.type })),
+    scramblePath: scramblePath.map((p) => ({ c: p.c, r: p.r })),
+    clearKind,
+    clearAge,
+    clearTimer,
+    clearDuration,
+    hitBeat: hitBeat ? { ...hitBeat, tile: hitBeat.tile ? { ...hitBeat.tile } : null } : null,
+    completeBeat: completeBeat ? { ...completeBeat } : null,
+    introTimer,
+    message,
   });
 
-  reset(seed);
-  return { reset, update, render, getState, startRun };
+  reset(seed, { checkpoint });
+  return { reset, startRun, update, render, getState, getCheckpoint, getDebugState };
 }

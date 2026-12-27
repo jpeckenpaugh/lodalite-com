@@ -1,28 +1,76 @@
-// LDL-016 Frontier Patrol — Wave 2 expansion
-// Ranger Vega answers distress beacons across the Cinder Frontier.
-// Three sectors: Dust Basin, Canyon Relay, and Night Ridge (Warden boss).
-// Controls: D-pad fly/aim, A fire, B flip.
+// LDL-016 Frontier Patrol — Wave 3 campaign slice
+// Ranger Vega answers distress beacons across two worlds:
+//   World 1 CINDER FRONTIER: Dust Basin (1-1), Canyon Relay (1-2), Night Ridge (1-3)
+//   World 2 AURORA RIFT: Glacier Gate (2-1), Whiteout Pass (2-2), Rime Citadel (2-3)
+// Controls: D-pad fly/aim, A fire, B flip, X boost (World 2 mastery verb).
+// Wave 3.1: Cycles 1-99 via progression.js; Wave 3.2 transition/story beats.
+// Pure module: no browser globals, timers, storage, or unseeded randomness;
+// START/Home owned by shell.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 import { drawPixelArt } from "../engine/draw.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+} from "../engine/progression.js";
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
 const WORLD_W = 640;
 const MAX_FUEL = 100;
-const TOTAL_LEVELS = 3;
+const TOTAL_LEVELS = 6;
+const START_LIVES = 3;
 const PAD_X = 60;
 const CEILING = 30;
 const SHIP_RADIUS = 7;
 const BOSS_HULL_SCORE = 1500;
 const BOSS_CORE_SCORE = 300;
+const RIVAL_SCORE = 900;
+const RIVAL_HIT_SCORE = 15;
+
+const INTRO_TIME = 2.0;
+const HIT_BEAT_TIME = 0.95;
+const DYING_BEAT_TIME = 1.75;
+const STAGE_CLEAR_TIME = 2.7;
+const WORLD_CLEAR_TIME = 3.1;
+const CAMPAIGN_CLEAR_TIME = 3.5;
+const STAGE_SKIP_DELAY = 0.4;
+const CAMPAIGN_SKIP_DELAY = 0.8;
+const BOOST_TIME = 0.4;
+const BOOST_COOLDOWN = 2.6;
+const BOOST_SPEED = 268;
+
+const WORLD_NAMES = {
+  1: "CINDER FRONTIER",
+  2: "AURORA RIFT",
+};
 
 const EFFECT_DURATIONS = {
   rapid: 13,
   shield: 20,
   double: 14,
+};
+
+const CAUSE_TEXT = {
+  "DRONE COLLISION": "A Cinder drone clipped the hull.",
+  "SAUCER COLLISION": "A saucer patrol rammed the ship.",
+  "BOMBER COLLISION": "A bomber crossed the flight path.",
+  "WISP COLLISION": "A rime wisp burst against the hull.",
+  "TURRET SHOT": "A ground turret found its mark.",
+  "SAUCER SHOT": "A saucer cannon shot landed.",
+  "BOMBER BOMB": "A bomber's charge went off too close.",
+  "LIGHTNING STRIKE": "Storm lightning struck the ship.",
+  "OBSTACLE IMPACT": "The ship clipped a rock formation.",
+  "BOSS RAM": "The boss slammed into the hull.",
+  "BOSS SHOT": "A boss cannon blast connected.",
+  "RIVAL SHOT": "The Rime Ace landed a shot.",
+  "RIVAL RAM": "The Rime Ace cut across the bow.",
+  "OUT OF FUEL": "The fuel tanks ran dry.",
+  "SHIP LOST": "The patrol ship went down.",
 };
 
 const PICKUP_COLORS = {
@@ -61,9 +109,14 @@ const TITLE_BADGE_PALETTE = {
 
 const LEVELS = [
   {
+    id: "1-1",
+    level: 1,
+    world: 1,
+    stage: 1,
+    worldName: "CINDER FRONTIER",
     name: "DUST BASIN",
     short: "DUST",
-    sector: "SECTOR 1 / 3",
+    sector: "WORLD 1  STAGE 1 / 3",
     tagline: "DUNE SURVEY CORRIDOR",
     intro: [
       "Three survey teams are stranded in the dunes.",
@@ -103,9 +156,14 @@ const LEVELS = [
     },
   },
   {
+    id: "1-2",
+    level: 2,
+    world: 1,
+    stage: 2,
+    worldName: "CINDER FRONTIER",
     name: "CANYON RELAY",
     short: "CANYON",
-    sector: "SECTOR 2 / 3",
+    sector: "WORLD 1  STAGE 2 / 3",
     tagline: "RELAY CANYON",
     intro: [
       "Turrets and bombers guard the relay canyon.",
@@ -157,10 +215,19 @@ const LEVELS = [
     },
   },
   {
+    id: "1-3",
+    level: 3,
+    world: 1,
+    stage: 3,
+    worldName: "CINDER FRONTIER",
     name: "NIGHT RIDGE",
     short: "NIGHT",
-    sector: "SECTOR 3 / 3",
+    sector: "WORLD 1  STAGE 3 / 3",
     tagline: "STORM RIDGE  //  WARDEN MOTHERSHIP",
+    bossName: "WARDEN",
+    bossHp: 100,
+    bossWeakHp: 15,
+    bossTheme: "warden",
     intro: [
       "The Warden mothership hunts the storm ridge.",
       "Rescue four explorers, break its glowing cores, and get clear.",
@@ -202,7 +269,203 @@ const LEVELS = [
       rockHi: "#7f86cc",
     },
   },
+  {
+    id: "2-1",
+    level: 4,
+    world: 2,
+    stage: 1,
+    worldName: "AURORA RIFT",
+    name: "GLACIER GATE",
+    short: "GLACIER",
+    sector: "WORLD 2  STAGE 1 / 3",
+    tagline: "AURORA RIFT  //  BOOST TRAINING RUN",
+    intro: [
+      "Aurora Rift ahead: ice storms and Rime patrols.",
+      "New thrusters online. Tap X to BOOST.",
+    ],
+    theme: "frost",
+    sky: ["#071426", "#0d2438", "#143a4c", "#1f5a66", "#4a8c8a", "#b8e6dc"],
+    accent: "#8ff2ff",
+    banner: "#ffe27a",
+    fuelRate: 1.5,
+    explorers: [152, 322, 486],
+    boss: false,
+    rival: false,
+    storm: false,
+    startingStorm: 0,
+    tutorialBoost: true,
+    enemies: [
+      { kind: "drone", x: 240, baseY: 70, speed: 48, phase: 0.3 },
+      { kind: "drone", x: 430, baseY: 92, speed: 54, phase: 1.9 },
+      { kind: "saucer", x: 330, baseY: 60, speed: 44, phase: 0.8 },
+      { kind: "wisp", x: 555, baseY: 78, speed: 58, phase: 2.6 },
+    ],
+    pickups: [
+      { type: "rapid", x: 116, height: 62 },
+      { type: "fuel", x: 264, height: 68 },
+      { type: "shield", x: 402, height: 60 },
+      { type: "double", x: 566, height: 58 },
+    ],
+    dropPool: ["fuel", "rapid", "shield", "double"],
+    obstacles: [
+      { kind: "spire", x: 110, w: 22, h: 68 },
+      { kind: "spire", x: 390, w: 24, h: 74 },
+      { kind: "hang", x: 250, w: 34, top: 26, h: 38 },
+      { kind: "hang", x: 520, w: 32, top: 26, h: 36 },
+    ],
+    ground: {
+      base: "#2a4a5e",
+      crust: "#9fd8e8",
+      hi: "#e8fbff",
+      mid: "#4a7388",
+      deep: "#152c3c",
+      strataA: "#3a6076",
+      strataB: "#6a9fb2",
+      rock: "#31566a",
+      rockHi: "#c9f4ff",
+    },
+  },
+  {
+    id: "2-2",
+    level: 5,
+    world: 2,
+    stage: 2,
+    worldName: "AURORA RIFT",
+    name: "WHITEOUT PASS",
+    short: "WHITEOUT",
+    sector: "WORLD 2  STAGE 2 / 3",
+    tagline: "WHITEOUT PASS  //  RIME ACE VARGA",
+    intro: [
+      "Varga the Rime Ace patrols Whiteout Pass.",
+      "Rescue the crews and break the ace's interceptor.",
+    ],
+    theme: "whiteout",
+    sky: ["#0a1420", "#152a3a", "#254458", "#3e6478", "#7a9a9e", "#d8ece4"],
+    accent: "#ffd166",
+    banner: "#ff8fa3",
+    fuelRate: 1.65,
+    explorers: [168, 336, 506],
+    boss: false,
+    rival: true,
+    rivalName: "RIME ACE",
+    rivalHp: 56,
+    rivalSpeed: 46,
+    rivalFire: 1.75,
+    storm: false,
+    startingStorm: 0,
+    enemies: [
+      { kind: "drone", x: 230, baseY: 64, speed: 52, phase: 0.4 },
+      { kind: "drone", x: 470, baseY: 88, speed: 58, phase: 2.2 },
+      { kind: "turret", x: 128 },
+      { kind: "turret", x: 392 },
+      { kind: "bomber", x: 290, baseY: 54, speed: 60, phase: 1.1 },
+      { kind: "wisp", x: 572, baseY: 72, speed: 60, phase: 2.9 },
+      { kind: "saucer", x: 420, baseY: 94, speed: 46, phase: 0.9 },
+    ],
+    pickups: [
+      { type: "rapid", x: 122, height: 70 },
+      { type: "fuel", x: 272, height: 74 },
+      { type: "repair", x: 372, height: 66 },
+      { type: "shield", x: 448, height: 62 },
+      { type: "double", x: 580, height: 58 },
+    ],
+    dropPool: ["fuel", "rapid", "shield", "double", "repair"],
+    obstacles: [
+      { kind: "spire", x: 96, w: 22, h: 74 },
+      { kind: "spire", x: 250, w: 22, h: 80 },
+      { kind: "spire", x: 430, w: 24, h: 78 },
+      { kind: "spire", x: 560, w: 22, h: 72 },
+      { kind: "hang", x: 182, w: 34, top: 26, h: 40 },
+      { kind: "hang", x: 350, w: 36, top: 26, h: 44 },
+      { kind: "hang", x: 500, w: 32, top: 26, h: 40 },
+    ],
+    ground: {
+      base: "#3a4c5c",
+      crust: "#b8d8e4",
+      hi: "#f0fcff",
+      mid: "#5c7688",
+      deep: "#1c2a36",
+      strataA: "#4a6274",
+      strataB: "#7fa0b0",
+      rock: "#3c5668",
+      rockHi: "#d8f4ff",
+    },
+  },
+  {
+    id: "2-3",
+    level: 6,
+    world: 2,
+    stage: 3,
+    worldName: "AURORA RIFT",
+    name: "RIME CITADEL",
+    short: "CITADEL",
+    sector: "WORLD 2  STAGE 3 / 3",
+    tagline: "RIME CITADEL  //  LEVIATHAN RELIC",
+    intro: [
+      "The Rime Leviathan guards the frozen citadel.",
+      "Rescue four crews, break its core pods, and end the storm.",
+    ],
+    theme: "citadel",
+    sky: ["#08101c", "#0e1c2c", "#172e42", "#234a60", "#3a7080", "#8ac8c8"],
+    accent: "#8ff2ff",
+    banner: "#ffe27a",
+    fuelRate: 1.75,
+    explorers: [142, 292, 434, 562],
+    boss: true,
+    bossName: "LEVIATHAN",
+    bossHp: 120,
+    bossWeakHp: 18,
+    bossTheme: "rime",
+    rival: false,
+    storm: true,
+    startingStorm: 4.0,
+    enemies: [
+      { kind: "drone", x: 220, baseY: 60, speed: 54, phase: 0.5 },
+      { kind: "saucer", x: 310, baseY: 80, speed: 46, phase: 1.0 },
+      { kind: "wisp", x: 480, baseY: 68, speed: 60, phase: 2.1 },
+      { kind: "bomber", x: 380, baseY: 54, speed: 64, phase: 0.2 },
+      { kind: "turret", x: 540 },
+    ],
+    pickups: [
+      { type: "rapid", x: 102, height: 64 },
+      { type: "fuel", x: 238, height: 74 },
+      { type: "shield", x: 340, height: 62 },
+      { type: "repair", x: 478, height: 66 },
+      { type: "double", x: 594, height: 58 },
+    ],
+    dropPool: ["fuel", "rapid", "shield", "double", "repair"],
+    obstacles: [],
+    ground: {
+      base: "#1c3244",
+      crust: "#6aa8bc",
+      hi: "#c9f4ff",
+      mid: "#2f5568",
+      deep: "#0e1c28",
+      strataA: "#28485a",
+      strataB: "#4a7e92",
+      rock: "#234254",
+      rockHi: "#9fe0ee",
+    },
+  },
 ];
+
+const CLEAR_STORIES = {
+  "1-1": "Dust Basin teams recovered. The pad beacons burn steady.",
+  "1-2": "Canyon Relay secured. Four crews are clear of the arches.",
+  "1-3": "The Warden breaks. A cold aurora flares beyond Night Ridge.",
+  "2-1": "Glacier Gate swept. The new boost thrusters hold the line.",
+  "2-2": "Varga's Rime Ace breaks off. The crews clear Whiteout Pass.",
+};
+
+const WORLD1_STORY =
+  "The Warden breaks apart over Night Ridge and Ranger Vega brings the last " +
+  "team home. Dawn breaks on the Cinder Frontier, but a frozen aurora signal " +
+  "calls from beyond the ridge. World 2: AURORA RIFT awaits.";
+
+const CAMPAIGN_STORY =
+  "The Rime Leviathan falls and the Aurora Rift opens. Ranger Vega lights " +
+  "the frontier beacon as both worlds breathe free, yet the signal repeats " +
+  "stronger on the next cycle.";
 
 function wrapX(x) {
   return ((x % WORLD_W) + WORLD_W) % WORLD_W;
@@ -226,7 +489,43 @@ function groundYAt(levelNum, x) {
   if (levelNum === 3) {
     return Math.round(194 + 13 * Math.sin(wx * 0.024 + 2.1) + 7 * Math.sin(wx * 0.068 + 0.3));
   }
+  if (levelNum === 4) {
+    return Math.round(197 + 9 * Math.sin(wx * 0.018 + 1.4) + 5 * Math.sin(wx * 0.052 + 0.6));
+  }
+  if (levelNum === 5) {
+    return Math.round(195 + 12 * Math.sin(wx * 0.022 + 0.7) + 6 * Math.sin(wx * 0.06 + 2.4));
+  }
+  if (levelNum === 6) {
+    return Math.round(194 + 10 * Math.sin(wx * 0.026 + 3.0) + 6 * Math.sin(wx * 0.071 + 1.2));
+  }
   return Math.round(198 + 8 * Math.sin(wx * 0.016) + 5 * Math.sin(wx * 0.043 + 1.1));
+}
+
+function fmtMul(n) {
+  return Number.isInteger(n) ? String(n) : Number(n).toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+function mix32(n) {
+  let x = (Number(n) || 0) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x7feb352d) >>> 0;
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b) >>> 0;
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
+function wrapLines(str, maxChars = 44) {
+  const words = String(str || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = "";
+  for (const w of words) {
+    if (!line) line = w;
+    else if ((line + " " + w).length <= maxChars) line += " " + w;
+    else {
+      lines.push(line);
+      line = w;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
 }
 
 function box(ctx, x, y, w, h, color) {
@@ -256,37 +555,37 @@ function drawPixelDisc(ctx, cx, cy, radius, color, innerColor = null) {
   }
 }
 
-function endingLines(bossDown) {
-  if (bossDown) {
-    return [
-      "The Warden breaks apart over Night Ridge.",
-      "Ranger Vega brings the last team home as dawn",
-      "breaks across the Cinder Frontier.",
-    ];
-  }
-  return [
-    "Ranger Vega brings the last team home through the storm.",
-    "The Warden retreats into the dark, and the Cinder",
-    "Frontier beacons burn bright again.",
-  ];
-}
-
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   const s = {
     rng: createRng(seed),
     seed,
+    cycle: 1,
+    tuning: cycleTuning(1),
     mode: "title",
+    phase: "title",
     message: "",
     time: 0,
     titleTime: 0,
     runTime: 0,
     score: 0,
-    lives: 3,
+    lives: START_LIVES,
     fuel: MAX_FUEL,
     level: 1,
     rescued: 0,
     carried: -1,
-    ship: { x: PAD_X, y: 120, vx: 0, vy: 0, facing: 1, invuln: 0, fireCd: 0, flipLock: 0, thrust: 0 },
+    ship: {
+      x: PAD_X,
+      y: 120,
+      vx: 0,
+      vy: 0,
+      facing: 1,
+      invuln: 0,
+      fireCd: 0,
+      flipLock: 0,
+      thrust: 0,
+      boostCd: 0,
+      boostTimer: 0,
+    },
     effects: { rapid: 0, shield: 0, double: 0 },
     explorers: [],
     enemies: [],
@@ -296,27 +595,38 @@ export function createGame({ seed = 1 } = {}) {
     particles: [],
     obstacles: [],
     boss: null,
+    rival: null,
+    rivalDead: false,
     bossKilled: false,
     introTimer: 0,
-    clearTimer: 0,
-    clearInfo: null,
+    beat: null,
+    beatCounter: 0,
     flash: 0,
     flashText: "",
     stormTimer: 0,
     lightning: null,
+    tutorialTimer: 0,
+    tutorialDone: false,
+    boostedOnce: false,
+    restoredCheckpoint: null,
+    stageCheckpoint: null,
+    pendingNextCheckpoint: null,
+    titleMenuSel: "new",
   };
 
   function createShip() {
     return {
       x: PAD_X,
-      y: groundYAt(1, PAD_X) - 62,
+      y: groundYAt(s.level, PAD_X) - 62,
       vx: 0,
       vy: 0,
       facing: 1,
-      invuln: 1.4,
+      invuln: 1.6,
       fireCd: 0,
       flipLock: 0,
       thrust: 0,
+      boostCd: 0,
+      boostTimer: 0,
     };
   }
 
@@ -325,14 +635,14 @@ export function createGame({ seed = 1 } = {}) {
     s.flash = t;
   }
 
-  function addScore(points) {
+  function addScore(points, bonusScale = 1) {
     const mult = s.effects.double > 0 ? 2 : 1;
-    const gained = Math.round(points * mult);
+    const gained = Math.round(points * mult * bonusScale * s.tuning.scoreMul);
     s.score += gained;
     return gained;
   }
 
-  function burst(x, y, color, count = 8, speed = 70) {
+  function burst(x, y, color, count = 8, speed = 70, lifeSpan = 0.7) {
     for (let i = 0; i < count; i++) {
       const a = s.rng.next() * Math.PI * 2;
       const v = speed * (0.35 + s.rng.next() * 0.75);
@@ -342,9 +652,27 @@ export function createGame({ seed = 1 } = {}) {
         vx: Math.cos(a) * v,
         vy: Math.sin(a) * v,
         life: 0.35 + s.rng.next() * 0.35,
-        maxLife: 0.7,
+        maxLife: lifeSpan,
         color,
         size: s.rng.next() < 0.35 ? 2 : 1,
+      });
+    }
+  }
+
+  function shards(x, y, count = 16, speed = 110) {
+    const cols = ["#ffe27a", "#ff8a5c", "#d9e6f2", "#7c95ab", "#49c6e5", "#ff5a4d"];
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + 0.37 * s.rng.next();
+      const sp = speed * (0.45 + s.rng.next() * 0.8);
+      s.particles.push({
+        x: wrapX(x),
+        y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 18,
+        life: 0.55 + s.rng.next() * 0.35,
+        maxLife: 0.95,
+        color: cols[i % cols.length],
+        size: i % 3 === 0 ? 3 : 2,
       });
     }
   }
@@ -361,7 +689,8 @@ export function createGame({ seed = 1 } = {}) {
 
   function createEnemy(spec, idx = 0) {
     const kind = spec.kind;
-    const hp = kind === "drone" ? 1 : 2;
+    const baseHp = kind === "drone" || kind === "wisp" ? 1 : 2;
+    const hp = Math.max(1, Math.round(baseHp * s.tuning.enemyHpMul));
     const base = {
       kind,
       x: wrapX(spec.x ?? 300),
@@ -375,39 +704,67 @@ export function createGame({ seed = 1 } = {}) {
       alive: true,
       respawn: 0,
       hitFlash: 0,
-      fireCd: 1.2 + (idx % 3) * 0.35,
-      dropCd: 1.4 + (idx % 2) * 0.4,
+      fireCd: (1.2 + (idx % 3) * 0.35) / s.tuning.pressureMul,
+      dropCd: (1.4 + (idx % 2) * 0.4) / s.tuning.pressureMul,
     };
     if (kind === "turret") {
       base.x = wrapX(spec.x);
       base.dir = -1;
       base.speed = 0;
-      base.fireCd = 1.4 + (idx % 2) * 0.5;
+      base.fireCd = (1.4 + (idx % 2) * 0.5) / s.tuning.pressureMul;
     }
     return base;
   }
 
-  function createBoss() {
+  function createBoss(cfg) {
+    const hp = Math.max(1, Math.round((cfg.bossHp || 100) * s.tuning.enemyHpMul));
+    const whp = Math.max(1, Math.round((cfg.bossWeakHp || 15) * s.tuning.enemyHpMul));
     return {
       x: 430,
       y: 72,
       dir: 1,
-      hp: 100,
-      maxHp: 100,
+      name: cfg.bossName || "WARDEN",
+      theme: cfg.bossTheme || "warden",
+      hp,
+      maxHp: hp,
       dead: false,
       hitFlash: 0,
-      fireCd: 1.3,
-      spawnCd: 5.5,
+      fireCd: 1.3 / s.tuning.pressureMul,
+      spawnCd: 5.5 / s.tuning.pressureMul,
       weak: [
-        { dx: -21, dy: 3, hp: 15, maxHp: 15, alive: true, flash: 0 },
-        { dx: 21, dy: 3, hp: 15, maxHp: 15, alive: true, flash: 0 },
+        { dx: -21, dy: 3, hp: whp, maxHp: whp, alive: true, flash: 0 },
+        { dx: 21, dy: 3, hp: whp, maxHp: whp, alive: true, flash: 0 },
       ],
     };
   }
 
+  function createRival(cfg) {
+    const hp = Math.max(1, Math.round((cfg.rivalHp || 56) * s.tuning.enemyHpMul));
+    return {
+      kind: "rival",
+      name: cfg.rivalName || "RIME ACE",
+      x: 420,
+      y: 70,
+      baseY: 70,
+      dir: 1,
+      speed: cfg.rivalSpeed || 46,
+      phase: 0.4,
+      hp,
+      maxHp: hp,
+      hitFlash: 0,
+      fireCd: 1.1 / s.tuning.pressureMul,
+      alive: true,
+    };
+  }
+
   function setupLevel(levelNum, showIntro) {
-    s.level = levelNum;
-    const cfg = LEVELS[levelNum - 1];
+    const clampedLevel = Math.max(1, Math.min(TOTAL_LEVELS, levelNum | 0));
+    s.level = clampedLevel;
+    const cfg = LEVELS[clampedLevel - 1];
+    const stageSeed =
+      mix32((Number(s.seed) || 0) ^ Math.imul(cfg.world, 0x9e3779b9) ^ cfg.stage) || 1;
+    s.rng = createRng(mixCycleSeed(stageSeed, s.cycle));
+    s.tuning = cycleTuning(s.cycle);
     s.ship = createShip();
     s.ship.invuln = 1.6;
     s.explorers = cfg.explorers.map((x, i) => ({
@@ -427,11 +784,11 @@ export function createGame({ seed = 1 } = {}) {
       if (o.kind === "hang") {
         return { kind: "hang", x: o.x, w: o.w, top: o.top, h: o.h };
       }
-      const gy = groundYAt(levelNum, o.x);
+      const gy = groundYAt(s.level, o.x);
       return { kind: "spire", x: o.x, w: o.w, top: gy - o.h, h: o.h };
     });
     s.pickups = cfg.pickups.map((p, idx) => {
-      const baseY = groundYAt(levelNum, p.x) - p.height;
+      const baseY = groundYAt(s.level, p.x) - p.height;
       return {
         type: p.type,
         x: p.x,
@@ -442,87 +799,175 @@ export function createGame({ seed = 1 } = {}) {
         taken: false,
       };
     });
-    s.boss = cfg.boss ? createBoss() : null;
+    s.boss = cfg.boss ? createBoss(cfg) : null;
+    s.rival = cfg.rival ? createRival(cfg) : null;
+    s.rivalDead = false;
     s.bossKilled = false;
-    s.introTimer = showIntro ? 1.9 : 0;
-    s.clearTimer = 0;
-    s.clearInfo = null;
+    s.introTimer = showIntro ? INTRO_TIME : 0;
+    s.beat = null;
+    s.phase = showIntro ? "intro" : "play";
     s.flash = 0;
     s.flashText = "";
     s.stormTimer = cfg.startingStorm;
     s.lightning = null;
+    s.tutorialTimer = cfg.tutorialBoost ? 14 : 0;
+    s.tutorialDone = !cfg.tutorialBoost;
+    s.boostedOnce = false;
+    s.pendingNextCheckpoint = null;
+    s.stageCheckpoint = {
+      v: 1,
+      seed: Number(s.seed) || 1,
+      level: s.level,
+      world: cfg.world,
+      stage: cfg.stage,
+      cycle: s.cycle,
+      score: Math.floor(s.score),
+      lives: Math.max(1, Math.min(START_LIVES, s.lives | 0)),
+    };
   }
 
-  function reset(newSeed = 1, options = {}) {
-    s.seed = newSeed;
-    s.rng = createRng(newSeed);
-    s.mode = "title";
+  function resetRunBasics() {
     s.message = "";
     s.time = 0;
-    s.titleTime = 0;
     s.runTime = 0;
     s.score = 0;
-    s.lives = 3;
+    s.lives = START_LIVES;
     s.fuel = MAX_FUEL;
-    s.level = 1;
     s.rescued = 0;
     s.carried = -1;
     s.bossKilled = false;
-    setupLevel(1, false);
-    s.score = 0;
-    s.lives = 3;
-    s.message = "";
-    if (options && options.skipTitle === true) {
-      s.mode = "playing";
-      s.introTimer = 0;
-    } else {
-      s.mode = "title";
-      s.introTimer = 0;
-    }
-  }
-
-  function startRun() {
-    s.rng = createRng(s.seed);
-    s.mode = "playing";
-    s.message = "";
-    s.time = 0;
-    s.runTime = 0;
-    s.score = 0;
-    s.lives = 3;
-    s.bossKilled = false;
-    setupLevel(1, true);
-    s.mode = "playing";
+    s.rivalDead = false;
+    s.beat = null;
+    s.pendingNextCheckpoint = null;
+    s.stageCheckpoint = null;
     s.flash = 0;
     s.flashText = "";
   }
 
-  function gameOver(msg) {
-    if (s.mode !== "playing") return;
+  function validateCheckpoint(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.v !== 1) return null;
+    const levelN = Number(raw.level);
+    if (!Number.isInteger(levelN) || levelN < 1 || levelN > TOTAL_LEVELS) return null;
+    const def = LEVELS[levelN - 1];
+    if (!def) return null;
+    if (Number(raw.world) !== def.world || Number(raw.stage) !== def.stage) return null;
+    const seedN = Number(raw.seed);
+    if (!Number.isFinite(seedN)) return null;
+    const scoreN = Number(raw.score);
+    if (!Number.isFinite(scoreN) || scoreN < 0 || scoreN > 99999999) return null;
+    const livesN = Number(raw.lives);
+    if (!Number.isInteger(livesN) || livesN < 1 || livesN > START_LIVES) return null;
+    const cycleN = normalizeCycle(raw.cycle);
+    return {
+      v: 1,
+      seed: seedN,
+      level: levelN,
+      world: def.world,
+      stage: def.stage,
+      cycle: cycleN,
+      score: Math.floor(scoreN),
+      lives: livesN,
+    };
+  }
+
+  function applyCheckpoint(cp) {
+    s.seed = cp.seed;
+    s.cycle = normalizeCycle(cp.cycle);
+    s.tuning = cycleTuning(s.cycle);
+    resetRunBasics();
+    s.score = cp.score;
+    s.lives = cp.lives;
+    s.mode = "playing";
+    s.restoredCheckpoint = null;
+    s.titleMenuSel = "new";
+    setupLevel(cp.level, true);
+  }
+
+  function beginNewRun() {
+    s.cycle = 1;
+    s.tuning = cycleTuning(1);
+    s.restoredCheckpoint = null;
+    s.titleMenuSel = "new";
+    resetRunBasics();
+    s.mode = "playing";
+    setupLevel(1, true);
+  }
+
+  function reset(newSeed = 1, options = {}) {
+    const opts = options || {};
+    const cp = validateCheckpoint(opts.checkpoint);
+    s.seed = newSeed;
+    s.cycle = cp ? cp.cycle : 1;
+    s.tuning = cycleTuning(s.cycle);
+    s.titleTime = 0;
+    s.time = 0;
+    resetRunBasics();
+    s.mode = "title";
+    s.phase = "title";
+    s.level = cp ? cp.level : 1;
+    s.restoredCheckpoint = cp;
+    s.titleMenuSel = cp ? "continue" : "new";
+    s.rng = createRng(mixCycleSeed(mix32((Number(newSeed) || 0) ^ 0x5bd1e995) || 1, s.cycle));
+    if (opts.skipTitle === true) {
+      if (cp) applyCheckpoint(cp);
+      else beginNewRun();
+    }
+  }
+
+  function startRun() {
+    if (s.restoredCheckpoint && s.titleMenuSel === "continue") {
+      applyCheckpoint({ ...s.restoredCheckpoint });
+      return;
+    }
+    beginNewRun();
+  }
+
+  function startBeat(kind, total, extra = {}) {
+    s.beatCounter += 1;
+    s.phase = kind;
+    s.beat = {
+      kind,
+      timer: total,
+      total,
+      elapsed: 0,
+      id: s.beatCounter,
+      ...extra,
+    };
+  }
+
+  function finishOver() {
     s.mode = "over";
-    s.message = msg;
+    s.phase = "over";
+    if (s.beat) s.beat.timer = 0;
   }
 
-  function win() {
-    if (s.mode !== "playing") return;
+  function finishCampaign() {
     s.mode = "won";
-    s.clearTimer = 0;
-    s.clearInfo = null;
-    s.message = endingLines(s.boss ? s.bossKilled : true).join(" ");
+    s.phase = "won";
+    s.stageCheckpoint = null;
+    const next = nextCycle(s.cycle);
+    s.message =
+      `${CAMPAIGN_STORY} Final score ${Math.floor(s.score)}. ` +
+      `Cycle ${s.cycle} complete. Next: Cycle ${next}.`;
   }
 
-  function damagePlayer() {
-    if (s.mode !== "playing" || s.ship.invuln > 0 || s.introTimer > 0 || s.clearTimer > 0) return;
+  function damagePlayer(source = "SHIP LOST") {
+    if (s.mode !== "playing" || s.phase !== "play") return false;
     const ship = s.ship;
+    if (ship.invuln > 0 || ship.boostTimer > 0) return false;
+    const cause = CAUSE_TEXT[source] ? source : "SHIP LOST";
     if (s.effects.shield > 0) {
       s.effects.shield = 0;
       ship.invuln = 1.35;
       burst(ship.x, ship.y, "#6bd5ff", 16, 95);
       burst(ship.x, ship.y, "#ffffff", 8, 65);
       setFlash("SHIELD ABSORBED", 0.9);
-      return;
+      return false;
     }
     burst(ship.x, ship.y, "#ffb347", 14, 105);
     burst(ship.x, ship.y, "#ff5a4d", 8, 80);
+    shards(ship.x, ship.y, 12, 90);
     if (s.carried >= 0) {
       const ex = s.explorers[s.carried];
       if (ex) ex.state = "waiting";
@@ -530,6 +975,43 @@ export function createGame({ seed = 1 } = {}) {
     }
     s.lives -= 1;
     s.score = Math.max(0, s.score - 25);
+    ship.vx = 0;
+    ship.vy = 0;
+    ship.facing = 1;
+    ship.fireCd = 0;
+    ship.flipLock = 0;
+    ship.thrust = 0;
+    ship.boostTimer = 0;
+    ship.boostCd = 0;
+    s.flash = 0;
+    s.flashText = "";
+    s.enemyBullets = [];
+    if (s.lives <= 0) {
+      s.lives = 0;
+      const line = CAUSE_TEXT[cause] || CAUSE_TEXT["SHIP LOST"];
+      s.message = `SHIP LOST - ${source === "OUT OF FUEL" ? "Out of fuel" : line}`;
+      burst(ship.x, ship.y, "#ffffff", 12, 125);
+      shards(ship.x, ship.y, 18, 130);
+      startBeat("dying", DYING_BEAT_TIME, {
+        cause,
+        lives: 0,
+        x: ship.x,
+        y: ship.y,
+        message: s.message,
+      });
+    } else {
+      startBeat("hit", HIT_BEAT_TIME, {
+        cause,
+        lives: s.lives,
+        x: ship.x,
+        y: ship.y,
+      });
+    }
+    return true;
+  }
+
+  function respawnShip() {
+    const ship = s.ship;
     ship.x = PAD_X;
     ship.y = groundYAt(s.level, PAD_X) - 62;
     ship.vx = 0;
@@ -538,30 +1020,63 @@ export function createGame({ seed = 1 } = {}) {
     ship.invuln = 2.1;
     ship.fireCd = 0.2;
     ship.flipLock = 0;
-    setFlash("SHIP HIT!", 1.2);
-    if (s.lives <= 0) {
-      s.lives = 0;
-      gameOver("SHIP LOST");
-    }
+    ship.boostTimer = 0;
+    s.fuel = Math.max(s.fuel, 60);
+    s.enemyBullets = [];
+    s.beat = null;
+    s.phase = "play";
+    setFlash(`RESPAWN - ${s.lives} ${s.lives === 1 ? "LIFE" : "LIVES"} LEFT`, 1.1);
+  }
+
+  function stageObjectivesDone() {
+    if (s.carried >= 0) return false;
+    if (s.rescued < s.explorers.length) return false;
+    const cfg = LEVELS[s.level - 1];
+    if (cfg.rival && !s.rivalDead) return false;
+    if (cfg.id === "2-3" && !s.bossKilled) return false;
+    return true;
   }
 
   function finishLevel() {
-    const clearBonus = 500 * s.level;
-    addScore(clearBonus);
-    if (s.level >= TOTAL_LEVELS) {
-      addScore(Math.floor(Math.max(0, s.fuel)) * 5);
-      win();
-      return;
-    }
+    if (s.mode !== "playing" || s.phase !== "play") return;
     const cfg = LEVELS[s.level - 1];
-    s.clearTimer = 2.2;
-    s.clearInfo = {
-      name: cfg.name,
-      bonus: clearBonus,
-      nextName: LEVELS[s.level].name,
-    };
+    const clearBonus = Math.round(500 * s.level * s.tuning.bonusMul);
+    const gained = addScore(clearBonus);
     s.flash = 0;
     s.flashText = "";
+    s.enemyBullets = [];
+    s.bullets = [];
+    if (cfg.id === "2-3") {
+      const fuelBonus = addScore(Math.floor(Math.max(0, s.fuel)) * 5, s.tuning.bonusMul);
+      s.stageCheckpoint = null;
+      s.pendingNextCheckpoint = {
+        v: 1,
+        seed: Number(s.seed) || 1,
+        level: 1,
+        world: 1,
+        stage: 1,
+        cycle: nextCycle(s.cycle),
+        score: 0,
+        lives: START_LIVES,
+      };
+      startBeat("campaignclear", CAMPAIGN_CLEAR_TIME, {
+        bonus: gained + fuelBonus,
+        nextCycleValue: nextCycle(s.cycle),
+      });
+      return;
+    }
+    if (cfg.stage === 3) {
+      startBeat("worldclear", WORLD_CLEAR_TIME, {
+        bonus: gained,
+        worldName: cfg.worldName,
+        nextName: LEVELS[s.level].name,
+      });
+    } else {
+      startBeat("clear", STAGE_CLEAR_TIME, {
+        bonus: gained,
+        nextName: LEVELS[s.level].name,
+      });
+    }
   }
 
   function obstacleAt(x, y, pad = 0) {
@@ -601,17 +1116,29 @@ export function createGame({ seed = 1 } = {}) {
     if (e.kind === "turret") {
       e.respawn = 0;
     } else {
-      e.respawn = 5.6 + s.rng.next() * 2.4;
+      e.respawn = (5.6 + s.rng.next() * 2.4) / s.tuning.pressureMul;
     }
-    const points = e.kind === "drone" ? 150 : e.kind === "saucer" ? 250 : e.kind === "bomber" ? 220 : 200;
-    const gained = addScore(points);
+    const points =
+      e.kind === "drone" ? 150 :
+      e.kind === "saucer" ? 250 :
+      e.kind === "bomber" ? 220 :
+      e.kind === "wisp" ? 200 : 200;
+    const gained = addScore(points, s.tuning.bonusMul);
     const eY = e.kind === "turret" ? groundYAt(s.level, e.x) - 12 : e.y;
-    const color = e.kind === "turret" ? "#ffb56a" : e.kind === "saucer" ? "#9fd4ff" : e.kind === "bomber" ? "#ff8a5a" : "#d94c7a";
+    const color =
+      e.kind === "turret" ? "#ffb56a" :
+      e.kind === "saucer" ? "#9fd4ff" :
+      e.kind === "bomber" ? "#ff8a5a" :
+      e.kind === "wisp" ? "#b8f6ff" : "#d94c7a";
     burst(e.x, eY, color, 10, 95);
     burst(e.x, eY, "#ffdd55", 6, 70);
-    const label = e.kind === "saucer" ? "SAUCER DOWN" : e.kind === "bomber" ? "BOMBER DOWN" : e.kind === "turret" ? "TURRET DOWN" : "DRONE DOWN";
+    const label =
+      e.kind === "saucer" ? "SAUCER DOWN" :
+      e.kind === "bomber" ? "BOMBER DOWN" :
+      e.kind === "turret" ? "TURRET DOWN" :
+      e.kind === "wisp" ? "WISP DOWN" : "DRONE DOWN";
     setFlash(`${label} +${gained}`, 0.85);
-    if (s.rng.chance(e.kind === "turret" ? 0.6 : 0.24)) {
+    if (s.rng.chance(Math.min(0.85, (e.kind === "turret" ? 0.6 : 0.24) * s.tuning.pressureMul))) {
       spawnDrop(e.x, eY, 22);
     }
   }
@@ -619,20 +1146,23 @@ export function createGame({ seed = 1 } = {}) {
   function killBoss() {
     const boss = s.boss;
     if (!boss || boss.dead) return;
+    const cfg = LEVELS[s.level - 1];
     boss.dead = true;
     boss.hp = 0;
     s.bossKilled = true;
     for (const w of boss.weak) w.alive = false;
-    const gained = addScore(BOSS_HULL_SCORE);
+    const gained = addScore(BOSS_HULL_SCORE, s.tuning.bonusMul);
     burst(boss.x, boss.y, "#ffdd55", 24, 125);
-    burst(boss.x, boss.y, "#ff6b8a", 20, 100);
-    burst(boss.x, boss.y, "#8fd8ff", 14, 85);
-    setFlash(`WARDEN DOWN +${gained}`, 1.6);
+    burst(boss.x, boss.y, cfg.bossTheme === "rime" ? "#8ff2ff" : "#ff6b8a", 20, 100);
+    burst(boss.x, boss.y, "#ffffff", 14, 85);
+    setFlash(`${boss.name} DOWN +${gained}`, 1.6);
+    if (stageObjectivesDone()) finishLevel();
   }
 
   function hitBoss(b) {
     const boss = s.boss;
     if (!boss || boss.dead) return false;
+    const coreColor = boss.theme === "rime" ? "#8ff2ff" : "#ff6b8a";
     for (const w of boss.weak) {
       if (!w.alive) continue;
       if (Math.abs(wrapDelta(b.x - (boss.x + w.dx))) < 8 && Math.abs(b.y - (boss.y + w.dy)) < 8) {
@@ -640,13 +1170,13 @@ export function createGame({ seed = 1 } = {}) {
         w.flash = 0.14;
         boss.hitFlash = 0.1;
         boss.hp = Math.max(0, boss.hp - 4);
-        burst(boss.x + w.dx, boss.y + w.dy, "#ff6b8a", 4, 45);
+        burst(boss.x + w.dx, boss.y + w.dy, coreColor, 4, 45);
         if (w.hp <= 0) {
           w.alive = false;
           w.hp = 0;
-          const gained = addScore(BOSS_CORE_SCORE);
+          const gained = addScore(BOSS_CORE_SCORE, s.tuning.bonusMul);
           burst(boss.x + w.dx, boss.y + w.dy, "#ffdd55", 12, 90);
-          setFlash(`WARDEN CORE DOWN +${gained}`, 1.0);
+          setFlash(`${boss.name} CORE DOWN +${gained}`, 1.0);
         }
         if (boss.hp <= 0) killBoss();
         return true;
@@ -662,7 +1192,76 @@ export function createGame({ seed = 1 } = {}) {
     return false;
   }
 
-  function fireAimed(x, y, speed, kind = "orb", gravity = 0, life = 3.3) {
+  function killRival() {
+    const r = s.rival;
+    if (!r || !r.alive) return;
+    r.alive = false;
+    r.hp = 0;
+    s.rivalDead = true;
+    const gained = addScore(RIVAL_SCORE, s.tuning.bonusMul);
+    burst(r.x, r.y, "#ff8a5a", 20, 115);
+    burst(r.x, r.y, "#ffe27a", 14, 90);
+    burst(r.x, r.y, "#8ff2ff", 12, 80);
+    shards(r.x, r.y, 12, 105);
+    setFlash(`${r.name} DOWN +${gained}`, 1.5);
+    spawnDrop(r.x, r.y, 26);
+    if (stageObjectivesDone()) finishLevel();
+  }
+
+  function hitRival(b) {
+    const r = s.rival;
+    if (!r || !r.alive) return false;
+    if (Math.abs(wrapDelta(b.x - r.x)) < 24 && Math.abs(b.y - r.y) < 13) {
+      r.hp -= 1;
+      r.hitFlash = 0.1;
+      burst(b.x, b.y, "#ffd166", 3, 42);
+      if (r.hp <= 0) {
+        killRival();
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function updateRival(dt) {
+    const r = s.rival;
+    if (!r || !r.alive) return;
+    const ship = s.ship;
+    const press = s.tuning.pressureMul;
+    r.hitFlash = Math.max(0, r.hitFlash - dt);
+    r.x = wrapX(r.x + r.dir * r.speed * press * dt);
+    r.y = r.baseY + Math.sin(s.time * 1.15 + r.phase) * 18;
+    r.fireCd -= dt;
+    if (r.fireCd <= 0) {
+      const dx = wrapDelta(ship.x - r.x);
+      if (Math.abs(dx) < 260) {
+        r.fireCd = (1.75 + s.rng.next() * 0.5) / press;
+        const dy = ship.y - (r.y + 6);
+        const dist = Math.hypot(dx, dy) || 1;
+        const sp = 104 * press;
+        for (const off of [-0.16, 0.16]) {
+          const base = Math.atan2(dy, dx) + off;
+          s.enemyBullets.push({
+            x: r.x,
+            y: r.y + 6,
+            vx: (Math.cos(base) * sp),
+            vy: (Math.sin(base) * sp),
+            gravity: 0,
+            kind: "rival",
+            life: 3.2,
+            dead: false,
+          });
+        }
+      } else {
+        r.fireCd = 0.25;
+      }
+    }
+    if (Math.abs(wrapDelta(ship.x - r.x)) < 24 && Math.abs(ship.y - r.y) < 13 && ship.invuln <= 0) {
+      damagePlayer("RIVAL RAM");
+    }
+  }
+
+  function fireAimed(x, y, speed, kind = "orb", gravity = 0, life = 3.3, source = "SAUCER SHOT") {
     const ship = s.ship;
     const dx = wrapDelta(ship.x - x);
     const dy = ship.y - y;
@@ -674,6 +1273,7 @@ export function createGame({ seed = 1 } = {}) {
       vy: (dy / dist) * speed,
       gravity,
       kind,
+      source,
       life,
       dead: false,
     });
@@ -698,8 +1298,8 @@ export function createGame({ seed = 1 } = {}) {
           burst(b.x, gy - 4, "#ff8a5a", 12, 85);
           burst(b.x, gy - 4, "#ffdd55", 6, 60);
           if (Math.abs(wrapDelta(ship.x - b.x)) < 24 && ship.y > gy - 46 && ship.invuln <= 0) {
-            damagePlayer();
-            if (s.mode !== "playing") return;
+            damagePlayer("BOMBER BOMB");
+            if (s.phase !== "play") return;
           }
           continue;
         }
@@ -712,9 +1312,9 @@ export function createGame({ seed = 1 } = {}) {
       if (Math.abs(wrapDelta(ship.x - b.x)) < SHIP_RADIUS + 1 && Math.abs(ship.y - b.y) < SHIP_RADIUS + 1) {
         b.dead = true;
         if (ship.invuln <= 0) {
-          burst(b.x, b.y, b.kind === "bomb" ? "#ff8a5a" : "#ff6b8a", 8, 65);
-          damagePlayer();
-          if (s.mode !== "playing") return;
+          burst(b.x, b.y, b.kind === "bomb" ? "#ff8a5a" : b.kind === "rival" ? "#ffd166" : "#ff6b8a", 8, 65);
+          damagePlayer(b.source || (b.kind === "rival" ? "RIVAL SHOT" : "SAUCER SHOT"));
+          if (s.phase !== "play") return;
         }
       }
     }
@@ -729,15 +1329,20 @@ export function createGame({ seed = 1 } = {}) {
     e.baseY = 54 + s.rng.next() * 86;
     e.y = e.baseY;
     e.dir = s.rng.next() < 0.5 ? 1 : -1;
-    const baseSpeed = e.kind === "drone" ? 46 : e.kind === "saucer" ? 44 : 58;
+    const baseSpeed =
+      e.kind === "drone" ? 46 :
+      e.kind === "saucer" ? 44 :
+      e.kind === "wisp" ? 62 : 58;
     e.speed = baseSpeed + s.rng.next() * 12;
     e.phase = s.rng.next() * 6;
-    if (e.kind === "saucer") e.fireCd = 1.2 + s.rng.next() * 0.8;
-    if (e.kind === "bomber") e.dropCd = 1.2 + s.rng.next() * 0.4;
+    if (e.kind === "saucer") e.fireCd = (1.2 + s.rng.next() * 0.8) / s.tuning.pressureMul;
+    if (e.kind === "bomber") e.dropCd = (1.2 + s.rng.next() * 0.4) / s.tuning.pressureMul;
+    if (e.kind === "wisp") e.fireCd = (1.4 + s.rng.next() * 0.7) / s.tuning.pressureMul;
   }
 
   function updateEnemies(dt, cfg) {
     const ship = s.ship;
+    const press = s.tuning.pressureMul;
     for (const e of s.enemies) {
       if (!e.alive) {
         if (e.kind !== "turret" && e.respawn > 0) {
@@ -749,47 +1354,63 @@ export function createGame({ seed = 1 } = {}) {
       e.hitFlash = Math.max(0, e.hitFlash - dt);
 
       if (e.kind === "drone") {
-        e.x = wrapX(e.x + e.dir * e.speed * dt);
+        e.x = wrapX(e.x + e.dir * e.speed * press * dt);
         e.y = e.baseY + Math.sin(s.time * 1.7 + e.phase) * 17;
         if (Math.abs(wrapDelta(ship.x - e.x)) < 13 && Math.abs(ship.y - e.y) < 10 && ship.invuln <= 0) {
-          damagePlayer();
-          if (s.mode !== "playing") return;
+          damagePlayer("DRONE COLLISION");
+          if (s.phase !== "play") return;
           e.dir *= -1;
           e.x = wrapX(e.x + e.dir * 34);
         }
       } else if (e.kind === "saucer") {
-        e.x = wrapX(e.x + e.dir * e.speed * dt);
+        e.x = wrapX(e.x + e.dir * e.speed * press * dt);
         e.y = e.baseY + Math.sin(s.time * 1.25 + e.phase) * 11;
         e.fireCd -= dt;
         if (e.fireCd <= 0 && Math.abs(wrapDelta(ship.x - e.x)) < 250) {
-          e.fireCd = 1.75 + s.rng.next() * 0.7;
-          fireAimed(e.x, e.y + 7, 86, "orb");
+          e.fireCd = (1.75 + s.rng.next() * 0.7) / press;
+          fireAimed(e.x, e.y + 7, 86 * press, "orb");
         }
         if (Math.abs(wrapDelta(ship.x - e.x)) < 16 && Math.abs(ship.y - e.y) < 10 && ship.invuln <= 0) {
-          damagePlayer();
-          if (s.mode !== "playing") return;
+          damagePlayer("SAUCER COLLISION");
+          if (s.phase !== "play") return;
+          e.dir *= -1;
+        }
+      } else if (e.kind === "wisp") {
+        const spd = e.speed * press;
+        e.x = wrapX(e.x + e.dir * spd * dt);
+        e.y = e.baseY + Math.sin(s.time * 2.4 + e.phase) * 22 + Math.sin(s.time * 5.1 + e.phase) * 5;
+        e.fireCd -= dt;
+        if (e.fireCd <= 0 && Math.abs(wrapDelta(ship.x - e.x)) < 220) {
+          e.fireCd = (2.15 + s.rng.next() * 0.6) / press;
+          fireAimed(e.x, e.y + 4, 94 * press, "orb");
+        }
+        if (Math.abs(wrapDelta(ship.x - e.x)) < 12 && Math.abs(ship.y - e.y) < 10 && ship.invuln <= 0) {
+          damagePlayer("WISP COLLISION");
+          if (s.phase !== "play") return;
+          burst(e.x, e.y, "#b8f6ff", 8, 70);
           e.dir *= -1;
         }
       } else if (e.kind === "bomber") {
-        e.x = wrapX(e.x + e.dir * e.speed * dt);
+        e.x = wrapX(e.x + e.dir * e.speed * press * dt);
         e.y = e.baseY + Math.sin(s.time * 0.9 + e.phase) * 7;
         e.dropCd -= dt;
         if (e.dropCd <= 0 && Math.abs(wrapDelta(ship.x - e.x)) < 195) {
-          e.dropCd = 2.0 + s.rng.next() * 0.8;
+          e.dropCd = (2.0 + s.rng.next() * 0.8) / press;
           s.enemyBullets.push({
             x: e.x,
             y: e.y + 8,
             vx: e.dir * 8,
-            vy: 30,
-            gravity: 85,
+            vy: 30 * press,
+            gravity: 85 * press,
             kind: "bomb",
+            source: "BOMBER BOMB",
             life: 5,
             dead: false,
           });
         }
         if (Math.abs(wrapDelta(ship.x - e.x)) < 17 && Math.abs(ship.y - e.y) < 10 && ship.invuln <= 0) {
-          damagePlayer();
-          if (s.mode !== "playing") return;
+          damagePlayer("BOMBER COLLISION");
+          if (s.phase !== "play") return;
           e.dir *= -1;
         }
       } else if (e.kind === "turret") {
@@ -800,9 +1421,9 @@ export function createGame({ seed = 1 } = {}) {
         e.barrel = Math.atan2(dyT, dxT);
         e.fireCd -= dt;
         if (e.fireCd <= 0 && Math.abs(dxT) < 245) {
-          e.fireCd = 2.05 + s.rng.next() * 0.55;
+          e.fireCd = (2.05 + s.rng.next() * 0.55) / press;
           const dist = Math.hypot(dxT, dyT) || 1;
-          const sp = 82;
+          const sp = 82 * press;
           s.enemyBullets.push({
             x: e.x,
             y: gy - 12,
@@ -810,6 +1431,7 @@ export function createGame({ seed = 1 } = {}) {
             vy: (dyT / dist) * sp,
             gravity: 0,
             kind: "orb",
+            source: "TURRET SHOT",
             life: 3.2,
             dead: false,
           });
@@ -822,25 +1444,28 @@ export function createGame({ seed = 1 } = {}) {
     const boss = s.boss;
     if (!boss || boss.dead) return;
     const ship = s.ship;
+    const press = s.tuning.pressureMul;
     boss.hitFlash = Math.max(0, boss.hitFlash - dt);
     for (const w of boss.weak) w.flash = Math.max(0, w.flash - dt);
-    boss.x = wrapX(boss.x + boss.dir * 34 * dt);
+    boss.x = wrapX(boss.x + boss.dir * 34 * press * dt);
     boss.y = 72 + Math.sin(s.time * 0.75) * 12;
     boss.fireCd -= dt;
     if (boss.fireCd <= 0) {
-      boss.fireCd = 1.5 + s.rng.next() * 0.35;
+      boss.fireCd = (1.5 + s.rng.next() * 0.35) / press;
       const bx = boss.x;
       const by = boss.y + 10;
       const base = Math.atan2(ship.y - by, wrapDelta(ship.x - bx));
+      const sp = 84 * press;
       for (const off of [-0.24, 0, 0.24]) {
         const a = base + off;
         s.enemyBullets.push({
           x: bx,
           y: by,
-          vx: Math.cos(a) * 84,
-          vy: Math.sin(a) * 84,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp,
           gravity: 0,
           kind: "orb",
+          source: "BOSS SHOT",
           life: 3.4,
           dead: false,
         });
@@ -848,7 +1473,7 @@ export function createGame({ seed = 1 } = {}) {
     }
     boss.spawnCd -= dt;
     if (boss.spawnCd <= 0) {
-      boss.spawnCd = 6.5 + s.rng.next() * 1.5;
+      boss.spawnCd = (6.5 + s.rng.next() * 1.5) / press;
       const active = s.enemies.filter((e) => e.alive && e.kind !== "turret").length;
       if (active < 6) {
         const kind = s.rng.chance(0.5) ? "drone" : "saucer";
@@ -863,7 +1488,7 @@ export function createGame({ seed = 1 } = {}) {
           s.enemies.length
         );
         s.enemies.push(e);
-        burst(e.x, e.baseY, "#ff6b8a", 5, 45);
+        burst(e.x, e.baseY, boss.theme === "rime" ? "#8ff2ff" : "#ff6b8a", 5, 45);
       }
     }
     if (
@@ -871,33 +1496,34 @@ export function createGame({ seed = 1 } = {}) {
       Math.abs(ship.y - boss.y) < 14 &&
       ship.invuln <= 0
     ) {
-      damagePlayer();
+      damagePlayer("BOSS RAM");
     }
   }
 
   function collectPickup(p) {
     p.taken = true;
     const ship = s.ship;
+    const bonus = s.tuning.bonusMul;
     let label = "";
     let color = "#ffdd55";
     switch (p.type) {
       case "rapid": {
-        s.effects.rapid = EFFECT_DURATIONS.rapid;
-        const gained = addScore(50);
+        s.effects.rapid = EFFECT_DURATIONS.rapid * bonus;
+        const gained = addScore(50, bonus);
         label = `RAPID BLASTERS +${gained}`;
         color = "#ffcf5a";
         break;
       }
       case "fuel": {
-        s.fuel = Math.min(MAX_FUEL, s.fuel + 35);
-        const gained = addScore(50);
+        s.fuel = Math.min(MAX_FUEL, s.fuel + 35 * bonus);
+        const gained = addScore(50, bonus);
         label = `FUEL CANISTER +${gained}`;
         color = "#69f0ae";
         break;
       }
       case "shield": {
-        s.effects.shield = EFFECT_DURATIONS.shield;
-        const gained = addScore(50);
+        s.effects.shield = EFFECT_DURATIONS.shield * bonus;
+        const gained = addScore(50, bonus);
         label = `SHIP SHIELD +${gained}`;
         color = "#6bd5ff";
         break;
@@ -907,16 +1533,16 @@ export function createGame({ seed = 1 } = {}) {
           s.lives += 1;
           label = "HULL REPAIRED +1 LIFE";
         } else {
-          const gained = addScore(300);
-          s.fuel = Math.min(MAX_FUEL, s.fuel + 15);
+          const gained = addScore(300, bonus);
+          s.fuel = Math.min(MAX_FUEL, s.fuel + 15 * bonus);
           label = `FULL HULL +${gained}`;
         }
         color = "#ff8fb0";
         break;
       }
       case "double": {
-        s.effects.double = EFFECT_DURATIONS.double;
-        const gained = addScore(50);
+        s.effects.double = EFFECT_DURATIONS.double * bonus;
+        const gained = addScore(50, bonus);
         label = `SCORE X2 +${gained}`;
         color = "#c7a6ff";
         break;
@@ -935,6 +1561,7 @@ export function createGame({ seed = 1 } = {}) {
     const cfg = LEVELS[s.level - 1];
     if (!cfg.storm) return;
     const ship = s.ship;
+    const press = s.tuning.pressureMul;
     if (!s.lightning) {
       s.stormTimer -= dt;
       if (s.stormTimer <= 0) {
@@ -944,7 +1571,7 @@ export function createGame({ seed = 1 } = {}) {
           struck: false,
           strike: 0,
         };
-        s.stormTimer = 4.2 + s.rng.next() * 2.2;
+        s.stormTimer = (4.2 + s.rng.next() * 2.2) / press;
       }
       return;
     }
@@ -958,7 +1585,7 @@ export function createGame({ seed = 1 } = {}) {
         burst(L.x, gy - 8, "#cfe6ff", 16, 110);
         burst(L.x, gy - 8, "#ffe27a", 8, 80);
         if (Math.abs(wrapDelta(ship.x - L.x)) < 15 && ship.invuln <= 0) {
-          damagePlayer();
+          damagePlayer("LIGHTNING STRIKE");
         }
       }
     } else {
@@ -967,28 +1594,72 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
+  function hitAnySkip(input) {
+    if (!input || typeof input.hit !== "function") return false;
+    return (
+      input.hit(BUTTON_BITS.A) ||
+      input.hit(BUTTON_BITS.B) ||
+      input.hit(BUTTON_BITS.X)
+    );
+  }
+
   function updatePlaying(input, dt) {
     s.time += dt;
     if (s.flash > 0) s.flash = Math.max(0, s.flash - dt);
 
-    if (s.clearTimer > 0) {
-      s.clearTimer -= dt;
+    if (s.phase === "hit" || s.phase === "dying") {
+      const b = s.beat;
+      if (b) {
+        b.timer = Math.max(0, b.timer - dt);
+        b.elapsed = b.total - b.timer;
+      }
       updateParticles(dt);
-      if (s.clearTimer <= 0 && s.mode === "playing") {
-        setupLevel(s.level + 1, true);
+      if (b && b.timer <= 0) {
+        if (s.phase === "hit") respawnShip();
+        else finishOver();
       }
       return;
     }
-    if (s.introTimer > 0) {
-      s.introTimer = Math.max(0, s.introTimer - dt);
+
+    if (
+      s.phase === "clear" ||
+      s.phase === "worldclear" ||
+      s.phase === "campaignclear"
+    ) {
+      const b = s.beat;
+      if (b) {
+        b.timer = Math.max(0, b.timer - dt);
+        b.elapsed = b.total - b.timer;
+      }
       updateParticles(dt);
+      const delay = s.phase === "campaignclear" ? CAMPAIGN_SKIP_DELAY : STAGE_SKIP_DELAY;
+      const elapsed = b ? b.elapsed : 999;
+      const skip = elapsed >= delay && hitAnySkip(input);
+      if ((b && b.timer <= 0) || skip) {
+        if (s.phase === "campaignclear") {
+          finishCampaign();
+        } else {
+          setupLevel(s.level + 1, true);
+        }
+      }
       return;
     }
 
+    if (s.phase === "intro") {
+      s.introTimer = Math.max(0, s.introTimer - dt);
+      updateParticles(dt);
+      if (s.introTimer <= 0) s.phase = "play";
+      return;
+    }
+    if (s.phase !== "play") return;
+
     const cfg = LEVELS[s.level - 1];
     const ship = s.ship;
+    const bonus = s.tuning.bonusMul;
     s.runTime += dt;
     s.fuel -= cfg.fuelRate * dt;
+
+    if (s.tutorialTimer > 0) s.tutorialTimer = Math.max(0, s.tutorialTimer - dt);
 
     for (const key of Object.keys(s.effects)) {
       if (s.effects[key] > 0) s.effects[key] = Math.max(0, s.effects[key] - dt);
@@ -996,27 +1667,47 @@ export function createGame({ seed = 1 } = {}) {
     ship.invuln = Math.max(0, ship.invuln - dt);
     ship.fireCd = Math.max(0, ship.fireCd - dt);
     ship.flipLock = Math.max(0, ship.flipLock - dt);
+    ship.boostCd = Math.max(0, ship.boostCd - dt);
+    if (ship.boostTimer > 0) {
+      ship.boostTimer = Math.max(0, ship.boostTimer - dt);
+    }
 
     const dx = typeof input?.axisX === "function" ? input.axisX() : 0;
     const dy = typeof input?.axisY === "function" ? input.axisY() : 0;
     const hitB = typeof input?.hit === "function" ? input.hit(BUTTON_BITS.B) : false;
+    const hitX = typeof input?.hit === "function" ? input.hit(BUTTON_BITS.X) : false;
     const fireHeld = typeof input?.down === "function" ? input.down(BUTTON_BITS.A) : false;
     const fireHit = typeof input?.hit === "function" ? input.hit(BUTTON_BITS.A) : false;
     const ax = clamp(Number(dx) || 0, -1, 1);
     const ay = clamp(Number(dy) || 0, -1, 1);
 
+    // X = BOOST, the World 2 mastery verb (safe tool, never required).
+    if (hitX && cfg.world === 2 && ship.boostCd <= 0 && ship.boostTimer <= 0) {
+      ship.boostTimer = BOOST_TIME;
+      ship.boostCd = BOOST_COOLDOWN;
+      ship.invuln = Math.max(ship.invuln, BOOST_TIME + 0.12);
+      ship.vx = ship.facing * BOOST_SPEED;
+      ship.vy *= 0.4;
+      s.boostedOnce = true;
+      s.tutorialDone = true;
+      burst(ship.x - ship.facing * 10, ship.y, "#8ff2ff", 10, 95);
+      burst(ship.x - ship.facing * 10, ship.y, "#ffffff", 5, 65);
+      setFlash("BOOST!", 0.6);
+    }
+    const boosting = ship.boostTimer > 0;
+
     // B flips facing and momentum for a fast turnaround.
-    if (hitB) {
+    if (hitB && !boosting) {
       ship.facing = -ship.facing;
       ship.vx = -ship.vx * 0.75;
       ship.flipLock = 0.16;
       ship.fireCd = Math.max(ship.fireCd, 0.05);
     }
-    if (ax !== 0 && ship.flipLock <= 0) ship.facing = ax > 0 ? 1 : -1;
+    if (ax !== 0 && ship.flipLock <= 0 && !boosting) ship.facing = ax > 0 ? 1 : -1;
 
-    const targetVx = ax * 134;
-    const targetVy = ay * 94;
-    const accelX = ax !== 0 ? 620 : 430;
+    const targetVx = boosting ? ship.facing * BOOST_SPEED : ax * 134;
+    const targetVy = boosting ? ay * 60 : ay * 94;
+    const accelX = boosting ? 1500 : ax !== 0 ? 620 : 430;
     const accelY = ay !== 0 ? 620 : 460;
     if (ship.vx < targetVx) ship.vx = Math.min(targetVx, ship.vx + accelX * dt);
     else if (ship.vx > targetVx) ship.vx = Math.max(targetVx, ship.vx - accelX * dt);
@@ -1034,23 +1725,23 @@ export function createGame({ seed = 1 } = {}) {
       ship.y = floor;
       ship.vy = Math.min(0, ship.vy);
     }
-    ship.thrust = ax !== 0 || ay !== 0 ? 1 : 0;
+    ship.thrust = ax !== 0 || ay !== 0 || boosting ? 1 : 0;
 
     if (obstacleAt(ship.x, ship.y, 6) && ship.invuln <= 0) {
-      damagePlayer();
-      if (s.mode !== "playing") return;
+      damagePlayer("OBSTACLE IMPACT");
+      if (s.phase !== "play") return;
     }
 
     // Engine exhaust particles.
-    if (ship.thrust && s.rng.chance(0.55)) {
+    if ((ship.thrust || boosting) && s.rng.chance(boosting ? 0.95 : 0.55)) {
       s.particles.push({
         x: wrapX(ship.x - ship.facing * 9),
         y: ship.y + (s.rng.next() - 0.5) * 3,
-        vx: -ship.facing * (25 + s.rng.next() * 25),
+        vx: -ship.facing * (boosting ? 90 : 25 + s.rng.next() * 25),
         vy: ship.vy * 0.25 + (s.rng.next() - 0.5) * 16,
-        life: 0.22,
-        maxLife: 0.22,
-        color: s.rng.chance(0.5) ? "#ffb347" : "#ff7a3d",
+        life: boosting ? 0.3 : 0.22,
+        maxLife: boosting ? 0.3 : 0.22,
+        color: boosting ? (s.rng.chance(0.5) ? "#8ff2ff" : "#ffffff") : s.rng.chance(0.5) ? "#ffb347" : "#ff7a3d",
         size: 2,
       });
     }
@@ -1083,6 +1774,12 @@ export function createGame({ seed = 1 } = {}) {
       }
       if (s.boss && !s.boss.dead && hitBoss(b)) {
         b.dead = true;
+        if (s.phase !== "play") return;
+        continue;
+      }
+      if (s.rival && s.rival.alive && hitRival(b)) {
+        b.dead = true;
+        if (s.phase !== "play") return;
         continue;
       }
       for (const e of s.enemies) {
@@ -1098,16 +1795,30 @@ export function createGame({ seed = 1 } = {}) {
       }
     }
     s.bullets = s.bullets.filter((b) => !b.dead);
+    if (s.phase !== "play") return;
+
+    // Boost ram: scatter enemies while the boost field is active.
+    if (boosting) {
+      for (const e of s.enemies) {
+        if (!e.alive) continue;
+        const ey = e.kind === "turret" ? groundYAt(s.level, e.x) - 12 : e.y;
+        if (Math.abs(wrapDelta(ship.x - e.x)) < 17 && Math.abs(ship.y - ey) < 13) {
+          damageEnemy(e, 1);
+        }
+      }
+    }
 
     // Enemies and hazards.
     updateEnemies(dt, cfg);
-    if (s.mode !== "playing") return;
+    if (s.phase !== "play") return;
     updateBoss(dt);
-    if (s.mode !== "playing") return;
+    if (s.phase !== "play") return;
+    updateRival(dt);
+    if (s.phase !== "play") return;
     updateEnemyBullets(dt);
-    if (s.mode !== "playing") return;
+    if (s.phase !== "play") return;
     updateLightning(dt);
-    if (s.mode !== "playing") return;
+    if (s.phase !== "play") return;
 
     // Explorer pickup.
     if (s.carried < 0) {
@@ -1119,7 +1830,7 @@ export function createGame({ seed = 1 } = {}) {
         if (adx < 17 && ship.y > gy - 40 && ship.y < gy + 8) {
           ex.state = "carried";
           s.carried = i;
-          const gained = addScore(100);
+          const gained = addScore(100, bonus);
           setFlash(`EXPLORER ABOARD +${gained}`, 0.9);
           burst(ex.x, gy - 14, "#ffcf5a", 7, 50);
           break;
@@ -1136,14 +1847,18 @@ export function createGame({ seed = 1 } = {}) {
         if (ex) ex.state = "rescued";
         s.carried = -1;
         s.rescued += 1;
-        const gained = addScore(500);
-        s.fuel = Math.min(MAX_FUEL, s.fuel + 15);
+        const gained = addScore(500, bonus);
+        s.fuel = Math.min(MAX_FUEL, s.fuel + 15 * bonus);
         burst(PAD_X, padY - 12, "#69f0ae", 12, 70);
         burst(PAD_X, padY - 12, "#ffffff", 5, 45);
         setFlash(`RESCUED! +${gained}`, 1.2);
-        if (s.rescued >= s.explorers.length) {
+        if (stageObjectivesDone()) {
           finishLevel();
           return;
+        }
+        if (s.rescued >= s.explorers.length) {
+          if (cfg.rival && !s.rivalDead) setFlash("RIME ACE STILL FLYING", 1.3);
+          if (cfg.id === "2-3" && !s.bossKilled) setFlash("DESTROY THE LEVIATHAN", 1.3);
         }
       }
     }
@@ -1170,7 +1885,7 @@ export function createGame({ seed = 1 } = {}) {
     // Fuel check.
     if (s.fuel <= 0) {
       s.fuel = 0;
-      gameOver("OUT OF FUEL");
+      damagePlayer("OUT OF FUEL");
     }
   }
 
@@ -1179,6 +1894,18 @@ export function createGame({ seed = 1 } = {}) {
     if (s.mode === "title") {
       s.titleTime += d;
       s.time += d;
+      if (s.restoredCheckpoint && input && typeof input.hit === "function") {
+        if (input.hit(BUTTON_BITS.X)) {
+          s.titleMenuSel = "continue";
+        } else if (
+          input.hit(BUTTON_BITS.UP) ||
+          input.hit(BUTTON_BITS.DOWN) ||
+          input.hit(BUTTON_BITS.LEFT) ||
+          input.hit(BUTTON_BITS.RIGHT)
+        ) {
+          s.titleMenuSel = s.titleMenuSel === "continue" ? "new" : "continue";
+        }
+      }
       return;
     }
     if (s.mode !== "playing") return;
@@ -1219,8 +1946,18 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function drawShip(ctx, sx, sy, facing, isCarried) {
-    const thrusting = s.ship.thrust || s.mode === "won" || s.mode === "over";
+    const boosting = s.ship.boostTimer > 0;
+    const thrusting = s.ship.thrust || boosting || s.mode === "won" || s.mode === "over";
     drawShipSprite(ctx, sx, sy, facing, thrusting);
+    if (boosting) {
+      const ext = 12 + (Math.floor(s.time * 30) % 3) * 4;
+      box(ctx, sx - facing * 12 - (facing > 0 ? 0 : ext), sy - 2, ext, 4, "#8ff2ff");
+      box(ctx, sx - facing * 12 - (facing > 0 ? 4 : ext - 4), sy - 1, Math.max(4, ext - 6), 2, "#ffffff");
+      box(ctx, sx - 19, sy - 9, 3, 2, "#b8f6ff");
+      box(ctx, sx + 16, sy - 9, 3, 2, "#b8f6ff");
+      box(ctx, sx - 19, sy + 7, 3, 2, "#b8f6ff");
+      box(ctx, sx + 16, sy + 7, 3, 2, "#b8f6ff");
+    }
     if (s.effects.shield > 0) {
       const pulse = Math.floor(s.time * 8) % 2 === 0;
       const c = pulse ? "#6bd5ff" : "#c9f2ff";
@@ -1336,31 +2073,97 @@ export function createGame({ seed = 1 } = {}) {
     box(ctx, x - 2, gy - 13, 4, 4, "#ff5a4d");
   }
 
+  function drawWisp(ctx, x, y, t, hitFlash) {
+    const flash = hitFlash > 0;
+    const pulse = Math.floor(t * 10) % 2 === 0;
+    box(ctx, x - 6, y - 6, 12, 2, flash ? "#ffffff" : "#3d8fb0");
+    box(ctx, x - 8, y - 2, 16, 4, flash ? "#ffffff" : pulse ? "#8ff2ff" : "#5fc8e8");
+    box(ctx, x - 4, y + 2, 8, 2, flash ? "#ffffff" : "#2f6f8a");
+    box(ctx, x - 3, y - 9, 6, 3, flash ? "#ffffff" : "#c9f4ff");
+    box(ctx, x - 2, y - 3, 4, 4, pulse ? "#ffffff" : "#e8fbff");
+    box(ctx, x - 1, y - 2, 2, 2, "#1a5c7a");
+    box(ctx, x - 10, y - 1, 2, 2, "#b8f6ff");
+    box(ctx, x + 8, y - 1, 2, 2, "#b8f6ff");
+  }
+
+  function drawRival(ctx, r, sx, sy) {
+    const flash = r.hitFlash > 0;
+    const t = s.time;
+    const eng = Math.floor(t * 16) % 2 === 0 ? 7 : 4;
+    // Twin engines.
+    box(ctx, sx - 24, sy - 3, eng, 6, "#ff7a3d");
+    box(ctx, sx + 17, sy - 3, eng, 6, "#ff7a3d");
+    box(ctx, sx - 26, sy - 2, 3, 4, "#ffe27a");
+    box(ctx, sx + 23, sy - 2, 3, 4, "#ffe27a");
+    // Swept wings.
+    box(ctx, sx - 20, sy - 1, 40, 4, flash ? "#ffffff" : "#7a2a3e");
+    box(ctx, sx - 14, sy - 6, 28, 5, flash ? "#ffffff" : "#a33a52");
+    // Hull.
+    box(ctx, sx - 11, sy - 5, 22, 10, flash ? "#ffffff" : "#c94a5c");
+    box(ctx, sx - 7, sy - 9, 14, 5, flash ? "#ffffff" : "#e8a23a");
+    // Nose and cockpit.
+    box(ctx, sx + 9, sy - 2, 6, 4, "#ffd166");
+    box(ctx, sx - 3, sy - 4, 6, 4, "#49c6e5");
+    // Tail fin.
+    box(ctx, sx - 14, sy - 8, 5, 6, flash ? "#ffffff" : "#ffd166");
+    box(ctx, sx - 13, sy - 11, 3, 4, "#8ff2ff");
+    // Markings.
+    box(ctx, sx - 18, sy, 4, 2, "#8ff2ff");
+    box(ctx, sx + 14, sy, 4, 2, "#8ff2ff");
+  }
+
   function drawBoss(ctx, boss, sx, sy) {
     const flash = boss.hitFlash > 0;
     const alive = !boss.dead;
+    const rime = boss.theme === "rime";
+    const pal = rime
+      ? {
+          glowA: "#8ff2ff", glowB: "#e8ffff",
+          pylon: "#1a3548", hull: "#24485e", hullMid: "#326a84",
+          hullTop: "#6aa8c0", dark: "#10283a",
+          eye: "#8ff2ff", eyeDim: "#2a4454", pupil: "#ffd166", pupilDim: "#4a5a66",
+          maw: "#ff8a5a", pod: "#5fc8e8", podHi: "#c9f4ff", podCore: "#ffffff",
+          dead: "#22404f", podDead: "#35505e", podDeadDark: "#162c3a",
+          antenna: "#4a88a0", antennaTip: "#ffd166",
+        }
+      : {
+          glowA: "#8fd8ff", glowB: "#c7a6ff",
+          pylon: "#2b2450", hull: "#3c3168", hullMid: "#5a4a94",
+          hullTop: "#7a68b8", dark: "#241c3e",
+          eye: "#b78cff", eyeDim: "#3a334f", pupil: "#ffe27a", pupilDim: "#5a5370",
+          maw: "#ff6b8a", pod: "#ff6b8a", podHi: "#ff9ab0", podCore: "#ffe27a",
+          dead: "#3a334f", podDead: "#3a334f", podDeadDark: "#1a1430",
+          antenna: "#5a4a94", antennaTip: "#ffdd55",
+        };
     // engine glow
-    box(ctx, sx - 26, sy + 11, 8, 3, Math.floor(s.time * 10) % 2 === 0 ? "#8fd8ff" : "#c7a6ff");
-    box(ctx, sx + 18, sy + 11, 8, 3, Math.floor(s.time * 10) % 2 === 0 ? "#c7a6ff" : "#8fd8ff");
+    box(ctx, sx - 26, sy + 11, 8, 3, Math.floor(s.time * 10) % 2 === 0 ? pal.glowA : pal.glowB);
+    box(ctx, sx + 18, sy + 11, 8, 3, Math.floor(s.time * 10) % 2 === 0 ? pal.glowB : pal.glowA);
     // side pylons
-    box(ctx, sx - 31, sy - 3, 12, 7, flash ? "#ffffff" : "#2b2450");
-    box(ctx, sx + 19, sy - 3, 12, 7, flash ? "#ffffff" : "#2b2450");
+    box(ctx, sx - 31, sy - 3, 12, 7, flash ? "#ffffff" : pal.pylon);
+    box(ctx, sx + 19, sy - 3, 12, 7, flash ? "#ffffff" : pal.pylon);
     // hull
-    box(ctx, sx - 24, sy - 7, 48, 14, flash ? "#ffffff" : "#3c3168");
-    box(ctx, sx - 17, sy - 11, 34, 5, flash ? "#ffffff" : "#5a4a94");
-    box(ctx, sx - 13, sy - 13, 26, 3, flash ? "#ffffff" : "#7a68b8");
-    box(ctx, sx - 22, sy + 5, 44, 4, flash ? "#ffe8f0" : "#241c3e");
+    box(ctx, sx - 24, sy - 7, 48, 14, flash ? "#ffffff" : pal.hull);
+    box(ctx, sx - 17, sy - 11, 34, 5, flash ? "#ffffff" : pal.hullMid);
+    box(ctx, sx - 13, sy - 13, 26, 3, flash ? "#ffffff" : pal.hullTop);
+    box(ctx, sx - 22, sy + 5, 44, 4, flash ? "#ffe8f0" : pal.dark);
     // plating lights
     const blink = Math.floor(s.time * 5) % 2 === 0;
-    box(ctx, sx - 15, sy - 4, 3, 2, blink ? "#8fd8ff" : "#3e5f9a");
-    box(ctx, sx + 12, sy - 4, 3, 2, blink ? "#3e5f9a" : "#8fd8ff");
+    box(ctx, sx - 15, sy - 4, 3, 2, blink ? pal.glowA : pal.dark);
+    box(ctx, sx + 12, sy - 4, 3, 2, blink ? pal.dark : pal.glowA);
     // central eye
-    box(ctx, sx - 4, sy - 6, 8, 8, "#241c3e");
-    box(ctx, sx - 2, sy - 4, 4, 4, alive ? "#b78cff" : "#3a334f");
-    box(ctx, sx - 1, sy - 3, 2, 2, alive ? "#ffe27a" : "#5a5370");
-    // moteur / maw
-    box(ctx, sx - 7, sy + 9, 14, 3, "#1a1430");
-    if (alive) box(ctx, sx - 3, sy + 10, 6, 2, "#ff6b8a");
+    box(ctx, sx - 4, sy - 6, 8, 8, pal.dark);
+    box(ctx, sx - 2, sy - 4, 4, 4, alive ? pal.eye : pal.eyeDim);
+    box(ctx, sx - 1, sy - 3, 2, 2, alive ? pal.pupil : pal.pupilDim);
+    // maw
+    box(ctx, sx - 7, sy + 9, 14, 3, pal.dark);
+    if (alive) box(ctx, sx - 3, sy + 10, 6, 2, pal.maw);
+    if (rime) {
+      // ice crystal spines along the crown
+      box(ctx, sx - 24, sy - 15, 3, 7, pal.hullTop);
+      box(ctx, sx + 21, sy - 15, 3, 7, pal.hullTop);
+      box(ctx, sx - 16, sy - 17, 2, 5, pal.podHi);
+      box(ctx, sx + 14, sy - 17, 2, 5, pal.podHi);
+    }
     // weak point pods
     for (const w of boss.weak) {
       const wx = sx + w.dx;
@@ -1368,20 +2171,20 @@ export function createGame({ seed = 1 } = {}) {
       const wf = w.flash > 0;
       if (w.alive) {
         const pulse = Math.floor(s.time * 8) % 2 === 0;
-        box(ctx, wx - 6, wy - 5, 12, 11, "#241c3e");
-        box(ctx, wx - 4, wy - 4, 8, 9, wf ? "#ffffff" : pulse ? "#ff6b8a" : "#ff9ab0");
-        box(ctx, wx - 2, wy - 2, 4, 5, wf ? "#ffffff" : "#ffe27a");
+        box(ctx, wx - 6, wy - 5, 12, 11, pal.dark);
+        box(ctx, wx - 4, wy - 4, 8, 9, wf ? "#ffffff" : pulse ? pal.pod : pal.podHi);
+        box(ctx, wx - 2, wy - 2, 4, 5, wf ? "#ffffff" : pal.podCore);
         box(ctx, wx - 1, wy - 1, 2, 2, "#ffffff");
       } else {
-        box(ctx, wx - 6, wy - 5, 12, 11, "#241c3e");
-        box(ctx, wx - 4, wy - 4, 8, 9, "#3a334f");
-        box(ctx, wx - 2, wy - 1, 4, 2, "#1a1430");
-        box(ctx, wx - 1, wy - 4, 2, 8, "#1a1430");
+        box(ctx, wx - 6, wy - 5, 12, 11, pal.dark);
+        box(ctx, wx - 4, wy - 4, 8, 9, pal.podDead);
+        box(ctx, wx - 2, wy - 1, 4, 2, pal.podDeadDark);
+        box(ctx, wx - 1, wy - 4, 2, 8, pal.podDeadDark);
       }
     }
     // antenna
-    box(ctx, sx - 1, sy - 19, 2, 7, "#5a4a94");
-    box(ctx, sx - 3, sy - 21, 6, 3, blink ? "#ffdd55" : "#ff6b8a");
+    box(ctx, sx - 1, sy - 19, 2, 7, pal.antenna);
+    box(ctx, sx - 3, sy - 21, 6, 3, blink ? pal.antennaTip : pal.maw);
   }
 
   function drawPickup(ctx, p, sx, sy) {
@@ -1466,22 +2269,64 @@ export function createGame({ seed = 1 } = {}) {
     // Badges and logo.
     drawPixelArt(ctx, TITLE_BADGE, TITLE_BADGE_PALETTE, 18, 16, 2);
     drawPixelArt(ctx, TITLE_BADGE, TITLE_BADGE_PALETTE, 270, 16, 2);
-    drawText(ctx, "CINDER FRONTIER BEACON SERVICE", 160, 5, "#ffcf5a", 7, "center");
+    if (s.cycle > 1) {
+      const tt = cycleTuning(s.cycle);
+      drawText(
+        ctx,
+        `CYCLE ${s.cycle} // ENEMY x${fmtMul(tt.enemyHpMul)} BONUS x${fmtMul(tt.bonusMul)} SCORE x${fmtMul(tt.scoreMul)}`,
+        160,
+        5,
+        "#ffcf5a",
+        7,
+        "center",
+      );
+    } else {
+      drawText(ctx, "CINDER FRONTIER BEACON SERVICE", 160, 5, "#ffcf5a", 7, "center");
+    }
     drawText(ctx, "FRONTIER", 162, 15, "#6b2638", 23, "center");
     drawText(ctx, "FRONTIER", 160, 13, "#fff3d6", 23, "center");
     drawText(ctx, "PATROL", 162, 39, "#8a2f2a", 25, "center");
     drawText(ctx, "PATROL", 160, 37, "#ffcf5a", 25, "center");
-    drawText(ctx, "RANGER VEGA  //  CINDER FRONTIER", 160, 70, "#ffe6b0", 8, "center");
+    drawText(ctx, "RANGER VEGA  //  CINDER FRONTIER + AURORA RIFT", 160, 70, "#ffe6b0", 8, "center");
 
     // Story.
-    drawText(ctx, "Distress beacons flare across the Cinder Frontier.", 160, 163, "#dbe8f5", 8, "center");
-    drawText(ctx, "Fly three sectors with Ranger Vega, recover stranded", 160, 174, "#dbe8f5", 8, "center");
-    drawText(ctx, "explorers, and bring them home before fuel runs dry.", 160, 185, "#dbe8f5", 8, "center");
-    box(ctx, 40, 197, 240, 1, "#2d465c");
-    drawText(ctx, "D-PAD fly / aim    A fire    B flip", 160, 201, "#9fd4ff", 8, "center");
-    drawText(ctx, "Crates: R Rapid  F Fuel  S Shield  + Repair  2 Double", 160, 213, "#ffcf5a", 7, "center");
+    drawText(ctx, "Beacons flare across the Cinder Frontier and frozen Rift.", 160, 161, "#dbe8f5", 8, "center");
+    drawText(ctx, "Fly with Ranger Vega, recover stranded crews, and bring", 160, 172, "#dbe8f5", 8, "center");
+    drawText(ctx, "them home before fuel runs dry. Break the Rime host.", 160, 183, "#dbe8f5", 8, "center");
+    box(ctx, 40, 194, 240, 1, "#2d465c");
     const blink = Math.floor(t * 2.5) % 2 === 0;
-    drawText(ctx, "PRESS A / START", 160, 224, blink ? "#ffe27a" : "#c9a85a", 11, "center");
+    if (s.restoredCheckpoint) {
+      const cp = s.restoredCheckpoint;
+      const cpDef = LEVELS[cp.level - 1] || LEVELS[0];
+      const selContinue = s.titleMenuSel === "continue";
+      box(ctx, 42, 197, 236, 12, selContinue ? "#14304a" : "#081226");
+      box(ctx, 42, 197, 236, 1, selContinue ? "#8fe8ff" : "#1d3a57");
+      drawText(
+        ctx,
+        `${selContinue ? ">" : " "} CONTINUE  C${cp.cycle} W${cp.world}-${cp.stage} ${cpDef.name}`,
+        160,
+        200,
+        selContinue ? "#fff3b0" : "#7f9cc4",
+        8,
+        "center",
+      );
+      box(ctx, 42, 210, 236, 12, !selContinue ? "#14304a" : "#081226");
+      box(ctx, 42, 210, 236, 1, !selContinue ? "#8fe8ff" : "#1d3a57");
+      drawText(
+        ctx,
+        `${!selContinue ? ">" : " "} NEW RUN  C1 FROM DUST BASIN`,
+        160,
+        213,
+        !selContinue ? "#fff3b0" : "#7f9cc4",
+        8,
+        "center",
+      );
+      drawText(ctx, "D-PAD SELECT  X CONTINUE  A/START GO", 160, 226, blink ? "#ffe27a" : "#c9a85a", 7, "center");
+    } else {
+      drawText(ctx, "D-PAD fly / aim   A fire   B flip   X boost (W2)", 160, 198, "#9fd4ff", 8, "center");
+      drawText(ctx, "Crates: R Rapid  F Fuel  S Shield  + Repair  2 Double", 160, 210, "#ffcf5a", 7, "center");
+      drawText(ctx, "PRESS A / START", 160, 222, blink ? "#ffe27a" : "#c9a85a", 11, "center");
+    }
   }
 
   function drawSunOrMoon(ctx, cfg, camX) {
@@ -1496,6 +2341,43 @@ export function createGame({ seed = 1 } = {}) {
         const cx = (((i * 118 + 40 - camX * 0.12 - s.time * (4 + i)) % 420) + 420) % 420 - 50;
         box(ctx, cx, 34 + i * 17, 52, 5, "#c7ead8");
         box(ctx, cx + 8, 30 + i * 17, 30, 4, "#e4f6e8");
+      }
+    } else if (cfg.theme === "frost") {
+      drawPixelDisc(ctx, 246, 52, 22, "#dff8ff", "#ffffff");
+      box(ctx, 224, 62, 44, 2, "#9fe0ee");
+      for (let b = 0; b < 3; b += 1) {
+        for (let i = 0; i < 9; i += 1) {
+          const ax = (((i * 44 - camX * 0.08 + s.time * (5 + b * 3) + b * 37) % (W + 80)) + W + 80) % (W + 80) - 40;
+          const ay = 48 + b * 14 + Math.sin(i * 1.7 + b + s.time * 0.8) * 5;
+          box(ctx, ax, ay, 34, 2, b === 0 ? "#59c8c8" : b === 1 ? "#8ff2ff" : "#c9f4ff");
+          box(ctx, ax + 8, ay - 2, 16, 2, b === 1 ? "#b8f6ff" : "#e8fbff");
+        }
+      }
+    } else if (cfg.theme === "whiteout") {
+      drawPixelDisc(ctx, 70, 54, 18, "#e8f4f4", "#ffffff");
+      for (let i = 0; i < 34; i += 1) {
+        const sx = (((i * 47 + s.time * (120 + (i % 4) * 20) - camX * 0.25) % (W + 60)) + W + 60) % (W + 60) - 30;
+        const sy = 26 + ((i * 29 + s.time * 70) % 150);
+        box(ctx, sx, sy, 3, 1, i % 3 === 0 ? "#ffffff" : "#c9e6ee");
+        if (i % 4 === 0) box(ctx, sx - 2, sy + 2, 2, 1, "#9fc4d0");
+      }
+    } else if (cfg.theme === "citadel") {
+      drawPixelDisc(ctx, 252, 42, 22, "#d4eef4", "#f4ffff");
+      box(ctx, 242, 34, 9, 4, "#a8c8d4");
+      box(ctx, 259, 50, 8, 4, "#a8c8d4");
+      // Citadel searchlights sweeping the sky.
+      for (let i = 0; i < 3; i += 1) {
+        const bx = 48 + i * 112;
+        const sweep = Math.sin(s.time * 0.6 + i * 1.8) * 22;
+        box(ctx, bx, 96, 2, 4, "#8ff2ff");
+        for (let k = 0; k < 6; k += 1) {
+          box(ctx, bx + sweep * (k / 6), 96 - k * 9, 2, 8, k % 2 === 0 ? "#2f7284" : "#4a98a8");
+        }
+      }
+      for (let i = 0; i < 20; i += 1) {
+        const sx = (((i * 53 + s.time * 40 - camX * 0.2) % (W + 40)) + W + 40) % (W + 40) - 20;
+        const sy = 30 + ((i * 31 + s.time * 55) % 150);
+        box(ctx, sx, sy, 2, 2, i % 3 === 0 ? "#c9f4ff" : "#7fbcc8");
       }
     } else {
       drawPixelDisc(ctx, 250, 40, 22, "#cbd8f2", "#eef3ff");
@@ -1574,6 +2456,81 @@ export function createGame({ seed = 1 } = {}) {
         box(ctx, tx - 8, ty - 10, 19, 2, blink ? "#ffcf5a" : "#6a5230");
         box(ctx, tx - 14, ty - 16, 31, 2, blink ? "#ffcf5a" : "#6a5230");
       }
+    } else if (cfg.theme === "frost") {
+      // Distant glacier peaks.
+      for (let i = 0; i < 5; i += 1) {
+        const mx = ((((i * 158 - camX * 0.22) % 790) + 790) % 790) - 70;
+        const mh = 42 + ((i * 17) % 26);
+        const base = 182;
+        box(ctx, mx, base - mh, 74, mh, "#3c7484");
+        box(ctx, mx + 12, base - mh - 14, 50, 14, "#5c98a4");
+        box(ctx, mx + 22, base - mh - 24, 30, 10, "#94d4dc");
+        box(ctx, mx + 22, base - mh - 24, 30, 2, "#e8fbff");
+      }
+      // Ice shelves with crystal spires.
+      for (let i = 0; i < 4; i += 1) {
+        const mx = ((((i * 196 - camX * 0.44) % 880) + 880) % 880) - 90;
+        const mh = 20 + ((i * 11) % 14);
+        const base = 192;
+        box(ctx, mx, base - mh, 118, mh + 10, "#22485a");
+        box(ctx, mx + 16, base - mh - 6, 72, 6, "#3a6c7c");
+        box(ctx, mx + 24, base - mh - 18, 8, 12, "#8fdce8");
+        box(ctx, mx + 26, base - mh - 24, 4, 6, "#e8fbff");
+      }
+      for (let i = 0; i < 26; i += 1) {
+        const sx = (((i * 59 + s.time * (14 + (i % 4) * 4) - camX * 0.5) % (W + 20)) + W + 20) % (W + 20) - 10;
+        const sy = 108 + ((i * 17 + s.time * (12 + (i % 3) * 4)) % 82);
+        box(ctx, sx, sy, 2, 2, i % 3 === 0 ? "#ffffff" : "#c9f4ff");
+      }
+    } else if (cfg.theme === "whiteout") {
+      // Jagged ice wall in the blizzard haze.
+      for (let i = 0; i < 5; i += 1) {
+        const mx = ((((i * 170 - camX * 0.24) % 820) + 820) % 820) - 70;
+        const mh = 36 + ((i * 21) % 28);
+        const base = 186;
+        box(ctx, mx, base - mh, 86, mh, "#345468");
+        box(ctx, mx + 10, base - mh - 10, 58, 10, "#52788c");
+        box(ctx, mx + 10, base - mh - 10, 40, 2, "#9fc4d0");
+      }
+      // Near pass walls.
+      for (let i = 0; i < 4; i += 1) {
+        const mx = ((((i * 204 - camX * 0.46) % 900) + 900) % 900) - 90;
+        const mh = 24 + ((i * 13) % 16);
+        const base = 196;
+        box(ctx, mx, base - mh, 124, mh + 12, "#223848");
+        box(ctx, mx + 18, base - mh - 6, 78, 6, "#365668");
+      }
+      for (let i = 0; i < 44; i += 1) {
+        const sx = (((i * 37 + s.time * (120 + (i % 5) * 24) - camX * 0.7) % (W + 60)) + W + 60) % (W + 60) - 30;
+        const sy = 30 + ((i * 23 + s.time * (60 + (i % 3) * 18)) % 164);
+        box(ctx, sx, sy, 4, 1, i % 3 === 0 ? "#ffffff" : "#c9e6ee");
+        if (i % 5 === 0) box(ctx, sx - 2, sy + 2, 2, 1, "#9fc4d0");
+      }
+    } else if (cfg.theme === "citadel") {
+      // Distant frozen wall.
+      for (let sx = 0; sx <= W; sx += 10) {
+        const h = Math.round(30 + 18 * Math.sin((sx + camX * 0.22) * 0.04 + 1.1) + 9 * Math.sin((sx + camX * 0.22) * 0.1));
+        box(ctx, sx, 188 - h, 11, h + 10, "#163648");
+        box(ctx, sx + 2, 188 - h, 3, 2, "#8fe0ee");
+      }
+      // Citadel towers along the near ridge.
+      for (let i = 0; i < 4; i += 1) {
+        const tx = ((((i * 190 - camX * 0.42) % 860) + 860) % 860) - 80;
+        const th = 40 + ((i * 15) % 22);
+        const base = 194;
+        box(ctx, tx, base - th, 26, th + 8, "#1c3a4c");
+        box(ctx, tx + 4, base - th - 10, 18, 10, "#2a5266");
+        box(ctx, tx + 8, base - th - 18, 10, 8, "#3a6e84");
+        box(ctx, tx + 11, base - th - 26, 4, 8, "#6aa8c0");
+        box(ctx, tx + 2, base - th + 8, 5, 4, Math.floor(s.time * 3 + i) % 2 === 0 ? "#8ff2ff" : "#275668");
+        box(ctx, tx + 17, base - th + 8, 5, 4, Math.floor(s.time * 3 + i) % 2 === 0 ? "#275668" : "#ffd166");
+        box(ctx, tx + 11, base - th - 30, 4, 4, Math.floor(s.time * 5) % 2 === 0 ? "#ffd166" : "#7a5a2a");
+      }
+      for (let i = 0; i < 24; i += 1) {
+        const sx = (((i * 61 + s.time * 22 - camX * 0.5) % (W + 20)) + W + 20) % (W + 20) - 10;
+        const sy = 104 + ((i * 19 + s.time * (16 + (i % 3) * 4)) % 88);
+        box(ctx, sx, sy, 2, 2, i % 3 === 0 ? "#c9f4ff" : "#7fbcc8");
+      }
     } else {
       // Far jagged ridge.
       for (let sx = 0; sx <= W; sx += 8) {
@@ -1637,6 +2594,33 @@ export function createGame({ seed = 1 } = {}) {
         }
         if (i % 5 === 2) {
           box(ctx, sx - 9, gy + 20, 8, 2, g.strataB);
+        }
+      } else if (cfg.theme === "frost") {
+        if (i % 3 === 0) {
+          box(ctx, sx + 14, gy - 6, 3, 6, "#8fdce8");
+          box(ctx, sx + 15, gy - 9, 1, 3, "#ffffff");
+          box(ctx, sx + 12, gy - 3, 2, 3, "#5c98a4");
+        }
+        if (i % 5 === 2) {
+          box(ctx, sx - 8, gy - 3, 7, 3, "#b8e6f0");
+          box(ctx, sx - 6, gy - 4, 3, 1, "#ffffff");
+        }
+      } else if (cfg.theme === "whiteout") {
+        if (i % 3 === 1) {
+          box(ctx, sx + 15, gy - 8, 3, 8, g.rock);
+          box(ctx, sx + 16, gy - 11, 1, 3, g.rockHi);
+        }
+        if (i % 4 === 0) {
+          box(ctx, sx - 9, gy - 2, 9, 2, "#d8f4ff");
+        }
+      } else if (cfg.theme === "citadel") {
+        if (i % 4 === 0) {
+          box(ctx, sx + 14, gy - 7, 4, 7, "#6aa8c0");
+          box(ctx, sx + 15, gy - 10, 2, 3, "#d4f4ff");
+        }
+        if (i % 3 === 1) {
+          box(ctx, sx - 8, gy + 14, 12, 3, "#1c3a4c");
+          box(ctx, sx - 4, gy + 12, 4, 2, "#8ff2ff");
         }
       }
     }
@@ -1786,6 +2770,8 @@ export function createGame({ seed = 1 } = {}) {
         drawSaucer(ctx, sx, Math.round(e.y), s.time, e.hitFlash);
       } else if (e.kind === "bomber") {
         drawBomber(ctx, sx, Math.round(e.y), s.time, e.hitFlash, e.dropCd);
+      } else if (e.kind === "wisp") {
+        drawWisp(ctx, sx, Math.round(e.y), s.time, e.hitFlash);
       }
     }
   }
@@ -1805,8 +2791,9 @@ export function createGame({ seed = 1 } = {}) {
         box(ctx, sx + 1, sy + 4, 2, 2, "#ff8a5a");
       } else {
         const pulse = Math.floor(s.time * 12) % 2 === 0;
-        box(ctx, sx - 4, sy - 2, 8, 4, "#ff6b8a");
-        box(ctx, sx - 2, sy - 4, 4, 8, "#ff6b8a");
+        const outer = b.kind === "rival" ? "#ffd166" : "#ff6b8a";
+        box(ctx, sx - 4, sy - 2, 8, 4, outer);
+        box(ctx, sx - 2, sy - 4, 4, 8, outer);
         box(ctx, sx - 2, sy - 2, 4, 4, pulse ? "#ffdd55" : "#ffffff");
         box(ctx, sx - 1, sy - 1, 2, 2, "#ffffff");
       }
@@ -1864,17 +2851,16 @@ export function createGame({ seed = 1 } = {}) {
     const fuelW = Math.round(52 * fuelFrac);
     const fuelColor = fuelFrac > 0.5 ? "#69f0ae" : fuelFrac > 0.22 ? "#ffdd55" : "#ff5a4d";
     box(ctx, 5, 7, fuelW, 8, fuelColor);
-    drawText(ctx, "FUEL", 60, 8, "#cfe0ef", 7, "left");
 
-    // Sector and rescue counts.
-    drawText(ctx, `S${s.level}/${TOTAL_LEVELS}`, 85, 8, cfg.accent, 7, "left");
-    drawText(ctx, `R${s.rescued}/${s.explorers.length}`, 107, 8, "#cfe0ef", 7, "left");
+    // World-stage and rescue counts.
+    drawText(ctx, `W${cfg.world}-${cfg.stage}`, 61, 8, cfg.accent, 7, "left");
+    drawText(ctx, `R${s.rescued}/${s.explorers.length}`, 92, 8, "#cfe0ef", 7, "left");
 
     // Lives.
     for (let i = 0; i < 3; i++) {
       const on = i < s.lives;
-      box(ctx, 132 + i * 11, 9, 8, 4, on ? "#d9e6f2" : "#31465c");
-      box(ctx, 139 + i * 11, 10, 2, 2, on ? "#ff5a4d" : "#31465c");
+      box(ctx, 120 + i * 11, 9, 8, 4, on ? "#d9e6f2" : "#31465c");
+      box(ctx, 127 + i * 11, 10, 2, 2, on ? "#ff5a4d" : "#31465c");
     }
 
     // Active bonus icons with remaining-time pips.
@@ -1884,7 +2870,7 @@ export function createGame({ seed = 1 } = {}) {
       { key: "double", letter: "2", color: "#c7a6ff" },
     ];
     effects.forEach((fx, i) => {
-      const x = 168 + i * 15;
+      const x = 156 + i * 15;
       const active = s.effects[fx.key] > 0;
       box(ctx, x, 5, 12, 12, active ? fx.color : "#1b2b3a");
       box(ctx, x + 1, 6, 10, 10, active ? "#0b1620" : "#12202e");
@@ -1896,24 +2882,61 @@ export function createGame({ seed = 1 } = {}) {
       }
     });
 
-    // Score.
+    // World 2 mastery verb (X boost) readiness.
+    if (cfg.world === 2) {
+      const ready = s.ship.boostCd <= 0 && s.ship.boostTimer <= 0;
+      const active = s.ship.boostTimer > 0;
+      const col = active ? "#ffffff" : ready ? "#8ff2ff" : "#316476";
+      box(ctx, 203, 5, 14, 12, active ? "#8ff2ff" : ready ? "#1c4a5a" : "#122832");
+      box(ctx, 204, 6, 12, 10, active ? "#0b2a36" : ready ? "#0b1e28" : "#0c1a22");
+      drawText(ctx, "X", 210, 6, active ? "#ffffff" : ready ? "#c9f4ff" : "#316476", 7, "center");
+      if (!ready && !active) {
+        const frac = clamp(1 - s.ship.boostCd / BOOST_COOLDOWN, 0, 1);
+        box(ctx, 203, 18, 14, 2, "#12202e");
+        box(ctx, 203, 18, Math.round(14 * frac), 2, "#5fc8e8");
+      } else if (ready) {
+        box(ctx, 203, 18, 14, 2, "#8ff2ff");
+      }
+    }
+
+    // Cycle chip (only when >1) and score.
+    if (s.cycle > 1) {
+      drawText(ctx, `CYCLE ${s.cycle}`, 220, 8, "#ffcf5a", 7, "left");
+    }
     drawText(ctx, String(Math.floor(s.score)).padStart(6, "0"), W - 4, 7, "#ffdd55", 9, "right");
 
-    // Boss health bar.
+    // Boss / rival health bar.
     const boss = s.boss;
+    const rival = s.rival;
     let flashY = 28;
     if (boss && !boss.dead) {
       flashY = 42;
+      const rime = boss.theme === "rime";
       box(ctx, 60, 26, 200, 12, "#08121c");
-      box(ctx, 61, 27, 198, 10, "#241a32");
+      box(ctx, 61, 27, 198, 10, rime ? "#163648" : "#241a32");
       const frac = clamp(boss.hp / boss.maxHp, 0, 1);
-      box(ctx, 62, 28, Math.round(196 * frac), 8, frac > 0.35 ? "#ff6b8a" : "#ff5a4d");
-      drawText(ctx, "WARDEN", 66, 29, "#ffe8f0", 7, "left");
+      box(
+        ctx,
+        62,
+        28,
+        Math.round(196 * frac),
+        8,
+        frac > 0.35 ? (rime ? "#8ff2ff" : "#ff6b8a") : "#ff5a4d",
+      );
+      drawText(ctx, boss.name, 66, 29, rime ? "#e8fbff" : "#ffe8f0", 7, "left");
       for (let i = 0; i < boss.weak.length; i++) {
         const w = boss.weak[i];
         box(ctx, 234 + i * 10, 29, 7, 6, w.alive ? "#ffdd55" : "#4a4260");
         box(ctx, 236 + i * 10, 31, 3, 2, w.alive ? "#ffffff" : "#2a2438");
       }
+    } else if (rival && rival.alive) {
+      flashY = 42;
+      box(ctx, 76, 26, 168, 12, "#08121c");
+      box(ctx, 77, 27, 166, 10, "#3a2a18");
+      const frac = clamp(rival.hp / rival.maxHp, 0, 1);
+      box(ctx, 78, 28, Math.round(164 * frac), 8, frac > 0.35 ? "#ffd166" : "#ff7a4d");
+      drawText(ctx, rival.name, 82, 29, "#fff3d6", 7, "left");
+      drawText(ctx, "RIVAL", 238, 29, "#ffb347", 7, "right");
     }
 
     // Flash message.
@@ -1927,15 +2950,32 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     // Bottom hint.
-    if (s.mode === "playing") {
+    if (s.mode === "playing" && s.phase === "play") {
       if (s.carried >= 0) {
         drawText(ctx, "RETURN TO LANDING PAD", 160, 229, "#ffcf5a", 8, "center");
-      } else if (s.level === 3) {
-        drawText(ctx, "RESCUE THE TEAM - BREAK THE WARDEN'S CORES", 160, 229, "#cfe0ef", 8, "center");
+      } else if (cfg.id === "1-3") {
+        drawText(ctx, "RESCUE THE TEAM - BREAK THE WARDEN'S CORES", 160, 229, "#cfe0ef", 7, "center");
+      } else if (cfg.id === "2-2") {
+        drawText(ctx, "RESCUE THE TEAM - BREAK THE RIME ACE", 160, 229, "#cfe0ef", 8, "center");
+      } else if (cfg.id === "2-3") {
+        drawText(ctx, "RESCUE THE TEAM - BREAK THE LEVIATHAN", 160, 229, "#cfe0ef", 8, "center");
+      } else if (cfg.id === "2-1") {
+        drawText(ctx, "FLY LOW NEAR EXPLORERS - X BOOST WHEN READY", 160, 229, "#cfe0ef", 7, "center");
       } else {
         drawText(ctx, "FLY LOW NEAR EXPLORERS TO RESCUE", 160, 229, "#cfe0ef", 8, "center");
       }
     }
+  }
+
+  function drawTutorialPrompt(ctx) {
+    const cfg = LEVELS[s.level - 1];
+    if (!cfg.tutorialBoost || s.tutorialDone || s.tutorialTimer <= 0 || s.phase !== "play") return;
+    const pulse = Math.floor(s.time * 5) % 2 === 0;
+    const col = pulse ? "#8ff2ff" : "#e8fbff";
+    box(ctx, 50, 40, 220, 20, "#08121c");
+    box(ctx, 50, 40, 220, 1, col);
+    box(ctx, 50, 59, 220, 1, col);
+    drawText(ctx, "NEW VERB: PRESS X TO BOOST", 160, 46, col, 9, "center");
   }
 
   function drawIntroBanner(ctx, cfg) {
@@ -1951,66 +2991,239 @@ export function createGame({ seed = 1 } = {}) {
       drawText(ctx, line, 160, 133 + i * 11, "#dbe8f5", 8, "center");
     });
     const blink = Math.floor(s.time * 5) % 2 === 0;
-    drawText(ctx, "GET READY", 160, 153, blink ? cfg.banner : "#8a744a", 7, "center");
+    const footer = s.cycle > 1 ? `CYCLE ${s.cycle}  //  GET READY` : "GET READY";
+    drawText(ctx, footer, 160, 153, blink ? cfg.banner : "#8a744a", 7, "center");
   }
 
-  function drawClearBanner(ctx) {
-    const info = s.clearInfo;
-    if (!info) return;
+  function drawCardPanel(ctx, x, y, w, h, border, fill = "#08121c") {
+    box(ctx, x + 2, y + 2, w, h, "#02040a");
+    box(ctx, x, y, w, h, fill);
+    box(ctx, x, y, w, 2, border);
+    box(ctx, x, y + h - 2, w, 2, border);
+    box(ctx, x, y, 2, h, border);
+    box(ctx, x + w - 2, y, 2, h, border);
+    box(ctx, x + 4, y + 4, w - 8, 1, "#1d3a57");
+    box(ctx, x + 4, y + h - 5, w - 8, 1, "#122036");
+  }
+
+  function drawDeathFx(ctx, beat, camX) {
+    const sx = Math.round(wrapX(beat.x - camX));
+    const sy = Math.round(beat.y);
+    const elapsed = Math.max(0, beat.elapsed || 0);
+    const big = beat.kind === "dying";
+    for (let ring = 0; ring < 2; ring++) {
+      const rt = clamp((elapsed - ring * 0.12) / 0.55, 0, 1);
+      if (rt <= 0) continue;
+      const rad = 6 + rt * (big ? 46 : 34);
+      const col = ring === 0 ? (rt < 0.55 ? "#ffe27a" : "#ff8a5c") : "#8ff2ff";
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2 + ring * 0.2 + rt * 0.5;
+        const px = sx + Math.cos(a) * rad;
+        const py = sy + Math.sin(a) * rad * 0.82;
+        if (py < 24 || py > H) continue;
+        box(ctx, px - 1, py - 1, 2, 2, col);
+      }
+    }
+    const flashDur = big ? 0.55 : 0.42;
+    if (elapsed < flashDur) {
+      const k = 1 - elapsed / flashDur;
+      const rad = Math.max(2, Math.round(k * (big ? 20 : 15)));
+      drawPixelDisc(ctx, sx, sy, rad, "#ff9f6b", "#fff3b0");
+      drawPixelDisc(ctx, sx, sy, Math.max(1, rad - 4), "#fff3b0", "#ffffff");
+    }
+    // Visible wreck / debris.
+    const fall = Math.min(24, elapsed * 34);
+    if (elapsed < (big ? 1.5 : 0.8)) {
+      box(ctx, sx - 8, sy + fall - 2, 16, 5, "#6d7a8a");
+      box(ctx, sx - 4, sy + fall - 5, 8, 4, "#c9d6e2");
+      box(ctx, sx + 9, sy + fall, 5, 3, "#ff7a3d");
+      if (Math.floor(elapsed * 16) % 2 === 0) {
+        box(ctx, sx - 3, sy + fall - 1, 3, 3, "#ffdd55");
+      }
+    }
+    // Smoke puffs.
+    for (let i = 0; i < 4; i++) {
+      const st = Math.max(0, elapsed * 1.2 - i * 0.1);
+      if (st <= 0) continue;
+      const px = Math.round(sx + Math.sin(i * 2.1 + beat.x) * 11 + (i - 1.5) * 4);
+      const py = Math.round(sy - st * 22 - i * 2);
+      const sz = i % 2 === 0 ? 4 : 3;
+      box(ctx, px, py, sz, sz, i % 2 === 0 ? "#6e4a42" : "#3a2622");
+    }
+  }
+
+  function drawHitCallout(ctx, beat) {
+    if (!beat) return;
+    const causeLine = CAUSE_TEXT[beat.cause] || CAUSE_TEXT["SHIP LOST"];
+    if (beat.kind === "hit") {
+      drawCardPanel(ctx, 36, 78, 248, 64, "#ff7a6b");
+      drawText(ctx, "SHIP HIT!", 161, 86, "#2b0d08", 16, "center");
+      drawText(ctx, "SHIP HIT!", 160, 85, "#ffd6c2", 16, "center");
+      drawText(ctx, beat.cause, 160, 106, "#ffe27a", 8, "center");
+      drawText(ctx, causeLine, 160, 117, "#dcecff", 7, "center");
+      drawText(
+        ctx,
+        `${beat.lives} ${beat.lives === 1 ? "LIFE" : "LIVES"} LEFT - RESPAWNING`,
+        160,
+        129,
+        "#ff9f9f",
+        8,
+        "center",
+      );
+    } else {
+      drawCardPanel(ctx, 18, 74, 284, 82, "#ff5548", "#0b0308");
+      drawText(ctx, "SHIP LOST", 161, 83, "#000000", 18, "center");
+      drawText(ctx, "SHIP LOST", 160, 82, "#ff8a7a", 18, "center");
+      drawText(ctx, beat.cause, 160, 103, "#ffe27a", 8, "center");
+      drawText(ctx, causeLine, 160, 116, "#dcecff", 8, "center");
+      drawText(ctx, "NO LIVES LEFT - PATROL DOWN", 160, 135, "#ff9f9f", 8, "center");
+    }
+  }
+
+  function drawClearCard(ctx) {
+    const beat = s.beat;
+    if (!beat) return;
     const cfg = LEVELS[s.level - 1];
-    ctx.globalAlpha = 0.9;
-    box(ctx, 0, 80, W, 80, "#08121c");
-    ctx.globalAlpha = 1;
-    box(ctx, 0, 80, W, 2, cfg.accent);
-    box(ctx, 0, 160, W, 2, cfg.accent);
-    const blink = Math.floor(s.time * 5) % 2 === 0;
-    drawText(ctx, "SECTOR CLEAR", 160, 89, cfg.banner, 18, "center");
-    drawText(ctx, info.name, 160, 112, "#ffffff", 10, "center");
-    drawText(ctx, `CLEAR BONUS +${info.bonus}`, 160, 127, "#ffdd55", 9, "center");
-    drawText(ctx, `NEXT: ${info.nextName}`, 160, 143, blink ? "#9fd4ff" : "#587a9a", 8, "center");
+    const elapsed = beat.elapsed || 0;
+    const canSkip = elapsed >= STAGE_SKIP_DELAY;
+    const pulse = Math.floor(s.time * 4) % 2 === 0;
+    const x = 12;
+    const y = 92;
+    const w = 296;
+    const h = 100;
+    drawCardPanel(ctx, x, y, w, h, cfg.accent, "#08121c");
+    drawText(ctx, "STAGE CLEAR", 161, 100, "#1a1208", 18, "center");
+    drawText(ctx, "STAGE CLEAR", 160, 99, "#ffe27a", 18, "center");
+    drawText(ctx, `${cfg.id} ${cfg.name}`, 160, 120, cfg.accent, 10, "center");
+    const story = CLEAR_STORIES[cfg.id] || "The sector is secure.";
+    wrapLines(story, 46).slice(0, 2).forEach((line, i) => {
+      drawText(ctx, line, 160, 136 + i * 10, "#dcecff", 8, "center");
+    });
+    drawText(
+      ctx,
+      `SCORE ${Math.floor(s.score)}   BONUS +${beat.bonus}${s.cycle > 1 ? `   CYCLE ${s.cycle}` : ""}`,
+      160,
+      160,
+      "#ffdd55",
+      8,
+      "center",
+    );
+    drawText(ctx, `NEXT: ${beat.nextName}`, 160, 171, "#9fd4ff", 8, "center");
+    if (canSkip) {
+      drawText(ctx, "A / B / X  CONTINUE", 160, 184, pulse ? "#fff3b0" : "#ffb347", 8, "center");
+    } else {
+      drawText(ctx, "SECURING THE SECTOR...", 160, 184, "#7f9cc4", 7, "center");
+    }
+  }
+
+  function drawWorldClearCard(ctx) {
+    const beat = s.beat;
+    if (!beat) return;
+    const elapsed = beat.elapsed || 0;
+    const canSkip = elapsed >= STAGE_SKIP_DELAY;
+    const pulse = Math.floor(s.time * 4) % 2 === 0;
+    drawCardPanel(ctx, 12, 78, 296, 120, "#ffcf5a", "#08121c");
+    drawText(ctx, "WORLD 1 CLEAR", 161, 86, "#1a1208", 18, "center");
+    drawText(ctx, "WORLD 1 CLEAR", 160, 85, "#ffe27a", 18, "center");
+    drawText(ctx, "CINDER FRONTIER SECURED", 160, 107, "#8fe8ff", 9, "center");
+    wrapLines(WORLD1_STORY, 48).slice(0, 4).forEach((line, i) => {
+      drawText(ctx, line, 160, 122 + i * 10, "#dcecff", 8, "center");
+    });
+    drawText(
+      ctx,
+      `SCORE ${Math.floor(s.score)}  BONUS +${beat.bonus}${s.cycle > 1 ? `  CYCLE ${s.cycle}` : ""}`,
+      160,
+      165,
+      "#ffdd55",
+      8,
+      "center",
+    );
+    drawText(ctx, "NEXT: WORLD 2 - AURORA RIFT // GLACIER GATE", 160, 177, "#9fd4ff", 8, "center");
+    if (canSkip) {
+      drawText(ctx, "A / B / X  ENTER AURORA RIFT", 160, 190, pulse ? "#fff3b0" : "#ffb347", 8, "center");
+    } else {
+      drawText(ctx, "DAWN BREAKS ON THE FRONTIER...", 160, 190, "#7f9cc4", 7, "center");
+    }
+  }
+
+  function drawCampaignClearCard(ctx) {
+    const beat = s.beat;
+    if (!beat) return;
+    const elapsed = beat.elapsed || 0;
+    const canSkip = elapsed >= CAMPAIGN_SKIP_DELAY;
+    const pulse = Math.floor(s.time * 4) % 2 === 0;
+    const next = nextCycle(s.cycle);
+    const nt = cycleTuning(next);
+    drawCardPanel(ctx, 12, 70, 296, 132, "#8ff2ff", "#08121c");
+    drawText(ctx, `CYCLE ${s.cycle} CLEAR`, 161, 78, "#0c2028", 18, "center");
+    drawText(ctx, `CYCLE ${s.cycle} CLEAR`, 160, 77, "#ffe27a", 18, "center");
+    drawText(ctx, "AURORA RIFT SECURED - CAMPAIGN COMPLETE", 160, 99, "#8ff2ff", 8, "center");
+    wrapLines(CAMPAIGN_STORY, 48).slice(0, 4).forEach((line, i) => {
+      drawText(ctx, line, 160, 114 + i * 10, "#dcecff", 8, "center");
+    });
+    drawText(
+      ctx,
+      `SCORE ${Math.floor(s.score)}   LIVES ${s.lives}   BONUS +${beat.bonus}`,
+      160,
+      158,
+      "#ffdd55",
+      8,
+      "center",
+    );
+    drawText(
+      ctx,
+      `NEXT: CYCLE ${next}  ENEMY x${fmtMul(nt.enemyHpMul)} BONUS x${fmtMul(nt.bonusMul)} SCORE x${fmtMul(nt.scoreMul)}`,
+      160,
+      170,
+      "#7dffcf",
+      7,
+      "center",
+    );
+    if (canSkip) {
+      drawText(ctx, "A / B / X  FINISH", 160, 188, pulse ? "#fff3b0" : "#ffb347", 8, "center");
+    } else {
+      drawText(ctx, "THE SIGNAL REPEATS BEYOND THE RIFT...", 160, 188, "#7f9cc4", 7, "center");
+    }
   }
 
   function drawWinBanner(ctx) {
-    const lines = endingLines(s.boss ? s.bossKilled : true);
-    ctx.globalAlpha = 0.9;
-    box(ctx, 0, 84, W, 88, "#08121c");
-    ctx.globalAlpha = 1;
-    box(ctx, 0, 84, W, 2, "#ffcf5a");
-    box(ctx, 0, 170, W, 2, "#ffcf5a");
-    drawText(ctx, "FRONTIER SECURED", 160, 92, "#ffe27a", 18, "center");
-    if (s.bossKilled) {
-      drawText(ctx, "WARDEN DOWN", 160, 112, "#ff8fb0", 8, "center");
-    } else {
-      drawText(ctx, "STORM CLEARED", 160, 112, "#8fd8ff", 8, "center");
-    }
-    lines.forEach((line, i) => {
-      drawText(ctx, line, 160, 124 + i * 10, "#dbe8f5", 8, "center");
+    const next = nextCycle(s.cycle);
+    const nt = cycleTuning(next);
+    drawCardPanel(ctx, 12, 72, 296, 128, "#ffcf5a", "#08121c");
+    drawText(ctx, "FRONTIER SECURED", 161, 80, "#1a1208", 18, "center");
+    drawText(ctx, "FRONTIER SECURED", 160, 79, "#ffe27a", 18, "center");
+    drawText(ctx, `CYCLE ${s.cycle} COMPLETE - AURORA RIFT HELD`, 160, 101, "#8ff2ff", 8, "center");
+    wrapLines(CAMPAIGN_STORY, 48).slice(0, 3).forEach((line, i) => {
+      drawText(ctx, line, 160, 116 + i * 10, "#dcecff", 8, "center");
     });
+    drawText(ctx, `FINAL SCORE ${Math.floor(s.score)}`, 160, 150, "#ffdd55", 10, "center");
+    drawText(
+      ctx,
+      `NEXT CYCLE ${next}: ENEMY x${fmtMul(nt.enemyHpMul)} BONUS x${fmtMul(nt.bonusMul)} SCORE x${fmtMul(nt.scoreMul)}`,
+      160,
+      164,
+      "#ff9f6b",
+      7,
+      "center",
+    );
     const blink = Math.floor(s.time * 4) % 2 === 0;
-    drawText(ctx, "ALL SECTORS CLEAR", 160, 155, blink ? "#69f0ae" : "#3f8f6a", 8, "center");
+    drawText(ctx, `A / START  BEGIN CYCLE ${next}`, 160, 182, blink ? "#fff3b0" : "#ffb347", 8, "center");
   }
 
   function drawOverBanner(ctx) {
-    ctx.globalAlpha = 0.9;
-    box(ctx, 0, 96, W, 48, "#1b0b12");
-    ctx.globalAlpha = 1;
-    box(ctx, 0, 96, W, 2, "#ff5a4d");
-    box(ctx, 0, 142, W, 2, "#ff5a4d");
-    drawText(ctx, "RANGER DOWN", 160, 106, "#ff8a7a", 18, "center");
-    drawText(ctx, s.message || "SHIP LOST", 160, 128, "#ffd6ce", 9, "center");
+    drawCardPanel(ctx, 18, 86, 284, 62, "#ff5548", "#0b0308");
+    drawText(ctx, "RANGER DOWN", 161, 94, "#000000", 18, "center");
+    drawText(ctx, "RANGER DOWN", 160, 93, "#ff8a7a", 18, "center");
+    const msg = s.message || "SHIP LOST - The patrol ship went down.";
+    wrapLines(msg, 46).slice(0, 2).forEach((line, i) => {
+      drawText(ctx, line, 160, 115 + i * 10, "#ffd6ce", 8, "center");
+    });
+    drawText(ctx, "RETRY TO RE-ENTER THE STAGE", 160, 136, "#ff9f9f", 8, "center");
   }
 
-  function render(ctx) {
-    if (!ctx) return;
-    ctx.imageSmoothingEnabled = false;
-    if (s.mode === "title") {
-      renderTitle(ctx);
-      return;
-    }
+  function renderPlayfield(ctx) {
     const cfg = LEVELS[s.level - 1];
     const camX = wrapX(s.ship.x - 160);
-
-    // Sky bands.
     const bands = cfg.sky;
     const bandH = Math.ceil(178 / bands.length);
     for (let i = 0; i < bands.length; i++) {
@@ -2027,6 +3240,12 @@ export function createGame({ seed = 1 } = {}) {
     drawParticles(ctx, camX);
     drawBullets(ctx, camX);
     drawEnemies(ctx, camX);
+    if (s.rival && s.rival.alive) {
+      const rsx = Math.round(wrapX(s.rival.x - camX));
+      if (rsx > -34 && rsx < W + 34) {
+        drawRival(ctx, s.rival, rsx, Math.round(s.rival.y));
+      }
+    }
     if (s.boss && !s.boss.dead) {
       const bsx = Math.round(wrapX(s.boss.x - camX));
       if (bsx > -48 && bsx < W + 48) {
@@ -2035,16 +3254,58 @@ export function createGame({ seed = 1 } = {}) {
     }
     drawEnemyBullets(ctx, camX);
 
-    // Ship.
-    const shipSX = Math.round(wrapX(s.ship.x - camX));
-    const blink = s.ship.invuln > 0 && Math.floor(s.time * 16) % 2 === 0;
-    if (!blink) drawShip(ctx, shipSX, Math.round(s.ship.y), s.ship.facing, s.carried >= 0);
+    const beat = s.beat;
+    const deathBeat = beat && (beat.kind === "hit" || beat.kind === "dying");
+    if (deathBeat) {
+      drawDeathFx(ctx, beat, camX);
+    } else {
+      const shipSX = Math.round(wrapX(s.ship.x - camX));
+      const blink =
+        s.ship.invuln > 0 &&
+        Math.floor(s.time * 16) % 2 === 0 &&
+        s.phase === "play";
+      if (!blink) {
+        drawShip(ctx, shipSX, Math.round(s.ship.y), s.ship.facing, s.carried >= 0);
+      }
+    }
+  }
+
+  function render(ctx, alpha) {
+    void alpha;
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = false;
+    if (s.mode === "title") {
+      renderTitle(ctx);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      return;
+    }
+    const cfg = LEVELS[s.level - 1];
+    let shakeX = 0;
+    let shakeY = 0;
+    const beat = s.beat;
+    if (beat && (beat.kind === "hit" || beat.kind === "dying") && s.phase !== "clear") {
+      const el = Math.max(0, beat.elapsed || 0);
+      if (el < 0.34) {
+        const amp = (1 - el / 0.34) * 4.5;
+        shakeX = Math.round(Math.sin(el * 94) * amp);
+        shakeY = Math.round(Math.cos(el * 73) * amp);
+      }
+    }
+    ctx.save();
+    if (shakeX || shakeY) ctx.translate(shakeX, shakeY);
+    renderPlayfield(ctx);
+    ctx.restore();
 
     drawHUD(ctx, cfg);
+    drawTutorialPrompt(ctx);
 
     if (s.mode === "playing") {
-      if (s.clearTimer > 0) drawClearBanner(ctx);
-      else if (s.introTimer > 0) drawIntroBanner(ctx, cfg);
+      if (s.phase === "intro") drawIntroBanner(ctx, cfg);
+      else if (s.phase === "hit" || s.phase === "dying") drawHitCallout(ctx, s.beat);
+      else if (s.phase === "clear") drawClearCard(ctx);
+      else if (s.phase === "worldclear") drawWorldClearCard(ctx);
+      else if (s.phase === "campaignclear") drawCampaignClearCard(ctx);
     } else if (s.mode === "won") {
       drawWinBanner(ctx);
     } else if (s.mode === "over") {
@@ -2058,24 +3319,130 @@ export function createGame({ seed = 1 } = {}) {
   function getState() {
     const cfg = LEVELS[Math.max(0, Math.min(TOTAL_LEVELS - 1, s.level - 1))];
     let label = "";
-    if (s.mode === "title") label = "RANGER VEGA // CINDER FRONTIER";
-    else if (s.mode === "won") label = "CINDER FRONTIER SECURED";
-    else if (s.mode === "over") label = s.message || "RANGER DOWN";
-    else label = `S${s.level}/${TOTAL_LEVELS} ${cfg.short} RESCUED ${s.rescued}/${s.explorers.length}`;
+    if (s.mode === "title") {
+      label = "RANGER VEGA // CINDER FRONTIER";
+    } else if (s.mode === "won") {
+      label = "CINDER FRONTIER SECURED";
+    } else if (s.mode === "over") {
+      label = s.message || "RANGER DOWN";
+    } else if (s.phase === "hit") {
+      label = "SHIP HIT - RESPAWNING";
+    } else if (s.phase === "dying") {
+      label = "SHIP LOST";
+    } else if (s.phase === "clear") {
+      label = "STAGE CLEAR";
+    } else if (s.phase === "worldclear") {
+      label = "WORLD 1 CLEAR";
+    } else if (s.phase === "campaignclear") {
+      label = `CYCLE ${s.cycle} CLEAR`;
+    } else {
+      label = `W${cfg.world}-${cfg.stage} ${cfg.short} RESCUED ${s.rescued}/${s.explorers.length}`;
+    }
     const fuel = Math.max(0, Math.ceil(s.fuel));
+    const hasCheckpoint =
+      s.mode === "title"
+        ? Boolean(s.restoredCheckpoint)
+        : s.mode === "won" || s.phase === "campaignclear"
+          ? Boolean(s.pendingNextCheckpoint)
+          : Boolean(s.stageCheckpoint);
     return {
       state: s.mode,
       score: Math.floor(s.score),
       level: s.level,
       levels: TOTAL_LEVELS,
+      world: cfg.world,
+      stage: cfg.stage,
+      cycle: s.cycle,
+      worldName: cfg.worldName,
+      stageName: cfg.name,
+      name: cfg.name,
       lives: s.lives,
-      time: fuel,
+      time: Math.floor(s.runTime),
       fuel,
       label,
       message: s.message,
+      phase: s.phase,
+      verbReady:
+        cfg.world === 2 && s.phase === "play" && s.ship.boostCd <= 0 && s.ship.boostTimer <= 0
+          ? "boost"
+          : null,
+      boostActive: s.ship.boostTimer > 0,
+      tutorialDone: s.tutorialDone,
+      checkpointAvailable: hasCheckpoint,
+      beat: s.beat
+        ? {
+            kind: s.beat.kind,
+            elapsed: Math.round((s.beat.elapsed || 0) * 1000) / 1000,
+            timer: Math.round(Math.max(0, s.beat.timer) * 1000) / 1000,
+            total: s.beat.total,
+            cause: s.beat.cause || "",
+            lives: s.beat.lives == null ? null : s.beat.lives,
+            bonus: s.beat.bonus == null ? null : s.beat.bonus,
+          }
+        : null,
+      ship: {
+        x: Math.round(s.ship.x * 10) / 10,
+        y: Math.round(s.ship.y * 10) / 10,
+        facing: s.ship.facing,
+        boostCd: Math.round(s.ship.boostCd * 100) / 100,
+        boostTimer: Math.round(s.ship.boostTimer * 100) / 100,
+      },
+      explorers: s.explorers.map((e) => ({ x: e.x, state: e.state })),
+      boss:
+        s.boss && !s.boss.dead
+          ? { x: s.boss.x, y: s.boss.y, hp: s.boss.hp, maxHp: s.boss.maxHp, name: s.boss.name }
+          : null,
+      rival:
+        s.rival && s.rival.alive
+          ? { x: s.rival.x, y: s.rival.y, hp: s.rival.hp, maxHp: s.rival.maxHp, name: s.rival.name }
+          : null,
+      threats: s.enemyBullets.map((b) => ({
+        x: Math.round(b.x),
+        y: Math.round(b.y),
+        vx: Math.round(b.vx),
+        vy: Math.round(b.vy),
+      })),
+      lightning: s.lightning
+        ? { x: s.lightning.x, timer: s.lightning.timer, struck: s.lightning.struck }
+        : null,
+      pickups: s.pickups
+        .filter((p) => !p.taken)
+        .map((p) => ({ x: p.x, y: p.y, type: p.type })),
+      enemies: s.enemies
+        .filter((e) => e.alive)
+        .map((e) => ({
+          x: e.x,
+          y: e.kind === "turret" ? groundYAt(s.level, e.x) - 12 : e.y,
+          kind: e.kind,
+        })),
     };
   }
 
-  reset(seed);
-  return { reset, startRun, update, render, getState };
+  function getCheckpoint() {
+    if (s.mode === "title") {
+      return s.restoredCheckpoint ? { ...s.restoredCheckpoint } : null;
+    }
+    if (s.mode === "won" || s.phase === "campaignclear") {
+      return s.pendingNextCheckpoint ? { ...s.pendingNextCheckpoint } : null;
+    }
+    const cfg = LEVELS[Math.max(0, Math.min(TOTAL_LEVELS - 1, s.level - 1))];
+    if (!s.stageCheckpoint && s.mode !== "over") return null;
+    const entryLives =
+      s.stageCheckpoint && Number.isInteger(s.stageCheckpoint.lives)
+        ? s.stageCheckpoint.lives
+        : Math.max(1, Math.min(START_LIVES, s.lives | 0));
+    return {
+      v: 1,
+      seed: Number(s.seed) || 1,
+      level: s.level,
+      world: cfg.world,
+      stage: cfg.stage,
+      cycle: s.cycle,
+      score: Math.floor(s.score),
+      lives: Math.max(1, Math.min(START_LIVES, entryLives)),
+    };
+  }
+
+  reset(seed, { checkpoint });
+  return { reset, startRun, update, render, getState, getCheckpoint };
 }

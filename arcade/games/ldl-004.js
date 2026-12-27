@@ -1,10 +1,16 @@
-// LDL-004 Drift Sector — Drift Sector: salvage pilot Nova in the Kuiper scrapyard.
-// Left/Right rotate, Up thrusts, Down brakes/reverses, A fires.
-// Original pixel-art cartridge with title screen, three zones, salvage beacons,
-// hunter drones, mines, gravity well and the Forged Core boss.
+// LDL-004 Drift Sector — salvage pilot Nova in the Kuiper scrapyard and Cinder Verge.
+// Left/Right rotate, Up thrusts, Down brakes/reverses, A fires, B fires the salvage tether (World 2).
+// Wave 3 campaign slice: 6 stages across two worlds, cycle scaling, checkpoints,
+// and transition beats for hull loss, defeat, stage/world clears and campaign win.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import { beep } from "../engine/audio.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+} from "../engine/progression.js";
 
 const W = 320;
 const H = 240;
@@ -26,6 +32,23 @@ const BULLET_LIFE = 0.85;
 const SHIP_START_X = 160;
 const SHIP_START_Y = 126;
 const MAX_HULL = 3;
+
+const LEVEL_COUNT = 6;
+const WORLD_NAMES = {
+  1: "KUIPER SCRAPYARD",
+  2: "CINDER VERGE",
+};
+const STAGE_CLEAR_TIME = 2.8;
+const WORLD_CLEAR_TIME = 3.2;
+const CAMPAIGN_CLEAR_TIME = 3.5;
+const CLEAR_SKIP_DELAY = 0.4;
+const WORLD_CLEAR_SKIP_DELAY = 0.4;
+const CAMPAIGN_CLEAR_SKIP_DELAY = 0.8;
+const HIT_BEAT_TIME = 0.9;
+const DYING_BEAT_TIME = 1.75;
+const TETHER_COOLDOWN = 2.6;
+const TETHER_ACTIVE_TIME = 0.4;
+const TETHER_RADIUS = 92;
 
 const LOGO_GLYPHS = {
   D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
@@ -52,6 +75,8 @@ const PICKUP_KEYS = ["rapid", "shield", "magnet", "twin", "slow", "repair"];
 const LEVELS = [
   {
     key: "debris",
+    world: 1,
+    stage: 1,
     name: "DEBRIS BELT",
     tag: "ZONE 1 // OUTER KUIPER RING",
     subtitle: "KUIPER SCRAPYARD // OUTER RING",
@@ -123,6 +148,8 @@ const LEVELS = [
   },
   {
     key: "comet",
+    world: 1,
+    stage: 2,
     name: "COMET RUN",
     tag: "ZONE 2 // TAIL OF HALLEY-9",
     subtitle: "TAIL OF HALLEY-9 // ICE LANE",
@@ -194,6 +221,8 @@ const LEVELS = [
   },
   {
     key: "forge",
+    world: 1,
+    stage: 3,
     name: "FORGE SINGULARITY",
     tag: "ZONE 3 // CORE OF THE KUIPER FORGE",
     subtitle: "CORE OF THE KUIPER FORGE",
@@ -208,7 +237,7 @@ const LEVELS = [
     mines: { initial: 2, max: 3, every: 10.0 },
     hunters: { count: 0, first: 0, every: 0 },
     gravity: { x: 160, y: 104, strength: 38, range: 175, coreR: 11 },
-    boss: { hp: 26, orbitR: 44, orbitSpeed: 0.32 },
+    boss: { kind: "forge", name: "FORGED CORE", hp: 26, orbitR: 44, orbitSpeed: 0.32 },
     beaconFirst: 1.6,
     beaconEvery: 4.6,
     maxPickups: 3,
@@ -220,7 +249,7 @@ const LEVELS = [
     objectiveLine: "CLEAR THE FIELD + HAUL 14 SALVAGE + KILL THE CORE",
     clearTitle: "FORGE SILENCED",
     clearLine: "KUIPER SCRAPYARD RECLAIMED",
-    nextLine: "CONTRACT CLOSED",
+    nextLine: "NEXT: WORLD 2 // CINDER VERGE",
     pal: {
       bg: "#120507",
       field: "#1a0808",
@@ -261,6 +290,226 @@ const LEVELS = [
       wellA: "#5a1a10",
       wellB: "#ff8a2a",
       wellCore: "#1a0202",
+    },
+  },
+  {
+    key: "shoals",
+    world: 2,
+    stage: 1,
+    name: "ECHO SHOALS",
+    tag: "W2-1 // CINDER VERGE",
+    subtitle: "CINDER VERGE // TETHER SHOALS",
+    quota: 12,
+    startX: SHIP_START_X,
+    startY: SHIP_START_Y,
+    rocks: { large: 3, small: 3, armored: 1, comets: 1 },
+    rockSpeed: [12, 24],
+    smallSpeed: [16, 30],
+    armorSpeed: [8, 16],
+    cometSpeed: [38, 58],
+    mines: { initial: 0, max: 0, every: 0 },
+    hunters: { count: 0, first: 0, every: 0 },
+    gravity: null,
+    boss: null,
+    beaconFirst: 1.6,
+    beaconEvery: 5.2,
+    maxPickups: 2,
+    pickupCycle: ["magnet", "rapid", "shield", "twin", "slow", "repair"],
+    looseSalvage: 3,
+    introLines: [
+      "TETHER SHOALS: TAP B TO PULL SALVAGE",
+      "AND REEL HOSTILE SHOTS INTO SCRAP.",
+    ],
+    objectiveLine: "CLEAR ROCKS + COLLECT 12 SALVAGE",
+    clearTitle: "ECHO SHOALS CLEARED",
+    clearLine: "SALVAGE TETHER CALIBRATED",
+    nextLine: "NEXT: MAGPIE'S GATE",
+    pal: {
+      bg: "#041018",
+      field: "#061620",
+      starA: "#122e3a",
+      starB: "#2c6f7a",
+      streakA: "#0b2733",
+      streakB: "#164553",
+      border: "#1f5a66",
+      bracket: "#46e6b0",
+      rockDark: "#2f4a55",
+      rockMain: "#6f9ca8",
+      rockLight: "#c4edf0",
+      rock2Dark: "#3a3d63",
+      rock2Main: "#7f84c2",
+      rock2Light: "#d8dcf7",
+      armorDark: "#32463c",
+      armorMain: "#87a889",
+      armorLight: "#e4f7d9",
+      armorGlow: "#ffd166",
+      cometDark: "#2a5c7a",
+      cometMain: "#8fe4ff",
+      cometLight: "#e8fbff",
+      cometTrail: "#3fa7d6",
+      hudHull: "#ff9f8a",
+      hudSalvage: "#7dffb3",
+      hudScore: "#ffe66d",
+      hudDim: "#82a9b3",
+      panel: "#071820",
+      panelEdge: "#46e6b0",
+      accent: "#58e6d6",
+      danger: "#ff5548",
+      mineBody: "#25333a",
+      mineLight: "#ff5548",
+      hunterDark: "#263a4a",
+      hunterMain: "#6bc7d6",
+      hunterLight: "#e0fbff",
+      hunterEye: "#ff5548",
+      wellA: "#183a5a",
+      wellB: "#3fa7d6",
+      wellCore: "#061018",
+    },
+  },
+  {
+    key: "magpie",
+    world: 2,
+    stage: 2,
+    name: "MAGPIE'S GATE",
+    tag: "W2-2 // RIVAL LANE",
+    subtitle: "CINDER VERGE // RIVAL LANE",
+    quota: 12,
+    startX: SHIP_START_X,
+    startY: SHIP_START_Y,
+    rocks: { large: 3, small: 3, armored: 1, comets: 2 },
+    rockSpeed: [14, 26],
+    smallSpeed: [20, 34],
+    armorSpeed: [10, 18],
+    cometSpeed: [48, 72],
+    mines: { initial: 2, max: 2, every: 9.0 },
+    hunters: { count: 2, first: 3.2, every: 5.5 },
+    gravity: null,
+    boss: { kind: "rival", name: "MAGPIE-9", hp: 20, orbitR: 52, orbitSpeed: 0.36 },
+    beaconFirst: 1.8,
+    beaconEvery: 5.0,
+    maxPickups: 2,
+    pickupCycle: ["twin", "rapid", "shield", "magnet", "slow", "repair"],
+    introLines: [
+      "RIVAL TUG MAGPIE-9 HOLDS THE GATE.",
+      "OUTFLY ITS BURSTS AND CLEAR THE WRECK.",
+    ],
+    objectiveLine: "CLEAR FIELD + HAUL 12 SALVAGE + BEAT MAGPIE-9",
+    clearTitle: "MAGPIE-9 DRIVEN OFF",
+    clearLine: "RIVAL TUG RETREATS INTO THE VERGE",
+    nextLine: "NEXT: CINDER CROWN",
+    pal: {
+      bg: "#120a10",
+      field: "#1a0d16",
+      starA: "#3a1e2e",
+      starB: "#8a3a5a",
+      streakA: "#2a121e",
+      streakB: "#4e1f2f",
+      border: "#6b2a3a",
+      bracket: "#ffb347",
+      rockDark: "#4a3a3a",
+      rockMain: "#a58a7a",
+      rockLight: "#f0dcc8",
+      rock2Dark: "#45304f",
+      rock2Main: "#9570a8",
+      rock2Light: "#e5cff2",
+      armorDark: "#443428",
+      armorMain: "#b08a55",
+      armorLight: "#ffe6b0",
+      armorGlow: "#ff8a3a",
+      cometDark: "#2a4f66",
+      cometMain: "#8fd8ff",
+      cometLight: "#ecfbff",
+      cometTrail: "#ff7a2a",
+      hudHull: "#ff9f8a",
+      hudSalvage: "#ffd166",
+      hudScore: "#ffe66d",
+      hudDim: "#b88a9a",
+      panel: "#200c16",
+      panelEdge: "#ff8a4a",
+      accent: "#ff7ab0",
+      danger: "#ff4a3a",
+      mineBody: "#33202a",
+      mineLight: "#ff5548",
+      hunterDark: "#40202a",
+      hunterMain: "#e06b7a",
+      hunterLight: "#ffd6dc",
+      hunterEye: "#ff5548",
+      wellA: "#4a1a2a",
+      wellB: "#ff6b7a",
+      wellCore: "#16040a",
+    },
+  },
+  {
+    key: "crown",
+    world: 2,
+    stage: 3,
+    name: "CINDER CROWN",
+    tag: "W2-3 // CINDER VERGE CORE",
+    subtitle: "CINDER VERGE // CROWN RELAY",
+    quota: 13,
+    startX: 160,
+    startY: 198,
+    rocks: { large: 2, small: 2, armored: 3, comets: 2 },
+    rockSpeed: [14, 26],
+    smallSpeed: [18, 32],
+    armorSpeed: [10, 18],
+    cometSpeed: [50, 76],
+    mines: { initial: 2, max: 4, every: 8.5 },
+    hunters: { count: 0, first: 0, every: 0 },
+    gravity: { x: 160, y: 106, strength: 40, range: 175, coreR: 11 },
+    boss: { kind: "regent", name: "CINDER REGENT", hp: 34, orbitR: 48, orbitSpeed: 0.40 },
+    beaconFirst: 1.6,
+    beaconEvery: 4.6,
+    maxPickups: 3,
+    pickupCycle: ["repair", "shield", "rapid", "twin", "magnet", "slow"],
+    introLines: [
+      "THE CINDER REGENT GUARDS THE CROWN RELAY.",
+      "BREAK ITS GRAVITY. CLAIM THE VERGE CHARTER.",
+    ],
+    objectiveLine: "CLEAR FIELD + HAUL 13 SALVAGE + KILL THE REGENT",
+    clearTitle: "CINDER REGENT SCRAPPED",
+    clearLine: "CINDER VERGE CHARTER SECURED",
+    nextLine: "CAMPAIGN COMPLETE",
+    pal: {
+      bg: "#0d0614",
+      field: "#150a1e",
+      starA: "#2e1a4a",
+      starB: "#6b3aa0",
+      streakA: "#241035",
+      streakB: "#4a1f6b",
+      border: "#5a2a7a",
+      bracket: "#ffb347",
+      rockDark: "#40304f",
+      rockMain: "#9470b5",
+      rockLight: "#ead6ff",
+      rock2Dark: "#4a2a3a",
+      rock2Main: "#a86a7a",
+      rock2Light: "#f2c6d0",
+      armorDark: "#3d2a3a",
+      armorMain: "#a07a8f",
+      armorLight: "#ffd9e6",
+      armorGlow: "#ffb347",
+      cometDark: "#2e3f6b",
+      cometMain: "#8fb8ff",
+      cometLight: "#ecf3ff",
+      cometTrail: "#ff8a2a",
+      hudHull: "#ff9f8a",
+      hudSalvage: "#ffd166",
+      hudScore: "#ffe66d",
+      hudDim: "#b09ac8",
+      panel: "#1a0a24",
+      panelEdge: "#ffb347",
+      accent: "#ff8ad6",
+      danger: "#ff4a3a",
+      mineBody: "#33203a",
+      mineLight: "#ff5548",
+      hunterDark: "#3a1e4a",
+      hunterMain: "#e06bd6",
+      hunterLight: "#ffd6ff",
+      hunterEye: "#ff5548",
+      wellA: "#4a1a5a",
+      wellB: "#c06bff",
+      wellCore: "#120418",
     },
   },
 ];
@@ -312,12 +561,15 @@ function dist2(ax, ay, bx, by) {
   return dx * dx + dy * dy;
 }
 
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   let rng = createRng(seed);
   let baseSeed = seed;
+  let cycle = 1;
+  let tuning = cycleTuning(1);
 
   let state = "title";
   let phase = "play";
+  let phaseTimer = 0;
   let score = 0;
   let hull = MAX_HULL;
   let message = "";
@@ -328,6 +580,15 @@ export function createGame({ seed = 1 } = {}) {
   let collected = 0;
   let quota = config.quota;
   let salvageTotal = 0;
+  let stageCheckpoint = null;
+  let pendingNextCheckpoint = null;
+  let restoredCheckpoint = null;
+  let titleMenuSel = "new";
+  let death = null;
+  let clearBonusGained = 0;
+  let tetherCooldown = 0;
+  let tetherTimer = 0;
+  let tetherUsed = false;
 
   let ship = {
     x: SHIP_START_X,
@@ -376,6 +637,39 @@ export function createGame({ seed = 1 } = {}) {
   let animTime = 0;
   let titleTime = 0;
 
+  function enemyHp(base) {
+    return Math.max(1, Math.round(base * tuning.enemyHpMul));
+  }
+
+  function pressure() {
+    return tuning.pressureMul;
+  }
+
+  function pt(base) {
+    return base / tuning.pressureMul;
+  }
+
+  function award(base) {
+    const gained = Math.max(0, Math.round(base * tuning.scoreMul));
+    score += gained;
+    return gained;
+  }
+
+  function worldOfLevel(def) {
+    return def && def.world ? def.world : 1;
+  }
+
+  function stageOfLevel(def) {
+    return def && def.stage ? def.stage : 1;
+  }
+
+  function fmtMul(n) {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return "?";
+    if (v >= 1000 || (v < 0.01 && v > 0)) return v.toExponential(1);
+    return String(Math.round(v * 100) / 100);
+  }
+
   function clearCollections() {
     asteroids = [];
     bullets = [];
@@ -395,6 +689,8 @@ export function createGame({ seed = 1 } = {}) {
     magnetTimer = 0;
     slowTimer = 0;
     shieldCharges = 0;
+    tetherCooldown = 0;
+    tetherTimer = 0;
   }
 
   function makeAsteroidShape(radius) {
@@ -429,6 +725,7 @@ export function createGame({ seed = 1 } = {}) {
       hp = 1;
       variant = 3;
     }
+    hp = enemyHp(hp);
     asteroids.push({
       x,
       y,
@@ -489,7 +786,8 @@ export function createGame({ seed = 1 } = {}) {
     const radius = kind === "armored" ? 13 : size === 2 ? 16 : 8;
     const pos = pickSpawnPoint(radius, 72);
     const a = rng.next() * Math.PI * 2;
-    const sp = speedRange[0] + rng.next() * Math.max(0, speedRange[1] - speedRange[0]);
+    const sp =
+      (speedRange[0] + rng.next() * Math.max(0, speedRange[1] - speedRange[0])) * pressure();
     addAsteroid(pos.x, pos.y, size, Math.cos(a) * sp, Math.sin(a) * sp, kind);
     if (kind === "rock" && size === 2) salvageTotal += 2;
     else if (kind === "armored") salvageTotal += 2;
@@ -556,7 +854,7 @@ export function createGame({ seed = 1 } = {}) {
 
   function spawnMine(x, y, drift = true) {
     const a = rng.next() * Math.PI * 2;
-    const sp = drift ? 8 + rng.next() * 14 : 0;
+    const sp = drift ? (8 + rng.next() * 14) * pressure() : 0;
     mines.push({
       x,
       y,
@@ -571,16 +869,17 @@ export function createGame({ seed = 1 } = {}) {
   function spawnHunter() {
     const pos = pickSpawnPoint(12, 96);
     const a = rng.next() * Math.PI * 2;
+    const hp = enemyHp(2);
     hunters.push({
       x: pos.x,
       y: pos.y,
       vx: Math.cos(a) * 20,
       vy: Math.sin(a) * 20,
       r: 10,
-      hp: 2,
-      maxHp: 2,
+      hp,
+      maxHp: hp,
       angle: a,
-      fireTimer: 0.9 + rng.next() * 0.9,
+      fireTimer: pt(0.9 + rng.next() * 0.9),
       hitFlash: 0,
       phase: rng.next() * Math.PI * 2,
     });
@@ -589,37 +888,53 @@ export function createGame({ seed = 1 } = {}) {
 
   function spawnBoss() {
     bossSpawned = true;
+    const def = config.boss;
+    const kind = def.kind || "forge";
     const gc = gravity || { x: W / 2, y: 110 };
     let a = Math.atan2(ship.y - gc.y, ship.x - gc.x) + Math.PI;
     if (!Number.isFinite(a)) a = 0;
-    const orbitR = config.boss.orbitR;
+    const orbitR = def.orbitR;
     const bx = clamp(gc.x + Math.cos(a) * orbitR, X0 + 30, X1 - 30);
     const by = clamp(gc.y + Math.sin(a) * orbitR, Y0 + 26, Y1 - 26);
+    const hp = enemyHp(def.hp);
     boss = {
+      kind,
+      name: def.name || "FORGED CORE",
       x: bx,
       y: by,
-      r: 22,
-      hp: config.boss.hp,
-      maxHp: config.boss.hp,
+      r: kind === "rival" ? 17 : 22,
+      hp,
+      maxHp: hp,
       orbitA: a,
       orbitR,
-      orbitSpeed: config.boss.orbitSpeed,
-      fireTimer: 1.7,
+      orbitSpeed: def.orbitSpeed * pressure(),
+      fireTimer: pt(1.7),
       hitFlash: 0,
-      spawnTimer: 1.6,
+      spawnTimer: pt(1.6),
+      spawnTotal: pt(1.6),
       phase: rng.next() * Math.PI * 2,
       shotFlip: 0,
+      patrol: 0,
     };
-    toastText = "WARNING // FORGED CORE";
+    toastText = `WARNING // ${boss.name}`;
     toastTimer = 2.0;
     beep(110, 0.28, { slide: 70, gain: 0.045, type: "sawtooth" });
   }
 
+  function stageSeedFor(index) {
+    const raw = Number(baseSeed);
+    const seedNum = Number.isFinite(raw) ? Math.trunc(raw) >>> 0 : 1;
+    return ((seedNum + Math.imul(index + 1, 0x9e3779b9)) >>> 0) || 1;
+  }
+
   function loadLevel(index, showBanner) {
-    levelIndex = index;
-    config = LEVELS[index];
+    levelIndex = clamp(index | 0, 0, LEVELS.length - 1);
+    config = LEVELS[levelIndex];
     pal = config.pal;
     phase = "play";
+    phaseTimer = 0;
+    death = null;
+    clearBonusGained = 0;
     collected = 0;
     quota = config.quota;
     salvageTotal = 0;
@@ -631,11 +946,12 @@ export function createGame({ seed = 1 } = {}) {
     huntersTotal = config.hunters.count;
     huntersSpawned = 0;
     huntersKilled = 0;
-    hunterTimer = config.hunters.count > 0 ? config.hunters.first : 0;
-    mineTimer = config.mines.every > 0 ? config.mines.every : 0;
+    hunterTimer = config.hunters.count > 0 ? pt(config.hunters.first) : 0;
+    mineTimer = config.mines.every > 0 ? pt(config.mines.every) : 0;
     beaconTimer = config.beaconFirst;
     pickupIndex = 0;
     resetPowerups();
+    tetherUsed = false;
     fireCooldown = 0;
     toastText = "";
     toastTimer = 0;
@@ -656,6 +972,9 @@ export function createGame({ seed = 1 } = {}) {
       invuln: 1.5,
     };
 
+    const sSeed = stageSeedFor(levelIndex);
+    rng = createRng(cycle === 1 ? sSeed : mixCycleSeed(sSeed, cycle));
+
     const rc = config.rocks;
     for (let i = 0; i < rc.large; i++) placeRock("rock", 2, config.rockSpeed);
     for (let i = 0; i < rc.small; i++) placeRock("rock", 1, config.smallSpeed);
@@ -666,38 +985,72 @@ export function createGame({ seed = 1 } = {}) {
       const pos = pickSpawnPoint(9, 84);
       spawnMine(pos.x, pos.y, true);
     }
-  }
 
-  function startRunInternal(showIntroBanner) {
-    rng = createRng(baseSeed);
-    state = "playing";
-    score = 0;
-    hull = MAX_HULL;
-    message = "";
-    elapsed = 0;
-    levelIndex = 0;
-    titleTime = 0;
-    animTime = 0;
-    bannerKind = "";
-    bannerTimer = 0;
-    bannerTitle = "";
-    bannerSub = "";
-    bannerLines = [];
-    bannerBonus = 0;
-    loadLevel(0, showIntroBanner);
-  }
-
-  function reset(seedValue = 1, options = {}) {
-    if (seedValue && typeof seedValue === "object") {
-      options = seedValue;
-      seedValue = 1;
+    if (config.looseSalvage > 0) {
+      const count = config.looseSalvage;
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + 0.65;
+        const rad = 58 + (i % 3) * 11;
+        const sx = clamp(ship.x + Math.cos(a) * rad, X0 + 16, X1 - 16);
+        const sy = clamp(ship.y + Math.sin(a) * rad, Y0 + 16, Y1 - 16);
+        dropSalvage(sx, sy, 0, 0);
+      }
     }
-    const opts = options && typeof options === "object" ? options : {};
+
+    stageCheckpoint = {
+      v: 1,
+      seed: baseSeed,
+      level: levelIndex + 1,
+      world: worldOfLevel(config),
+      stage: stageOfLevel(config),
+      cycle,
+      score: Math.floor(score),
+      lives: Math.max(1, hull),
+    };
+  }
+
+  function validateCheckpoint(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.v !== 1) return null;
+    const levelN = Number(raw.level);
+    if (!Number.isInteger(levelN) || levelN < 1 || levelN > LEVEL_COUNT) return null;
+    const def = LEVELS[levelN - 1];
+    if (Number(raw.world) !== worldOfLevel(def) || Number(raw.stage) !== stageOfLevel(def)) {
+      return null;
+    }
+    const seedN = Number(raw.seed);
+    if (!Number.isFinite(seedN)) return null;
+    const scoreN = Number(raw.score);
+    if (!Number.isFinite(scoreN) || scoreN < 0 || scoreN > 999999999) return null;
+    const livesN = Number(raw.lives);
+    if (!Number.isInteger(livesN) || livesN < 1 || livesN > MAX_HULL) return null;
+    const cycleN =
+      typeof raw.cycle === "number" &&
+      Number.isInteger(raw.cycle) &&
+      raw.cycle >= 1 &&
+      raw.cycle <= 99
+        ? normalizeCycle(raw.cycle)
+        : 1;
+    return {
+      v: 1,
+      seed: seedN,
+      level: levelN,
+      world: worldOfLevel(def),
+      stage: stageOfLevel(def),
+      cycle: cycleN,
+      score: Math.floor(scoreN),
+      lives: livesN,
+    };
+  }
+
+  function resetAll(seedValue) {
     baseSeed = seedValue === undefined ? 1 : seedValue;
     rng = createRng(baseSeed);
-
-    state = opts.skipTitle === true ? "playing" : "title";
+    state = "title";
     phase = "play";
+    phaseTimer = 0;
+    cycle = 1;
+    tuning = cycleTuning(1);
     score = 0;
     hull = MAX_HULL;
     message = "";
@@ -721,6 +1074,7 @@ export function createGame({ seed = 1 } = {}) {
     beaconTimer = 0;
     pickupIndex = 0;
     resetPowerups();
+    tetherUsed = false;
     fireCooldown = 0;
     toastText = "";
     toastTimer = 0;
@@ -732,6 +1086,12 @@ export function createGame({ seed = 1 } = {}) {
     bannerBonus = 0;
     animTime = 0;
     titleTime = 0;
+    death = null;
+    clearBonusGained = 0;
+    stageCheckpoint = null;
+    pendingNextCheckpoint = null;
+    restoredCheckpoint = null;
+    titleMenuSel = "new";
     ship = {
       x: SHIP_START_X,
       y: SHIP_START_Y,
@@ -741,11 +1101,95 @@ export function createGame({ seed = 1 } = {}) {
       thrusting: false,
       invuln: 0,
     };
+  }
 
-    if (state === "playing") startRunInternal(false);
+  function startRunInternal(showIntroBanner) {
+    state = "playing";
+    phase = "play";
+    phaseTimer = 0;
+    cycle = 1;
+    tuning = cycleTuning(1);
+    score = 0;
+    hull = MAX_HULL;
+    message = "";
+    elapsed = 0;
+    levelIndex = 0;
+    titleTime = 0;
+    animTime = 0;
+    death = null;
+    clearBonusGained = 0;
+    bannerKind = "";
+    bannerTimer = 0;
+    bannerTitle = "";
+    bannerSub = "";
+    bannerLines = [];
+    bannerBonus = 0;
+    stageCheckpoint = null;
+    pendingNextCheckpoint = null;
+    restoredCheckpoint = null;
+    titleMenuSel = "new";
+    loadLevel(0, showIntroBanner);
+  }
+
+  function applyCheckpoint(cp) {
+    baseSeed = cp.seed;
+    cycle = normalizeCycle(cp.cycle);
+    tuning = cycleTuning(cycle);
+    score = cp.score;
+    hull = cp.lives;
+    message = "";
+    elapsed = 0;
+    titleTime = 0;
+    animTime = 0;
+    death = null;
+    clearBonusGained = 0;
+    state = "playing";
+    restoredCheckpoint = null;
+    pendingNextCheckpoint = null;
+    titleMenuSel = "new";
+    loadLevel(cp.level - 1, true);
+  }
+
+  function reset(seedValue = 1, options = {}) {
+    if (seedValue && typeof seedValue === "object") {
+      options = seedValue;
+      seedValue = 1;
+    }
+    const opts = options && typeof options === "object" ? options : {};
+    resetAll(seedValue === undefined ? 1 : seedValue);
+    const cp = validateCheckpoint(opts.checkpoint);
+    restoredCheckpoint = cp;
+    if (cp) {
+      levelIndex = cp.level - 1;
+      config = LEVELS[levelIndex];
+      pal = config.pal;
+      cycle = cp.cycle;
+      tuning = cycleTuning(cycle);
+      score = cp.score;
+      hull = cp.lives;
+      titleMenuSel = "continue";
+    } else {
+      titleMenuSel = "new";
+    }
+    if (opts.skipTitle === true) {
+      if (cp) {
+        applyCheckpoint(cp);
+      } else {
+        startRunInternal(false);
+      }
+    }
   }
 
   function startRun() {
+    if (state !== "title") return;
+    if (restoredCheckpoint && titleMenuSel === "continue") {
+      const cp = restoredCheckpoint;
+      resetAll(cp.seed);
+      applyCheckpoint(cp);
+      return;
+    }
+    const runSeed = baseSeed;
+    resetAll(runSeed);
     startRunInternal(true);
   }
 
@@ -779,7 +1223,7 @@ export function createGame({ seed = 1 } = {}) {
     const bx = Math.cos(bulletAngle + Math.PI / 2);
     const by = Math.sin(bulletAngle + Math.PI / 2);
     if (ast.kind === "rock" && ast.size === 2) {
-      score += 20;
+      award(20);
       for (let s = -1; s <= 1; s += 2) {
         const vx = ast.vx + bx * s * 28 + (rng.next() - 0.5) * 18;
         const vy = ast.vy + by * s * 28 + (rng.next() - 0.5) * 18;
@@ -788,7 +1232,7 @@ export function createGame({ seed = 1 } = {}) {
       spawnParticles(ast.x, ast.y, [pal.rockLight, pal.rockMain, "#ffd166"], 8, 85);
       beep(180, 0.05, { gain: 0.02 });
     } else if (ast.kind === "armored") {
-      score += 30;
+      const gained = award(30);
       for (let s = -1; s <= 1; s += 2) {
         dropSalvage(
           ast.x + bx * s * 4,
@@ -799,18 +1243,18 @@ export function createGame({ seed = 1 } = {}) {
       }
       spawnParticles(ast.x, ast.y, [pal.armorLight, pal.armorGlow, "#ffd166", pal.armorMain], 14, 105);
       spawnExplosion(ast.x, ast.y, [pal.armorGlow, pal.armorLight], 8, 90, 20);
-      addFloater("+30", ast.x, ast.y - 10, pal.armorLight);
+      addFloater(`+${gained}`, ast.x, ast.y - 10, pal.armorLight);
       maybeDropPickup(ast.x, ast.y, 0.4);
       beep(150, 0.1, { slide: 80, gain: 0.035 });
     } else if (ast.kind === "comet") {
-      score += 15;
+      const gained = award(15);
       dropSalvage(ast.x, ast.y, ast.vx * 0.28, ast.vy * 0.28);
       spawnParticles(ast.x, ast.y, [pal.cometLight, pal.cometMain, pal.cometTrail], 12, 105);
-      addFloater("+15", ast.x, ast.y - 10, pal.cometLight);
+      addFloater(`+${gained}`, ast.x, ast.y - 10, pal.cometLight);
       maybeDropPickup(ast.x, ast.y, 0.26);
       beep(420, 0.05, { slide: 620, gain: 0.025 });
     } else {
-      score += 10;
+      award(10);
       dropSalvage(ast.x, ast.y, ast.vx * 0.35, ast.vy * 0.35);
       spawnParticles(ast.x, ast.y, ["#7dffb3", "#d8fff0", pal.rockLight], 9, 90);
       maybeDropPickup(ast.x, ast.y, 0.1);
@@ -827,11 +1271,11 @@ export function createGame({ seed = 1 } = {}) {
     spawnExplosion(m.x, m.y, ["#ffd166", "#ff8b6b", pal.mineLight, "#fff3b0"], 16, 130, 26);
     beep(95, 0.16, { slide: 50, gain: 0.045, type: "sawtooth" });
     if (byPlayer) {
-      score += 15;
-      addFloater("+15", m.x, m.y - 10, "#ffd166");
+      const gained = award(15);
+      addFloater(`+${gained}`, m.x, m.y - 10, "#ffd166");
       maybeDropPickup(m.x, m.y, 0.28);
     }
-    if (inBlast) damageHull(m.x, m.y);
+    if (inBlast) damageHull(m.x, m.y, "MINE BLAST");
   }
 
   function destroyHunter(index) {
@@ -839,9 +1283,9 @@ export function createGame({ seed = 1 } = {}) {
     if (!h) return;
     hunters.splice(index, 1);
     huntersKilled += 1;
-    score += 60;
+    const gained = award(60);
     spawnExplosion(h.x, h.y, [pal.hunterLight, pal.hunterMain, "#ffd166", "#ff8b6b"], 16, 120, 24);
-    addFloater("+60", h.x, h.y - 10, pal.hunterLight);
+    addFloater(`+${gained}`, h.x, h.y - 10, pal.hunterLight);
     maybeDropPickup(h.x, h.y, 0.55);
     beep(210, 0.12, { slide: 90, gain: 0.04 });
   }
@@ -850,13 +1294,13 @@ export function createGame({ seed = 1 } = {}) {
     if (!boss || bossDefeated || boss.spawnTimer > 0) return;
     boss.hp -= dmg;
     boss.hitFlash = 0.1;
-    score += 5;
+    award(5);
     spawnParticles(bx, by, ["#ffd166", "#ff8b6b", "#fff3b0", pal.armorLight], 4, 65);
     if (boss.hp <= 0) {
       boss.hp = 0;
       bossDefeated = true;
-      score += 300;
-      addFloater("+300", boss.x, boss.y - 20, "#ffd166");
+      const gained = award(300);
+      addFloater(`+${gained}`, boss.x, boss.y - 20, "#ffd166");
       spawnExplosion(boss.x, boss.y, ["#fff3b0", "#ffd166", "#ff8b6b", pal.wellB], 34, 150, 52);
       spawnPickup("repair", boss.x, boss.y, 0, 0, 16);
       if (pickups.length < 4) spawnPickup("magnet", boss.x + 8, boss.y - 8, -10, 8, 16);
@@ -866,8 +1310,106 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
-  function damageHull(sourceX, sourceY) {
-    if (ship.invuln > 0 || state !== "playing") return;
+  function makeShipShards(angle) {
+    const cols = ["#9eeeff", "#f2fdff", "#2aa8d8", "#ffb347", "#ff6b3d", "#123a6b"];
+    const shards = [];
+    for (let i = 0; i < 16; i += 1) {
+      const a = (i / 16) * Math.PI * 2 + 0.21 + angle * 0.15;
+      shards.push({
+        dx: Math.cos(a),
+        dy: Math.sin(a) - 0.25,
+        speed: 34 + (i % 5) * 16,
+        size: 2 + (i % 3),
+        color: cols[i % cols.length],
+        drift: i % 2 === 0 ? 1 : -1,
+      });
+    }
+    return shards;
+  }
+
+  function enterHitBeat(cause) {
+    phase = "hit";
+    bannerTimer = 0;
+    toastTimer = 0;
+    enemyShots = [];
+    bullets = [];
+    ship.invuln = 0;
+    ship.thrusting = false;
+    const total = HIT_BEAT_TIME;
+    death = {
+      kind: "hit",
+      x: ship.x,
+      y: ship.y,
+      angle: ship.angle,
+      timer: total,
+      total,
+      cause: cause || "IMPACT",
+      lives: hull,
+      shards: makeShipShards(ship.angle),
+    };
+    spawnExplosion(ship.x, ship.y, ["#ff8b6b", "#ffd166", "#fff3b0"], 14, 120, 26);
+    spawnParticles(ship.x, ship.y, ["#9eeeff", "#f2fdff", "#ffb347", "#ff5548"], 18, 135);
+    addFloater("HULL -1", ship.x, ship.y - 16, "#ff9f9f");
+    beep(150, 0.18, { slide: 64, gain: 0.05, type: "sawtooth" });
+  }
+
+  function triggerOver(cause) {
+    hull = 0;
+    phase = "dying";
+    bannerTimer = 0;
+    toastTimer = 0;
+    enemyShots = [];
+    bullets = [];
+    ship.invuln = 0;
+    ship.thrusting = false;
+    const total = DYING_BEAT_TIME;
+    death = {
+      kind: "dying",
+      x: ship.x,
+      y: ship.y,
+      angle: ship.angle,
+      timer: total,
+      total,
+      cause: cause || "IMPACT",
+      lives: 0,
+      shards: makeShipShards(ship.angle),
+    };
+    spawnExplosion(ship.x, ship.y, ["#fff3b0", "#ffd166", "#ff8b6b", "#ff5548"], 28, 150, 42);
+    spawnParticles(ship.x, ship.y, ["#9eeeff", "#f2fdff", "#ffb347", "#ff5548", "#123a6b"], 24, 150);
+    beep(110, 0.35, { slide: 40, gain: 0.06, type: "sawtooth" });
+  }
+
+  function finishOver() {
+    state = "over";
+    phase = "done";
+    bannerTimer = 0;
+    toastTimer = 0;
+    const cause = death && death.cause ? death.cause : "IMPACT";
+    message = `HULL BREACHED // ${cause} // NOVA ADRIFT`;
+    if (death) death.timer = 0;
+  }
+
+  function respawnAfterHit() {
+    death = null;
+    phase = "play";
+    enemyShots = [];
+    bullets = [];
+    ship.x = config.startX;
+    ship.y = config.startY;
+    ship.vx = 0;
+    ship.vy = 0;
+    ship.angle = -Math.PI / 2;
+    ship.thrusting = false;
+    ship.invuln = 1.8;
+    fireCooldown = 0;
+    toastText = `HULL ${hull} // RE-ENGAGED`;
+    toastTimer = 1.2;
+    spawnParticles(ship.x, ship.y, ["#58d6ff", "#e8fbff", "#ffffff"], 10, 85);
+    beep(420, 0.1, { slide: 720, gain: 0.03 });
+  }
+
+  function damageHull(sourceX, sourceY, cause) {
+    if (phase !== "play" || ship.invuln > 0 || state !== "playing") return;
     let nx = ship.x - sourceX;
     let ny = ship.y - sourceY;
     const d = Math.hypot(nx, ny);
@@ -894,42 +1436,107 @@ export function createGame({ seed = 1 } = {}) {
       return;
     }
     hull -= 1;
-    ship.invuln = 1.8;
-    ship.x += nx * 8;
-    ship.y += ny * 8;
-    wrapEntity(ship);
-    ship.vx += nx * 150;
-    ship.vy += ny * 150;
-    const sp = Math.hypot(ship.vx, ship.vy);
-    if (sp > MAX_SPEED) {
-      ship.vx = (ship.vx / sp) * MAX_SPEED;
-      ship.vy = (ship.vy / sp) * MAX_SPEED;
-    }
-    spawnParticles(ship.x, ship.y, ["#ff8b6b", "#ffd166", "#ff5548"], 10, 105);
-    beep(150, 0.16, { slide: 64, gain: 0.045, type: "sawtooth" });
     if (hull <= 0) {
-      hull = 0;
-      state = "over";
-      message = "HULL BREACHED // NOVA ADRIFT";
-      spawnExplosion(ship.x, ship.y, ["#fff3b0", "#ffd166", "#ff8b6b", "#ff5548"], 28, 140, 40);
+      triggerOver(cause);
+    } else {
+      enterHitBeat(cause);
     }
+  }
+
+  function activateTether() {
+    if (tetherCooldown > 0 || tetherTimer > 0) return false;
+    tetherCooldown = TETHER_COOLDOWN;
+    tetherTimer = TETHER_ACTIVE_TIME;
+    tetherUsed = true;
+    toastText = "TETHER PULSE";
+    toastTimer = 1.1;
+    let caught = 0;
+    for (let i = enemyShots.length - 1; i >= 0; i -= 1) {
+      const s = enemyShots[i];
+      if (dist2(ship.x, ship.y, s.x, s.y) <= TETHER_RADIUS * TETHER_RADIUS) {
+        enemyShots.splice(i, 1);
+        caught += 1;
+        spawnParticles(s.x, s.y, ["#58d6ff", "#fff3b0", "#ffffff"], 5, 70);
+      }
+    }
+    if (caught > 0) {
+      const gained = award(5 * caught);
+      addFloater(`+${gained}`, ship.x, ship.y - 18, "#58d6ff");
+    }
+    for (let i = 0; i < salvage.length; i += 1) {
+      const s = salvage[i];
+      const dx = ship.x - s.x;
+      const dy = ship.y - s.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.001 && d <= TETHER_RADIUS + 28) {
+        const pull = Math.min(d - 3, 28);
+        s.x += (dx / d) * pull;
+        s.y += (dy / d) * pull;
+        s.vx = (dx / d) * 175;
+        s.vy = (dy / d) * 175;
+      }
+    }
+    for (let i = 0; i < pickups.length; i += 1) {
+      const p = pickups[i];
+      const dx = ship.x - p.x;
+      const dy = ship.y - p.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.001 && d <= TETHER_RADIUS + 28) {
+        const pull = Math.min(d - 3, 26);
+        p.x += (dx / d) * pull;
+        p.y += (dy / d) * pull;
+        p.vx = (dx / d) * 150;
+        p.vy = (dy / d) * 150;
+      }
+    }
+    for (let i = 0; i < mines.length; i += 1) {
+      const m = mines[i];
+      const dx = m.x - ship.x;
+      const dy = m.y - ship.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.001 && d <= TETHER_RADIUS) {
+        m.vx += (dx / d) * 75;
+        m.vy += (dy / d) * 75;
+      }
+    }
+    for (let i = 0; i < hunters.length; i += 1) {
+      const h = hunters[i];
+      const dx = h.x - ship.x;
+      const dy = h.y - ship.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.001 && d <= TETHER_RADIUS) {
+        h.vx += (dx / d) * 95;
+        h.vy += (dy / d) * 95;
+      }
+    }
+    spawnExplosion(ship.x, ship.y, ["#58d6ff", "#e8fbff", "#ffd166"], 8, 80, TETHER_RADIUS * 0.55);
+    spawnParticles(ship.x, ship.y, ["#58d6ff", "#e8fbff", "#ffffff"], 12, 115);
+    beep(480, 0.16, { slide: 920, gain: 0.04, type: "triangle" });
+    return true;
   }
 
   function collectPickup(p, index) {
     pickups.splice(index, 1);
     const def = PICKUP_TYPES[p.type];
     let bonus = 50;
-    if (p.type === "rapid") rapidTimer = Math.max(rapidTimer, 8);
-    else if (p.type === "shield") shieldCharges = Math.min(2, shieldCharges + 1);
-    else if (p.type === "magnet") magnetTimer = Math.max(magnetTimer, 9);
-    else if (p.type === "twin") twinTimer = Math.max(twinTimer, 9);
-    else if (p.type === "slow") slowTimer = Math.max(slowTimer, 5);
-    else if (p.type === "repair") {
+    const bonusMul = tuning.bonusMul;
+    if (p.type === "rapid") {
+      rapidTimer = Math.max(rapidTimer, Math.min(600, 8 * bonusMul));
+    } else if (p.type === "shield") {
+      const maxShield = 2 + Math.min(2, Math.max(0, Math.round(bonusMul - 1)));
+      shieldCharges = Math.min(maxShield, shieldCharges + 1);
+    } else if (p.type === "magnet") {
+      magnetTimer = Math.max(magnetTimer, Math.min(600, 9 * bonusMul));
+    } else if (p.type === "twin") {
+      twinTimer = Math.max(twinTimer, Math.min(600, 9 * bonusMul));
+    } else if (p.type === "slow") {
+      slowTimer = Math.max(slowTimer, Math.min(600, 5 * bonusMul));
+    } else if (p.type === "repair") {
       if (hull < MAX_HULL) hull += 1;
       else bonus += 100;
     }
-    score += bonus;
-    toastText = def.label;
+    const gained = award(bonus * bonusMul);
+    toastText = `${def.label} +${gained}`;
     toastTimer = 1.5;
     addFloater(def.label, ship.x, ship.y - 14, def.color);
     spawnParticles(p.x, p.y, [def.color, "#ffffff", def.dark], 11, 90);
@@ -989,7 +1596,7 @@ export function createGame({ seed = 1 } = {}) {
           if (a.hp > 1) {
             a.hp -= 1;
             a.hitFlash = 0.12;
-            score += 5;
+            award(5);
             spawnParticles(b.x, b.y, [pal.armorLight, pal.armorGlow, "#ffffff"], 5, 70);
             beep(340, 0.03, { slide: 260, gain: 0.018 });
           } else {
@@ -1005,11 +1612,12 @@ export function createGame({ seed = 1 } = {}) {
           bullets.splice(i, 1);
           removed = true;
           detonateMine(j, true);
+          if (state !== "playing" || phase !== "play") return;
           break;
         }
       }
       if (removed) {
-        if (state !== "playing") return;
+        if (state !== "playing" || phase !== "play") return;
         continue;
       }
       for (let j = hunters.length - 1; j >= 0; j--) {
@@ -1020,7 +1628,7 @@ export function createGame({ seed = 1 } = {}) {
           if (h.hp > 1) {
             h.hp -= 1;
             h.hitFlash = 0.12;
-            score += 5;
+            award(5);
             spawnParticles(b.x, b.y, [pal.hunterLight, pal.hunterEye], 5, 70);
             beep(380, 0.03, { slide: 280, gain: 0.018 });
           } else {
@@ -1055,8 +1663,10 @@ export function createGame({ seed = 1 } = {}) {
       }
       if (ship.invuln <= 0 && dist2(s.x, s.y, ship.x, ship.y) <= (s.r + SHIP_R) * (s.r + SHIP_R)) {
         enemyShots.splice(i, 1);
-        damageHull(s.x, s.y);
-        if (state !== "playing") return;
+        const cause =
+          s.boss && boss ? `${boss.name} FIRE` : s.rival ? "MAGPIE-9 FIRE" : "HUNTER FIRE";
+        damageHull(s.x, s.y, cause);
+        if (state !== "playing" || phase !== "play") return;
       }
     }
   }
@@ -1071,7 +1681,7 @@ export function createGame({ seed = 1 } = {}) {
       const triggerR = 18;
       if (dist2(ship.x, ship.y, m.x, m.y) <= triggerR * triggerR) {
         detonateMine(i, false);
-        if (state !== "playing") return;
+        if (state !== "playing" || phase !== "play") return;
       }
     }
   }
@@ -1082,11 +1692,12 @@ export function createGame({ seed = 1 } = {}) {
     const d = Math.hypot(dx, dy) || 1;
     const nx = dx / d;
     const ny = dy / d;
+    const spd = 92 * pressure();
     enemyShots.push({
       x: h.x + nx * 10,
       y: h.y + ny * 10,
-      vx: nx * 92,
-      vy: ny * 92,
+      vx: nx * spd,
+      vy: ny * spd,
       life: 4.2,
       r: 3,
       boss: false,
@@ -1121,9 +1732,10 @@ export function createGame({ seed = 1 } = {}) {
       h.vx *= drag;
       h.vy *= drag;
       const sp = Math.hypot(h.vx, h.vy);
-      if (sp > 74) {
-        h.vx = (h.vx / sp) * 74;
-        h.vy = (h.vy / sp) * 74;
+      const maxSp = 74 * pressure();
+      if (sp > maxSp) {
+        h.vx = (h.vx / sp) * maxSp;
+        h.vy = (h.vy / sp) * maxSp;
       }
       h.x += h.vx * step * f;
       h.y += h.vy * step * f;
@@ -1131,7 +1743,7 @@ export function createGame({ seed = 1 } = {}) {
       h.fireTimer -= step * f;
       if (h.fireTimer <= 0) {
         fireHunterShot(h);
-        h.fireTimer = 1.8 + rng.next() * 0.8;
+        h.fireTimer = pt(1.8 + rng.next() * 0.8);
       }
     }
   }
@@ -1144,45 +1756,60 @@ export function createGame({ seed = 1 } = {}) {
       return;
     }
     const gc = gravity || { x: W / 2, y: 110 };
-    boss.orbitA += boss.orbitSpeed * step * f;
-    boss.x = clamp(gc.x + Math.cos(boss.orbitA) * boss.orbitR, X0 + 26, X1 - 26);
-    boss.y = clamp(gc.y + Math.sin(boss.orbitA) * boss.orbitR, Y0 + 24, Y1 - 24);
+    if (boss.kind === "rival") {
+      boss.patrol += boss.orbitSpeed * step * f;
+      boss.x = clamp(W / 2 + Math.sin(boss.patrol) * 92, X0 + 26, X1 - 26);
+      boss.y = clamp(104 + Math.sin(boss.patrol * 1.7 + 0.6) * 36, Y0 + 24, Y1 - 24);
+    } else {
+      boss.orbitA += boss.orbitSpeed * step * f;
+      boss.x = clamp(gc.x + Math.cos(boss.orbitA) * boss.orbitR, X0 + 26, X1 - 26);
+      boss.y = clamp(gc.y + Math.sin(boss.orbitA) * boss.orbitR, Y0 + 24, Y1 - 24);
+    }
     boss.fireTimer -= step * f;
     if (boss.fireTimer <= 0) {
       const enraged = boss.hp <= boss.maxHp * 0.5;
       const base = Math.atan2(ship.y - boss.y, ship.x - boss.x);
-      const offs = enraged ? [-0.3, 0, 0.3] : [-0.16, 0.16];
+      const offs =
+        boss.kind === "rival"
+          ? enraged
+            ? [-0.34, 0, 0.34]
+            : [-0.16, 0.16]
+          : enraged
+            ? [-0.3, 0, 0.3]
+            : [-0.16, 0.16];
+      const shotSpeed = (boss.kind === "rival" ? 104 : 96) * pressure();
       for (let i = 0; i < offs.length; i++) {
         const a = base + offs[i];
         enemyShots.push({
-          x: boss.x + Math.cos(a) * 18,
-          y: boss.y + Math.sin(a) * 18,
-          vx: Math.cos(a) * 96,
-          vy: Math.sin(a) * 96,
+          x: boss.x + Math.cos(a) * (boss.r - 2),
+          y: boss.y + Math.sin(a) * (boss.r - 2),
+          vx: Math.cos(a) * shotSpeed,
+          vy: Math.sin(a) * shotSpeed,
           life: 4.4,
-          r: 4,
+          r: boss.kind === "rival" ? 3 : 4,
           boss: true,
         });
       }
       boss.shotFlip ^= 1;
       if (enraged && boss.shotFlip === 0) {
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2 + boss.phase;
+        const count = boss.kind === "rival" ? 5 : 6;
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2 + boss.phase;
           enemyShots.push({
-            x: boss.x + Math.cos(a) * 18,
-            y: boss.y + Math.sin(a) * 18,
-            vx: Math.cos(a) * 72,
-            vy: Math.sin(a) * 72,
+            x: boss.x + Math.cos(a) * (boss.r - 2),
+            y: boss.y + Math.sin(a) * (boss.r - 2),
+            vx: Math.cos(a) * 72 * pressure(),
+            vy: Math.sin(a) * 72 * pressure(),
             life: 3.8,
             r: 3,
             boss: true,
           });
         }
       }
-      boss.fireTimer = enraged ? 1.15 : 1.6;
+      const baseCd = boss.kind === "rival" ? (enraged ? 1.0 : 1.45) : enraged ? 1.15 : 1.6;
+      boss.fireTimer = pt(baseCd);
       beep(130, 0.08, { slide: 90, gain: 0.026, type: "sawtooth" });
     }
-    // Radial burst visual sparks around the core during spawn.
   }
 
   function updatePickups(step, f) {
@@ -1193,13 +1820,15 @@ export function createGame({ seed = 1 } = {}) {
         pickups.splice(i, 1);
         continue;
       }
-      if (magnetTimer > 0) {
+      if (tetherTimer > 0 || magnetTimer > 0) {
         const dx = ship.x - p.x;
         const dy = ship.y - p.y;
         const d = Math.hypot(dx, dy) || 1;
-        if (d < 115) {
-          p.x += (dx / d) * 120 * step;
-          p.y += (dy / d) * 120 * step;
+        const radius = tetherTimer > 0 ? 125 : 115;
+        const pull = tetherTimer > 0 ? 235 : 120;
+        if (d < radius) {
+          p.x += (dx / d) * pull * step;
+          p.y += (dy / d) * pull * step;
         } else {
           p.x += p.vx * step;
           p.y += p.vy * step;
@@ -1219,13 +1848,15 @@ export function createGame({ seed = 1 } = {}) {
   function updateSalvage(step) {
     for (let i = salvage.length - 1; i >= 0; i--) {
       const s = salvage[i];
-      if (magnetTimer > 0) {
+      if (tetherTimer > 0 || magnetTimer > 0) {
         const dx = ship.x - s.x;
         const dy = ship.y - s.y;
         const d = Math.hypot(dx, dy) || 1;
-        if (d < 115) {
-          s.x += (dx / d) * 135 * step;
-          s.y += (dy / d) * 135 * step;
+        const radius = tetherTimer > 0 ? 130 : 115;
+        const pull = tetherTimer > 0 ? 250 : 135;
+        if (d < radius) {
+          s.x += (dx / d) * pull * step;
+          s.y += (dy / d) * pull * step;
         } else {
           s.x += s.vx * step;
           s.y += s.vy * step;
@@ -1239,8 +1870,8 @@ export function createGame({ seed = 1 } = {}) {
       if (dist2(s.x, s.y, ship.x, ship.y) <= 15 * 15) {
         salvage.splice(i, 1);
         collected += 1;
-        score += 25;
-        addFloater("+25", s.x, s.y - 8, "#7dffb3");
+        const gained = award(25);
+        addFloater(`+${gained}`, s.x, s.y - 8, "#7dffb3");
         spawnParticles(s.x, s.y, ["#7dffb3", "#e8fff5", "#3df2c8"], 7, 70);
         beep(540, 0.045, { slide: 780, gain: 0.024 });
       }
@@ -1277,34 +1908,68 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function triggerLevelClear() {
-    phase = "clear";
-    const last = levelIndex >= LEVELS.length - 1;
-    bannerBonus = 100 * (levelIndex + 1) + hull * 25;
-    score += bannerBonus;
-    bannerKind = "clear";
-    bannerTimer = 2.4;
-    bannerTitle = last ? "FORGE SILENCED" : config.clearTitle;
-    bannerSub = last ? "CONTRACT COMPLETE" : config.clearLine;
-    bannerLines = last
-      ? ["THE FORGED CORE IS SCRAP.", "NOVA TURNS FOR HOME."]
-      : [config.clearLine, config.nextLine];
-    message = bannerTitle;
-    addFloater(`+${bannerBonus}`, ship.x, ship.y - 18, pal.hudScore);
-    spawnExplosion(ship.x, ship.y, [pal.accent, "#ffffff", pal.hudScore], 10, 85, 26);
+    if (state !== "playing" || phase !== "play") return;
+    const final = levelIndex >= LEVELS.length - 1;
+    const worldEnd = !final && config.world === 1 && config.stage === 3;
+    bannerKind = "";
+    bannerTimer = 0;
+    toastTimer = 0;
+    enemyShots = [];
+    bullets = [];
+    const baseBonus =
+      100 * (levelIndex + 1) + hull * 25 + (worldEnd ? 250 : 0) + (final ? 1000 : 0);
+    clearBonusGained = award(baseBonus);
+    bannerBonus = clearBonusGained;
+    addFloater(`+${clearBonusGained}`, ship.x, ship.y - 18, pal.hudScore);
+    spawnExplosion(ship.x, ship.y, [pal.accent, "#ffffff", pal.hudScore], 12, 95, 28);
     beep(660, 0.12, { slide: 990, gain: 0.04 });
+    if (final) {
+      phase = "campaignclear";
+      phaseTimer = CAMPAIGN_CLEAR_TIME;
+      stageCheckpoint = null;
+      const next = nextCycle(cycle);
+      pendingNextCheckpoint = {
+        v: 1,
+        seed: baseSeed,
+        level: 1,
+        world: 1,
+        stage: 1,
+        cycle: next,
+        score: 0,
+        lives: MAX_HULL,
+      };
+      message = `CYCLE ${cycle} CLEAR // CINDER REGENT SCRAPPED // VERGE CHARTER SECURED`;
+      spawnExplosion(160, 104, ["#ffb347", "#fff3b0", "#ff8ad6"], 30, 135, 44);
+      beep(440, 0.3, { slide: 880, gain: 0.05 });
+    } else if (worldEnd) {
+      phase = "worldclear";
+      phaseTimer = WORLD_CLEAR_TIME;
+      message = "WORLD 1 CLEAR // FORGE SILENCED // KUIPER SCRAPYARD RECLAIMED";
+      spawnExplosion(160, 104, [pal.wellB, pal.armorGlow, "#fff3b0"], 22, 120, 38);
+    } else {
+      phase = "clear";
+      phaseTimer = STAGE_CLEAR_TIME;
+      message = config.clearTitle;
+    }
   }
 
-  function finishClear() {
-    if (levelIndex >= LEVELS.length - 1) {
-      state = "won";
-      phase = "play";
-      bannerKind = "";
-      bannerTimer = 0;
-      message = "CONTRACT CLOSED // NOVA RETURNS TO PORT";
-      return;
+  function advanceFromClear() {
+    if (levelIndex < LEVELS.length - 1) {
+      loadLevel(levelIndex + 1, true);
     }
-    levelIndex += 1;
-    loadLevel(levelIndex, true);
+  }
+
+  function finishCampaignClear() {
+    state = "won";
+    phase = "done";
+    phaseTimer = 0;
+    bannerKind = "";
+    bannerTimer = 0;
+    toastTimer = 0;
+    stageCheckpoint = null;
+    const next = nextCycle(cycle);
+    const nextTune = cycleTuning(next);
+    message = `CYCLE ${cycle} CLEAR // CINDER REGENT SCRAPPED // NEXT: CYCLE ${next} (ENEMY x${fmtMul(nextTune.enemyHpMul)}, BONUS x${fmtMul(nextTune.bonusMul)})`;
   }
 
   function checkObjective() {
@@ -1314,11 +1979,7 @@ export function createGame({ seed = 1 } = {}) {
     }
     if (collected < quota) return;
     if (asteroids.length > 0) return;
-    if (config.boss) {
-      if (!bossDefeated) return;
-      triggerLevelClear();
-      return;
-    }
+    if (config.boss && !bossDefeated) return;
     if (config.hunters.count > 0) {
       if (huntersSpawned < config.hunters.count) return;
       if (hunters.length > 0) return;
@@ -1328,6 +1989,7 @@ export function createGame({ seed = 1 } = {}) {
 
   function updatePlay(input, step) {
     const f = slowFactor();
+    const frame = input || {};
 
     ship.invuln = Math.max(0, ship.invuln - step);
     fireCooldown = Math.max(0, fireCooldown - step);
@@ -1335,6 +1997,8 @@ export function createGame({ seed = 1 } = {}) {
     twinTimer = Math.max(0, twinTimer - step);
     magnetTimer = Math.max(0, magnetTimer - step);
     slowTimer = Math.max(0, slowTimer - step);
+    tetherCooldown = Math.max(0, tetherCooldown - step);
+    tetherTimer = Math.max(0, tetherTimer - step);
     toastTimer = Math.max(0, toastTimer - step);
     if (bannerKind === "intro") {
       bannerTimer -= step;
@@ -1345,8 +2009,8 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     // Rotation and thrust.
-    const ax = input.axisX();
-    const ay = input.axisY();
+    const ax = typeof frame.axisX === "function" ? frame.axisX() : 0;
+    const ay = typeof frame.axisY === "function" ? frame.axisY() : 0;
     ship.angle += ax * ROT_SPEED * step;
     ship.thrusting = ay < 0;
     if (ship.thrusting) {
@@ -1377,9 +2041,23 @@ export function createGame({ seed = 1 } = {}) {
 
     // Fire.
     const fireHeld =
-      input.hit(BUTTON_BITS.A) ||
-      (typeof input.down === "function" && input.down(BUTTON_BITS.A));
+      (typeof frame.hit === "function" && frame.hit(BUTTON_BITS.A)) ||
+      (typeof frame.down === "function" && frame.down(BUTTON_BITS.A));
     if (fireHeld && fireCooldown <= 0) fireWeapon();
+
+    // World 2 mastery verb: B fires the salvage tether pulse.
+    if (
+      config.world >= 2 &&
+      typeof frame.hit === "function" &&
+      frame.hit(BUTTON_BITS.B)
+    ) {
+      if (tetherCooldown <= 0) {
+        activateTether();
+      } else if (toastTimer <= 0) {
+        toastText = `TETHER CHARGING ${Math.ceil(tetherCooldown * 10) / 10}s`;
+        toastTimer = 0.45;
+      }
+    }
 
     // Beacon spawns.
     beaconTimer -= step;
@@ -1397,7 +2075,7 @@ export function createGame({ seed = 1 } = {}) {
       hunterTimer -= step;
       if (hunterTimer <= 0) {
         spawnHunter();
-        hunterTimer = config.hunters.every;
+        hunterTimer = pt(config.hunters.every);
       }
     }
 
@@ -1407,7 +2085,7 @@ export function createGame({ seed = 1 } = {}) {
       if (mineTimer <= 0) {
         const pos = pickSpawnPoint(9, 88);
         spawnMine(pos.x, pos.y, true);
-        mineTimer = config.mines.every;
+        mineTimer = pt(config.mines.every);
       }
     }
 
@@ -1422,54 +2100,61 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     updateMines(step, f);
-    if (state !== "playing") return;
+    if (state !== "playing" || phase !== "play") return;
     updateHunters(step, f);
     updateBoss(step, f);
     updateBullets(step, f);
-    if (state !== "playing") return;
+    if (state !== "playing" || phase !== "play") return;
     updateEnemyShots(step, f);
-    if (state !== "playing") return;
+    if (state !== "playing" || phase !== "play") return;
     updateSalvage(step);
     updatePickups(step, f);
     updateEffects(step);
 
     // Ship collisions.
-    if (ship.invuln <= 0) {
+    if (ship.invuln <= 0 && phase === "play") {
       for (let i = 0; i < asteroids.length; i++) {
         const a = asteroids[i];
         const hitR = a.r + SHIP_R;
         if (dist2(ship.x, ship.y, a.x, a.y) <= hitR * hitR) {
-          damageHull(a.x, a.y);
+          const cause =
+            a.kind === "comet"
+              ? "COMET STRIKE"
+              : a.kind === "armored"
+                ? "ARMOR WRECK"
+                : "DEBRIS IMPACT";
+          damageHull(a.x, a.y, cause);
           break;
         }
       }
     }
-    if (state === "playing" && ship.invuln <= 0) {
+    if (state === "playing" && phase === "play" && ship.invuln <= 0) {
       for (let i = 0; i < hunters.length; i++) {
         const h = hunters[i];
         if (dist2(ship.x, ship.y, h.x, h.y) <= (h.r + SHIP_R) * (h.r + SHIP_R)) {
-          damageHull(h.x, h.y);
+          damageHull(h.x, h.y, "HUNTER RAM");
           break;
         }
       }
     }
-    if (state === "playing" && ship.invuln <= 0 && gravity) {
+    if (state === "playing" && phase === "play" && ship.invuln <= 0 && gravity) {
       const coreR = gravity.coreR + 3;
       if (dist2(ship.x, ship.y, gravity.x, gravity.y) <= coreR * coreR) {
-        damageHull(gravity.x, gravity.y);
+        damageHull(gravity.x, gravity.y, "WELL CORE");
       }
     }
     if (
       state === "playing" &&
+      phase === "play" &&
       ship.invuln <= 0 &&
       boss &&
       !bossDefeated &&
       boss.spawnTimer <= 0 &&
       dist2(ship.x, ship.y, boss.x, boss.y) <= (boss.r + SHIP_R) * (boss.r + SHIP_R)
     ) {
-      damageHull(boss.x, boss.y);
+      damageHull(boss.x, boss.y, boss.kind === "rival" ? "MAGPIE RAM" : "CORE RAM");
     }
-    if (state !== "playing") return;
+    if (state !== "playing" || phase !== "play") return;
 
     checkObjective();
   }
@@ -1480,20 +2165,67 @@ export function createGame({ seed = 1 } = {}) {
     if (step <= 0) return;
     animTime += step;
     elapsed += step;
-    if (phase === "clear") {
+    const frame = input || {};
+    const hitAB =
+      typeof frame.hit === "function" &&
+      (frame.hit(BUTTON_BITS.A) || frame.hit(BUTTON_BITS.B));
+
+    if (phase === "hit") {
       updateEffects(step);
-      bannerTimer -= step;
-      if (bannerTimer <= 0) finishClear();
+      if (death) death.timer -= step;
+      if (death && death.timer <= 0) respawnAfterHit();
       return;
     }
-    updatePlay(input, step);
+    if (phase === "dying") {
+      updateEffects(step);
+      if (death) death.timer -= step;
+      if (death && death.timer <= 0) finishOver();
+      return;
+    }
+    if (phase === "clear" || phase === "worldclear" || phase === "campaignclear") {
+      updateEffects(step);
+      if (toastTimer > 0) toastTimer = Math.max(0, toastTimer - step);
+      phaseTimer -= step;
+      const total =
+        phase === "clear"
+          ? STAGE_CLEAR_TIME
+          : phase === "worldclear"
+            ? WORLD_CLEAR_TIME
+            : CAMPAIGN_CLEAR_TIME;
+      const delay =
+        phase === "campaignclear"
+          ? CAMPAIGN_CLEAR_SKIP_DELAY
+          : phase === "worldclear"
+            ? WORLD_CLEAR_SKIP_DELAY
+            : CLEAR_SKIP_DELAY;
+      const elapsedPhase = total - phaseTimer;
+      const skip = elapsedPhase >= delay && hitAB;
+      if (phaseTimer <= 0 || skip) {
+        if (phase === "campaignclear") {
+          finishCampaignClear();
+        } else {
+          advanceFromClear();
+        }
+      }
+      return;
+    }
+    if (phase !== "play") return;
+    updatePlay(frame, step);
   }
 
-  function updateTitle(dt) {
+  function updateTitle(input, dt) {
     const step = clamp(Number(dt) || 0, 0, 0.05);
     if (step <= 0) return;
     titleTime += step;
     animTime += step;
+    if (restoredCheckpoint && input && typeof input.hit === "function") {
+      const nav =
+        input.hit(BUTTON_BITS.UP) ||
+        input.hit(BUTTON_BITS.DOWN) ||
+        input.hit(BUTTON_BITS.LEFT) ||
+        input.hit(BUTTON_BITS.RIGHT);
+      if (nav) titleMenuSel = titleMenuSel === "continue" ? "new" : "continue";
+    }
   }
 
   // ----- Drawing helpers -----
@@ -1674,7 +2406,8 @@ export function createGame({ seed = 1 } = {}) {
     if (!boss || bossDefeated) return;
     const t = animTime;
     if (boss.spawnTimer > 0) {
-      const p = 1 - boss.spawnTimer / 1.6;
+      const total = boss.spawnTotal > 0 ? boss.spawnTotal : 1.6;
+      const p = clamp(1 - boss.spawnTimer / total, 0, 1);
       for (let i = 0; i < 10; i++) {
         const a = t * 3 + (i / 10) * Math.PI * 2;
         const rad = 18 + (1 - p) * 26;
@@ -1684,34 +2417,51 @@ export function createGame({ seed = 1 } = {}) {
       return;
     }
     const hpFrac = boss.hp / boss.maxHp;
-    // Outer jagged forged shell.
-    const count = 12;
-    for (let i = 0; i < count; i++) {
-      const a = boss.orbitA * 2 + (i / count) * Math.PI * 2;
-      const rad = boss.r + (i % 2 === 0 ? 3 : -1);
-      const px = boss.x + Math.cos(a) * rad;
-      const py = boss.y + Math.sin(a) * rad;
-      const s = i % 2 === 0 ? 7 : 5;
-      r(ctx, px - s / 2, py - s / 2, s, s, i % 3 === 0 ? pal.armorMain : pal.armorDark);
-    }
-    // Inner rotating hull plates.
-    for (let i = 0; i < 8; i++) {
-      const a = -boss.orbitA * 3 + (i / 8) * Math.PI * 2;
-      const px = boss.x + Math.cos(a) * 16;
-      const py = boss.y + Math.sin(a) * 16;
-      r(ctx, px - 3, py - 3, 6, 6, pal.armorMain);
-      if (i % 2 === 0) r(ctx, px - 1, py - 1, 2, 2, pal.armorLight);
-    }
-    // Core.
-    const pulse = Math.floor(t * 6) % 2 === 0 ? 1 : 0;
-    r(ctx, boss.x - 10, boss.y - 10, 20, 20, pal.armorDark);
-    r(ctx, boss.x - 8, boss.y - 8, 16, 16, pal.wellB);
-    r(ctx, boss.x - 6 - pulse, boss.y - 6 - pulse, 12 + pulse * 2, 12 + pulse * 2, pal.armorGlow);
-    r(ctx, boss.x - 3, boss.y - 3, 6, 6, "#fff3b0");
-    if (hpFrac < 0.5) {
-      r(ctx, boss.x - 14, boss.y - 4, 5, 2, pal.danger);
-      r(ctx, boss.x + 9, boss.y + 2, 5, 2, pal.danger);
-      r(ctx, boss.x - 2, boss.y - 15, 2, 5, pal.danger);
+    if (boss.kind === "rival") {
+      // MAGPIE-9: angular rival salvage tug with hooked wings.
+      r(ctx, boss.x - 13, boss.y - 3, 7, 6, pal.hunterDark);
+      r(ctx, boss.x + 6, boss.y - 3, 7, 6, pal.hunterDark);
+      r(ctx, boss.x - 10, boss.y - 7, 6, 14, pal.hunterMain);
+      r(ctx, boss.x + 4, boss.y - 7, 6, 14, pal.hunterMain);
+      r(ctx, boss.x - 5, boss.y - 5, 10, 10, pal.armorDark);
+      r(ctx, boss.x - 3, boss.y - 3, 6, 6, pal.hunterEye);
+      r(ctx, boss.x - 1, boss.y - 1, 2, 2, "#fff3b0");
+      r(ctx, boss.x - 15, boss.y - 8, 3, 3, pal.armorGlow);
+      r(ctx, boss.x + 12, boss.y + 5, 3, 3, pal.armorGlow);
+      if (hpFrac < 0.5) {
+        r(ctx, boss.x - 8, boss.y - 10, 4, 2, pal.danger);
+        r(ctx, boss.x + 5, boss.y + 8, 4, 2, pal.danger);
+      }
+    } else {
+      // Outer jagged forged shell.
+      const count = 12;
+      for (let i = 0; i < count; i++) {
+        const a = boss.orbitA * 2 + (i / count) * Math.PI * 2;
+        const rad = boss.r + (i % 2 === 0 ? 3 : -1);
+        const px = boss.x + Math.cos(a) * rad;
+        const py = boss.y + Math.sin(a) * rad;
+        const s = i % 2 === 0 ? 7 : 5;
+        r(ctx, px - s / 2, py - s / 2, s, s, i % 3 === 0 ? pal.armorMain : pal.armorDark);
+      }
+      // Inner rotating hull plates.
+      for (let i = 0; i < 8; i++) {
+        const a = -boss.orbitA * 3 + (i / 8) * Math.PI * 2;
+        const px = boss.x + Math.cos(a) * 16;
+        const py = boss.y + Math.sin(a) * 16;
+        r(ctx, px - 3, py - 3, 6, 6, pal.armorMain);
+        if (i % 2 === 0) r(ctx, px - 1, py - 1, 2, 2, pal.armorLight);
+      }
+      // Core.
+      const pulse = Math.floor(t * 6) % 2 === 0 ? 1 : 0;
+      r(ctx, boss.x - 10, boss.y - 10, 20, 20, pal.armorDark);
+      r(ctx, boss.x - 8, boss.y - 8, 16, 16, pal.wellB);
+      r(ctx, boss.x - 6 - pulse, boss.y - 6 - pulse, 12 + pulse * 2, 12 + pulse * 2, pal.armorGlow);
+      r(ctx, boss.x - 3, boss.y - 3, 6, 6, "#fff3b0");
+      if (hpFrac < 0.5) {
+        r(ctx, boss.x - 14, boss.y - 4, 5, 2, pal.danger);
+        r(ctx, boss.x + 9, boss.y + 2, 5, 2, pal.danger);
+        r(ctx, boss.x - 2, boss.y - 15, 2, 5, pal.danger);
+      }
     }
     if (boss.hitFlash > 0) {
       r(ctx, boss.x - 16, boss.y - 3, 32, 6, "#ffffff");
@@ -1723,7 +2473,7 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, bx - 1, by - 1, bw + 2, 7, pal.bg);
     r(ctx, bx, by, bw, 5, "#3a1515");
     r(ctx, bx, by, Math.max(0, bw * hpFrac), 5, hpFrac > 0.5 ? pal.wellB : pal.danger);
-    txt(ctx, "FORGED CORE", W / 2, by + 7, pal.armorLight, 7, "center");
+    txt(ctx, boss.name || "FORGED CORE", W / 2, by + 7, pal.armorLight, 7, "center");
   }
 
   function drawGravityWell(ctx) {
@@ -1914,7 +2664,7 @@ export function createGame({ seed = 1 } = {}) {
         r(ctx, sx, sy, 2, 6, p.bracket);
         r(ctx, sx + 2, sy - 3, 1, 4, p.accent);
       }
-    } else {
+    } else if (levelIndex === 2) {
       // Forge heat, cracks and rising embers.
       for (let i = 0; i < 7; i++) {
         const x = X0 + 16 + i * 46 + ((i % 3) * 7);
@@ -1934,6 +2684,69 @@ export function createGame({ seed = 1 } = {}) {
       for (let i = 0; i < 5; i++) {
         const y = Y0 + 22 + i * 40;
         r(ctx, X0 + 10, y, FW - 20, 1, p.streakA);
+      }
+    } else if (levelIndex === 3) {
+      // Echo Shoals: calm teal nebula motes and tether-lane buoys.
+      for (let i = 0; i < 42; i++) {
+        const sx = X0 + ((i * 67 + 19) % FW);
+        const sy = Y0 + ((i * 43 + Math.floor(Math.sin(animTime * 0.5 + i) * 4) + FH) % FH);
+        let col = i % 6 === 0 ? p.starB : p.starA;
+        if (i % 13 === 0 && Math.floor(animTime * 2 + i) % 3 === 0) col = p.accent;
+        const s = i % 9 === 0 ? 2 : 1;
+        r(ctx, sx, sy, s, s, col);
+      }
+      for (let i = 0; i < 5; i++) {
+        const bx = X0 + 34 + i * 62;
+        for (let y = Y0 + 24; y < Y1 - 16; y += 46) {
+          r(ctx, bx, y, 2, 2, p.bracket);
+          r(ctx, bx - 2, y + 2, 6, 1, p.streakB);
+          r(ctx, bx, y + 3, 2, 5, p.streakA);
+        }
+      }
+      for (let i = 0; i < 6; i++) {
+        const sx = X0 + ((i * 73 + animTime * (9 + i * 2)) % FW);
+        const sy = Y0 + 30 + i * 28;
+        r(ctx, sx, sy, 8, 1, p.streakB);
+      }
+    } else if (levelIndex === 4) {
+      // Magpie's Gate: rival toll-gate lattice and crossing searchlights.
+      for (let i = 0; i < 7; i++) {
+        const x = X0 + 12 + i * 48;
+        for (let y = Y0; y < Y1; y += 34) {
+          r(ctx, x, y, 1, 18, p.streakA);
+          r(ctx, x + 1, y + 16, 1, 4, p.bracket);
+        }
+      }
+      for (let i = 0; i < 4; i++) {
+        const y = Y0 + 28 + i * 44;
+        const sweep = Math.floor((animTime * (14 + i * 4)) % FW);
+        r(ctx, X0 + sweep, y, 34, 1, i % 2 === 0 ? p.streakB : p.accent);
+        r(ctx, X1 - sweep - 34, y + 2, 34, 1, p.streakB);
+      }
+      for (let i = 0; i < 34; i++) {
+        const sx = X0 + ((i * 61 + 13) % FW);
+        const sy = Y0 + ((i * 47 + 17) % FH);
+        r(ctx, sx, sy, i % 8 === 0 ? 2 : 1, i % 8 === 0 ? 2 : 1, i % 4 === 0 ? p.starB : p.starA);
+      }
+    } else {
+      // Cinder Crown: violet storm bands, crown arcs and rising embers.
+      for (let i = 0; i < 6; i++) {
+        const y = Y0 + 18 + i * 34;
+        r(ctx, X0 + 8, y, FW - 16, 1, p.streakA);
+        r(ctx, X0 + 26, y + 2, FW - 52, 1, p.streakB);
+      }
+      for (let i = 0; i < 3; i++) {
+        const rad = 34 + i * 18;
+        const cy = Y0 + 70;
+        for (let k = 0; k < 10; k++) {
+          const a = Math.PI + (k / 9) * Math.PI + Math.sin(animTime * 0.7 + i) * 0.05;
+          r(ctx, 160 + Math.cos(a) * rad, cy + Math.sin(a) * rad * 0.55, 2, 2, i === 0 ? p.accent : p.starB);
+        }
+      }
+      for (let i = 0; i < 28; i++) {
+        const sx = X0 + ((i * 71 + Math.floor(Math.sin(animTime * 0.8 + i) * 8) + FW) % FW);
+        const sy = Y1 - ((i * 37 + animTime * (14 + (i % 4) * 10)) % FH);
+        r(ctx, sx, sy, i % 7 === 0 ? 2 : 1, i % 7 === 0 ? 2 : 1, i % 3 === 0 ? p.starB : p.starA);
       }
     }
 
@@ -1955,9 +2768,10 @@ export function createGame({ seed = 1 } = {}) {
 
   function objectiveLabel() {
     if (config.boss) {
-      if (bossDefeated) return `CORE DOWN  SALVAGE ${collected}/${quota}`;
+      const label = config.boss.kind === "rival" ? "RIVAL" : "CORE";
+      if (bossDefeated) return `${label} DOWN  SALVAGE ${collected}/${quota}`;
       if (boss && bossSpawned) {
-        return `CORE ${Math.max(0, Math.ceil(boss.hp))}/${boss.maxHp}  SALVAGE ${collected}/${quota}`;
+        return `${label} ${Math.max(0, Math.ceil(boss.hp))}/${boss.maxHp}  SALVAGE ${collected}/${quota}`;
       }
       return `SALVAGE ${collected}/${quota}  ROCKS ${asteroids.length}`;
     }
@@ -1973,8 +2787,17 @@ export function createGame({ seed = 1 } = {}) {
     txt(ctx, `HULL ${hull}`, 8, 4, p.hudHull, 11, "left");
     txt(ctx, `SALVAGE ${collected}/${quota}`, W / 2, 4, p.hudSalvage, 11, "center");
     txt(ctx, `SCORE ${score}`, W - 8, 4, p.hudScore, 11, "right");
-    txt(ctx, `${levelIndex + 1}/${LEVELS.length} ${config.name}`, 8, 15, p.hudDim, 8, "left");
-    txt(ctx, objectiveLabel(), W - 8, 15, p.hudDim, 8, "right");
+    const cycleTag = cycle > 1 ? `CYCLE ${cycle}  ` : "";
+    txt(
+      ctx,
+      `W${config.world}-${config.stage} ${config.name}`,
+      8,
+      15,
+      p.hudDim,
+      8,
+      "left",
+    );
+    txt(ctx, `${cycleTag}${objectiveLabel()}`, W - 8, 15, p.hudDim, 8, "right");
     r(ctx, 0, Y0 - 2, W, 2, p.border);
     r(ctx, X0 - 2, Y0 - 6, 14, 2, p.bracket);
     r(ctx, X1 - 12, Y0 - 6, 14, 2, p.bracket);
@@ -1987,6 +2810,9 @@ export function createGame({ seed = 1 } = {}) {
     if (twinTimer > 0) parts.push(`TWIN ${Math.ceil(twinTimer)}`);
     if (magnetTimer > 0) parts.push(`MAG ${Math.ceil(magnetTimer)}`);
     if (slowTimer > 0) parts.push(`SLOW ${Math.ceil(slowTimer)}`);
+    if (config.world >= 2 && parts.length < 3) {
+      parts.push(tetherCooldown > 0 ? `TETHER ${Math.ceil(tetherCooldown)}` : "TETHER READY");
+    }
     if (parts.length > 0) {
       txt(ctx, parts.join("  "), W / 2, Y1 + 4, p.accent, 8, "center");
     } else {
@@ -1994,42 +2820,218 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
-  function renderBanner(ctx) {
+  function drawCardPanel(ctx, x, y, w, h, edge, bg) {
+    r(ctx, x + 2, y + 2, w, h, "rgba(2,4,10,0.55)");
+    r(ctx, x, y, w, h, bg || pal.panel);
+    r(ctx, x, y, w, 2, edge || pal.panelEdge);
+    r(ctx, x, y + h - 2, w, 2, edge || pal.panelEdge);
+    r(ctx, x, y + 2, 2, h - 4, pal.accent);
+    r(ctx, x + w - 2, y + 2, 2, h - 4, pal.accent);
+  }
+
+  function drawIntroBanner(ctx) {
     if (!bannerKind || bannerTimer <= 0) return;
     const p = pal;
-    if (bannerKind === "intro") {
-      const bx = 18;
-      const by = 70;
-      const bw = W - 36;
-      const bh = 88;
-      r(ctx, bx, by, bw, bh, p.panel);
-      r(ctx, bx, by, bw, 2, p.panelEdge);
-      r(ctx, bx, by + bh - 2, bw, 2, p.panelEdge);
-      r(ctx, bx, by + 2, 2, bh - 4, p.accent);
-      r(ctx, bx + bw - 2, by + 2, 2, bh - 4, p.accent);
-      txt(ctx, config.tag, W / 2, by + 8, p.accent, 8, "center");
-      txt(ctx, bannerTitle, W / 2 + 2, by + 20, p.bg, 18, "center");
-      txt(ctx, bannerTitle, W / 2, by + 18, p.hudScore, 18, "center");
-      txt(ctx, bannerSub, W / 2, by + 42, p.hudDim, 8, "center");
-      txt(ctx, bannerLines[0] || "", W / 2, by + 56, "#ffffff", 8, "center");
-      txt(ctx, bannerLines[1] || "", W / 2, by + 67, "#ffffff", 8, "center");
-      txt(ctx, config.objectiveLine, W / 2, by + 78, p.hudSalvage, 7, "center");
-    } else if (bannerKind === "clear") {
-      const bx = 26;
-      const by = 76;
-      const bw = W - 52;
-      const bh = 82;
-      r(ctx, bx, by, bw, bh, p.panel);
-      r(ctx, bx, by, bw, 2, p.hudScore);
-      r(ctx, bx, by + bh - 2, bw, 2, p.hudScore);
-      r(ctx, bx, by + 2, 2, bh - 4, p.accent);
-      r(ctx, bx + bw - 2, by + 2, 2, bh - 4, p.accent);
-      txt(ctx, "SECTOR REPORT", W / 2, by + 8, p.accent, 8, "center");
-      txt(ctx, bannerTitle, W / 2 + 2, by + 20, p.bg, 17, "center");
-      txt(ctx, bannerTitle, W / 2, by + 18, p.hudScore, 17, "center");
-      txt(ctx, bannerSub, W / 2, by + 41, p.hudSalvage, 9, "center");
-      txt(ctx, bannerLines[1] || "", W / 2, by + 56, p.hudDim, 8, "center");
-      txt(ctx, `SECTOR BONUS +${bannerBonus}`, W / 2, by + 69, "#ffffff", 9, "center");
+    const bx = 18;
+    const by = 70;
+    const bw = W - 36;
+    const bh = 88;
+    r(ctx, bx, by, bw, bh, p.panel);
+    r(ctx, bx, by, bw, 2, p.panelEdge);
+    r(ctx, bx, by + bh - 2, bw, 2, p.panelEdge);
+    r(ctx, bx, by + 2, 2, bh - 4, p.accent);
+    r(ctx, bx + bw - 2, by + 2, 2, bh - 4, p.accent);
+    const tag = cycle > 1 ? `CYCLE ${cycle} // ${config.tag}` : config.tag;
+    txt(ctx, tag, W / 2, by + 8, p.accent, 8, "center");
+    txt(ctx, bannerTitle, W / 2 + 2, by + 20, p.bg, 18, "center");
+    txt(ctx, bannerTitle, W / 2, by + 18, p.hudScore, 18, "center");
+    txt(ctx, bannerSub, W / 2, by + 42, p.hudDim, 8, "center");
+    txt(ctx, bannerLines[0] || "", W / 2, by + 56, "#ffffff", 8, "center");
+    txt(ctx, bannerLines[1] || "", W / 2, by + 67, "#ffffff", 8, "center");
+    txt(ctx, config.objectiveLine, W / 2, by + 78, p.hudSalvage, 7, "center");
+  }
+
+  function drawDeathScene(ctx, d) {
+    if (!d) return;
+    const rawElapsed = d.total - d.timer;
+    const e = clamp(Number.isFinite(rawElapsed) ? rawElapsed : 0, 0, 0.62);
+    // Expanding flash and shock rings.
+    const flashR = Math.round(4 + e * 34);
+    r(ctx, d.x - flashR, d.y - 2, flashR * 2, 4, e < 0.22 ? "#fff3b0" : "#ffb347");
+    r(ctx, d.x - 2, d.y - flashR, 4, flashR * 2, e < 0.22 ? "#fff3b0" : "#ffb347");
+    const ringR = 8 + e * 64;
+    for (let i = 0; i < 12; i += 1) {
+      const a = (i / 12) * Math.PI * 2 + 0.25;
+      r(
+        ctx,
+        d.x + Math.cos(a) * ringR - 1,
+        d.y + Math.sin(a) * ringR - 1,
+        2,
+        2,
+        i % 2 === 0 ? "#ffd166" : "#ff8b6b",
+      );
+    }
+    // Broken hull core remains visible at the impact point.
+    r(ctx, d.x - 6, d.y - 3, 12, 6, "#123a6b");
+    r(ctx, d.x - 4, d.y - 5, 8, 10, "#2e9bd6");
+    r(ctx, d.x - 2, d.y - 2, 4, 4, "#9eeeff");
+    // Shard burst.
+    if (d.shards) {
+      for (let i = 0; i < d.shards.length; i += 1) {
+        const sh = d.shards[i];
+        const dist = sh.speed * e * 0.72;
+        const sx = d.x + sh.dx * dist + sh.drift * e * 5;
+        const sy = d.y + sh.dy * dist + e * e * 26;
+        const s = Math.max(1, Math.round(sh.size - e * 1.5));
+        r(ctx, sx - s / 2, sy - s / 2, s, s, sh.color);
+      }
+    }
+  }
+
+  function drawTetherEffect(ctx) {
+    if (tetherTimer <= 0) return;
+    const progress = clamp(1 - tetherTimer / TETHER_ACTIVE_TIME, 0, 1);
+    const radius = 10 + progress * TETHER_RADIUS;
+    const count = 16;
+    for (let i = 0; i < count; i += 1) {
+      const a = (i / count) * Math.PI * 2 + progress * 1.4;
+      const px = ship.x + Math.cos(a) * radius;
+      const py = ship.y + Math.sin(a) * radius;
+      r(ctx, px - 1, py - 1, 3, 3, i % 3 === 0 ? "#ffd166" : i % 2 === 0 ? "#58d6ff" : "#e8fbff");
+    }
+    for (let i = 0; i < 4; i += 1) {
+      const a = i * (Math.PI / 2) + 0.4;
+      const px = ship.x + Math.cos(a) * (radius * 0.55);
+      const py = ship.y + Math.sin(a) * (radius * 0.55);
+      r(ctx, px - 1, py - 1, 2, 2, "#e8fbff");
+    }
+  }
+
+  function drawDeathCallout(ctx, d) {
+    if (!d) return;
+    const dying = d.kind === "dying";
+    const x = 26;
+    const y = 128;
+    const w = W - 52;
+    const h = 62;
+    drawCardPanel(ctx, x, y, w, h, dying ? "#ff5548" : "#ffb347", "#0b0710");
+    txt(ctx, dying ? "NOVA ADRIFT" : "HULL BREACHED", W / 2, y + 7, dying ? "#ff8a7a" : "#ffd166", 16, "center");
+    txt(ctx, `CAUSE: ${d.cause || "IMPACT"}`, W / 2, y + 28, "#ffffff", 9, "center");
+    txt(
+      ctx,
+      dying ? "NO HULL LEFT // WRECK LOST" : `${d.lives} HULL LEFT // RE-ENGAGING`,
+      W / 2,
+      y + 42,
+      dying ? "#ff9f9f" : "#7dffb3",
+      9,
+      "center",
+    );
+    txt(
+      ctx,
+      dying ? "FINAL TELEMETRY BEING LOGGED..." : "EMERGENCY REPAIR IN PROGRESS...",
+      W / 2,
+      y + 52,
+      pal.hudDim,
+      7,
+      "center",
+    );
+  }
+
+  function drawStageClearCard(ctx) {
+    const elapsed = STAGE_CLEAR_TIME - phaseTimer;
+    const canSkip = elapsed >= CLEAR_SKIP_DELAY;
+    const x = 20;
+    const y = 70;
+    const w = W - 40;
+    const h = 102;
+    drawCardPanel(ctx, x, y, w, h, pal.hudScore);
+    txt(ctx, "SECTOR REPORT", W / 2, y + 8, pal.accent, 8, "center");
+    txt(ctx, config.clearTitle, W / 2 + 2, y + 21, pal.bg, 16, "center");
+    txt(ctx, config.clearTitle, W / 2, y + 19, pal.hudScore, 16, "center");
+    txt(ctx, `W${config.world}-${config.stage} ${config.name}`, W / 2, y + 40, pal.hudSalvage, 9, "center");
+    txt(ctx, config.clearLine, W / 2, y + 54, "#ffffff", 8, "center");
+    txt(ctx, config.nextLine, W / 2, y + 66, pal.hudDim, 8, "center");
+    const cyclePart = cycle > 1 ? `  CYCLE ${cycle}` : "";
+    txt(ctx, `BONUS +${clearBonusGained}  SCORE ${score}  HULL ${hull}${cyclePart}`, W / 2, y + 79, "#ffffff", 8, "center");
+    if (canSkip) {
+      const pulse = Math.floor(animTime * 4) % 2 === 0;
+      txt(ctx, "A / B  CONTINUE", W / 2, y + 91, pulse ? "#fff3b0" : "#ffb347", 8, "center");
+    } else {
+      txt(ctx, "SALVAGE EXPLOSIONS RESOLVING...", W / 2, y + 91, pal.hudDim, 7, "center");
+    }
+  }
+
+  function drawWorldClearCard(ctx) {
+    const elapsed = WORLD_CLEAR_TIME - phaseTimer;
+    const canSkip = elapsed >= WORLD_CLEAR_SKIP_DELAY;
+    const x = 16;
+    const y = 58;
+    const w = W - 32;
+    const h = 124;
+    drawCardPanel(ctx, x, y, w, h, "#7de8ff");
+    txt(ctx, "WORLD 1 CLEAR", W / 2 + 2, y + 12, "#0b2c4a", 18, "center");
+    txt(ctx, "WORLD 1 CLEAR", W / 2, y + 10, "#7de8ff", 18, "center");
+    txt(ctx, "FORGE SILENCED // KUIPER SCRAPYARD RECLAIMED", W / 2, y + 33, "#ffd166", 8, "center");
+    r(ctx, 64, y + 44, W - 128, 1, "#244b72");
+    txt(ctx, "THE FORGED CORE FALLS SILENT.", W / 2, y + 52, "#ffffff", 9, "center");
+    txt(ctx, "NOVA HAULS THE LAST SALVAGE HOME.", W / 2, y + 64, "#d6e8ff", 8, "center");
+    txt(ctx, "A RIVAL SIGNAL BECKONS FROM CINDER VERGE.", W / 2, y + 76, "#d6e8ff", 8, "center");
+    const cyclePart = cycle > 1 ? `  CYCLE ${cycle}` : "";
+    txt(ctx, `BONUS +${clearBonusGained}  SCORE ${score}  HULL ${hull}${cyclePart}`, W / 2, y + 89, "#ffb347", 8, "center");
+    txt(ctx, "NEXT: W2-1 ECHO SHOALS // MAGPIE-9 SIGHTED", W / 2, y + 101, "#7dffb3", 8, "center");
+    if (canSkip) {
+      const pulse = Math.floor(animTime * 4) % 2 === 0;
+      txt(ctx, "A / B  TRANSIT TO CINDER VERGE", W / 2, y + 113, pulse ? "#fff3b0" : "#ffb347", 8, "center");
+    } else {
+      txt(ctx, "TETHER SIGNAL CALIBRATING...", W / 2, y + 113, pal.hudDim, 7, "center");
+    }
+  }
+
+  function drawCampaignClearCard(ctx) {
+    const beatElapsed = CAMPAIGN_CLEAR_TIME - phaseTimer;
+    const canSkip = beatElapsed >= CAMPAIGN_CLEAR_SKIP_DELAY;
+    const next = nextCycle(cycle);
+    const nextTune = cycleTuning(next);
+    const x = 10;
+    const y = 48;
+    const w = W - 20;
+    const h = 144;
+    drawCardPanel(ctx, x, y, w, h, "#ffd166");
+    const title = cycle > 1 ? `CYCLE ${cycle} CLEAR` : "CAMPAIGN COMPLETE";
+    txt(ctx, title, W / 2 + 2, y + 12, "#2b0d08", 18, "center");
+    txt(ctx, title, W / 2, y + 10, "#ffd166", 18, "center");
+    txt(ctx, "CINDER REGENT SCRAPPED // VERGE CHARTER SECURED", W / 2, y + 32, "#8fe8ff", 8, "center");
+    r(ctx, 42, y + 43, W - 84, 1, "#7a4a20");
+    txt(ctx, "NOVA'S CREW RECLAIMS THE CROWN RELAY.", W / 2, y + 50, "#dcecff", 8, "center");
+    txt(ctx, "THE RIVAL TUG FLEES; THE OUTER LANES OPEN.", W / 2, y + 61, "#dcecff", 8, "center");
+    txt(ctx, "NOVA TOWS THE LAST SALVAGE TOWARD HOME.", W / 2, y + 72, "#dcecff", 8, "center");
+    const rank = hull >= MAX_HULL ? "GOLD WRENCH" : hull === 2 ? "SILVER TETHER" : "BRONZE HAUL";
+    txt(ctx, `CLIMAX BONUS +${clearBonusGained}  SCORE ${score}`, W / 2, y + 86, "#ffb347", 9, "center");
+    txt(
+      ctx,
+      `HULL ${hull}/${MAX_HULL}  TIME ${formatTime(elapsed)}  RANK ${rank}`,
+      W / 2,
+      y + 99,
+      "#7dffb3",
+      8,
+      "center",
+    );
+    txt(
+      ctx,
+      cycle > 1
+        ? `CYCLE ${cycle} CLEAR // NEXT: CYCLE ${next}`
+        : `NEXT: CYCLE ${next}  ENEMY x${fmtMul(nextTune.enemyHpMul)}  BONUS x${fmtMul(nextTune.bonusMul)}  SCORE x${fmtMul(nextTune.scoreMul)}`,
+      W / 2,
+      y + 112,
+      "#ffd166",
+      8,
+      "center",
+    );
+    if (canSkip) {
+      const pulse = Math.floor(animTime * 4) % 2 === 0;
+      txt(ctx, "A / B  COMPLETE TRANSMISSION", W / 2, y + 128, pulse ? "#fff3b0" : "#ffb347", 8, "center");
+    } else {
+      txt(ctx, "VICTORY CASCADE // FINAL REPORTS FILING...", W / 2, y + 128, pal.hudDim, 7, "center");
     }
   }
 
@@ -2043,7 +3045,12 @@ export function createGame({ seed = 1 } = {}) {
     for (let i = 0; i < hunters.length; i++) drawHunter(ctx, hunters[i]);
     drawBoss(ctx);
     drawBullets(ctx);
-    drawShip(ctx);
+    if (death && (phase === "hit" || phase === "dying" || state === "over")) {
+      drawDeathScene(ctx, death);
+    } else {
+      drawShip(ctx);
+    }
+    drawTetherEffect(ctx);
     drawParticles(ctx);
     // Decorative fuel/energy readout strip.
     r(ctx, X0, Y1 + 4, FW, 1, pal.streakA);
@@ -2053,8 +3060,36 @@ export function createGame({ seed = 1 } = {}) {
     drawField(ctx);
     renderHud(ctx);
     if (state === "playing") {
-      if (bannerKind === "intro" || bannerKind === "clear") renderBanner(ctx);
-      if (toastTimer > 0 && toastText) {
+      if (bannerKind === "intro") drawIntroBanner(ctx);
+      if (phase === "clear") drawStageClearCard(ctx);
+      else if (phase === "worldclear") drawWorldClearCard(ctx);
+      else if (phase === "campaignclear") drawCampaignClearCard(ctx);
+      if (
+        phase === "play" &&
+        config.world === 2 &&
+        config.stage === 1 &&
+        !tetherUsed &&
+        (bannerKind !== "intro" || bannerTimer <= 0)
+      ) {
+        const hx = 42;
+        const hy = Y1 - 36;
+        const hw = W - 84;
+        r(ctx, hx, hy, hw, 21, pal.panel);
+        r(ctx, hx, hy, hw, 1, pal.accent);
+        r(ctx, hx, hy + 20, hw, 1, pal.accent);
+        const ready = tetherCooldown <= 0;
+        txt(
+          ctx,
+          ready ? "B: TETHER PULSE [READY]" : `B: TETHER PULSE [${Math.ceil(tetherCooldown * 10) / 10}s]`,
+          W / 2,
+          hy + 3,
+          ready ? pal.accent : pal.hudDim,
+          8,
+          "center",
+        );
+        txt(ctx, "PULLS SALVAGE + REELS ENEMY SHOTS", W / 2, hy + 12, "#ffffff", 7, "center");
+      }
+      if (toastTimer > 0 && toastText && phase !== "clear" && phase !== "worldclear" && phase !== "campaignclear") {
         const tw = Math.min(250, toastText.length * 6 + 22);
         const tx = W / 2 - tw / 2;
         const ty = Y1 - 20;
@@ -2062,6 +3097,9 @@ export function createGame({ seed = 1 } = {}) {
         r(ctx, tx, ty, tw, 1, pal.accent);
         r(ctx, tx, ty + 14, tw, 1, pal.accent);
         txt(ctx, toastText, W / 2, ty + 4, pal.accent, 9, "center");
+      }
+      if (death && (phase === "hit" || phase === "dying")) {
+        drawDeathCallout(ctx, death);
       }
     }
   }
@@ -2203,29 +3241,79 @@ export function createGame({ seed = 1 } = {}) {
     drawLogo(ctx, 18, 3);
     txt(ctx, "KUIPER SCRAPYARD SALVAGE CO.", W / 2, 49, "#7de8ff", 9, "center");
     r(ctx, 72, 62, 176, 1, "#244b72");
+    const titleTune = cycleTuning(cycle);
+    if (cycle > 1) {
+      txt(
+        ctx,
+        `CYCLE ${cycle} - ENEMY x${fmtMul(titleTune.enemyHpMul)} BONUS x${fmtMul(titleTune.bonusMul)}`,
+        W / 2,
+        3,
+        "#ffd166",
+        8,
+        "center",
+      );
+    } else {
+      txt(ctx, "CYCLE 1", W / 2, 4, "#40558f", 8, "center");
+    }
 
     // Tagline and story.
-    txt(ctx, "SALVAGE PILOT NOVA // LAST CONTRACT", W / 2, 68, "#ffe66d", 9, "center");
-    txt(ctx, "NOVA TAKES ONE LAST HAUL THROUGH THE", W / 2, 122, "#d6e8ff", 8, "center");
-    txt(ctx, "KUIPER SCRAPYARD. BREAK DEBRIS, CLAIM", W / 2, 134, "#d6e8ff", 8, "center");
-    txt(ctx, "SALVAGE, AND SILENCE THE FORGED CORE.", W / 2, 146, "#d6e8ff", 8, "center");
+    txt(ctx, "SALVAGE PILOT NOVA // TWO-WORLD CONTRACT", W / 2, 68, "#ffe66d", 9, "center");
+    txt(ctx, "NOVA BREAKS THE KUIPER SCRAPYARD FORGE,", W / 2, 122, "#d6e8ff", 8, "center");
+    txt(ctx, "THEN CHASES A RIVAL CREW INTO THE", W / 2, 134, "#d6e8ff", 8, "center");
+    txt(ctx, "CINDER VERGE TO CLAIM ITS SALVAGE CHARTER.", W / 2, 146, "#d6e8ff", 8, "center");
 
     // Controls panel.
     r(ctx, 34, 162, 252, 28, "#0a1628");
     r(ctx, 34, 162, 252, 1, "#2c5a8a");
     r(ctx, 34, 189, 252, 1, "#2c5a8a");
     txt(ctx, "L/R ROTATE  UP THRUST  DOWN BRAKE", W / 2, 166, "#9ec7e8", 8, "center");
-    txt(ctx, "A: FIRE  //  COLLECT DRIFTING BEACONS", W / 2, 177, "#7dffb3", 8, "center");
+    txt(ctx, "A: FIRE  B: TETHER (W2)  COLLECT BEACONS", W / 2, 177, "#7dffb3", 8, "center");
 
-    txt(ctx, "3 ZONES: DEBRIS BELT / COMET RUN / FORGE SINGULARITY", W / 2, 194, "#5f86b3", 7, "center");
-
-    // Prompt.
     const promptOn = Math.floor(t * 2) % 2 === 0;
-    r(ctx, 70, 208, 180, 20, "#102a3f");
-    r(ctx, 70, 208, 180, 1, "#59e6ff");
-    r(ctx, 70, 227, 180, 1, "#59e6ff");
-    txt(ctx, "PRESS A / START", W / 2, 212, promptOn ? "#ffffff" : "#59e6ff", 13, "center");
-    txt(ctx, "DRIFT SECTOR", W / 2, 232, "#4f7aa3", 7, "center");
+    if (restoredCheckpoint) {
+      const cp = restoredCheckpoint;
+      const cpDef = LEVELS[cp.level - 1];
+      const selContinue = titleMenuSel === "continue";
+      r(ctx, 30, 193, 260, 12, selContinue ? "#14304a" : "#081226");
+      r(ctx, 30, 193, 260, 1, selContinue ? "#8fe8ff" : "#1d3a57");
+      txt(
+        ctx,
+        `${selContinue ? ">" : " "} CONTINUE  C${cp.cycle} W${cp.world}-${cp.stage} ${cpDef.name}`,
+        W / 2,
+        196,
+        selContinue ? "#fff3b0" : "#7f9cc4",
+        8,
+        "center",
+      );
+      r(ctx, 30, 206, 260, 12, !selContinue ? "#14304a" : "#081226");
+      r(ctx, 30, 206, 260, 1, !selContinue ? "#8fe8ff" : "#1d3a57");
+      txt(
+        ctx,
+        `${!selContinue ? ">" : " "} NEW RUN  START FROM W1-1 DEBRIS BELT`,
+        W / 2,
+        209,
+        !selContinue ? "#fff3b0" : "#7f9cc4",
+        8,
+        "center",
+      );
+      txt(ctx, "PRESS A / START   UP / DOWN SELECT", W / 2, 221, promptOn ? "#ffffff" : "#59e6ff", 8, "center");
+      txt(ctx, "DRIFT SECTOR", W / 2, 232, "#4f7aa3", 7, "center");
+    } else {
+      txt(
+        ctx,
+        "W1 KUIPER SCRAPYARD / W2 CINDER VERGE // 6 STAGES",
+        W / 2,
+        194,
+        "#5f86b3",
+        7,
+        "center",
+      );
+      r(ctx, 70, 208, 180, 20, "#102a3f");
+      r(ctx, 70, 208, 180, 1, "#59e6ff");
+      r(ctx, 70, 227, 180, 1, "#59e6ff");
+      txt(ctx, "PRESS A / START", W / 2, 212, promptOn ? "#ffffff" : "#59e6ff", 13, "center");
+      txt(ctx, "DRIFT SECTOR", W / 2, 232, "#4f7aa3", 7, "center");
+    }
   }
 
   function formatTime(sec) {
@@ -2254,9 +3342,10 @@ export function createGame({ seed = 1 } = {}) {
         r(ctx, W / 2 + Math.cos(a) * rad - 1, 204 + Math.sin(a) * rad * 0.35 - 1, 2, 2, ring === 1 ? "#ffb347" : "#5a2e28");
       }
     }
-    txt(ctx, "CONTRACT CLOSED", W / 2 + 2, 18, "#0b2c4a", 21, "center");
-    txt(ctx, "CONTRACT CLOSED", W / 2, 16, "#7de8ff", 21, "center");
-    txt(ctx, "KUIPER SCRAPYARD // SALVAGE RUN COMPLETE", W / 2, 44, "#ffd166", 8, "center");
+    const title = cycle > 1 ? `CYCLE ${cycle} CLEAR` : "CHARTER SECURED";
+    txt(ctx, title, W / 2 + 2, 18, "#0b2c4a", cycle > 1 ? 21 : 19, "center");
+    txt(ctx, title, W / 2, 16, "#7de8ff", cycle > 1 ? 21 : 19, "center");
+    txt(ctx, "CINDER VERGE // SALVAGE CHARTER COMPLETE", W / 2, 44, "#ffd166", 8, "center");
     r(ctx, 58, 56, 204, 1, "#244b72");
 
     const shipY = 78 + Math.round(Math.sin(t * 2.4) * 3);
@@ -2269,9 +3358,9 @@ export function createGame({ seed = 1 } = {}) {
       r(ctx, px - 2, py - 2, 4, 4, "#7dffb3");
     }
 
-    txt(ctx, "THE FORGED CORE FALLS SILENT.", W / 2, 122, "#ffffff", 10, "center");
-    txt(ctx, "NOVA HAULS THE LAST SALVAGE HOME", W / 2, 137, "#d6e8ff", 9, "center");
-    txt(ctx, "ACROSS THE KUIPER SCRAPYARD.", W / 2, 150, "#d6e8ff", 9, "center");
+    txt(ctx, "THE CINDER REGENT IS SCRAP.", W / 2, 122, "#ffffff", 10, "center");
+    txt(ctx, "NOVA'S CREW HAULS THE LAST SALVAGE HOME", W / 2, 137, "#d6e8ff", 9, "center");
+    txt(ctx, "WHILE THE OUTER LANES OPEN FOR NEW CREWS.", W / 2, 150, "#d6e8ff", 9, "center");
 
     const rank = hull >= MAX_HULL ? "GOLD WRENCH" : hull === 2 ? "SILVER TETHER" : "BRONZE HAUL";
     r(ctx, 36, 170, 248, 38, "#0a1628");
@@ -2279,29 +3368,42 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, 36, 207, 248, 1, "#2c5a8a");
     txt(ctx, `FINAL SCORE ${String(score).padStart(6, "0")}`, W / 2, 176, "#ffe66d", 12, "center");
     txt(ctx, `TIME ${formatTime(elapsed)}  HULL ${hull}/${MAX_HULL}  RANK ${rank}`, W / 2, 194, "#7dffb3", 8, "center");
-    txt(ctx, "THREE ZONES CLEARED // NOVA RETURNS TO PORT", W / 2, 218, "#59e6ff", 8, "center");
+    const next = nextCycle(cycle);
+    txt(ctx, `CYCLE ${cycle} CLEAR // NEXT: CYCLE ${next} // SIX STAGES CLEARED`, W / 2, 218, "#59e6ff", 8, "center");
     txt(ctx, "DRIFT SECTOR", W / 2, 232, "#4f7aa3", 7, "center");
   }
 
   function renderOver(ctx) {
-    r(ctx, 0, 0, W, H, "rgba(8,2,6,0.72)");
-    const bx = 42;
-    const by = 76;
-    const bw = W - 84;
-    const bh = 92;
+    r(ctx, 0, 0, W, H, "rgba(8,2,6,0.28)");
+    const bx = 34;
+    const by = 74;
+    const bw = W - 68;
+    const bh = 94;
     r(ctx, bx, by, bw, bh, "#10060b");
     r(ctx, bx, by, bw, 2, pal.danger);
     r(ctx, bx, by + bh - 2, bw, 2, pal.danger);
     r(ctx, bx, by + 2, 2, bh - 4, pal.hudHull);
     r(ctx, bx + bw - 2, by + 2, 2, bh - 4, pal.hudHull);
     txt(ctx, "HULL BREACHED", W / 2, by + 12, "#ff8b6b", 18, "center");
-    txt(ctx, "NOVA ADRIFT IN THE KUIPER BELT", W / 2, by + 38, "#ffd166", 9, "center");
-    txt(ctx, message || "HULL BREACHED", W / 2, by + 52, "#d6e8ff", 8, "center");
-    txt(ctx, `SCORE ${String(score).padStart(6, "0")}  ZONE ${levelIndex + 1}/${LEVELS.length}`, W / 2, by + 68, "#ffffff", 10, "center");
+    const place = `NOVA ADRIFT // ${WORLD_NAMES[worldOfLevel(config)] || "KUIPER"}`;
+    txt(ctx, place, W / 2, by + 37, "#ffd166", 9, "center");
+    const cause = death && death.cause ? `CAUSE: ${death.cause}` : "HULL BREACHED";
+    txt(ctx, cause, W / 2, by + 52, "#d6e8ff", 8, "center");
+    const cyclePart = cycle > 1 ? `  CYCLE ${cycle}` : "";
+    txt(
+      ctx,
+      `SCORE ${String(score).padStart(6, "0")}  W${config.world}-${config.stage}${cyclePart}`,
+      W / 2,
+      by + 68,
+      "#ffffff",
+      9,
+      "center",
+    );
     txt(ctx, "PRESS A / START TO RETRY", W / 2, by + bh + 10, "#7de8ff", 9, "center");
   }
 
-  function render(ctx) {
+  function render(ctx, alpha) {
+    void alpha;
     if (!ctx) return;
     if (state === "title") {
       renderTitle(ctx);
@@ -2316,24 +3418,72 @@ export function createGame({ seed = 1 } = {}) {
       renderOver(ctx);
       return;
     }
+    if (death && (phase === "hit" || phase === "dying")) {
+      const elapsedBeat = clamp(death.total - death.timer, 0, 0.42);
+      if (elapsedBeat < 0.42) {
+        const amp = Math.max(0, 1 - elapsedBeat / 0.42) * 4;
+        const dx = Math.round(Math.sin(elapsedBeat * 95) * amp);
+        const dy = Math.round(Math.cos(elapsedBeat * 73) * amp);
+        ctx.save();
+        ctx.translate(dx, dy);
+        renderField(ctx);
+        ctx.restore();
+        return;
+      }
+    }
     renderField(ctx);
+  }
+
+  function getCheckpoint() {
+    if (state === "title") {
+      return restoredCheckpoint ? { ...restoredCheckpoint } : null;
+    }
+    if (state === "won" || phase === "campaignclear") {
+      return pendingNextCheckpoint ? { ...pendingNextCheckpoint } : null;
+    }
+    return stageCheckpoint ? { ...stageCheckpoint } : null;
   }
 
   function getState() {
     const isTitle = state === "title";
+    const worldN = worldOfLevel(config);
+    const stageN = stageOfLevel(config);
+    let label = "";
+    if (!isTitle) {
+      if (phase === "hit") label = "HULL BREACHED";
+      else if (phase === "dying") label = "NOVA ADRIFT";
+      else if (phase === "clear") label = "STAGE CLEAR";
+      else if (phase === "worldclear") label = "WORLD 1 CLEAR";
+      else if (phase === "campaignclear") label = `CYCLE ${cycle} CLEAR`;
+      else label = `W${worldN}-${stageN} ${config.name}`;
+    }
     return {
       state,
       score,
-      level: isTitle ? 1 : levelIndex + 1,
+      level: isTitle && !restoredCheckpoint ? 1 : levelIndex + 1,
       levels: LEVELS.length,
+      world: worldN,
+      stage: stageN,
+      cycle,
+      worldName: WORLD_NAMES[worldN] || WORLD_NAMES[1],
+      stageName: config.name,
       lives: isTitle ? MAX_HULL : hull,
       time: isTitle ? 0 : Math.round(elapsed * 10) / 10,
-      label: isTitle ? "" : `${config.name} ${objectiveLabel()}`,
+      label,
       message: isTitle ? "" : message,
+      phase,
+      tetherReady: worldN >= 2 && tetherCooldown <= 0,
+      checkpointAvailable: Boolean(
+        state === "title"
+          ? restoredCheckpoint
+          : state === "won" || phase === "campaignclear"
+            ? pendingNextCheckpoint
+            : stageCheckpoint,
+      ),
     };
   }
 
-  reset(seed);
+  reset(seed, { checkpoint });
 
   return {
     reset(seedValue = 1, options = {}) {
@@ -2344,7 +3494,7 @@ export function createGame({ seed = 1 } = {}) {
     },
     update(input, dt) {
       if (state === "title") {
-        updateTitle(dt);
+        updateTitle(input, dt);
         return;
       }
       if (state === "won" || state === "over") return;
@@ -2352,5 +3502,6 @@ export function createGame({ seed = 1 } = {}) {
     },
     render,
     getState,
+    getCheckpoint,
   };
 }

@@ -1,10 +1,24 @@
-// LDL-005 Circuit Crawler — Circuit Crawler: data-spark Amp in the mainframe.
-// D-pad steers, A surges. Link all lit terminals across three sectors and purge
-// the Firewall Core. Original pixel-art cartridge with title, story, pickups,
-// walls, gates and patrolling firewall packets.
+// LDL-005 Circuit Crawler — data-spark Amp in the mainframe.
+// Wave 3 campaign slice: World 1 MAINFRAME GRID (Boot Sector, Relay Maze,
+// Firewall Core) and World 2 DARK SUBNET (Anchor Crossing, Warden's Gate,
+// Zero-Day Vault).
+// Controls: D-pad steer, A Surge, B Anchor (World 2 mastery verb: holds the
+// current and pulses nearby firewall packets).
+// Wave 3.1: Cycle progression (1-99) scales terminal quotas, enemy pressure,
+// bonuses, and score; stage seeds mix the cycle.
+// Wave 3.2: Crash/defeat/clear/world-clear/completion beats keep the playfield
+// visible and are deterministic and skippable where appropriate.
+// Original pixel-art cartridge. Pure module: no DOM/timers/storage/random.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import { beep } from "../engine/audio.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+  MAX_CYCLE,
+} from "../engine/progression.js";
 
 const W = 320;
 const H = 240;
@@ -25,7 +39,45 @@ const TURBO_TIME = 4.0;
 const TURBO_FACTOR = 1.25;
 const PICKUP_LIFE = 9.0;
 const MAX_LIVES = 4;
+const START_LIVES = 3;
 const MAX_ENEMIES = 6;
+const LEVELS_TOTAL = 6;
+const CHECKPOINT_VERSION = 1;
+const MAX_QUOTA = 120;
+const ANCHOR_TIME = 1.0;
+const ANCHOR_COOLDOWN = 3.2;
+const ANCHOR_RADIUS = 3;
+const ANCHOR_STUN_TIME = 1.8;
+const ANCHOR_FLASH = 0.35;
+// Transition beat timings (seconds). Gameplay freezes while a beat is active.
+const INTRO_TIME = 2.3;
+const INTRO_SKIP_DELAY = 0.35;
+const STAGE_CLEAR_TIME = 2.5;
+const WORLD_CLEAR_TIME = 3.0;
+const CLEAR_SKIP_DELAY = 0.45;
+const COMPLETE_BEAT_TIME = 3.5;
+const COMPLETE_SKIP_DELAY = 0.8;
+const CRASH_BEAT_TIME = 0.95;
+const DEFEAT_BEAT_TIME = 1.8;
+
+const WORLD1_NAME = "MAINFRAME GRID";
+const WORLD2_NAME = "DARK SUBNET";
+const STAGE_SEED_MIX = 0x9e3779b9;
+const CYCLE_OVERRIDES = Object.freeze({});
+const tuningFor = (cycleValue) => cycleTuning(cycleValue, CYCLE_OVERRIDES);
+const fmtMul = (value) => {
+  const n = Math.round(Number(value) * 100) / 100;
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+};
+function stageSeed(runSeed, lvl) {
+  let s = Number(runSeed);
+  if (!Number.isFinite(s)) s = 1;
+  let h = (Math.floor(s) >>> 0) ^ Math.imul(lvl | 0, STAGE_SEED_MIX);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 0) || 1;
+}
 
 const AMP_ROWS = [
   "....CCCC....",
@@ -48,6 +100,10 @@ const LEVELS = [
   {
     name: "BOOT SECTOR",
     subtitle: "COLD BOOT GRID",
+    world: 1,
+    stage: 1,
+    worldName: WORLD1_NAME,
+    stageName: "BOOT SECTOR",
     quota: 6,
     grow: 2,
     moveInterval: 0.145,
@@ -62,6 +118,7 @@ const LEVELS = [
       "LINK 6 TERMINALS TO WAKE THE BUS.",
     ],
     clearLine: "BOOT TRACE CLEAN",
+    clearStory: "Boot Sector wakes; Amp routes the first clean trace through the grid.",
     pal: {
       bg: "#04110d",
       field: "#071c16",
@@ -109,6 +166,10 @@ const LEVELS = [
   {
     name: "RELAY MAZE",
     subtitle: "SWITCHBACK BUS",
+    world: 1,
+    stage: 2,
+    worldName: WORLD1_NAME,
+    stageName: "RELAY MAZE",
     quota: 8,
     grow: 2,
     moveInterval: 0.125,
@@ -144,6 +205,7 @@ const LEVELS = [
       "LINK 8 TERMINALS — DODGE PATROLLING FIREWALLS.",
     ],
     clearLine: "RELAY PATH OPEN",
+    clearStory: "Relay Maze opens; Amp threads the switchback bus past the firewall sweep.",
     pal: {
       bg: "#050b1a",
       field: "#08152e",
@@ -191,6 +253,10 @@ const LEVELS = [
   {
     name: "FIREWALL CORE",
     subtitle: "PURGE PROTOCOL",
+    world: 1,
+    stage: 3,
+    worldName: WORLD1_NAME,
+    stageName: "FIREWALL CORE",
     quota: 10,
     grow: 2,
     moveInterval: 0.11,
@@ -218,7 +284,7 @@ const LEVELS = [
       { x: 11, y: 3, unlock: 5 },
       { x: 11, y: 12, unlock: 4 },
     ],
-    boss: { x: 11, y: 7, w: 2, h: 2 },
+    boss: { x: 11, y: 7, w: 2, h: 2, layers: 10, name: "FIREWALL CORE" },
     enemies: [
       { kind: "hunter", x: 19, y: 2, dir: { x: -1, y: 0 }, interval: 0.46 },
       { kind: "hunter", x: 3, y: 13, dir: { x: 1, y: 0 }, interval: 0.5 },
@@ -229,6 +295,7 @@ const LEVELS = [
       "LINK THEM ALL — EVERY NODE PURGES ONE CORE LAYER.",
     ],
     clearLine: "FIREWALL CORE PURGED",
+    clearStory: "Firewall Core collapses; Amp restores the mainframe grid and turns toward the Dark Subnet.",
     pal: {
       bg: "#12060a",
       field: "#1a0a10",
@@ -273,6 +340,272 @@ const LEVELS = [
       panel: "#2c0c14",
     },
   },
+  {
+    name: "ANCHOR CROSSING",
+    subtitle: "DARK SUBNET GATE",
+    world: 2,
+    stage: 1,
+    worldName: WORLD2_NAME,
+    stageName: "ANCHOR CROSSING",
+    quota: 7,
+    grow: 2,
+    moveInterval: 0.135,
+    pickupFirst: 2.0,
+    pickupEvery: 5.2,
+    walls: [
+      { x: 2, y: 2, w: 5, h: 1 },
+      { x: 17, y: 2, w: 5, h: 1 },
+      { x: 2, y: 13, w: 5, h: 1 },
+      { x: 17, y: 13, w: 5, h: 1 },
+      { x: 8, y: 4, w: 1, h: 3 },
+      { x: 15, y: 4, w: 1, h: 3 },
+      { x: 8, y: 9, w: 1, h: 3 },
+      { x: 15, y: 9, w: 1, h: 3 },
+      { x: 10, y: 6, w: 4, h: 1 },
+      { x: 10, y: 9, w: 4, h: 1 },
+    ],
+    gates: [
+      { x: 11, y: 8, unlock: 2 },
+      { x: 6, y: 6, unlock: 4 },
+    ],
+    boss: null,
+    enemies: [
+      { kind: "sweeper", x: 18, y: 8, dir: { x: -1, y: 0 }, interval: 0.85 },
+      { kind: "hunter", x: 19, y: 5, dir: { x: -1, y: 0 }, interval: 0.8 },
+    ],
+    tutorial: "anchor",
+    introLines: [
+      "THE DARK SUBNET HUMS BENEATH THE CORE.",
+      "NEW: PRESS B TO ANCHOR - HOLD CURRENT, PULSE NEARBY FOES.",
+      "LINK 7 TERMINALS. D-PAD + A ALONE STILL CLEARS THE WAY.",
+    ],
+    clearLine: "ANCHOR CROSSING SECURED",
+    clearStory: "Amp learns to anchor; the Dark Subnet answers with a steady pulse.",
+    pal: {
+      bg: "#0a0718",
+      field: "#100b28",
+      gridMinor: "#18113a",
+      gridMajor: "#241a52",
+      node: "#35246e",
+      border: "#4a2fa0",
+      borderHi: "#b58cff",
+      wallFill: "#1d1548",
+      wallEdge: "#8a5cff",
+      wallHi: "#d9c4ff",
+      gateFill: "#3a1f0a",
+      gateEdge: "#ffb347",
+      gateHi: "#fff3b0",
+      boss: "#ff2a3d",
+      bossHot: "#ffd166",
+      snakeA: "#7a5cff",
+      snakeB: "#b58cff",
+      snakeInner: "#e6dcff",
+      snakeHead: "#ffffff",
+      snakeRim: "#5536c9",
+      surgeA: "#ffb347",
+      surgeB: "#ffd166",
+      surgeInner: "#ffe29a",
+      surgeHead: "#fff6c9",
+      surgeRim: "#ff9f1c",
+      termDone: "#1d1548",
+      termDoneHi: "#b58cff",
+      termDoneCore: "#f0e8ff",
+      termActiveRim: "#4a3509",
+      termActive: "#ff8a2a",
+      termActiveMid: "#ffe66d",
+      termActiveCore: "#fffbe0",
+      termBracket: "#fff3b0",
+      termDim: "#18113a",
+      termDimMid: "#2a1e5c",
+      termDimDot: "#4a3390",
+      particle: ["#ffe66d", "#b58cff", "#ffffff"],
+      hudText: "#d6c8ff",
+      hudDim: "#a899d9",
+      hudBg: "#120b2c",
+      panel: "#0c0820",
+    },
+  },
+  {
+    name: "WARDEN'S GATE",
+    subtitle: "HEX'S TRIAL",
+    world: 2,
+    stage: 2,
+    worldName: WORLD2_NAME,
+    stageName: "WARDEN'S GATE",
+    quota: 9,
+    grow: 2,
+    moveInterval: 0.12,
+    pickupFirst: 1.8,
+    pickupEvery: 4.8,
+    walls: [
+      { x: 2, y: 2, w: 6, h: 1 },
+      { x: 16, y: 2, w: 6, h: 1 },
+      { x: 2, y: 13, w: 6, h: 1 },
+      { x: 16, y: 13, w: 6, h: 1 },
+      { x: 6, y: 5, w: 1, h: 4 },
+      { x: 17, y: 5, w: 1, h: 4 },
+      { x: 10, y: 4, w: 4, h: 1 },
+      { x: 10, y: 11, w: 4, h: 1 },
+      { x: 3, y: 7, w: 3, h: 1 },
+      { x: 18, y: 8, w: 3, h: 1 },
+    ],
+    gates: [
+      { x: 9, y: 8, unlock: 2 },
+      { x: 14, y: 8, unlock: 4 },
+      { x: 12, y: 5, unlock: 5 },
+    ],
+    boss: null,
+    rival: { name: "WARDEN HEX", quota: 8, every: 3.6 },
+    enemies: [
+      { kind: "warden", x: 18, y: 8, dir: { x: -1, y: 0 }, interval: 0.55 },
+      { kind: "sweeper", x: 5, y: 6, dir: { x: 1, y: 0 }, interval: 0.7 },
+      { kind: "hunter", x: 6, y: 12, dir: { x: 1, y: 0 }, interval: 0.68 },
+    ],
+    introLines: [
+      "WARDEN HEX GUARDS THE DARK SUBNET GATE.",
+      "LINK TERMINALS TO OUTPACE HEX BEFORE ITS COUNTER FILLS.",
+      "IF HEX FINISHES, IT DEPLOYS A FIREWALL HUNTER.",
+      "LINK 9 TERMINALS - B ANCHOR STOPS HEX IN ITS TRACKS.",
+    ],
+    clearLine: "WARDEN HEX YIELDS",
+    clearStory: "Warden Hex yields the gate; Amp carries the subnet key onward.",
+    pal: {
+      bg: "#170a06",
+      field: "#26100a",
+      gridMinor: "#36180e",
+      gridMajor: "#4a2114",
+      node: "#6a3120",
+      border: "#8a3f24",
+      borderHi: "#ffb347",
+      wallFill: "#3a1a10",
+      wallEdge: "#ff7a3c",
+      wallHi: "#ffd0a8",
+      gateFill: "#2a1840",
+      gateEdge: "#b07cff",
+      gateHi: "#ead8ff",
+      boss: "#ff2a3d",
+      bossHot: "#ffe66d",
+      snakeA: "#ff8a3c",
+      snakeB: "#ffb347",
+      snakeInner: "#ffe0b0",
+      snakeHead: "#fff8e8",
+      snakeRim: "#c95a1e",
+      surgeA: "#4fd6ff",
+      surgeB: "#8fe6ff",
+      surgeInner: "#d6f8ff",
+      surgeHead: "#ffffff",
+      surgeRim: "#2299cc",
+      termDone: "#3a1a10",
+      termDoneHi: "#ffb347",
+      termDoneCore: "#fff0d0",
+      termActiveRim: "#2a1840",
+      termActive: "#b07cff",
+      termActiveMid: "#ead8ff",
+      termActiveCore: "#ffffff",
+      termBracket: "#fff3b0",
+      termDim: "#2a120c",
+      termDimMid: "#4a2218",
+      termDimDot: "#7a3a26",
+      particle: ["#ffe66d", "#ff8a3c", "#8fe6ff"],
+      hudText: "#ffd0a8",
+      hudDim: "#d9a07a",
+      hudBg: "#221008",
+      panel: "#170a06",
+    },
+  },
+  {
+    name: "ZERO-DAY VAULT",
+    subtitle: "ARCHON NULL'S CORE",
+    world: 2,
+    stage: 3,
+    worldName: WORLD2_NAME,
+    stageName: "ZERO-DAY VAULT",
+    quota: 12,
+    grow: 2,
+    moveInterval: 0.105,
+    pickupFirst: 1.7,
+    pickupEvery: 4.4,
+    walls: [
+      { x: 2, y: 3, w: 5, h: 1 },
+      { x: 17, y: 3, w: 5, h: 1 },
+      { x: 2, y: 12, w: 5, h: 1 },
+      { x: 17, y: 12, w: 5, h: 1 },
+      { x: 7, y: 5, w: 1, h: 3 },
+      { x: 16, y: 5, w: 1, h: 3 },
+      { x: 7, y: 10, w: 1, h: 3 },
+      { x: 16, y: 10, w: 1, h: 3 },
+      { x: 9, y: 6, w: 1, h: 2 },
+      { x: 14, y: 6, w: 1, h: 2 },
+      { x: 9, y: 10, w: 1, h: 2 },
+      { x: 14, y: 10, w: 1, h: 2 },
+      { x: 4, y: 6, w: 2, h: 1 },
+      { x: 18, y: 6, w: 2, h: 1 },
+      { x: 4, y: 10, w: 2, h: 1 },
+      { x: 18, y: 10, w: 2, h: 1 },
+    ],
+    gates: [
+      { x: 9, y: 8, unlock: 3 },
+      { x: 14, y: 9, unlock: 5 },
+      { x: 12, y: 5, unlock: 6 },
+    ],
+    boss: { x: 11, y: 7, w: 3, h: 2, layers: 12, name: "ARCHON NULL" },
+    enemies: [
+      { kind: "warden", x: 18, y: 8, dir: { x: -1, y: 0 }, interval: 0.48 },
+      { kind: "hunter", x: 5, y: 4, dir: { x: 1, y: 0 }, interval: 0.5 },
+      { kind: "hunter", x: 18, y: 11, dir: { x: -1, y: 0 }, interval: 0.52 },
+      { kind: "sweeper", x: 12, y: 14, dir: { x: 1, y: 0 }, interval: 0.6 },
+    ],
+    introLines: [
+      "ARCHON NULL HOLDS THE ZERO-DAY VAULT.",
+      "EVERY LINKED TERMINAL PEELS ONE LAYER FROM ITS FIREWALL.",
+      "LINK 12 TERMINALS. B ANCHOR CAN TURN THE TIDE.",
+    ],
+    clearLine: "ARCHON NULL PURGED",
+    clearStory: "Archon Null collapses; Amp claims the Root Key and the vault opens.",
+    pal: {
+      bg: "#041216",
+      field: "#082028",
+      gridMinor: "#0c2c36",
+      gridMajor: "#123e4c",
+      node: "#1c5666",
+      border: "#267488",
+      borderHi: "#5ff5e0",
+      wallFill: "#0e3642",
+      wallEdge: "#3fd9c4",
+      wallHi: "#c4fff6",
+      gateFill: "#3a1020",
+      gateEdge: "#ff4f7d",
+      gateHi: "#ffc0d0",
+      boss: "#ff2a4d",
+      bossHot: "#ffe66d",
+      snakeA: "#2fe0c4",
+      snakeB: "#5ff5e0",
+      snakeInner: "#d6fff8",
+      snakeHead: "#ffffff",
+      snakeRim: "#1aab97",
+      surgeA: "#ff8a3c",
+      surgeB: "#ffb347",
+      surgeInner: "#ffe0b0",
+      surgeHead: "#fff8e8",
+      surgeRim: "#d9661e",
+      termDone: "#0e3642",
+      termDoneHi: "#5ff5e0",
+      termDoneCore: "#e6fffb",
+      termActiveRim: "#3a1020",
+      termActive: "#ff4f7d",
+      termActiveMid: "#ff9ab0",
+      termActiveCore: "#fff0f4",
+      termBracket: "#ffffff",
+      termDim: "#082028",
+      termDimMid: "#14404c",
+      termDimDot: "#246878",
+      particle: ["#5ff5e0", "#ff4f7d", "#ffffff"],
+      hudText: "#b8fff2",
+      hudDim: "#7fc9bf",
+      hudBg: "#082028",
+      panel: "#06181e",
+    },
+  },
 ];
 
 const SNAKE_START = [
@@ -288,6 +621,19 @@ const ENDING_LINES = [
   "AMP RE-ROUTES THE MAINFRAME — EVERY NODE PULSES CLEAN.",
   "MISSION COMPLETE // MAINFRAME RESTORED",
 ];
+const WORLD1_STORY_LINES = [
+  "THE FIREWALL CORE COLLAPSES INTO STARLIGHT.",
+  "AMP RE-ROUTES THE MAINFRAME — EVERY NODE PULSES CLEAN.",
+  "BUT DEEP BELOW, THE DARK SUBNET IS STILL HUMMING.",
+];
+const CAMPAIGN_STORY_LINES = [
+  "ARCHON NULL SHATTERS AND THE ZERO-DAY VAULT FALLS SILENT.",
+  "AMP CLAIMS THE ROOT KEY; THE DARK SUBNET PULSES CLEAN.",
+  "MAINFRAME RESTORED — YET A NEW CYCLE BECKONS BEYOND.",
+];
+const ENDING_TEXT_BASE =
+  "Archon Null shatters and the Zero-Day Vault falls silent. Amp claims the Root Key; the mainframe and Dark Subnet pulse clean.";
+const ANCHOR_TUTORIAL_LINE = "B ANCHOR: HOLD CURRENT + PULSE NEARBY FOES";
 
 const PICKUP_INFO = {
   shield: { color: "#58d6ff", edge: "#c8f5ff", label: "STIM SHIELD" },
@@ -334,18 +680,80 @@ function drawSpr(ctx, rows, palette, x, y, scale) {
   }
 }
 
-export function createGame({ seed = 1 } = {}) {
+function isHit(input, bit) {
+  if (!input) return false;
+  if (typeof input.hit === "function") return !!input.hit(bit);
+  return !!((input.active ?? ((input.held || 0) | (input.pressed || 0))) & bit);
+}
+
+function isDown(input, bit) {
+  if (!input) return false;
+  if (typeof input.down === "function") return !!input.down(bit);
+  return !!((input.held || 0) & bit);
+}
+
+function wrapLines(str, maxChars = 46) {
+  const words = String(str || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    if (!line) line = word;
+    else if ((line + " " + word).length <= maxChars) line += " " + word;
+    else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function sanitizeCheckpoint(cp) {
+  if (!cp || typeof cp !== "object" || Array.isArray(cp)) return null;
+  if (cp.v !== CHECKPOINT_VERSION) return null;
+  const lvl = cp.level;
+  if (!Number.isInteger(lvl) || lvl < 1 || lvl > LEVELS_TOTAL) return null;
+  const seedNum = Number(cp.seed);
+  if (!Number.isFinite(seedNum)) return null;
+  const scoreNum = Number(cp.score);
+  if (!Number.isFinite(scoreNum) || scoreNum < 0) return null;
+  const livesNum = Number(cp.lives);
+  if (!Number.isFinite(livesNum) || livesNum < 1) return null;
+  const elapsedNum = Number(cp.elapsed);
+  const cfg = LEVELS[lvl - 1];
+  return {
+    v: CHECKPOINT_VERSION,
+    seed: Math.floor(seedNum) >>> 0,
+    level: lvl,
+    world: cfg.world,
+    stage: cfg.stage,
+    cycle: normalizeCycle(cp.cycle, 1),
+    score: Math.floor(scoreNum),
+    lives: Math.max(1, Math.min(MAX_LIVES, Math.floor(livesNum))),
+    elapsed: Number.isFinite(elapsedNum) ? Math.max(0, Math.round(elapsedNum * 100) / 100) : 0,
+  };
+}
+
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   let rng = createRng(seed);
   let baseSeed = seed;
+  let currentSeed = seed;
 
   let state = "title";
   let phase = "play";
   let score = 0;
-  let lives = 1;
+  let lives = START_LIVES;
   let message = "";
   let elapsed = 0;
   let levelIndex = 0;
   let config = LEVELS[0];
+  let cycle = 1;
+  let tuning = tuningFor(1);
+
+  let titleCheckpoint = null;
+  let titleChoice = "new";
+  let stageCheckpoint = null;
+  let titleTime = 0;
 
   let snake = [];
   let dir = { x: 1, y: 0 };
@@ -374,16 +782,61 @@ export function createGame({ seed = 1 } = {}) {
   let shieldActive = false;
   let pickupTimer = 0;
   let animTime = 0;
+  let anchorTimer = 0;
+  let anchorCooldown = 0;
+  let rivalAcc = 0;
+  let rivalProgress = 0;
 
   let toastText = "";
   let toastTimer = 0;
 
-  let bannerKind = "";
-  let bannerTimer = 0;
-  let bannerTitle = "";
-  let bannerLines = [];
-  let bannerNextLevel = null;
-  let titleTime = 0;
+  let banner = null;
+  let crashBeat = null;
+  let defeatBeat = null;
+  let completeBeat = null;
+
+  const setCycle = (value) => {
+    cycle = normalizeCycle(value, 1);
+    tuning = tuningFor(cycle);
+  };
+
+  const titleCycleNow = () =>
+    titleCheckpoint && titleChoice === "continue" ? normalizeCycle(titleCheckpoint.cycle, 1) : 1;
+
+  const quotaNow = () =>
+    Math.min(MAX_QUOTA, Math.max(1, Math.ceil(config.quota * tuning.enemyHpMul)));
+
+  const bossLayersMaxNow = () =>
+    config.boss
+      ? Math.min(MAX_QUOTA, Math.max(1, Math.ceil((config.boss.layers || config.quota) * tuning.enemyHpMul)))
+      : 0;
+
+  const bossLayersLeftNow = () => Math.max(0, bossLayersMaxNow() - lit);
+
+  const rivalQuotaNow = () => (config.rival ? config.rival.quota : 0);
+
+  const maxEnemiesNow = () =>
+    Math.min(10, Math.max(MAX_ENEMIES, Math.round(MAX_ENEMIES * tuning.pressureMul)));
+
+  const addScore = (amount) => {
+    const base = Number(amount);
+    if (!Number.isFinite(base) || base <= 0) return 0;
+    const gained = Math.round(base * tuning.scoreMul);
+    score += gained;
+    return gained;
+  };
+
+  const captureCheckpoint = () => ({
+    v: CHECKPOINT_VERSION,
+    seed: currentSeed,
+    level: levelIndex + 1,
+    world: config.world,
+    stage: config.stage,
+    cycle,
+    score,
+    lives,
+    elapsed: Math.round(elapsed * 100) / 100,
+  });
 
   function cellBlocked(x, y) {
     if (x < 0 || x >= COLS || y < 0 || y >= ROWS) return true;
@@ -493,7 +946,7 @@ export function createGame({ seed = 1 } = {}) {
     terminals = [];
     activeIndex = 0;
     lit = 0;
-    const quota = config.quota;
+    const quota = quotaNow();
     const used = new Set();
     for (let i = 0; i < snake.length; i++) used.add(keyOf(snake[i].x, snake[i].y));
     for (let i = 0; i < enemies.length; i++) used.add(keyOf(enemies[i].x, enemies[i].y));
@@ -546,7 +999,8 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function makeEnemy(def) {
-    const interval = Number.isFinite(def.interval) ? def.interval : 0.65;
+    const rawInterval = Number.isFinite(def.interval) ? def.interval : 0.65;
+    const interval = Math.max(0.12, rawInterval / tuning.pressureMul);
     return {
       kind: def.kind,
       x: def.x,
@@ -636,7 +1090,7 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function spawnGuardPacket() {
-    if (enemies.length >= MAX_ENEMIES) return;
+    if (enemies.length >= maxEnemiesNow()) return;
     const cell = findFreeCellForEnemy(6);
     if (!cell) return;
     enemies.push(
@@ -653,13 +1107,33 @@ export function createGame({ seed = 1 } = {}) {
     toastTimer = 1.1;
   }
 
+  function spawnRivalGuard() {
+    if (enemies.length >= maxEnemiesNow()) return;
+    const cell = findFreeCellForEnemy(6);
+    if (!cell) return;
+    const rivalName = config.rival ? config.rival.name : "RIVAL";
+    enemies.push(
+      makeEnemy({
+        kind: "hunter",
+        x: cell.x,
+        y: cell.y,
+        dir: { x: cell.x > snake[0].x ? -1 : 1, y: 0 },
+        interval: 0.44,
+      })
+    );
+    spawnBurst(cell.x, cell.y, ["#ff9ac0", "#ffd166"], 12);
+    toastText = `${rivalName} DEPLOYS A HUNTER`;
+    toastTimer = 1.5;
+  }
+
   function spawnSafeBurst(colors, count) {
     if (snake.length > 0) spawnBurst(snake[0].x, snake[0].y, colors, count);
   }
 
-  function loadLevel(index, showBanner) {
+  function loadLevel(index, showIntro) {
     levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
     config = LEVELS[levelIndex];
+    rng = createRng(mixCycleSeed(stageSeed(currentSeed, levelIndex + 1), cycle));
     buildGeometry();
 
     snake = SNAKE_START.map((s) => ({ x: s.x, y: s.y }));
@@ -673,42 +1147,89 @@ export function createGame({ seed = 1 } = {}) {
     turboTimer = 0;
     invulnTimer = 0;
     shieldActive = false;
+    anchorTimer = 0;
+    anchorCooldown = 0;
+    rivalAcc = 0;
+    rivalProgress = 0;
     pickupTimer = config.pickupFirst;
     pickups = [];
     particles = [];
     toastText = "";
     toastTimer = 0;
-    bannerNextLevel = null;
+    banner = null;
+    crashBeat = null;
+    defeatBeat = null;
+    completeBeat = null;
 
     spawnEnemies();
     placeTerminals();
 
-    if (showBanner) {
-      phase = "banner";
-      bannerKind = "intro";
-      bannerTimer = 1.45;
-      bannerTitle = `SECTOR ${levelIndex + 1}: ${config.name}`;
-      bannerLines = config.introLines.slice();
+    if (showIntro && state === "playing") {
+      const lines = config.introLines.slice();
+      if (cycle > 1) {
+        lines.push(
+          `CYCLE ${cycle}: TERM x${fmtMul(tuning.enemyHpMul)} PRESSURE x${fmtMul(tuning.pressureMul)} SCORE x${fmtMul(tuning.scoreMul)}`
+        );
+      }
+      const introTime = config.introTime || INTRO_TIME;
+      banner = {
+        kind: "intro",
+        title: `${config.world}-${config.stage} ${config.name}`,
+        subtitle: config.subtitle,
+        lines,
+        age: 0,
+        timer: introTime,
+        duration: introTime,
+        skipDelay: INTRO_SKIP_DELAY,
+        skippable: true,
+      };
+      phase = "intro";
     } else {
       phase = "play";
-      bannerKind = "";
-      bannerTimer = 0;
-      bannerTitle = "";
-      bannerLines = [];
     }
     message = "";
+    stageCheckpoint = captureCheckpoint();
   }
 
-  function startRunInternal(showBanner = false) {
-    rng = createRng(baseSeed);
-    state = "playing";
+  function beginRun(showIntro, runSeed = baseSeed) {
+    setCycle(1);
+    currentSeed = runSeed;
     score = 0;
-    lives = 1;
-    message = "";
+    lives = START_LIVES;
     elapsed = 0;
-    levelIndex = 0;
+    state = "playing";
+    phase = "play";
+    animTime = 0;
     titleTime = 0;
-    loadLevel(0, showBanner);
+    banner = null;
+    crashBeat = null;
+    defeatBeat = null;
+    completeBeat = null;
+    message = "";
+    titleCheckpoint = null;
+    titleChoice = "new";
+    stageCheckpoint = null;
+    loadLevel(0, showIntro);
+  }
+
+  function restoreCheckpoint(cp, showIntro) {
+    setCycle(cp.cycle);
+    currentSeed = cp.seed;
+    score = cp.score;
+    lives = cp.lives;
+    elapsed = cp.elapsed;
+    state = "playing";
+    phase = "play";
+    animTime = 0;
+    banner = null;
+    crashBeat = null;
+    defeatBeat = null;
+    completeBeat = null;
+    message = "";
+    titleCheckpoint = null;
+    titleChoice = "new";
+    stageCheckpoint = cp;
+    loadLevel(cp.level - 1, showIntro);
   }
 
   function reset(seedValue = 1, options = {}) {
@@ -717,17 +1238,27 @@ export function createGame({ seed = 1 } = {}) {
       seedValue = 1;
     }
     const opts = options && typeof options === "object" ? options : {};
-    baseSeed = seedValue === undefined ? 1 : seedValue;
-    rng = createRng(baseSeed);
+    const parsedSeed = Number(seedValue);
+    baseSeed = Number.isFinite(parsedSeed) ? Math.floor(parsedSeed) : 1;
 
-    state = opts.skipTitle === true ? "playing" : "title";
+    let cp = null;
+    if (Object.prototype.hasOwnProperty.call(opts, "checkpoint")) {
+      cp = sanitizeCheckpoint(opts.checkpoint);
+    } else if (opts.skipTitle === true) {
+      cp = sanitizeCheckpoint(stageCheckpoint);
+    }
+
+    currentSeed = cp ? cp.seed : baseSeed;
+    rng = createRng(currentSeed);
+    state = "title";
     phase = "play";
     score = 0;
-    lives = 1;
+    lives = START_LIVES;
     message = "";
     elapsed = 0;
-    levelIndex = 0;
-    config = LEVELS[0];
+    levelIndex = cp ? cp.level - 1 : 0;
+    config = LEVELS[levelIndex] || LEVELS[0];
+    setCycle(cp ? cp.cycle : 1);
     snake = [];
     dir = { x: 1, y: 0 };
     queue = [];
@@ -753,21 +1284,35 @@ export function createGame({ seed = 1 } = {}) {
     pickupTimer = 0;
     animTime = 0;
     titleTime = 0;
+    anchorTimer = 0;
+    anchorCooldown = 0;
+    rivalAcc = 0;
+    rivalProgress = 0;
     toastText = "";
     toastTimer = 0;
-    bannerKind = "";
-    bannerTimer = 0;
-    bannerTitle = "";
-    bannerLines = [];
-    bannerNextLevel = null;
+    banner = null;
+    crashBeat = null;
+    defeatBeat = null;
+    completeBeat = null;
+    titleCheckpoint = cp;
+    titleChoice = cp ? "continue" : "new";
+    stageCheckpoint = cp;
 
-    if (state === "playing") {
-      startRunInternal(false);
+    if (opts.skipTitle === true) {
+      if (cp) restoreCheckpoint(cp, false);
+      else beginRun(false, baseSeed);
     }
   }
 
   function startRun() {
-    startRunInternal(false);
+    const cp = titleCheckpoint;
+    if (cp && titleChoice === "continue") {
+      restoreCheckpoint(cp, true);
+    } else {
+      beginRun(true, baseSeed);
+    }
+    titleCheckpoint = null;
+    titleChoice = "new";
   }
 
   function queueDir(dx, dy) {
@@ -796,21 +1341,39 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function fatal(reason, cellX, cellY) {
-    spawnBurst(cellX, cellY, ["#ff8b6b", "#ffd166"], 14);
+    spawnBurst(cellX, cellY, ["#ff8b6b", "#ffd166", "#ffffff", "#ff5a2a"], 20);
+    spawnBurst(cellX, cellY, ["#7dffcf", "#58d6ff"], 10);
     beep(140, 0.2, { slide: 60 });
-    if (lives > 1) {
-      lives -= 1;
-      respawnSnake();
-      invulnTimer = 1.8;
-      toastText = "SPARE SPARK REBOOT";
-      toastTimer = 1.4;
-      return false;
-    }
-    state = "over";
-    phase = "play";
-    message = reason;
     queue = [];
     moveAcc = 0;
+    if (lives > 1) {
+      lives -= 1;
+      crashBeat = {
+        age: 0,
+        timer: CRASH_BEAT_TIME,
+        duration: CRASH_BEAT_TIME,
+        cause: reason,
+        lives,
+        cellX,
+        cellY,
+      };
+      defeatBeat = null;
+      phase = "crash";
+      message = `${reason} - ${lives} ${lives === 1 ? "SPARE SPARK" : "SPARE SPARKS"} LEFT`;
+      return false;
+    }
+    lives = 0;
+    defeatBeat = {
+      age: 0,
+      timer: DEFEAT_BEAT_TIME,
+      duration: DEFEAT_BEAT_TIME,
+      cause: reason,
+      cellX,
+      cellY,
+    };
+    crashBeat = null;
+    phase = "defeat";
+    message = reason;
     return true;
   }
 
@@ -852,7 +1415,7 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function hitByEnemy(enemy) {
-    if (invulnTimer > 0 || state !== "playing") return;
+    if (invulnTimer > 0 || state !== "playing" || phase !== "play") return;
     const head = snake[0];
     if (shieldActive) {
       shieldBreak(head.x, head.y, "STIM SHIELD ABSORBED PACKET");
@@ -864,12 +1427,12 @@ export function createGame({ seed = 1 } = {}) {
 
   function collectPickup(p) {
     const info = PICKUP_INFO[p.type];
-    let bonus = 75 * (levelIndex + 1);
-    if (x2Timer > 0) bonus *= 2;
+    let bonusBase = 75 * (levelIndex + 1) * tuning.bonusMul;
+    if (x2Timer > 0) bonusBase *= 2;
     let label = info.label;
     if (p.type === "shield") {
       if (shieldActive) {
-        bonus += 100 * (levelIndex + 1);
+        bonusBase += 100 * (levelIndex + 1) * tuning.bonusMul;
         label = "SHIELD BOOST";
       }
       shieldActive = true;
@@ -884,39 +1447,95 @@ export function createGame({ seed = 1 } = {}) {
       if (lives < MAX_LIVES) {
         lives += 1;
       } else {
-        bonus += 200 * (levelIndex + 1);
+        bonusBase += 200 * (levelIndex + 1) * tuning.bonusMul;
         label = "SPARE SPARK MAX";
       }
     }
-    score += bonus;
+    const bonus = addScore(bonusBase);
     toastText = `${label} +${bonus}`;
     toastTimer = 1.45;
     spawnBurst(p.x, p.y, [info.color, info.edge, "#ffffff"], 14);
     beep(p.type === "life" ? 1040 : 780, 0.08, { slide: p.type === "life" ? 1320 : 1040 });
   }
 
+  function finalOutcomeMessage() {
+    if (cycle >= MAX_CYCLE) {
+      return `${ENDING_TEXT_BASE} Cycle 99 mastered - the mainframe grid holds eternal.`;
+    }
+    return `${ENDING_TEXT_BASE} Cycle ${cycle} cleared; Cycle ${nextCycle(cycle)} awaits in the Dark Subnet.`;
+  }
+
   function completeLevel() {
-    phase = "banner";
-    bannerKind = "clear";
-    bannerTimer = 1.5;
     queue = [];
     moveAcc = 0;
-    const clearBonus = 250 * (levelIndex + 1) + snake.length * 5;
-    score += clearBonus;
-    spawnSafeBurst(config.pal.particle, 16);
-    if (levelIndex >= LEVELS.length - 1) {
-      state = "won";
-      message = ENDING_LINE;
-      bannerNextLevel = null;
-      bannerTitle = "CORE PURGED";
-      bannerLines = [config.clearLine, `+${clearBonus} BONUS`];
-      beep(880, 0.14, { slide: 1320 });
-    } else {
-      bannerNextLevel = levelIndex + 1;
-      bannerTitle = "SECTOR CLEAR";
-      bannerLines = [config.clearLine, `+${clearBonus} BONUS`];
-      beep(740, 0.11, { slide: 1100 });
+    const isFinal = levelIndex >= LEVELS.length - 1;
+    let bonusBase = (250 * (levelIndex + 1) + snake.length * 5) * tuning.bonusMul;
+    let rewardLives = 0;
+    if (isFinal) {
+      // Zero-Day Vault reward: the Root Key restores a spare spark + bonus.
+      bonusBase += 500 * tuning.bonusMul;
+      if (lives < MAX_LIVES) {
+        lives += 1;
+        rewardLives = 1;
+      }
     }
+    const bonusAwarded = addScore(bonusBase);
+    spawnSafeBurst(config.pal.particle, 16);
+
+    if (isFinal) {
+      const nextC = nextCycle(cycle);
+      banner = null;
+      crashBeat = null;
+      defeatBeat = null;
+      completeBeat = {
+        age: 0,
+        timer: COMPLETE_BEAT_TIME,
+        duration: COMPLETE_BEAT_TIME,
+        skipDelay: COMPLETE_SKIP_DELAY,
+        bonusAwarded,
+        rewardLives,
+        score,
+        elapsed,
+        lives,
+        cycle,
+        nextCycle: nextC,
+        maxCycle: cycle >= MAX_CYCLE,
+      };
+      phase = "complete";
+      message = "";
+      beep(880, 0.14, { slide: 1320 });
+      return;
+    }
+
+    const worldClear = levelIndex === 2;
+    const nextCfg = LEVELS[levelIndex + 1];
+    const statBits = [`+${bonusAwarded} BONUS`, `SCORE ${score}`];
+    if (cycle > 1) statBits.push(`CYCLE ${cycle}`);
+    const storyLines = worldClear
+      ? WORLD1_STORY_LINES.slice()
+      : wrapLines(config.clearStory, 50);
+    const duration = worldClear ? WORLD_CLEAR_TIME : STAGE_CLEAR_TIME;
+    banner = {
+      kind: "clear",
+      worldClear,
+      title: worldClear ? "WORLD 1 CLEAR" : "STAGE CLEAR",
+      subtitle: worldClear
+        ? `1-3 ${config.name} - ${config.clearLine}`
+        : `${config.world}-${config.stage} ${config.name} - ${config.clearLine}`,
+      statLine: statBits.join("  |  "),
+      cycleLine: cycle > 1 ? `CYCLE ${cycle}` : "",
+      storyLines,
+      nextLine: `NEXT: ${nextCfg.world}-${nextCfg.stage} ${nextCfg.name} - ${nextCfg.subtitle}`,
+      nextLevel: levelIndex + 1,
+      age: 0,
+      timer: duration,
+      duration,
+      skipDelay: CLEAR_SKIP_DELAY,
+      skippable: true,
+    };
+    phase = "clear";
+    message = config.clearLine;
+    beep(worldClear ? 780 : 740, 0.11, { slide: 1100 });
   }
 
   function stepSnake() {
@@ -971,15 +1590,14 @@ export function createGame({ seed = 1 } = {}) {
       lit++;
       activeIndex++;
       const mult = (surgeTimer > 0 ? 2 : 1) * (x2Timer > 0 ? 2 : 1);
-      const gain = 100 * (levelIndex + 1) * mult;
-      score += gain;
+      addScore(100 * (levelIndex + 1) * mult);
       spawnBurst(nx, ny, config.pal.particle, 12);
       beep(660, 0.07, { slide: 990 });
-      if (lit >= config.quota) {
+      if (lit >= quotaNow()) {
         completeLevel();
         return;
       }
-      if (levelIndex === 2 && lit > 0 && lit % 3 === 0) {
+      if (config.boss && lit > 0 && lit % 3 === 0) {
         spawnGuardPacket();
       }
       if (lit > 0 && lit % 3 === 0 && pickups.length === 0) {
@@ -996,17 +1614,17 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     // Enemy packet occupying the new head cell.
-    if (state === "playing" && invulnTimer <= 0) {
+    if (state === "playing" && phase === "play" && invulnTimer <= 0) {
       const e = enemyAt(nx, ny);
       if (e) {
         hitByEnemy(e);
-        if (state !== "playing") return;
+        if (state !== "playing" || phase !== "play") return;
       }
     }
 
     const moveMult = x2Timer > 0 ? 2 : 1;
-    if (surgeTimer > 0) score += 2 * moveMult;
-    if (turboTimer > 0) score += 4 * moveMult;
+    if (surgeTimer > 0) addScore(2 * moveMult);
+    if (turboTimer > 0) addScore(4 * moveMult);
   }
 
   function moveSweeper(e) {
@@ -1101,6 +1719,30 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
+  function updateRival(step) {
+    if (!config.rival || state !== "playing" || phase !== "play") return;
+    rivalAcc += step * tuning.pressureMul;
+    const every = config.rival.every;
+    let guard = 0;
+    while (
+      rivalAcc >= every &&
+      guard < 4 &&
+      state === "playing" &&
+      phase === "play"
+    ) {
+      rivalAcc -= every;
+      guard++;
+      rivalProgress++;
+      if (rivalProgress >= config.rival.quota) {
+        rivalProgress = 0;
+        spawnRivalGuard();
+      } else {
+        toastText = `${config.rival.name} ${rivalProgress}/${config.rival.quota}`;
+        toastTimer = 0.9;
+      }
+    }
+  }
+
   function updatePlaying(input, dt) {
     const step = clampStep(dt);
     if (step <= 0) return;
@@ -1112,23 +1754,86 @@ export function createGame({ seed = 1 } = {}) {
 
     if (state !== "playing") return;
 
-    if (phase === "banner") {
-      bannerTimer -= step;
-      if (bannerTimer <= 0) {
-        if (bannerNextLevel !== null) {
-          const next = bannerNextLevel;
-          bannerNextLevel = null;
-          loadLevel(next, true);
+    if (completeBeat) {
+      completeBeat.age += step;
+      if (
+        completeBeat.age >= completeBeat.skipDelay &&
+        (isHit(input, BUTTON_BITS.A) || isHit(input, BUTTON_BITS.B))
+      ) {
+        completeBeat.timer = 0;
+      } else {
+        completeBeat.timer -= step;
+      }
+      if (completeBeat.timer <= 0) {
+        completeBeat = null;
+        phase = "play";
+        state = "won";
+        message = finalOutcomeMessage();
+        spawnSafeBurst(config.pal.particle, 24);
+      }
+      return;
+    }
+
+    if (defeatBeat) {
+      defeatBeat.age += step;
+      defeatBeat.timer -= step;
+      if (defeatBeat.timer <= 0) {
+        const cause = defeatBeat.cause;
+        defeatBeat = null;
+        phase = "play";
+        state = "over";
+        lives = 0;
+        message = `SIGNAL LOST: ${cause} on ${config.world}-${config.stage} ${config.name}. The current scattered; retry this stage.`;
+      }
+      return;
+    }
+
+    if (crashBeat) {
+      crashBeat.age += step;
+      crashBeat.timer -= step;
+      if (crashBeat.timer <= 0) {
+        const cb = crashBeat;
+        crashBeat = null;
+        phase = "play";
+        respawnSnake();
+        invulnTimer = 1.8;
+        toastText = "SPARE SPARK REBOOT";
+        toastTimer = 1.4;
+        message = `${cb.cause} - ${cb.lives} ${cb.lives === 1 ? "SPARE SPARK" : "SPARE SPARKS"} LEFT`;
+      }
+      return;
+    }
+
+    if (banner) {
+      banner.age = (banner.age || 0) + step;
+      const skipDelay = banner.skipDelay ?? 0.4;
+      const wantsSkip =
+        banner.skippable &&
+        banner.age >= skipDelay &&
+        (isHit(input, BUTTON_BITS.A) || isHit(input, BUTTON_BITS.B));
+      if (wantsSkip) {
+        banner.timer = 0;
+      } else {
+        banner.timer -= step;
+      }
+      if (banner.timer <= 0) {
+        const ended = banner;
+        banner = null;
+        if (
+          ended.kind === "clear" &&
+          ended.nextLevel !== null &&
+          ended.nextLevel !== undefined &&
+          ended.nextLevel < LEVELS.length
+        ) {
+          loadLevel(ended.nextLevel, true);
         } else {
           phase = "play";
-          bannerKind = "";
-          bannerTimer = 0;
-          bannerTitle = "";
-          bannerLines = [];
         }
       }
       return;
     }
+
+    if (phase !== "play") return;
 
     surgeTimer = Math.max(0, surgeTimer - step);
     surgeCooldown = Math.max(0, surgeCooldown - step);
@@ -1136,8 +1841,10 @@ export function createGame({ seed = 1 } = {}) {
     x2Timer = Math.max(0, x2Timer - step);
     turboTimer = Math.max(0, turboTimer - step);
     invulnTimer = Math.max(0, invulnTimer - step);
+    anchorTimer = Math.max(0, anchorTimer - step);
+    anchorCooldown = Math.max(0, anchorCooldown - step);
 
-    if (input.hit(BUTTON_BITS.A) && surgeCooldown <= 0) {
+    if (isHit(input, BUTTON_BITS.A) && surgeCooldown <= 0) {
       surgeTimer = SURGE_TIME;
       surgeCooldown = SURGE_COOLDOWN;
       spawnSafeBurst(["#ffd166", "#fff3b0"], 10);
@@ -1146,10 +1853,32 @@ export function createGame({ seed = 1 } = {}) {
       beep(520, 0.09, { slide: 980 });
     }
 
-    if (input.hit(BUTTON_BITS.UP)) queueDir(0, -1);
-    if (input.hit(BUTTON_BITS.DOWN)) queueDir(0, 1);
-    if (input.hit(BUTTON_BITS.LEFT)) queueDir(-1, 0);
-    if (input.hit(BUTTON_BITS.RIGHT)) queueDir(1, 0);
+    if (isHit(input, BUTTON_BITS.B) && anchorCooldown <= 0) {
+      anchorTimer = ANCHOR_TIME;
+      anchorCooldown = ANCHOR_COOLDOWN;
+      let stalled = 0;
+      if (snake.length > 0) {
+        const hx = snake[0].x;
+        const hy = snake[0].y;
+        for (let i = 0; i < enemies.length; i++) {
+          const e = enemies[i];
+          const dist = Math.abs(e.x - hx) + Math.abs(e.y - hy);
+          if (dist <= ANCHOR_RADIUS) {
+            e.stunTimer = Math.max(e.stunTimer, ANCHOR_STUN_TIME);
+            stalled++;
+          }
+        }
+      }
+      spawnSafeBurst(["#b58cff", "#5ff5e0", "#ffffff"], 14);
+      toastText = stalled > 0 ? `ANCHOR PULSE - ${stalled} STALLED` : "ANCHOR!";
+      toastTimer = 1.1;
+      beep(340, 0.1, { slide: 220 });
+    }
+
+    if (isHit(input, BUTTON_BITS.UP)) queueDir(0, -1);
+    if (isHit(input, BUTTON_BITS.DOWN)) queueDir(0, 1);
+    if (isHit(input, BUTTON_BITS.LEFT)) queueDir(-1, 0);
+    if (isHit(input, BUTTON_BITS.RIGHT)) queueDir(1, 0);
 
     pickupTimer -= step;
     if (pickupTimer <= 0) {
@@ -1162,13 +1891,17 @@ export function createGame({ seed = 1 } = {}) {
       if (p.age >= p.life) pickups.splice(i, 1);
     }
 
-    const speedMul = (surgeTimer > 0 ? SURGE_MULT : 1) * (turboTimer > 0 ? TURBO_FACTOR : 1);
-    moveAcc += step * speedMul;
-    let guard = 0;
-    while (moveAcc >= config.moveInterval && state === "playing" && phase === "play" && guard < 8) {
-      moveAcc -= config.moveInterval;
-      guard++;
-      stepSnake();
+    if (anchorTimer > 0) {
+      moveAcc = 0;
+    } else {
+      const speedMul = (surgeTimer > 0 ? SURGE_MULT : 1) * (turboTimer > 0 ? TURBO_FACTOR : 1);
+      moveAcc += step * speedMul;
+      let guard = 0;
+      while (moveAcc >= config.moveInterval && state === "playing" && phase === "play" && guard < 8) {
+        moveAcc -= config.moveInterval;
+        guard++;
+        stepSnake();
+      }
     }
     if (state !== "playing" || phase !== "play") {
       moveAcc = 0;
@@ -1176,13 +1909,24 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     updateEnemies(step);
+    if (state !== "playing" || phase !== "play") return;
+    updateRival(step);
   }
 
-  function updateTitle(dt) {
+  function updateTitle(input, dt) {
     const step = clampStep(dt);
     if (step <= 0) return;
     titleTime += step;
     animTime += step;
+    if (
+      titleCheckpoint &&
+      (isHit(input, BUTTON_BITS.LEFT) ||
+        isHit(input, BUTTON_BITS.RIGHT) ||
+        isHit(input, BUTTON_BITS.UP) ||
+        isHit(input, BUTTON_BITS.DOWN))
+    ) {
+      titleChoice = titleChoice === "continue" ? "new" : "continue";
+    }
   }
 
   function renderHud(ctx) {
@@ -1190,18 +1934,28 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, 0, 0, W, OY - 2, pal.hudBg);
     r(ctx, 0, OY - 2, W, 2, pal.border);
 
-    // Row 1: score and spare sparks.
+    // Row 1: score, cycle chip, and spare sparks.
     txt(ctx, `SCORE ${String(score).padStart(6, "0")}`, OX, 4, pal.hudText, 11, "left");
     txt(ctx, `SPARK x${lives}`, W - OX, 5, pal.hudDim, 10, "right");
+    if (cycle > 1) {
+      txt(ctx, `CYCLE ${cycle}`, W / 2, 5, "#ffd166", 9, "center");
+    }
 
-    // Row 2: sector name, terminal quota, surge meter.
-    txt(ctx, `${levelIndex + 1}/${LEVELS.length} ${config.name}`, OX, 19, pal.hudDim, 9, "left");
-    const termX = 170;
-    txt(ctx, `TERM ${lit}/${config.quota}`, termX, 19, pal.hudText, 9, "left");
-    const barW = 64;
+    // Row 2: world-stage name, terminal quota, surge meter.
+    txt(
+      ctx,
+      `${config.world}-${config.stage} ${config.name}`,
+      OX,
+      19,
+      pal.hudDim,
+      9,
+      "left"
+    );
+    const termX = 120;
+    txt(ctx, `TERM ${lit}/${quotaNow()}`, termX, 19, pal.hudText, 9, "left");
+    const barW = 92;
     const barX = W - OX - barW;
     const barY = 20;
-    txt(ctx, "SURGE", barX - 34, 20, pal.hudDim, 8, "left");
     r(ctx, barX - 1, barY - 1, barW + 2, 10, "#000000");
     r(ctx, barX, barY, barW, 8, pal.panel);
     if (surgeTimer > 0) {
@@ -1221,13 +1975,25 @@ export function createGame({ seed = 1 } = {}) {
     let ex = OX;
     const ey = OY + FIELD_H + 2;
     const badges = [];
+    if (anchorTimer > 0) badges.push({ text: "ANCHORED", color: "#b58cff" });
+    if (config.boss) badges.push({ text: `CORE ${bossLayersLeftNow()}`, color: "#ff9aa8" });
+    if (config.rival) {
+      badges.push({
+        text: `HEX ${rivalProgress}/${rivalQuotaNow()}`,
+        color: "#ffc45c",
+      });
+    }
     if (shieldActive) badges.push({ text: "SHIELD", color: "#58d6ff" });
     if (slowTimer > 0) badges.push({ text: `CLOCK ${slowTimer.toFixed(1)}`, color: "#a8a6ff" });
     if (x2Timer > 0) badges.push({ text: `x2 ${x2Timer.toFixed(1)}`, color: "#ffd166" });
     if (turboTimer > 0) badges.push({ text: `TURBO ${turboTimer.toFixed(1)}`, color: "#ff9f4a" });
     if (invulnTimer > 0 && !shieldActive) badges.push({ text: "PHASE", color: "#ffffff" });
     if (badges.length === 0) {
-      txt(ctx, "AMP ONLINE // LINK THE LIT TERMINAL", OX, ey, pal.hudDim, 8, "left");
+      if (config.tutorial === "anchor") {
+        txt(ctx, ANCHOR_TUTORIAL_LINE, OX, ey, "#ffd166", 8, "left");
+      } else {
+        txt(ctx, "AMP ONLINE // LINK THE LIT TERMINAL", OX, ey, pal.hudDim, 8, "left");
+      }
     } else {
       for (let i = 0; i < badges.length; i++) {
         const b = badges[i];
@@ -1362,7 +2128,7 @@ export function createGame({ seed = 1 } = {}) {
         r(ctx, cx - b, cy + b - 2, 2, 3, pal.termBracket);
         r(ctx, cx + b - 3, cy + b - 2, 3, 2, pal.termBracket);
         r(ctx, cx + b - 2, cy + b - 3, 2, 3, pal.termBracket);
-        if (levelIndex === 2) {
+        if (config.boss) {
           r(ctx, cx - 7, cy - 7, 2, 2, "#ff2a3d");
           r(ctx, cx + 5, cy - 7, 2, 2, "#ff2a3d");
           r(ctx, cx - 7, cy + 5, 2, 2, "#ff2a3d");
@@ -1427,6 +2193,15 @@ export function createGame({ seed = 1 } = {}) {
         } else {
           r(ctx, cx - 1, cy + e.dir.y * 3 - 1, 2, 2, "#6b1f0c");
         }
+      } else if (e.kind === "warden") {
+        const cx = x + GRID / 2;
+        const cy = y + GRID / 2;
+        r(ctx, cx - 5, cy - 5, 10, 10, stunned ? "#4a3a5a" : "#2a0b3a");
+        r(ctx, cx - 4, cy - 4, 8, 8, stunned ? "#b08aa0" : "#b14dff");
+        r(ctx, cx - 2, cy - 2, 4, 4, pulse > 0.5 ? "#ffe66d" : "#ffd166");
+        r(ctx, cx - 5, cy - 5, 2, 2, "#ffe66d");
+        r(ctx, cx + 3, cy - 5, 2, 2, "#ffe66d");
+        r(ctx, cx + e.dir.x * 4 - 1, cy + e.dir.y * 4 - 1, 2, 2, "#2a0b3a");
       } else {
         const cx = x + GRID / 2;
         const cy = y + GRID / 2;
@@ -1511,6 +2286,23 @@ export function createGame({ seed = 1 } = {}) {
       r(ctx, hx + 9 - jitter, hy + 7, 2, 2, "#fff3b0");
     }
 
+    // Anchor hold ring around the head.
+    if (anchorTimer > 0 && snake.length > 0) {
+      const h = snake[0];
+      const hx = OX + h.x * GRID + GRID / 2;
+      const hy = OY + h.y * GRID + GRID / 2;
+      const wob = Math.floor(animTime * 12) % 2;
+      const rad = 12 + wob * 2;
+      const ac = wob ? "#b58cff" : "#e6dcff";
+      r(ctx, hx - rad, hy - rad, rad * 2, 2, ac);
+      r(ctx, hx - rad, hy + rad - 2, rad * 2, 2, ac);
+      r(ctx, hx - rad, hy - rad, 2, rad * 2, ac);
+      r(ctx, hx + rad - 2, hy - rad, 2, rad * 2, ac);
+      r(ctx, hx - 2, hy - 2, 4, 4, "#ffffff");
+      r(ctx, hx - 10, hy - rad - 2, 2, 2, "#5ff5e0");
+      r(ctx, hx + 8, hy + rad, 2, 2, "#5ff5e0");
+    }
+
     // Toast feedback near the bottom of the field.
     if (toastTimer > 0 && toastText) {
       const ty = OY + FIELD_H - 20;
@@ -1523,28 +2315,265 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
-  function renderBanner(ctx) {
+  function renderIntroBanner(ctx, b) {
     const pal = config.pal;
-    r(ctx, 0, 0, W, H, "rgba(2,6,12,0.68)");
-    const bw = 280;
-    const bh = 108;
-    const bx = (W - bw) / 2;
-    const by = OY + (FIELD_H - bh) / 2;
+    r(ctx, 0, 0, W, H, "rgba(2,6,12,0.56)");
+    const bw = 304;
+    const bh = 136;
+    const bx = 8;
+    const by = OY + Math.floor((FIELD_H - bh) / 2);
     r(ctx, bx, by, bw, bh, "#040c10");
     r(ctx, bx, by, bw, 2, pal.borderHi);
     r(ctx, bx, by + bh - 2, bw, 2, pal.borderHi);
     r(ctx, bx, by, 2, bh, pal.borderHi);
     r(ctx, bx + bw - 2, by, 2, bh, pal.borderHi);
-    txt(ctx, bannerTitle, W / 2, by + 12, pal.hudText, 14, "center");
-    const lineColor = bannerKind === "clear" ? "#ffd166" : pal.hudDim;
-    for (let i = 0; i < bannerLines.length; i++) {
-      txt(ctx, bannerLines[i], W / 2, by + 40 + i * 18, lineColor, i === 0 ? 10 : 10, "center");
+    txt(ctx, b.title, W / 2, by + 8, pal.hudText, 13, "center");
+    if (b.subtitle) {
+      txt(ctx, b.subtitle, W / 2, by + 27, pal.hudDim, 8, "center");
     }
-    if (bannerKind === "clear") {
-      txt(ctx, "NEXT NODE LOADING...", W / 2, by + 84, pal.hudDim, 8, "center");
-    } else {
-      txt(ctx, "GET READY", W / 2, by + 84, pal.hudDim, 8, "center");
+    r(ctx, bx + 16, by + 40, bw - 32, 1, pal.border);
+    for (let i = 0; i < b.lines.length; i++) {
+      const color = i === 0 ? "#d6fff5" : config.tutorial === "anchor" && i > 0 ? "#ffd166" : pal.hudDim;
+      txt(ctx, b.lines[i], W / 2, by + 46 + i * 13, color, 8, "center");
     }
+    const prog = Math.max(0, Math.min(1, b.timer / b.duration));
+    r(ctx, bx + 28, by + bh - 22, bw - 56, 5, pal.panel);
+    r(ctx, bx + 28, by + bh - 22, Math.round((bw - 56) * prog), 5, pal.borderHi);
+    const canSkip = b.age >= (b.skipDelay || 0.35);
+    txt(
+      ctx,
+      canSkip ? "A / B SKIP" : "GET READY",
+      W / 2,
+      by + bh - 14,
+      canSkip ? "#ffd166" : pal.hudDim,
+      7,
+      "center"
+    );
+  }
+
+  function renderClearCard(ctx, b) {
+    const pal = config.pal;
+    r(ctx, 0, 0, W, H, "rgba(2,6,12,0.58)");
+    const bx = 10;
+    const by = OY + Math.floor((FIELD_H - 168) / 2);
+    const bw = 300;
+    const bh = 168;
+    const accent = b.worldClear ? "#ffd166" : pal.borderHi;
+    r(ctx, bx, by, bw, bh, "#040c10");
+    r(ctx, bx, by, bw, 2, accent);
+    r(ctx, bx, by + bh - 2, bw, 2, accent);
+    r(ctx, bx, by, 2, bh, pal.border);
+    r(ctx, bx + bw - 2, by, 2, bh, pal.border);
+    txt(ctx, b.title, W / 2, by + 8, accent, 14, "center");
+    txt(ctx, b.subtitle, W / 2, by + 27, pal.hudText, 8, "center");
+    txt(ctx, b.statLine, W / 2, by + 41, "#ffd166", 8, "center");
+    r(ctx, bx + 16, by + 53, bw - 32, 1, pal.border);
+    let lineY = by + 60;
+    for (let i = 0; i < b.storyLines.length; i++) {
+      txt(ctx, b.storyLines[i], W / 2, lineY, i === 0 ? "#d6fff5" : "#a9d9cf", 8, "center");
+      lineY += 12;
+    }
+    txt(ctx, b.nextLine, W / 2, lineY + 2, "#7dffcf", 7, "center");
+    const prog = Math.max(0, Math.min(1, b.timer / b.duration));
+    r(ctx, bx + 30, by + bh - 24, bw - 60, 5, pal.panel);
+    r(ctx, bx + 30, by + bh - 24, Math.round((bw - 60) * prog), 5, accent);
+    const canSkip = b.age >= (b.skipDelay || 0.45);
+    txt(
+      ctx,
+      canSkip ? "A / B SKIP" : "NODE RESOLVING...",
+      W / 2,
+      by + bh - 15,
+      canSkip ? "#ffd166" : pal.hudDim,
+      7,
+      "center"
+    );
+  }
+
+  function drawElectricalBurst(ctx, cellX, cellY, age, tint) {
+    const cx = OX + cellX * GRID + GRID / 2;
+    const cy = OY + cellY * GRID + GRID / 2;
+    const flash = Math.max(0, 1 - age / 0.35);
+    if (flash > 0) {
+      r(ctx, OX, OY, FIELD_W, FIELD_H, `rgba(255,244,220,${(flash * 0.32).toFixed(2)})`);
+      r(ctx, 0, 0, W, H, `rgba(255,90,60,${(flash * 0.10).toFixed(2)})`);
+    }
+    const ring = 10 + (Math.floor(age * 42) % 10);
+    r(ctx, cx - ring, cy - ring, ring * 2, 2, tint);
+    r(ctx, cx - ring, cy + ring - 2, ring * 2, 2, tint);
+    r(ctx, cx - ring, cy - ring, 2, ring * 2, tint);
+    r(ctx, cx + ring - 2, cy - ring, 2, ring * 2, tint);
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + age * 3.5;
+      const len = 12 + ((i * 13) % 11) + Math.floor((age * 80) % 14);
+      const px = cx + Math.round(Math.cos(a) * len);
+      const py = cy + Math.round(Math.sin(a) * len);
+      const sz = i % 3 === 0 ? 3 : 2;
+      r(ctx, px, py, sz, sz, i % 2 === 0 ? "#58d6ff" : "#ffe66d");
+      if (i % 4 === 0) {
+        const mx = cx + Math.round(Math.cos(a) * (len * 0.55));
+        const my = cy + Math.round(Math.sin(a) * (len * 0.55));
+        r(ctx, mx, my, 2, 2, "#ffffff");
+      }
+    }
+    // Electric arcs crawling around the struck cell.
+    r(ctx, cx - 9, cy - 11, 8, 2, tint);
+    r(ctx, cx + 2, cy - 11, 8, 2, tint);
+    r(ctx, cx - 11, cy - 9, 2, 7, tint);
+    r(ctx, cx + 9, cy - 2, 2, 7, tint);
+    r(ctx, cx - 6, cy + 9, 12, 2, tint);
+  }
+
+  function renderCrashBeat(ctx, cb) {
+    const pal = config.pal;
+    drawElectricalBurst(ctx, cb.cellX, cb.cellY, cb.age, "#b58cff");
+    const bx = 30;
+    const by = 76;
+    const bw = 260;
+    const bh = 100;
+    r(ctx, bx, by, bw, bh, "rgba(8,6,18,0.94)");
+    r(ctx, bx, by, bw, 2, "#ff8b6b");
+    r(ctx, bx, by + bh - 2, bw, 2, "#ff8b6b");
+    r(ctx, bx, by, 2, bh, pal.panel);
+    r(ctx, bx + bw - 2, by, 2, bh, pal.panel);
+    txt(ctx, "SPARK LOST!", W / 2, by + 8, "#ff8b6b", 15, "center");
+    txt(ctx, `${config.world}-${config.stage} ${config.name}`, W / 2, by + 27, pal.hudDim, 7, "center");
+    txt(ctx, `CAUSE: ${cb.cause}`, W / 2, by + 40, "#ffd166", 8, "center");
+    txt(
+      ctx,
+      `${cb.lives} ${cb.lives === 1 ? "SPARE SPARK" : "SPARE SPARKS"} LEFT`,
+      W / 2,
+      by + 54,
+      "#d6fff5",
+      10,
+      "center"
+    );
+    const prog = Math.max(0, Math.min(1, cb.timer / cb.duration));
+    r(ctx, bx + 34, by + 72, bw - 68, 5, pal.panel);
+    r(ctx, bx + 34, by + 72, Math.round((bw - 68) * prog), 5, "#ff8b6b");
+    txt(ctx, "REBOOTING CURRENT...", W / 2, by + 82, "#b58cff", 7, "center");
+  }
+
+  function renderDefeatBeat(ctx, db) {
+    const pal = config.pal;
+    const pulse = 0.5 + 0.5 * Math.sin(db.age * 14);
+    r(ctx, OX, OY, FIELD_W, FIELD_H, `rgba(255,48,40,${(0.08 + pulse * 0.12).toFixed(2)})`);
+    drawElectricalBurst(ctx, db.cellX, db.cellY, db.age, "#ff5a6e");
+    const bx = 30;
+    const by = 66;
+    const bw = 260;
+    const bh = 116;
+    r(ctx, bx, by, bw, bh, "rgba(12,4,8,0.95)");
+    r(ctx, bx, by, bw, 2, "#ff5a6e");
+    r(ctx, bx, by + bh - 2, bw, 2, "#ff5a6e");
+    r(ctx, bx, by, 2, bh, "#3a1018");
+    r(ctx, bx + bw - 2, by, 2, bh, "#3a1018");
+    txt(ctx, "SIGNAL LOST", W / 2, by + 8, "#ff5a6e", 17, "center");
+    txt(ctx, `${config.world}-${config.stage} ${config.name}`, W / 2, by + 30, pal.hudDim, 7, "center");
+    txt(ctx, `CAUSE: ${db.cause}`, W / 2, by + 44, "#ffd166", 8, "center");
+    txt(ctx, "ALL SPARE SPARKS SPENT", W / 2, by + 58, "#d6fff5", 9, "center");
+    txt(ctx, "THE CURRENT FRACTURES - STAGE RETRY READY", W / 2, by + 71, "#ffb3a0", 7, "center");
+    const prog = Math.max(0, Math.min(1, db.timer / db.duration));
+    r(ctx, bx + 34, by + 88, bw - 68, 5, "#2a0c14");
+    r(ctx, bx + 34, by + 88, Math.round((bw - 68) * prog), 5, "#ff5a6e");
+    txt(ctx, "SIGNAL FADING...", W / 2, by + 98, "#d98a8a", 7, "center");
+  }
+
+  function renderCompleteBeat(ctx, cb) {
+    const pal = config.pal;
+    r(ctx, 0, 0, W, H, "rgba(4,8,14,0.64)");
+    const pulse = 0.5 + 0.5 * Math.sin(cb.age * 3.2);
+    for (let i = 0; i < 22; i++) {
+      const t = (cb.age * (0.25 + (i % 4) * 0.06) + i * 0.117) % 1;
+      const ex = 16 + ((i * 53 + Math.floor(cb.age * 8)) % 288);
+      const ey = 208 - Math.floor(t * 170);
+      const sz = i % 3 === 0 ? 3 : 2;
+      r(ctx, ex, ey, sz, sz, i % 3 === 0 ? "#ffd166" : i % 3 === 1 ? "#5ff5e0" : "#b58cff");
+    }
+    const cx = 12;
+    const cy = 30;
+    const cw = 296;
+    const ch = 188;
+    r(ctx, cx, cy, cw, ch, "rgba(8,10,18,0.96)");
+    r(ctx, cx, cy, cw, 2, "#ffd166");
+    r(ctx, cx, cy + ch - 2, cw, 2, pal.borderHi);
+    r(ctx, cx, cy, 2, ch, "#3a3050");
+    r(ctx, cx + cw - 2, cy, 2, ch, "#3a3050");
+    const heading = cb.maxCycle
+      ? `CYCLE ${MAX_CYCLE} MASTERED`
+      : cb.cycle > 1
+        ? `CYCLE ${cb.cycle} CLEAR!`
+        : "CAMPAIGN COMPLETE";
+    txt(ctx, heading, W / 2, cy + 7, "#ffd166", 15, "center");
+    txt(ctx, "ARCHON NULL PURGED - ZERO-DAY VAULT SEALED", W / 2, cy + 25, "#ffb3c0", 7, "center");
+    const cycleLine = cb.maxCycle
+      ? "CYCLE 99 MASTERED - THE MAINFRAME HOLDS ETERNAL"
+      : `CYCLE ${cb.cycle} CLEAR - NEXT: CYCLE ${cb.nextCycle}`;
+    txt(ctx, cycleLine, W / 2, cy + 37, "#9fdfe8", 9, "center");
+    r(ctx, cx + 22, cy + 50, cw - 44, 1, "#3a3050");
+    for (let i = 0; i < CAMPAIGN_STORY_LINES.length; i++) {
+      txt(ctx, CAMPAIGN_STORY_LINES[i], W / 2, cy + 56 + i * 11, i === 2 ? "#ffd166" : "#e8eef5", 7, "center");
+    }
+    r(ctx, cx + 22, cy + 92, cw - 44, 1, "#2a3040");
+    txt(
+      ctx,
+      `STAGES ${LEVELS_TOTAL}/${LEVELS_TOTAL}  |  SCORE ${cb.score}  |  TIME ${Math.floor(cb.elapsed)}s`,
+      W / 2,
+      cy + 98,
+      "#c8fdff",
+      7,
+      "center"
+    );
+    txt(
+      ctx,
+      `CLEAR BONUS +${cb.bonusAwarded}  |  SPARE SPARKS ${cb.lives}`,
+      W / 2,
+      cy + 109,
+      "#c8fdff",
+      7,
+      "center"
+    );
+    txt(
+      ctx,
+      cb.rewardLives > 0
+        ? "ROOT KEY REWARD: +1 SPARE SPARK + VAULT ACCESS"
+        : "ROOT KEY REWARD: VAULT ACCESS + BONUS SCORE",
+      W / 2,
+      cy + 120,
+      "#ffd166",
+      7,
+      "center"
+    );
+    const nextT = tuningFor(cb.nextCycle);
+    txt(
+      ctx,
+      cb.maxCycle
+        ? "MAX CYCLE REACHED - THE DARK SUBNET STANDS OPEN"
+        : `NEXT CYCLE ${cb.nextCycle}: TERM x${fmtMul(nextT.enemyHpMul)}  PRESSURE x${fmtMul(nextT.pressureMul)}  SCORE x${fmtMul(nextT.scoreMul)}`,
+      W / 2,
+      cy + 132,
+      "#ffd0dc",
+      6,
+      "center"
+    );
+    const prog = Math.max(0, Math.min(1, cb.timer / cb.duration));
+    r(ctx, cx + 40, cy + 148, cw - 80, 5, "#1c2430");
+    r(ctx, cx + 40, cy + 148, Math.round((cw - 80) * prog), 5, pulse > 0.5 ? "#ffd166" : pal.borderHi);
+    const canSkip = cb.age >= cb.skipDelay;
+    txt(
+      ctx,
+      canSkip ? "A / B SKIP" : "ARCHIVING ROOT KEY...",
+      W / 2,
+      cy + 159,
+      canSkip ? "#ffd166" : "#a899d9",
+      7,
+      "center"
+    );
+  }
+
+  function renderBanner(ctx, b) {
+    if (!b) return;
+    if (b.kind === "clear") renderClearCard(ctx, b);
+    else renderIntroBanner(ctx, b);
   }
 
   function renderTitle(ctx) {
@@ -1592,20 +2621,59 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, ampX - 2, ampY + 6, 2, 2, "#58d6ff");
     r(ctx, ampX + 36, ampY + 6, 2, 2, "#58d6ff");
 
-    txt(ctx, "DATA-SPARK AMP // MAINFRAME RUN", W / 2, 122, "#7dffcf", 10, "center");
-    txt(ctx, "Amp wakes inside a corrupted mainframe.", W / 2, 139, "#d6fff5", 9, "center");
-    txt(ctx, "Link every lit terminal, dodge firewalls, purge the Core.", W / 2, 152, "#d6fff5", 9, "center");
-    txt(ctx, "D-PAD STEER   A SURGE", W / 2, 171, "#ffd166", 10, "center");
-    txt(ctx, "CHIPS: SHIELD / CLOCK / x2 / 1UP / OVERCLOCK", W / 2, 186, "#8fc9b7", 8, "center");
+    txt(ctx, "DATA-SPARK AMP // MAINFRAME RUN", W / 2, 119, "#7dffcf", 9, "center");
+    txt(ctx, "Amp wakes in a corrupted mainframe; the Firewall Core falls,", W / 2, 132, "#d6fff5", 8, "center");
+    txt(ctx, "but the Dark Subnet hums below with a colder warden.", W / 2, 143, "#d6fff5", 8, "center");
+    txt(ctx, "D-PAD STEER   A SURGE   B ANCHOR (WORLD 2)", W / 2, 157, "#ffd166", 9, "center");
+    txt(ctx, "CHIPS: SHIELD / CLOCK / x2 / 1UP / OVERCLOCK", W / 2, 170, "#8fc9b7", 7, "center");
+
+    const tc = titleCycleNow();
+    const tt = tuningFor(tc);
+    if (tc > 1) {
+      txt(
+        ctx,
+        `CYCLE ${tc}: TERM x${fmtMul(tt.enemyHpMul)} PRESSURE x${fmtMul(tt.pressureMul)} SCORE x${fmtMul(tt.scoreMul)}`,
+        W / 2,
+        182,
+        "#ffd166",
+        7,
+        "center"
+      );
+    } else {
+      txt(ctx, "6 STAGES  |  MAINFRAME GRID > DARK SUBNET", W / 2, 182, "#ffd166", 7, "center");
+    }
 
     const blink = Math.floor(t * 2.5) % 2 === 0;
-    if (blink) {
-      r(ctx, 86, 204, 148, 20, "#0a2a22");
-      r(ctx, 86, 204, 148, 1, "#3cffb8");
-      r(ctx, 86, 223, 148, 1, "#3cffb8");
-      txt(ctx, "PRESS A / START", W / 2, 208, "#ffffff", 12, "center");
+    if (titleCheckpoint) {
+      const cpCfg = LEVELS[titleCheckpoint.level - 1] || LEVELS[0];
+      const cpCycle = normalizeCycle(titleCheckpoint.cycle, 1);
+      const contSel = titleChoice === "continue";
+      r(ctx, 14, 193, 144, 15, contSel ? "#382a12" : "#101820");
+      r(ctx, 14, 193, 144, 1, contSel ? "#ffe27a" : "#2f4254");
+      r(ctx, 162, 193, 144, 15, !contSel ? "#382a12" : "#101820");
+      r(ctx, 162, 193, 144, 1, !contSel ? "#ffe27a" : "#2f4254");
+      const contLabel =
+        cpCycle > 1
+          ? `CONTINUE ${cpCfg.world}-${cpCfg.stage} C${cpCycle}`
+          : `CONTINUE ${cpCfg.world}-${cpCfg.stage}`;
+      txt(ctx, contLabel, 86, 197, contSel ? "#ffe27a" : "#7f96aa", 7, "center");
+      txt(ctx, "NEW RUN", 234, 197, !contSel ? "#ffe27a" : "#7f96aa", 7, "center");
+      txt(
+        ctx,
+        "PRESS A / START  |  D-PAD TOGGLE",
+        W / 2,
+        212,
+        blink ? "#ffe27a" : "#ffb066",
+        7,
+        "center"
+      );
+    } else if (blink) {
+      r(ctx, 86, 194, 148, 20, "#0a2a22");
+      r(ctx, 86, 194, 148, 1, "#3cffb8");
+      r(ctx, 86, 213, 148, 1, "#3cffb8");
+      txt(ctx, "PRESS A / START", W / 2, 198, "#ffffff", 11, "center");
     }
-    txt(ctx, "3 SECTORS", W / 2, 228, "#4f8a7a", 8, "center");
+    txt(ctx, "2 WORLDS // 6 STAGES // 3 SPARES", W / 2, 225, "#4f8a7a", 7, "center");
   }
 
   function renderEnding(ctx) {
@@ -1619,30 +2687,51 @@ export function createGame({ seed = 1 } = {}) {
     for (let row = 0; row < 6; row++) {
       r(ctx, 0, 26 + row * 36, W, 1, "#0c2a30");
     }
-    txt(ctx, "CORE PURGED", W / 2 + 2, 27, "#7a2c10", 26, "center");
-    txt(ctx, "CORE PURGED", W / 2, 25, "#3cffb8", 26, "center");
+    const heading = cycle > 1 ? `CYCLE ${cycle} CLEAR` : "CORE PURGED";
+    txt(ctx, heading, W / 2 + 2, 27, "#7a2c10", 22, "center");
+    txt(ctx, heading, W / 2, 25, "#3cffb8", 22, "center");
     const bob = Math.round(Math.sin(t * 3) * 2);
-    drawSpr(ctx, AMP_ROWS, AMP_PALETTE, W / 2 - 18, 70 + bob, 3);
-    r(ctx, W / 2 - 34, 102 + bob, 16, 4, "#23c78a");
-    r(ctx, W / 2 + 18, 102 + bob, 16, 4, "#23c78a");
-    for (let i = 0; i < ENDING_LINES.length; i++) {
-      txt(ctx, ENDING_LINES[i], W / 2, 124 + i * 17, i === 2 ? "#ffd166" : "#d6fff5", 9, "center");
+    drawSpr(ctx, AMP_ROWS, AMP_PALETTE, W / 2 - 18, 64 + bob, 3);
+    r(ctx, W / 2 - 34, 96 + bob, 16, 4, "#23c78a");
+    r(ctx, W / 2 + 18, 96 + bob, 16, 4, "#23c78a");
+    for (let i = 0; i < CAMPAIGN_STORY_LINES.length; i++) {
+      txt(ctx, CAMPAIGN_STORY_LINES[i], W / 2, 116 + i * 14, i === 2 ? "#ffd166" : "#d6fff5", 8, "center");
     }
-    txt(ctx, `FINAL SCORE ${String(score).padStart(6, "0")}`, W / 2, 188, "#58d6ff", 12, "center");
-    txt(ctx, "MAINFRAME RESTORED // RUN COMPLETE", W / 2, 212, "#8fc9b7", 9, "center");
+    const cycleLine =
+      cycle >= MAX_CYCLE
+        ? `CYCLE ${MAX_CYCLE} MASTERED - MAINFRAME ETERNAL`
+        : `CYCLE ${cycle} CLEAR - NEXT: CYCLE ${nextCycle(cycle)}`;
+    txt(ctx, cycleLine, W / 2, 163, "#ffd166", 8, "center");
+    txt(ctx, `FINAL SCORE ${String(score).padStart(6, "0")}`, W / 2, 181, "#58d6ff", 12, "center");
+    txt(ctx, "MAINFRAME RESTORED // RUN COMPLETE", W / 2, 207, "#8fc9b7", 9, "center");
+    txt(ctx, "DARK SUBNET SEALED // ROOT KEY CLAIMED", W / 2, 223, "#4f8a7a", 7, "center");
   }
 
   function renderOver(ctx) {
-    renderField(ctx);
     r(ctx, 0, 0, W, H, "rgba(8,2,4,0.66)");
-    const bx = 52;
-    const by = 82;
-    r(ctx, bx, by, W - bx * 2, 76, "#10040a");
-    r(ctx, bx, by, W - bx * 2, 2, "#ff5a6e");
-    r(ctx, bx, by + 74, W - bx * 2, 2, "#ff5a6e");
-    txt(ctx, "SIGNAL LOST", W / 2, by + 10, "#ff8b6b", 16, "center");
-    txt(ctx, message || "CIRCUIT SHORTED", W / 2, by + 34, "#ffd166", 10, "center");
-    txt(ctx, `SCORE ${String(score).padStart(6, "0")}  SECTOR ${levelIndex + 1}/${LEVELS.length}`, W / 2, by + 52, "#d6fff5", 9, "center");
+    const bx = 34;
+    const by = 66;
+    const bw = W - bx * 2;
+    const bh = 112;
+    r(ctx, bx, by, bw, bh, "#10040a");
+    r(ctx, bx, by, bw, 2, "#ff5a6e");
+    r(ctx, bx, by + bh - 2, bw, 2, "#ff5a6e");
+    txt(ctx, "SIGNAL LOST", W / 2, by + 8, "#ff8b6b", 16, "center");
+    txt(ctx, `${config.world}-${config.stage} ${config.name}`, W / 2, by + 29, "#ffb3a0", 8, "center");
+    const msgLines = wrapLines(message || "CIRCUIT SHORTED", 46).slice(0, 3);
+    for (let i = 0; i < msgLines.length; i++) {
+      txt(ctx, msgLines[i], W / 2, by + 43 + i * 11, i === 0 ? "#ffd166" : "#d6fff5", 8, "center");
+    }
+    txt(
+      ctx,
+      `SCORE ${String(score).padStart(6, "0")}  STAGE ${config.world}-${config.stage}${cycle > 1 ? `  CYCLE ${cycle}` : ""}`,
+      W / 2,
+      by + 84,
+      "#d6fff5",
+      8,
+      "center"
+    );
+    txt(ctx, "A / START RETRY  |  B LIBRARY", W / 2, by + 96, "#d98a8a", 7, "center");
   }
 
   function render(ctx) {
@@ -1657,32 +2746,102 @@ export function createGame({ seed = 1 } = {}) {
     }
     renderField(ctx);
     renderHud(ctx);
-    if (state === "over") {
-      renderOver(ctx);
+    if (defeatBeat) {
+      renderDefeatBeat(ctx, defeatBeat);
       return;
     }
-    if (phase === "banner" && bannerTimer > 0) {
-      renderBanner(ctx);
+    if (crashBeat) {
+      renderCrashBeat(ctx, crashBeat);
+      return;
+    }
+    if (completeBeat) {
+      renderCompleteBeat(ctx, completeBeat);
+      return;
+    }
+    if (banner) {
+      renderBanner(ctx, banner);
+      return;
+    }
+    if (state === "over") {
+      renderOver(ctx);
     }
   }
 
   function getState() {
     const isTitle = state === "title";
+    let displayLevel = levelIndex + 1;
+    if (isTitle) {
+      displayLevel =
+        titleCheckpoint && titleChoice === "continue" ? titleCheckpoint.level : 1;
+    }
+    const cfg =
+      LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, displayLevel - 1))] || LEVELS[0];
+    const displayCycle = isTitle ? titleCycleNow() : cycle;
+    const dtune = tuningFor(displayCycle);
+    const quota = Math.min(
+      MAX_QUOTA,
+      Math.max(1, Math.ceil(cfg.quota * dtune.enemyHpMul))
+    );
+    let label = "";
+    if (isTitle) {
+      if (titleCheckpoint && titleChoice === "continue") {
+        label = `CONTINUE ${cfg.world}-${cfg.stage}${displayCycle > 1 ? ` C${displayCycle}` : ""}`;
+      } else {
+        label = `STAGE 1-1/${LEVELS_TOTAL}`;
+      }
+    } else {
+      label = `TERM ${lit}/${quota}`;
+      if (cfg.boss) {
+        const bossMax = Math.min(
+          MAX_QUOTA,
+          Math.max(1, Math.ceil((cfg.boss.layers || cfg.quota) * dtune.enemyHpMul))
+        );
+        label += ` CORE ${Math.max(0, bossMax - lit)}/${bossMax}`;
+      }
+      if (cfg.rival) {
+        label += ` HEX ${rivalProgress}/${cfg.rival.quota}`;
+      }
+      if (displayCycle > 1) label += ` CYCLE ${displayCycle}`;
+    }
     return {
       state,
-      score,
-      level: isTitle ? 1 : levelIndex + 1,
-      levels: LEVELS.length,
-      lives: isTitle ? 1 : lives,
-      time: Math.round(elapsed * 10) / 10,
-      label: isTitle
-        ? ""
-        : `${config.name} TERM ${lit}/${config.quota}${levelIndex === 2 ? ` CORE ${Math.max(0, 100 - Math.round((lit / config.quota) * 100))}%` : ""}`,
-      message: isTitle ? "" : message,
+      score: isTitle ? 0 : score,
+      level: displayLevel,
+      levels: LEVELS_TOTAL,
+      world: cfg.world,
+      stage: cfg.stage,
+      worldName: cfg.worldName,
+      stageName: cfg.stageName,
+      cycle: displayCycle,
+      lives: isTitle ? START_LIVES : lives,
+      time: isTitle ? 0 : Math.round(elapsed * 10) / 10,
+      label,
+      message: isTitle ? "" : message || "",
     };
   }
 
-  reset(seed);
+  function getCheckpoint() {
+    if (state === "title") {
+      return titleCheckpoint ? { ...titleCheckpoint } : null;
+    }
+    if (state === "won") {
+      return {
+        v: CHECKPOINT_VERSION,
+        seed: currentSeed,
+        level: 1,
+        world: LEVELS[0].world,
+        stage: LEVELS[0].stage,
+        cycle: nextCycle(cycle),
+        score: 0,
+        lives: START_LIVES,
+        elapsed: 0,
+      };
+    }
+    if (!stageCheckpoint) return null;
+    return { ...stageCheckpoint };
+  }
+
+  reset(seed, { checkpoint });
 
   const api = {
     reset(seedValue = 1, options = {}) {
@@ -1693,7 +2852,7 @@ export function createGame({ seed = 1 } = {}) {
     },
     update(input, dt) {
       if (state === "title") {
-        updateTitle(dt);
+        updateTitle(input, dt);
         return;
       }
       if (state === "won" || state === "over") return;
@@ -1701,6 +2860,7 @@ export function createGame({ seed = 1 } = {}) {
     },
     render,
     getState,
+    getCheckpoint,
   };
   return api;
 }

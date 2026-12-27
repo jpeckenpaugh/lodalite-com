@@ -1,13 +1,23 @@
 // LDL-017 Fuse Factory
 // Original demolition-puzzle cartridge: Sparky the demolition bot breaks open
-// the Brassworks factory across three wings, freeing trapped workers and
-// shutting down the runaway Furnace Heart.
+// the Brassworks factory and descends into the Deepforge, freeing trapped
+// workers, shutting down the Furnace Heart, and toppling the Cinder Crown.
 //
-// Controls profile: D-pad moves, A places a timed charge. Title screen waits
-// for the shell to call startRun(); gameplay never reads START/Home/B.
+// Wave 3 slice: two worlds x three stages (6 stages total).
+//   1-1 Boiler Hall / 1-2 Conveyor Maze / 1-3 Core Furnace
+//   2-1 Slag Vault  / 2-2 Rig Yard      / 2-3 Cinder Pit
+// Controls profile: D-pad moves, A places a timed charge, B remotely detonates
+// all live charges early (safe mastery tutorial in 2-1). Title screen waits
+// for the shell to call startRun(); gameplay never reads START/Home.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+} from "../engine/progression.js";
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
@@ -28,7 +38,18 @@ const BELT_INTERVAL = 0.55;
 const BOT_STEP_TIME = 0.62;
 const BOT_SHOT_SPEED = 94;
 const INTRO_TIME = 1.8;
-const CLEAR_TIME = 1.7;
+const INTRO_SKIP_DELAY = 0.4;
+const RESPAWN_BEAT_TIME = 0.9;
+const DEFEAT_BEAT_TIME = 1.8;
+const CLEAR_CARD_TIME = 2.6;
+const WORLD_CLEAR_CARD_TIME = 3.0;
+const CLEAR_SKIP_DELAY = 0.45;
+const COMPLETE_BEAT_TIME = 3.5;
+const COMPLETE_SKIP_DELAY = 0.85;
+const SHAKE_TIME = 0.38;
+const IMPACT_FLASH_TIME = 0.32;
+const CHECKPOINT_VERSION = 1;
+const STAGE_SEED_MIX = 0x9e3779b9;
 
 const DIRS = [
   [0, -1],
@@ -106,9 +127,13 @@ function palette(overrides) {
 const LEVELS = [
   {
     id: "boiler",
+    world: 1,
+    stage: 1,
+    worldName: "THE BRASSWORKS",
+    stageName: "Boiler Hall",
     name: "Boiler Hall",
     short: "BOILER",
-    kicker: "WING 1 / 3",
+    kicker: "WORLD 1 / STAGE 1",
     introLines: [
       "The old boiler wing still feeds the Brassworks.",
       "Sparky: \"Hang on, crew - I'm cutting a path through!\"",
@@ -153,9 +178,13 @@ const LEVELS = [
   },
   {
     id: "conveyor",
+    world: 1,
+    stage: 2,
+    worldName: "THE BRASSWORKS",
+    stageName: "Conveyor Maze",
     name: "Conveyor Maze",
     short: "CONVEYOR",
-    kicker: "WING 2 / 3",
+    kicker: "WORLD 1 / STAGE 2",
     introLines: [
       "Belts drag crates. Steam vents scald. Sentries patrol.",
       "Ride the belts, scrap the sentries, and free the crew.",
@@ -210,9 +239,13 @@ const LEVELS = [
   },
   {
     id: "furnace",
+    world: 1,
+    stage: 3,
+    worldName: "THE BRASSWORKS",
+    stageName: "Core Furnace",
     name: "Core Furnace",
     short: "CORE",
-    kicker: "WING 3 / 3",
+    kicker: "WORLD 1 / STAGE 3",
     introLines: [
       "The Furnace Heart shields the exit and vents fire.",
       "Break its shield, expose the core, and blast it!",
@@ -231,6 +264,7 @@ const LEVELS = [
     ],
     bots: [{ x: 8, y: 6, axis: "x", min: 8, max: 10, dir: 1 }],
     boss: {
+      name: "FURNACE HEART",
       maxHp: 6,
       maxShield: 2,
       exposeTime: 5.5,
@@ -282,14 +316,280 @@ const LEVELS = [
       furnaceHi: "#fff0a0",
     }),
   },
+  {
+    id: "slagvault",
+    world: 2,
+    stage: 1,
+    worldName: "THE DEEPFORGE",
+    stageName: "Slag Vault",
+    name: "Slag Vault",
+    short: "VAULT",
+    kicker: "WORLD 2 / STAGE 1",
+    introLines: [
+      "Below the Brassworks, the Deepforge slag vault still glows.",
+      "Sparky: \"New trick - B snaps every live charge at once!\"",
+    ],
+    hint: "B DETONATES ALL LIVE CHARGES - SAFE PRACTICE VAULT",
+    map: [
+      "#############",
+      "#.....#...cE#",
+      "#.c#..#.#..c#",
+      "#...c.....#.#",
+      "#.##..#c...c#",
+      "#.w.c..s..#.#",
+      "#..#.c.#.c..#",
+      "#S...c...w..#",
+      "#############",
+    ],
+    bots: [],
+    boss: null,
+    crateScore: 80,
+    clearBonus: 400,
+    guaranteedDrops: ["radius", "fuse", "shield", "boots"],
+    extraDropChance: 0.4,
+    palette: palette({
+      bg: "#10121a",
+      floorA: "#2a2c3d",
+      floorB: "#222433",
+      floorEdge: "#151724",
+      floorMark: "#3a3d55",
+      wall: "#4d4a6d",
+      wallHi: "#8a82b3",
+      wallLo: "#28263c",
+      rivet: "#14131f",
+      pipe: "#b07a3c",
+      pipeHi: "#e6b56b",
+      accent: "#ffca5a",
+      accentDim: "#8a6424",
+      hudBg: "#0c0e16",
+      hudLine: "#3c3a58",
+      hudText: "#ece8ff",
+      hudDim: "#8f8bb0",
+      exitFrame: "#3a6a7a",
+      exitFrameHi: "#7df0ff",
+      exitDoor: "#0e1e24",
+      exitArrow: "#ffe27a",
+      exitLocked: "#7a3a4a",
+      belt: "#171a26",
+      beltRail: "#3f4560",
+      beltMark: "#ffca5a",
+      steam: "#d8f0ff",
+      steamDim: "#7a9fbf",
+      furnace: "#ff7a5a",
+      furnaceHi: "#ffe89a",
+    }),
+  },
+  {
+    id: "rig",
+    world: 2,
+    stage: 2,
+    worldName: "THE DEEPFORGE",
+    stageName: "Rig Yard",
+    name: "Rig Yard",
+    short: "RIG",
+    kicker: "WORLD 2 / STAGE 2",
+    introLines: [
+      "Deepforge Rig Boss RIVET MARSHAL guards the lift with a plated rig.",
+      "Crack the shield, blast the core, and use B for snappy combos!",
+    ],
+    hint: "MINI-BOSS: RIVET MARSHAL - BREAK SHIELD, BLAST CORE",
+    map: [
+      "#############",
+      "#..c..#..c..#",
+      "#.##..BB.#..#",
+      "#..#c.BB.#c.#",
+      "#..s.....p..#",
+      "#w#.c#..#.c.#",
+      "#..>..w#...w#",
+      "#S...c....cE#",
+      "#############",
+    ],
+    bots: [
+      { x: 4, y: 4, axis: "x", min: 4, max: 8, dir: 1 },
+      { x: 9, y: 7, axis: "x", min: 6, max: 9, dir: -1 },
+    ],
+    boss: {
+      name: "RIVET MARSHAL",
+      mini: true,
+      maxHp: 4,
+      maxShield: 1,
+      exposeTime: 5.0,
+      attackInterval: 3.2,
+      warn: 0.85,
+      active: 0.45,
+      attackPattern: [
+        [4, 4],
+        [5, 4],
+        [6, 4],
+        [7, 4],
+        [8, 4],
+        [4, 1],
+        [5, 1],
+        [10, 5],
+        [9, 6],
+      ],
+    },
+    crateScore: 90,
+    clearBonus: 600,
+    guaranteedDrops: ["radius", "fuse", "shield", "x2"],
+    extraDropChance: 0.45,
+    palette: palette({
+      bg: "#15120c",
+      floorA: "#353120",
+      floorB: "#2c2819",
+      floorEdge: "#1d1a0f",
+      floorMark: "#4b452b",
+      wall: "#5e5638",
+      wallHi: "#a3965f",
+      wallLo: "#302b18",
+      rivet: "#16130a",
+      pipe: "#c07a38",
+      pipeHi: "#ffc070",
+      accent: "#ffb84d",
+      accentDim: "#8a5a20",
+      hudBg: "#110e09",
+      hudLine: "#5c4c2a",
+      hudText: "#fff0d6",
+      hudDim: "#b0a070",
+      exitFrame: "#55703a",
+      exitFrameHi: "#b8ff6a",
+      exitDoor: "#16200d",
+      exitArrow: "#fff2a8",
+      exitLocked: "#a3392c",
+      belt: "#1b1810",
+      beltRail: "#5a4a2a",
+      beltMark: "#ffb84d",
+      steam: "#ffe9c0",
+      steamDim: "#bf9960",
+      furnace: "#ff7a3d",
+      furnaceHi: "#ffe27a",
+    }),
+  },
+  {
+    id: "deepcore",
+    world: 2,
+    stage: 3,
+    worldName: "THE DEEPFORGE",
+    stageName: "Cinder Pit",
+    name: "Cinder Pit",
+    short: "CINDER",
+    kicker: "WORLD 2 / STAGE 3",
+    introLines: [
+      "The CINDER CROWN feeds on Deepforge heat and shields its core.",
+      "Break the crown, blast the ember heart, and claim the Eternal Ember!",
+    ],
+    hint: "BOSS: CINDER CROWN - BREAK SHIELD, BLAST CORE, B DETONATES",
+    map: [
+      "#############",
+      "#.....c.....#",
+      "#..f..BB..f.#",
+      "#..c..BB..c.#",
+      "#.....p.....#",
+      "#.c..#..#.c.#",
+      "#....s..s...#",
+      "#S.c...c...E#",
+      "#############",
+    ],
+    bots: [
+      { x: 7, y: 4, axis: "x", min: 7, max: 11, dir: 1 },
+      { x: 8, y: 1, axis: "x", min: 7, max: 10, dir: -1 },
+    ],
+    boss: {
+      name: "CINDER CROWN",
+      maxHp: 6,
+      maxShield: 2,
+      exposeTime: 6.0,
+      attackInterval: 2.6,
+      warn: 0.85,
+      active: 0.5,
+      attackPattern: [
+        [4, 4],
+        [5, 4],
+        [6, 4],
+        [7, 4],
+        [8, 4],
+        [9, 4],
+        [10, 4],
+        [8, 1],
+        [9, 1],
+        [8, 5],
+        [9, 6],
+        [6, 7],
+        [7, 7],
+      ],
+    },
+    crateScore: 120,
+    clearBonus: 1200,
+    rewardName: "ETERNAL EMBER",
+    rewardBonus: 2000,
+    guaranteedDrops: ["radius", "fuse", "x2", "magnet", "shield"],
+    extraDropChance: 0.5,
+    palette: palette({
+      bg: "#140b16",
+      floorA: "#352138",
+      floorB: "#2b1a2e",
+      floorEdge: "#1c101e",
+      floorMark: "#4d2c52",
+      wall: "#5e3360",
+      wallHi: "#b06aaa",
+      wallLo: "#301832",
+      rivet: "#150b16",
+      pipe: "#bf6a45",
+      pipeHi: "#ff9a8a",
+      accent: "#ff6ad5",
+      accentDim: "#7a2a68",
+      hudBg: "#110812",
+      hudLine: "#5c2a58",
+      hudText: "#ffe4fb",
+      hudDim: "#b07aa8",
+      exitFrame: "#2a6a6a",
+      exitFrameHi: "#7affd6",
+      exitDoor: "#0d1f1f",
+      exitArrow: "#fff2a8",
+      exitLocked: "#a3395c",
+      belt: "#1a101c",
+      beltRail: "#5a2a54",
+      beltMark: "#ff6ad5",
+      steam: "#ffd8f4",
+      steamDim: "#c070b0",
+      furnace: "#ff4a8a",
+      furnaceHi: "#fff0c0",
+      crusher: "#a086a8",
+      crusherHi: "#e0cce8",
+    }),
+  },
 ];
 
 const LEVEL_COUNT = LEVELS.length;
 const TITLE_STORY = [
-  "The Brassworks is locked down - the night crew is trapped inside!",
-  "Guide Sparky the demolition bot through 3 factory wings,",
-  "blast the rubble and shut down the runaway Furnace Heart.",
+  "The Brassworks locks down with the night crew trapped inside!",
+  "Sparky blasts through 3 wings - then drops into the Deepforge,",
+  "where the Cinder Crown hoards the Eternal Ember.",
 ];
+
+const CLEAR_STORY = {
+  1: "Boiler Hall vented; the trapped crew hears Sparky's drill.",
+  2: "Conveyor Maze jammed; sentries scrap and the crew slips free.",
+  3: "Furnace Heart cooled - but the floor cracks open into the Deepforge!",
+  4: "Slag Vault cleared; Sparky snaps charges with B like a pro.",
+  5: "Rivet Marshal yields the lift; the Deepforge foreman backs off.",
+  6: "Cinder Crown dims; the Eternal Ember warms Sparky's core.",
+};
+
+const fmtMul = (value) => {
+  const n = Math.round(Number(value) * 100) / 100;
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+};
+
+function stageSeed(runSeed, lvl) {
+  let s = Number(runSeed);
+  if (!Number.isFinite(s)) s = 1;
+  let h = (Math.floor(s) >>> 0) ^ Math.imul(lvl | 0, STAGE_SEED_MIX);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 0) || 1;
+}
 
 function cellCenter(cx, cy) {
   return {
@@ -319,13 +619,84 @@ function readA(input) {
   return Boolean(hit || down);
 }
 
-export function createGame({ seed = 1 } = {}) {
+function readHit(input, bit) {
+  if (!input) return false;
+  if (typeof input.hit === "function") return Boolean(input.hit(bit));
+  const pressed = Number(input.pressed) || 0;
+  const active = Number(input.active) || 0;
+  return Boolean((pressed || active) & bit);
+}
+
+function readB(input) {
+  return readHit(input, BUTTON_BITS.B);
+}
+
+function cloneCheckpoint(cp) {
+  if (!cp) return null;
+  return {
+    v: cp.v,
+    seed: cp.seed,
+    level: cp.level,
+    world: cp.world,
+    stage: cp.stage,
+    cycle: cp.cycle,
+    score: cp.score,
+    lives: cp.lives,
+    time: cp.time,
+    workers: cp.workers,
+    crates: cp.crates,
+    bots: cp.bots,
+    pickups: cp.pickups,
+    coins: cp.coins,
+  };
+}
+
+function sanitizeCheckpoint(cp) {
+  if (!cp || typeof cp !== "object" || Array.isArray(cp)) return null;
+  if (cp.v !== CHECKPOINT_VERSION) return null;
+  const lvl = cp.level;
+  if (!Number.isInteger(lvl) || lvl < 1 || lvl > LEVEL_COUNT) return null;
+  const seedNum = Number(cp.seed);
+  if (!Number.isFinite(seedNum)) return null;
+  const scoreNum = Number(cp.score);
+  if (!Number.isFinite(scoreNum) || scoreNum < 0) return null;
+  const livesNum = Number(cp.lives);
+  if (!Number.isFinite(livesNum) || livesNum < 1) return null;
+  const timeNum = Number(cp.time);
+  const safeCount = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  };
+  const cfg = LEVELS[lvl - 1];
+  return {
+    v: CHECKPOINT_VERSION,
+    seed: Math.floor(seedNum) >>> 0,
+    level: lvl,
+    world: cfg.world,
+    stage: cfg.stage,
+    cycle: normalizeCycle(cp.cycle, 1),
+    score: Math.floor(scoreNum),
+    lives: Math.max(1, Math.min(9, Math.floor(livesNum))),
+    time: Number.isFinite(timeNum) && timeNum > 0 ? Math.round(timeNum * 100) / 100 : 0,
+    workers: safeCount(cp.workers),
+    crates: safeCount(cp.crates),
+    bots: safeCount(cp.bots),
+    pickups: safeCount(cp.pickups),
+    coins: safeCount(cp.coins),
+  };
+}
+
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   const s = {
     rng: createRng(seed),
+    baseSeed: seed,
     runSeed: seed,
     mode: "title", // title | playing | won | over
-    phase: "title", // title | intro | play | clear
+    phase: "title", // title | intro | play | respawn | defeat | clear | complete
     phaseTimer: 0,
+    phaseAge: 0,
+    cycle: 1,
+    tuning: cycleTuning(1),
     level: 1,
     levels: LEVEL_COUNT,
     score: 0,
@@ -337,6 +708,16 @@ export function createGame({ seed = 1 } = {}) {
     message: "",
     flash: 0,
     flashText: "",
+    titleCheckpoint: null,
+    titleChoice: "new",
+    stageCheckpoint: null,
+    beat: null,
+    shakeTimer: 0,
+    shakeDuration: SHAKE_TIME,
+    impactFlash: 0,
+    tutorialDone: false,
+    rewardEarned: 0,
+    lastCause: "",
     base: [],
     objs: [],
     drops: [],
@@ -388,6 +769,41 @@ export function createGame({ seed = 1 } = {}) {
 
   function currentLevel() {
     return LEVELS[clamp(s.level, 1, LEVEL_COUNT) - 1] || LEVELS[0];
+  }
+
+  function setCycle(value) {
+    s.cycle = normalizeCycle(value, 1);
+    s.tuning = cycleTuning(s.cycle);
+  }
+
+  function titleCycleNow() {
+    return s.titleCheckpoint && s.titleChoice === "continue"
+      ? normalizeCycle(s.titleCheckpoint.cycle, 1)
+      : 1;
+  }
+
+  function captureCheckpoint() {
+    return {
+      v: CHECKPOINT_VERSION,
+      seed: Number.isFinite(Number(s.runSeed)) ? Math.floor(Number(s.runSeed)) >>> 0 : 1,
+      level: s.level,
+      world: currentLevel().world,
+      stage: currentLevel().stage,
+      cycle: s.cycle,
+      score: Math.floor(s.score),
+      lives: Math.max(1, Math.min(9, Math.floor(s.lives))),
+      time: Math.round(s.time * 100) / 100,
+      workers: s.totals.workers,
+      crates: s.totals.crates,
+      bots: s.totals.bots,
+      pickups: s.totals.pickups,
+      coins: s.totals.coins,
+    };
+  }
+
+  function bossDisplayName() {
+    const cfg = currentLevel();
+    return (cfg.boss && cfg.boss.name) || "FURNACE HEART";
   }
 
   // ---------- Grid helpers ----------
@@ -450,7 +866,7 @@ export function createGame({ seed = 1 } = {}) {
 
   function addScore(points) {
     const mult = s.effects.x2Timer > 0 ? 2 : 1;
-    const gained = Math.round(points * mult);
+    const gained = Math.round(points * mult * s.tuning.scoreMul);
     s.score += gained;
     return gained;
   }
@@ -565,6 +981,8 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function makeBots(cfg) {
+    const p = s.tuning.pressureMul;
+    const armor = Math.max(1, Math.ceil(s.tuning.enemyHpMul));
     return (cfg.bots || []).map((b, i) => {
       const c = cellCenter(b.x, b.y);
       return {
@@ -576,8 +994,11 @@ export function createGame({ seed = 1 } = {}) {
         min: b.min,
         max: b.max,
         dir: b.dir || 1,
-        stepTimer: 0.35 + i * 0.27,
-        fireTimer: 1.0 + i * 0.75 + s.rng.next() * 0.6,
+        hp: armor,
+        maxHp: armor,
+        hurtFlash: 0,
+        stepTimer: Math.max(0.22, (0.35 + i * 0.27) / p),
+        fireTimer: Math.max(0.45, (1.0 + i * 0.75 + s.rng.next() * 0.6) / p),
         flash: 0,
         faceDx: b.axis === "x" ? (b.dir || 1) : 0,
         faceDy: b.axis === "y" ? (b.dir || 1) : 0,
@@ -587,9 +1008,9 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function startLevel(n) {
-    const cfg = currentLevel();
     s.level = clamp(n, 1, LEVEL_COUNT);
     const levelCfg = currentLevel();
+    s.rng = createRng(mixCycleSeed(stageSeed(s.runSeed, s.level), s.cycle));
     const grid = parseMap(levelCfg);
     s.base = grid.base;
     s.objs = grid.objs;
@@ -603,6 +1024,7 @@ export function createGame({ seed = 1 } = {}) {
     s.levelWorkersFreed = 0;
     s.crateScore = levelCfg.crateScore;
     s.clearBonusEarned = 0;
+    s.rewardEarned = 0;
     s.player = makePlayer(grid.spawn);
     s.effects = {
       radius: 0,
@@ -626,17 +1048,20 @@ export function createGame({ seed = 1 } = {}) {
     if (levelCfg.boss && grid.bossCells.length) {
       const xs = grid.bossCells.map((c) => c.x);
       const ys = grid.bossCells.map((c) => c.y);
+      const maxHp = Math.max(1, Math.ceil(levelCfg.boss.maxHp * s.tuning.enemyHpMul));
+      const maxShield = Math.max(1, Math.ceil(levelCfg.boss.maxShield * s.tuning.enemyHpMul));
       s.boss = {
+        name: levelCfg.boss.name || "CORE",
         cells: grid.bossCells,
         minX: Math.min.apply(null, xs),
         minY: Math.min.apply(null, ys),
-        hp: levelCfg.boss.maxHp,
-        maxHp: levelCfg.boss.maxHp,
-        shield: levelCfg.boss.maxShield,
-        maxShield: levelCfg.boss.maxShield,
+        hp: maxHp,
+        maxHp,
+        shield: maxShield,
+        maxShield,
         exposed: false,
         exposeTimer: 0,
-        attackTimer: 1.6,
+        attackTimer: 1.6 / s.tuning.pressureMul,
         attackIndex: 0,
         hitFlash: 0,
         emberTimer: 0.2,
@@ -650,13 +1075,21 @@ export function createGame({ seed = 1 } = {}) {
     s.flash = 0;
     s.flashText = "";
     s.levelTime = 0;
+    s.beat = null;
     s.phase = "intro";
     s.phaseTimer = INTRO_TIME;
+    s.phaseAge = 0;
+    s.shakeTimer = 0;
+    s.impactFlash = 0;
+    s.tutorialDone = false;
     s.message = "";
-    void cfg;
+    s.lastCause = "";
+    s.stageCheckpoint = captureCheckpoint();
   }
 
-  function beginRun() {
+  function beginRun(runSeed = s.baseSeed, showIntro = true) {
+    s.runSeed = Number.isFinite(Number(runSeed)) ? Math.floor(Number(runSeed)) >>> 0 : 1;
+    setCycle(1);
     s.rng = createRng(s.runSeed);
     s.mode = "playing";
     s.score = 0;
@@ -670,17 +1103,68 @@ export function createGame({ seed = 1 } = {}) {
     s.message = "";
     s.flash = 0;
     s.flashText = "";
+    s.beat = null;
+    s.shakeTimer = 0;
+    s.impactFlash = 0;
     s.totals = { workers: 0, crates: 0, bots: 0, pickups: 0, coins: 0 };
     startLevel(1);
+    if (!showIntro) {
+      s.phase = "play";
+      s.phaseTimer = 0;
+      s.phaseAge = 0;
+    }
+  }
+
+  function restoreCheckpoint(cp, showIntro = true) {
+    setCycle(cp.cycle);
+    s.runSeed = cp.seed;
+    s.rng = createRng(s.runSeed);
+    s.mode = "playing";
+    s.score = cp.score;
+    s.lives = cp.lives;
+    s.time = cp.time;
+    s.levels = LEVEL_COUNT;
+    s.clock = 0;
+    s.titleTime = 0;
+    s.message = "";
+    s.flash = 0;
+    s.flashText = "";
+    s.beat = null;
+    s.shakeTimer = 0;
+    s.impactFlash = 0;
+    s.totals = {
+      workers: cp.workers,
+      crates: cp.crates,
+      bots: cp.bots,
+      pickups: cp.pickups,
+      coins: cp.coins,
+    };
+    startLevel(cp.level);
+    if (!showIntro) {
+      s.phase = "play";
+      s.phaseTimer = 0;
+      s.phaseAge = 0;
+    }
   }
 
   function reset(newSeed = 1, options = {}) {
-    s.runSeed = newSeed;
-    s.rng = createRng(newSeed);
+    const opts = options && typeof options === "object" ? options : {};
+    const parsedSeed = Number(newSeed);
+    s.baseSeed = Number.isFinite(parsedSeed) ? Math.floor(parsedSeed) >>> 0 : 1;
+    let cp = null;
+    if (Object.prototype.hasOwnProperty.call(opts, "checkpoint")) {
+      cp = sanitizeCheckpoint(opts.checkpoint);
+    } else if (opts.skipTitle === true) {
+      cp = sanitizeCheckpoint(s.stageCheckpoint);
+    }
+    s.runSeed = cp ? cp.seed : s.baseSeed;
+    s.rng = createRng(s.runSeed);
     s.mode = "title";
     s.phase = "title";
     s.phaseTimer = 0;
-    s.level = 1;
+    s.phaseAge = 0;
+    setCycle(cp ? cp.cycle : 1);
+    s.level = cp ? cp.level : 1;
     s.levels = LEVEL_COUNT;
     s.score = 0;
     s.lives = 3;
@@ -691,6 +1175,12 @@ export function createGame({ seed = 1 } = {}) {
     s.message = "";
     s.flash = 0;
     s.flashText = "";
+    s.beat = null;
+    s.shakeTimer = 0;
+    s.impactFlash = 0;
+    s.tutorialDone = false;
+    s.rewardEarned = 0;
+    s.lastCause = "";
     s.totals = { workers: 0, crates: 0, bots: 0, pickups: 0, coins: 0 };
     s.base = [];
     s.objs = [];
@@ -706,11 +1196,22 @@ export function createGame({ seed = 1 } = {}) {
     s.shots = [];
     s.boss = null;
     s.bossAttacks = [];
-    if (options && options.skipTitle === true) beginRun();
+    s.titleCheckpoint = cp ? cloneCheckpoint(cp) : null;
+    s.titleChoice = cp ? "continue" : "new";
+    s.stageCheckpoint = cp ? cloneCheckpoint(cp) : null;
+    if (opts.skipTitle === true) {
+      if (cp) restoreCheckpoint(cp, false);
+      else beginRun(s.baseSeed, false);
+    }
   }
 
   function startRun() {
-    beginRun();
+    if (s.titleCheckpoint && s.titleChoice === "continue") {
+      restoreCheckpoint(s.titleCheckpoint, true);
+    } else {
+      beginRun(s.baseSeed, true);
+    }
+    s.titleCheckpoint = null;
   }
 
   // ---------- Blast / damage logic ----------
@@ -747,8 +1248,22 @@ export function createGame({ seed = 1 } = {}) {
   function destroyBotsAt(cx, cy) {
     if (s.bots.length === 0) return;
     for (const b of s.bots.slice()) {
-      if (!b.dead && b.cx === cx && b.cy === cy) destroyBot(b);
+      if (!b.dead && b.cx === cx && b.cy === cy) damageBot(b);
     }
+  }
+
+  function damageBot(b) {
+    if (b.dead) return;
+    const cfg = currentLevel();
+    const c = cellCenter(b.cx, b.cy);
+    b.hp -= 1;
+    b.hurtFlash = 0.22;
+    if (b.hp > 0) {
+      burstCell(b.cx, b.cy, cfg.palette.accent, 5, 52);
+      addFloater(c.x, c.y - 7, `ARMOR ${b.hp}/${b.maxHp}`, cfg.palette.accent, 0.75);
+      return;
+    }
+    destroyBot(b);
   }
 
   function destroyBot(b) {
@@ -847,8 +1362,12 @@ export function createGame({ seed = 1 } = {}) {
     const gained = addScore(1000);
     for (const c of b.cells) burstCell(c.x, c.y, "#ff7a3d", 10, 95);
     const center = cellCenter(b.minX + 1, b.minY + 1);
-    addFloater(center.x, center.y - 18, `FURNACE HEART OFFLINE +${gained}`, "#fff2a8", 1.8);
-    setFlash("FURNACE HEART OFFLINE - EXIT OPEN!", 1.8);
+    const bossName = bossDisplayName();
+    addFloater(center.x, center.y - 18, `${bossName} OFFLINE +${gained}`, "#fff2a8", 1.8);
+    setFlash(`${bossName} OFFLINE - EXIT OPEN!`, 1.8);
+    s.shakeTimer = SHAKE_TIME;
+    s.shakeDuration = SHAKE_TIME;
+    s.impactFlash = IMPACT_FLASH_TIME;
   }
 
   function detonate(initialCharges) {
@@ -916,8 +1435,6 @@ export function createGame({ seed = 1 } = {}) {
     if (s.mode !== "playing" || s.phase !== "play") return;
     const p = s.player;
     if (p.invuln > 0) return;
-    const cfg = currentLevel();
-    const pal = cfg.palette;
     if (s.effects.shieldCharges > 0) {
       s.effects.shieldCharges -= 1;
       p.invuln = 1.0;
@@ -925,13 +1442,49 @@ export function createGame({ seed = 1 } = {}) {
       burstCell(c.cx, c.cy, "#5ad1ff", 9, 70);
       addFloater(p.px, p.py - 18, "SHIELD ABSORBED!", "#5ad1ff", 1.0);
       setFlash("SHIELD ABSORBED!", 1.0);
-      void pal;
       return;
     }
     const cell = playerCellFromPixel();
-    burstCell(cell.cx, cell.cy, "#ff5a4d", 10, 72);
+    p.cx = cell.cx;
+    p.cy = cell.cy;
+    p.tx = cell.cx;
+    p.ty = cell.cy;
+    p.prog = 1;
+    p.invuln = 0;
+    burstCell(cell.cx, cell.cy, "#ff5a4d", 16, 92);
+    burstCell(cell.cx, cell.cy, "#ffe27a", 8, 58);
     s.lives -= 1;
-    s.player.invuln = 2.0;
+    if (s.lives < 0) s.lives = 0;
+    const final = s.lives <= 0;
+    const duration = final ? DEFEAT_BEAT_TIME : RESPAWN_BEAT_TIME;
+    s.lastCause = reason;
+    s.shakeTimer = SHAKE_TIME;
+    s.shakeDuration = SHAKE_TIME;
+    s.impactFlash = IMPACT_FLASH_TIME;
+    s.flash = 0;
+    s.flashText = "";
+    s.beat = {
+      kind: final ? "defeat" : "respawn",
+      age: 0,
+      timer: duration,
+      duration,
+      cause: reason,
+      lives: s.lives,
+      final,
+      px: p.px,
+      py: p.py,
+    };
+    s.phase = final ? "defeat" : "respawn";
+    s.phaseTimer = duration;
+    s.phaseAge = 0;
+    if (final) {
+      s.message = `SPARKY SCRAPPED - ${currentLevel().worldName} STAYS SEALED`;
+    } else {
+      s.message = `${reason} ${s.lives} ${s.lives === 1 ? "LIFE" : "LIVES"} LEFT`;
+    }
+  }
+
+  function finishRespawn() {
     const spawn = s.spawn;
     const c = cellCenter(spawn.x, spawn.y);
     s.player.cx = spawn.x;
@@ -942,13 +1495,35 @@ export function createGame({ seed = 1 } = {}) {
     s.player.px = c.x;
     s.player.py = c.y;
     s.player.dir = 0;
-    setFlash(reason, 1.2);
-    if (s.lives <= 0) {
-      s.lives = 0;
-      s.mode = "over";
-      s.phase = "clear";
-      s.message = "SPARKY SCRAPPED - THE BRASSWORKS STAYS SEALED";
+    s.player.invuln = 1.8;
+    s.beat = null;
+    s.phase = "play";
+    s.phaseTimer = 0;
+    s.phaseAge = 0;
+    s.message = "";
+    s.shots = [];
+    s.bossAttacks = [];
+  }
+
+  function finishDefeat() {
+    const cause = s.beat ? s.beat.cause : s.lastCause;
+    s.beat = null;
+    s.mode = "over";
+    s.phase = "clear";
+    s.phaseTimer = 0;
+    s.phaseAge = 0;
+    s.message = `SPARKY SCRAPPED - ${cause} ${currentLevel().worldName} STAYS SEALED`;
+  }
+
+  function blastHitsPlayer(touched) {
+    const pc = playerCellFromPixel();
+    for (const b of touched) {
+      if (b.cx === pc.cx && b.cy === pc.cy) {
+        hitPlayer("CAUGHT IN BLAST!");
+        return true;
+      }
     }
+    return false;
   }
 
   function updateCharges(dt) {
@@ -957,13 +1532,21 @@ export function createGame({ seed = 1 } = {}) {
     if (due.length === 0) return;
     s.charges = s.charges.filter((ch) => ch.fuse > 0);
     const touched = detonate(due);
-    const pc = playerCellFromPixel();
-    for (const b of touched) {
-      if (b.cx === pc.cx && b.cy === pc.cy) {
-        hitPlayer("CAUGHT IN BLAST!");
-        break;
-      }
-    }
+    blastHitsPlayer(touched);
+  }
+
+  function remoteDetonate() {
+    if (s.charges.length === 0) return false;
+    const live = s.charges.slice();
+    const count = live.length;
+    s.charges = [];
+    const c = playerCellFromPixel();
+    const gained = addScore(35 * count);
+    addFloater(c.cx >= 0 ? cellCenter(c.cx, c.cy).x : s.player.px, s.player.py - 20, `REMOTE x${count} +${gained}`, "#ffe27a", 1.0);
+    setFlash(count > 1 ? `REMOTE DETONATE x${count}!` : "REMOTE DETONATE!", 0.8);
+    const touched = detonate(live);
+    blastHitsPlayer(touched);
+    return true;
   }
 
   // ---------- Player ----------
@@ -1030,10 +1613,24 @@ export function createGame({ seed = 1 } = {}) {
   function hazardStateAt(cx, cy, type) {
     const def = HAZARD_DEFS[type];
     if (!def) return "idle";
+    const p = s.tuning.pressureMul;
+    let period = def.period / p;
+    let idle = def.idle / p;
+    let warn = def.warn / p;
+    if (p > 1) {
+      period = Math.max(1.0, period);
+      idle = Math.max(0.45, idle);
+      warn = Math.max(0.25, warn);
+      if (idle + warn > period - 0.15) {
+        const k = (period - 0.15) / (idle + warn);
+        idle *= k;
+        warn *= k;
+      }
+    }
     const offset = ((cx * 37 + cy * 23) % 100) / 100;
-    const t = (s.levelTime + offset * def.period) % def.period;
-    if (t < def.idle) return "idle";
-    if (t < def.idle + def.warn) return "warn";
+    const t = (s.levelTime + offset * period) % period;
+    if (t < idle) return "idle";
+    if (t < idle + warn) return "warn";
     return "active";
   }
 
@@ -1120,11 +1717,12 @@ export function createGame({ seed = 1 } = {}) {
 
   function fireBotShot(b, dx, dy) {
     const c = cellCenter(b.cx, b.cy);
+    const speed = BOT_SHOT_SPEED * Math.min(2, 1 + (s.tuning.pressureMul - 1) * 0.35);
     s.shots.push({
       x: c.x + dx * 9,
       y: c.y + dy * 9,
-      vx: dx * BOT_SHOT_SPEED,
-      vy: dy * BOT_SHOT_SPEED,
+      vx: dx * speed,
+      vy: dy * speed,
       life: 3.2,
       dead: false,
     });
@@ -1136,9 +1734,13 @@ export function createGame({ seed = 1 } = {}) {
   function updateBots(dt) {
     if (s.bots.length === 0) return;
     const pc = playerCellFromPixel();
+    const pressure = s.tuning.pressureMul;
+    const stepTime = Math.max(0.22, BOT_STEP_TIME / pressure);
+    const blockPause = Math.max(0.12, 0.28 / pressure);
     for (const b of s.bots) {
       if (b.dead) continue;
       if (b.flash > 0) b.flash = Math.max(0, b.flash - dt);
+      if (b.hurtFlash > 0) b.hurtFlash = Math.max(0, b.hurtFlash - dt);
 
       b.stepTimer -= dt;
       if (b.stepTimer <= 0) {
@@ -1157,7 +1759,7 @@ export function createGame({ seed = 1 } = {}) {
           s.bots.some((o) => o !== b && !o.dead && o.cx === nx && o.cy === ny);
         if (blocked) {
           b.dir *= -1;
-          b.stepTimer = 0.28;
+          b.stepTimer = blockPause;
           if (b.axis === "x") b.faceDx = b.dir;
           else b.faceDy = b.dir;
         } else {
@@ -1165,7 +1767,7 @@ export function createGame({ seed = 1 } = {}) {
           b.cy = ny;
           b.faceDx = dx;
           b.faceDy = dy;
-          b.stepTimer = BOT_STEP_TIME;
+          b.stepTimer = stepTime;
         }
       }
 
@@ -1182,7 +1784,7 @@ export function createGame({ seed = 1 } = {}) {
           const dy = Math.sign(pc.cy - b.cy);
           if ((dx !== 0 || dy !== 0) && botLineClear(b.cx, b.cy, dx, dy, pc.cx, pc.cy)) {
             fireBotShot(b, dx, dy);
-            b.fireTimer = 1.6 + s.rng.next() * 0.35;
+            b.fireTimer = Math.max(0.4, (1.6 + s.rng.next() * 0.35) / pressure);
             fired = true;
           }
         }
@@ -1193,11 +1795,11 @@ export function createGame({ seed = 1 } = {}) {
           const ny = b.cy + dy;
           if (baseAt(nx, ny) !== "#" && objAt(nx, ny) === null) {
             fireBotShot(b, dx, dy);
-            b.fireTimer = 2.3 + s.rng.next() * 0.5;
+            b.fireTimer = Math.max(0.5, (2.3 + s.rng.next() * 0.5) / pressure);
             fired = true;
           }
         }
-        if (!fired) b.fireTimer = 0.6;
+        if (!fired) b.fireTimer = Math.max(0.3, 0.6 / pressure);
       }
     }
   }
@@ -1262,9 +1864,10 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     const cfg = currentLevel().boss;
+    const pressure = s.tuning.pressureMul;
     b.attackTimer -= dt;
     if (b.attackTimer <= 0) {
-      b.attackTimer = cfg.attackInterval;
+      b.attackTimer = Math.max(0.85, cfg.attackInterval / pressure);
       // Telegraphed furnace bursts sweep a fixed pattern of floor cells around
       // the core so the fight stays learnable and fair.
       let target = null;
@@ -1281,7 +1884,13 @@ export function createGame({ seed = 1 } = {}) {
         if (inBounds(pc.cx, pc.cy) && baseAt(pc.cx, pc.cy) !== "#") target = pc;
       }
       if (target) {
-        s.bossAttacks.push({ cx: target.cx, cy: target.cy, t: 0, warn: cfg.warn, active: cfg.active });
+        s.bossAttacks.push({
+          cx: target.cx,
+          cy: target.cy,
+          t: 0,
+          warn: Math.max(0.32, cfg.warn / pressure),
+          active: Math.max(0.28, cfg.active / Math.sqrt(pressure)),
+        });
       }
     }
 
@@ -1294,7 +1903,7 @@ export function createGame({ seed = 1 } = {}) {
       if (atk.t >= atk.warn && atk.t < atk.warn + atk.active) {
         const pc = playerCellFromPixel();
         if (pc.cx === atk.cx && pc.cy === atk.cy) {
-          hitPlayer("BURNED BY FURNACE HEART!");
+          hitPlayer(`BURNED BY ${bossDisplayName()}!`);
         }
       }
     }
@@ -1311,7 +1920,7 @@ export function createGame({ seed = 1 } = {}) {
     else if (pk.type === "boots") e.bootsTimer = Math.max(e.bootsTimer, def.time);
     else if (pk.type === "x2") e.x2Timer = Math.max(e.x2Timer, def.time);
     else if (pk.type === "magnet") e.magnetTimer = Math.max(e.magnetTimer, def.time);
-    const gained = addScore(def.score);
+    const gained = addScore(Math.round(def.score * s.tuning.bonusMul));
     s.totals.pickups += 1;
     const c = cellCenter(pk.cx, pk.cy);
     addFloater(c.x, c.y - 9, `${def.label}! +${gained}`, def.color, 1.15);
@@ -1416,26 +2025,111 @@ export function createGame({ seed = 1 } = {}) {
 
   // ---------- Level flow ----------
 
-  function endingMessage() {
+  function endingMessage(beat) {
     const crew = s.totals.workers;
-    return `FURNACE HEART OFFLINE! Sparky frees ${crew} trapped worker${crew === 1 ? "" : "s"} and restores the Brassworks.`;
+    const cycleNow = beat ? beat.cycle : s.cycle;
+    const nextC = beat ? beat.nextCycle : nextCycle(s.cycle);
+    const maxed = cycleNow >= 99;
+    return maxed
+      ? `CINDER CROWN DIMS! Sparky frees ${crew} worker${crew === 1 ? "" : "s"} and claims the Eternal Ember. Cycle 99 mastered!`
+      : `CINDER CROWN DIMS! Sparky frees ${crew} worker${crew === 1 ? "" : "s"} and claims the Eternal Ember. Cycle ${cycleNow} cleared - Cycle ${nextC} awaits!`;
   }
 
   function levelClear() {
-    if (s.mode !== "playing") return;
+    if (s.mode !== "playing" || s.phase !== "play") return;
     const cfg = currentLevel();
-    const bonus = cfg.clearBonus;
+    const bonus = Math.round(cfg.clearBonus * s.tuning.bonusMul);
     s.clearBonusEarned = bonus;
     addScore(bonus);
     if (s.level >= s.levels) {
-      s.mode = "won";
-      s.phase = "clear";
-      s.message = endingMessage();
+      const rewardBonus = Math.round((cfg.rewardBonus || 2000) * s.tuning.bonusMul);
+      s.rewardEarned = rewardBonus;
+      s.clearBonusEarned += rewardBonus;
+      addScore(rewardBonus);
+      const nextC = nextCycle(s.cycle);
+      s.beat = {
+        kind: "complete",
+        age: 0,
+        timer: COMPLETE_BEAT_TIME,
+        duration: COMPLETE_BEAT_TIME,
+        skipDelay: COMPLETE_SKIP_DELAY,
+        skippable: true,
+        cycle: s.cycle,
+        nextCycle: nextC,
+        maxCycle: s.cycle >= 99,
+        rewardName: cfg.rewardName || "ETERNAL EMBER",
+        rewardBonus,
+        clearBonus: s.clearBonusEarned,
+        world: cfg.world,
+        stage: cfg.stage,
+        worldName: cfg.worldName,
+        stageName: cfg.stageName,
+        stats: {
+          score: Math.floor(s.score),
+          time: Math.floor(s.time),
+          lives: s.lives,
+          workers: s.totals.workers,
+          crates: s.totals.crates,
+          bots: s.totals.bots,
+          pickups: s.totals.pickups,
+          coins: s.totals.coins,
+        },
+      };
+      s.phase = "complete";
+      s.phaseTimer = COMPLETE_BEAT_TIME;
+      s.phaseAge = 0;
+      s.message = "";
+      const c = cellCenter(s.exit.x, s.exit.y);
+      burstCell(s.exit.x, s.exit.y, "#ffe27a", 18, 95);
+      burstCell(s.exit.x, s.exit.y, "#ff7ad9", 12, 72);
+      addFloater(c.x, c.y - 18, `${cfg.rewardName || "REWARD"} CLAIMED!`, "#fff2a8", 2.0);
+      s.shakeTimer = SHAKE_TIME;
+      s.shakeDuration = SHAKE_TIME;
+      s.impactFlash = IMPACT_FLASH_TIME;
       return;
     }
+    const isWorldClear = cfg.stage === 3;
+    const duration = isWorldClear ? WORLD_CLEAR_CARD_TIME : CLEAR_CARD_TIME;
+    const nextCfg = LEVELS[s.level];
+    const nextLabel = nextCfg
+      ? `NEXT: ${nextCfg.world}-${nextCfg.stage} ${nextCfg.stageName.toUpperCase()}`
+      : "";
+    s.beat = {
+      kind: isWorldClear ? "world" : "clear",
+      age: 0,
+      timer: duration,
+      duration,
+      skipDelay: CLEAR_SKIP_DELAY,
+      skippable: true,
+      level: s.level,
+      world: cfg.world,
+      stage: cfg.stage,
+      worldName: cfg.worldName,
+      stageName: cfg.stageName,
+      cycle: s.cycle,
+      clearBonus: s.clearBonusEarned,
+      story: CLEAR_STORY[s.level] || "",
+      nextLabel,
+      nextWorld: isWorldClear && nextCfg ? nextCfg.worldName : "",
+      stats: {
+        score: Math.floor(s.score),
+        time: Math.floor(s.time),
+        workers: s.totals.workers,
+        crates: s.totals.crates,
+        bots: s.totals.bots,
+        pickups: s.totals.pickups,
+        levelWorkers: s.levelWorkersFreed,
+        cagesTotal: s.cagesTotal,
+        cratesCleared: s.cratesCleared,
+        cratesTotal: s.cratesTotal,
+        lives: s.lives,
+      },
+    };
     s.phase = "clear";
-    s.phaseTimer = CLEAR_TIME;
-    s.message = `${cfg.name.toUpperCase()} CLEAR`;
+    s.phaseTimer = duration;
+    s.phaseAge = 0;
+    s.message = isWorldClear ? `${cfg.worldName} CLEAR` : `${cfg.stageName.toUpperCase()} CLEAR`;
+    burstCell(s.exit.x, s.exit.y, cfg.palette.exitFrameHi, 16, 80);
   }
 
   function checkExit() {
@@ -1444,7 +2138,7 @@ export function createGame({ seed = 1 } = {}) {
     if (p.cx !== s.exit.x || p.cy !== s.exit.y) return;
     if (!s.exitOpen) {
       if (s.exitFlashCd <= 0) {
-        setFlash("SEALED - SHUT DOWN THE FURNACE HEART!", 1.2);
+        setFlash(`SEALED - SHUT DOWN ${bossDisplayName()}!`, 1.2);
         s.exitFlashCd = 1.4;
       }
       return;
@@ -1460,28 +2154,90 @@ export function createGame({ seed = 1 } = {}) {
 
     if (s.mode === "title") {
       s.titleTime += step;
+      if (
+        s.titleCheckpoint &&
+        (readHit(input, BUTTON_BITS.LEFT) ||
+          readHit(input, BUTTON_BITS.RIGHT) ||
+          readHit(input, BUTTON_BITS.UP) ||
+          readHit(input, BUTTON_BITS.DOWN))
+      ) {
+        s.titleChoice = s.titleChoice === "continue" ? "new" : "continue";
+      }
       return;
     }
     if (s.mode === "won" || s.mode === "over") return;
 
+    if (s.shakeTimer > 0) s.shakeTimer = Math.max(0, s.shakeTimer - step);
+    if (s.impactFlash > 0) s.impactFlash = Math.max(0, s.impactFlash - step);
+
     if (s.phase === "intro") {
+      s.phaseAge += step;
       s.phaseTimer -= step;
       updateFloaters(step);
       if (s.flash > 0) s.flash = Math.max(0, s.flash - step);
+      if (
+        s.phaseAge >= INTRO_SKIP_DELAY &&
+        (readHit(input, BUTTON_BITS.A) || readHit(input, BUTTON_BITS.B))
+      ) {
+        s.phaseTimer = 0;
+      }
       if (s.phaseTimer <= 0) {
         s.phase = "play";
         s.phaseTimer = 0;
+        s.phaseAge = 0;
+        if (s.level === 4 && !s.tutorialDone) {
+          setFlash("NEW: PRESS B TO DETONATE ALL LIVE CHARGES!", 2.1);
+        }
       }
       return;
     }
-    if (s.phase === "clear") {
-      s.phaseTimer -= step;
+
+    if (s.phase === "respawn" || s.phase === "defeat") {
+      if (s.beat) {
+        s.beat.age += step;
+        s.beat.timer -= step;
+      }
       updateParticles(step);
       updateFloaters(step);
       updateFreed(step);
       updateBlasts(step);
-      if (s.phaseTimer <= 0) {
-        startLevel(s.level + 1);
+      if (s.phase === "respawn") {
+        if (!s.beat || s.beat.timer <= 0) finishRespawn();
+      } else if (!s.beat || s.beat.timer <= 0) {
+        finishDefeat();
+      }
+      return;
+    }
+
+    if (s.phase === "clear" || s.phase === "complete") {
+      const beat = s.beat;
+      if (!beat) {
+        s.phase = "play";
+        return;
+      }
+      beat.age += step;
+      const wantsSkip =
+        beat.skippable &&
+        beat.age >= beat.skipDelay &&
+        (readHit(input, BUTTON_BITS.A) || readHit(input, BUTTON_BITS.B));
+      if (wantsSkip) beat.timer = 0;
+      else beat.timer -= step;
+      updateParticles(step);
+      updateFloaters(step);
+      updateFreed(step);
+      updateBlasts(step);
+      if (beat.timer <= 0) {
+        const ended = beat;
+        s.beat = null;
+        if (ended.kind === "complete") {
+          s.mode = "won";
+          s.phase = "clear";
+          s.phaseTimer = 0;
+          s.phaseAge = 0;
+          s.message = endingMessage(ended);
+        } else {
+          startLevel((ended.level || s.level) + 1);
+        }
       }
       return;
     }
@@ -1511,27 +2267,38 @@ export function createGame({ seed = 1 } = {}) {
         s.charges.push({ cx: c.cx, cy: c.cy, fuse: CHARGE_FUSE, maxFuse: CHARGE_FUSE });
         s.placeCd = CHARGE_COOLDOWN;
         burstCell(c.cx, c.cy, "#ffdd55", 3, 20);
+        if (s.level === 4 && !s.tutorialDone) {
+          s.tutorialDone = true;
+          setFlash("PRESS B TO SNAP THE FUSE EARLY!", 1.6);
+        }
       }
     }
 
+    // Mastery verb (World 2): B remotely detonates every live charge.
+    if (currentLevel().world >= 2 && readB(input) && s.charges.length > 0) {
+      remoteDetonate();
+      if (s.mode !== "playing" || s.phase !== "play") return;
+    }
+
     updateCharges(step);
-    if (s.mode !== "playing") return;
+    if (s.mode !== "playing" || s.phase !== "play") return;
 
     updateBelts(step);
-    if (s.mode !== "playing") return;
+    if (s.mode !== "playing" || s.phase !== "play") return;
 
     updateBots(step);
+    if (s.mode !== "playing" || s.phase !== "play") return;
     updateShots(step);
-    if (s.mode !== "playing") return;
+    if (s.mode !== "playing" || s.phase !== "play") return;
 
     updateBoss(step);
-    if (s.mode !== "playing") return;
+    if (s.mode !== "playing" || s.phase !== "play") return;
 
     updatePickups(step);
     updateCoins(step);
     updateFreed(step);
     checkHazards();
-    if (s.mode !== "playing") return;
+    if (s.mode !== "playing" || s.phase !== "play") return;
 
     updateBlasts(step);
     updateParticles(step);
@@ -1593,6 +2360,22 @@ export function createGame({ seed = 1 } = {}) {
       fr(ctx, x + 7, y + 12, 10, 2, pal.wallLo);
       fr(ctx, x + 8, y + 9, 8, 1, pal.furnace);
       fr(ctx, x + 8, y + 13, 8, 1, pal.furnaceHi);
+    } else if (cfg.id === "slagvault" && (cx + cy) % 2 === 0) {
+      fr(ctx, x + 6, y + 7, 12, 2, pal.wallLo);
+      fr(ctx, x + 8, y + 11, 8, 3, pal.accentDim);
+      fr(ctx, x + 9, y + 12, 6, 1, pal.accent);
+      fr(ctx, x + 6, y + 16, 12, 2, pal.wallLo);
+    } else if (cfg.id === "rig" && (cx * 5 + cy * 3) % 3 === 0) {
+      fr(ctx, x + 8, y + 8, 8, 8, pal.wallLo);
+      fr(ctx, x + 10, y + 6, 4, 12, pal.pipe);
+      fr(ctx, x + 6, y + 10, 12, 4, pal.pipeHi);
+      fr(ctx, x + 11, y + 11, 2, 2, pal.rivet);
+    } else if (cfg.id === "deepcore" && (cx + cy) % 2 === 1) {
+      fr(ctx, x + 6, y + 8, 12, 2, pal.wallLo);
+      fr(ctx, x + 8, y + 12, 8, 2, pal.accentDim);
+      fr(ctx, x + 10, y + 6, 4, 3, pal.accent);
+      fr(ctx, x + 11, y + 7, 2, 1, pal.furnaceHi);
+      fr(ctx, x + 10, y + 15, 4, 2, pal.wallLo);
     }
   }
 
@@ -1877,8 +2660,8 @@ export function createGame({ seed = 1 } = {}) {
 
   function drawPlayer(ctx, pal) {
     const p = s.player;
-    if (p.invuln > 0 && Math.floor(s.clock * 18) % 2 === 0) return;
-    const moving = p.prog < 1;
+    if (s.phase === "play" && p.invuln > 0 && Math.floor(s.clock * 18) % 2 === 0) return;
+    const moving = s.phase === "play" && p.prog < 1;
     const bob = moving ? -1 : 0;
     if (s.effects.bootsTimer > 0 && moving) {
       const c = playerCellFromPixel();
@@ -2022,10 +2805,6 @@ export function createGame({ seed = 1 } = {}) {
       fr(ctx, x + 8, y - 2, 8, 2, "#b9f3ff");
       fr(ctx, x + w - 14, y - 2, 8, 2, "#b9f3ff");
       ctx.globalAlpha = 1;
-      // shield pips around the rim
-      for (let i = 0; i < b.shield; i += 1) {
-        fr(ctx, cx - 12 + i * 12, y - 5, 7, 3, "#5ad1ff");
-      }
     }
 
     // boss HP bar floating above
@@ -2036,15 +2815,16 @@ export function createGame({ seed = 1 } = {}) {
     for (let i = 0; i < hpW; i += 3) {
       fr(ctx, bx + 2 + i, by + 2, Math.min(3, hpW - i), 2, b.exposed ? "#ffe27a" : "#ff5a2a");
     }
-    // shield pips bar
+    // shield bar (stays readable at high cycles)
     if (!b.exposed) {
-      for (let i = 0; i < b.maxShield; i += 1) {
-        fr(ctx, bx + 2 + i * 8, by + 6, 6, 2, i < b.shield ? "#5ad1ff" : "#3a2a2a");
-      }
+      const barW = w - 8;
+      const fill = Math.round((barW * b.shield) / Math.max(1, b.maxShield));
+      fr(ctx, bx + 2, by + 6, barW, 2, "#3a2a2a");
+      fr(ctx, bx + 2, by + 6, fill, 2, "#5ad1ff");
     } else {
       fr(ctx, bx + 2, by + 6, w - 8, 2, "rgba(255,226,122,0.5)");
-      void cfg;
     }
+    void cfg;
   }
 
   function drawBossAttackWarnings(ctx) {
@@ -2129,15 +2909,19 @@ export function createGame({ seed = 1 } = {}) {
       if (on) fr(ctx, lx + 3, 8, 2, 1, "#fff7cc");
     }
 
-    // Wing name / status
-    const title = cfg.name.toUpperCase();
+    // Stage name / status
+    const title = cfg.stageName.toUpperCase();
     txt(ctx, title, 42, 3, pal.hudText, 8, "left", true);
+    if (s.cycle > 1) {
+      txt(ctx, `CYCLE ${s.cycle}`, 122, 4, pal.hudText, 7, "left", true);
+    }
     let status = `CRATES ${s.cratesCleared}/${s.cratesTotal}`;
     if (s.boss) {
       const b = s.boss;
-      if (b.dead) status = "CORE OFFLINE - EXIT OPEN";
-      else if (b.exposed) status = `CORE ${b.hp}/${b.maxHp} EXPOSED ${Math.ceil(b.exposeTimer)}s`;
-      else status = `CORE ${b.hp}/${b.maxHp} SHIELD ${b.shield}/${b.maxShield}`;
+      const bn = (b.name || "CORE").toUpperCase();
+      if (b.dead) status = `${bn} OFFLINE - EXIT OPEN`;
+      else if (b.exposed) status = `${bn} ${b.hp}/${b.maxHp} EXPOSED ${Math.ceil(b.exposeTimer)}s`;
+      else status = `${bn} ${b.hp}/${b.maxHp} SHIELD ${b.shield}/${b.maxShield}`;
     } else if (s.bots.length > 0) {
       status = `CRATES ${s.cratesCleared}/${s.cratesTotal} SENTRIES ${s.bots.length}`;
     } else {
@@ -2190,47 +2974,306 @@ export function createGame({ seed = 1 } = {}) {
 
   function drawBanner(ctx, pal, cfg) {
     if (s.mode !== "playing") return;
-    if (s.phase !== "intro" && s.phase !== "clear") return;
-    const clearing = s.phase === "clear";
+    if (s.phase !== "intro") return;
     const x = 24;
-    const y = 68;
+    const y = 64;
     const w = 272;
-    const h = 106;
+    const h = 110;
     ctx.globalAlpha = 0.93;
     fr(ctx, x, y, w, h, "#070b10");
     ctx.globalAlpha = 1;
-    fr(ctx, x, y, w, 2, clearing ? pal.exitFrameHi : pal.accent);
-    fr(ctx, x, y + h - 2, w, 2, clearing ? pal.exitFrameHi : pal.accent);
-    fr(ctx, x, y, 2, h, clearing ? pal.exitFrameHi : pal.accent);
-    fr(ctx, x + w - 2, y, 2, h, clearing ? pal.exitFrameHi : pal.accent);
+    fr(ctx, x, y, w, 2, pal.accent);
+    fr(ctx, x, y + h - 2, w, 2, pal.accent);
+    fr(ctx, x, y, 2, h, pal.accent);
+    fr(ctx, x + w - 2, y, 2, h, pal.accent);
 
-    if (clearing) {
-      txt(ctx, "WING CLEAR", W / 2, y + 9, pal.exitFrameHi, 8, "center", true);
-      txt(ctx, cfg.name.toUpperCase(), W / 2, y + 22, pal.hudText, 16, "center", true);
-      txt(ctx, `+${s.clearBonusEarned} CLEAR BONUS`, W / 2, y + 47, pal.accent, 10, "center", true);
+    txt(ctx, cfg.kicker, W / 2, y + 8, pal.accent, 8, "center", true);
+    txt(ctx, cfg.stageName.toUpperCase(), W / 2, y + 20, pal.hudText, 15, "center", true);
+    if (s.cycle > 1) {
+      txt(ctx, `CYCLE ${s.cycle}`, W / 2, y + 38, pal.accentDim, 6, "center", true);
+    }
+    const lines = cfg.introLines || [];
+    for (let i = 0; i < lines.length; i += 1) {
+      txt(ctx, lines[i], W / 2, y + 47 + i * 11, pal.hudText, 7, "center", true);
+    }
+    const controls =
+      cfg.world >= 2
+        ? "D-PAD MOVE   A CHARGE   B DETONATE"
+        : "D-PAD MOVE   A PLACE CHARGE";
+    txt(ctx, controls, W / 2, y + 80, pal.accent, 7, "center", true);
+    if (s.phaseAge >= INTRO_SKIP_DELAY) {
+      txt(ctx, "A / B SKIP", W / 2, y + 94, pal.hudDim, 6, "center", true);
+    }
+  }
+
+  function drawBeatCard(ctx, pal, cfg) {
+    const beat = s.beat;
+    if (!beat) return;
+    if (beat.kind === "respawn" || beat.kind === "defeat") {
+      const final = beat.kind === "defeat";
+      const pulse = 0.5 + 0.5 * Math.sin(beat.age * 14);
+      const accent = final ? "#ff6a5a" : "#ffb066";
+      const wash = 0.1 + pulse * 0.12;
+      ctx.globalAlpha = wash;
+      fr(ctx, 0, 24, W, H - 24, final ? "#ff3028" : "#ff7a3d");
+      ctx.globalAlpha = 1;
+      // deterministic expanding sparks / debris around the hit point
+      const sx = Math.round(beat.px ?? 160);
+      const sy = Math.round(beat.py ?? 120);
+      const sparkCols = ["#ffe27a", "#ff8a6a", "#ff5a4a", "#fff2c8"];
+      for (let i = 0; i < 18; i += 1) {
+        const a = i * 2.399 + 0.4;
+        const d = 6 + ((beat.age * (70 + (i % 4) * 22) + i * 9) % 38);
+        const px = sx + Math.cos(a) * d;
+        const py = sy + Math.sin(a) * d * 0.8;
+        if (px > 4 && px < W - 4 && py > 26 && py < H - 4) {
+          fr(ctx, px, py, i % 3 === 0 ? 3 : 2, i % 3 === 0 ? 3 : 2, sparkCols[i % sparkCols.length]);
+        }
+      }
+      const ringR = 6 + Math.floor((beat.age * 80) % 26);
+      fr(ctx, sx - ringR, sy - 1, ringR * 2, 2, "rgba(255,220,150,0.45)");
+      fr(ctx, sx - 1, sy - ringR, 2, ringR * 2, "rgba(255,220,150,0.45)");
+      // readable callout card (playfield stays visible around it)
+      const cardX = 26;
+      const cardY = 66;
+      const cardW = 268;
+      const cardH = 110;
+      fr(ctx, cardX, cardY, cardW, cardH, "rgba(10,12,18,0.94)");
+      fr(ctx, cardX, cardY, cardW, 2, accent);
+      fr(ctx, cardX, cardY + cardH - 2, cardW, 2, accent);
+      fr(ctx, cardX + 2, cardY + 2, 2, cardH - 4, "#2a3542");
+      fr(ctx, cardX + cardW - 4, cardY + 2, 2, cardH - 4, "#2a3542");
+      txt(ctx, final ? "SPARKY SCRAPPED!" : "SPARKY DOWN!", W / 2, cardY + 8, accent, 14, "center", true);
       txt(
         ctx,
-        `CREW RESCUED THIS WING ${s.levelWorkersFreed}/${s.cagesTotal}  -  TOTAL ${s.totals.workers}`,
+        `STAGE ${cfg.world}-${cfg.stage} ${cfg.stageName.toUpperCase()}`,
         W / 2,
-        y + 63,
+        cardY + 27,
         pal.hudText,
+        7,
+        "center",
+        true
+      );
+      txt(ctx, `CAUSE: ${beat.cause}`, W / 2, cardY + 42, "#ffd9d0", 7, "center", true);
+      txt(
+        ctx,
+        final
+          ? "NO LIVES LEFT - FINAL DEFEAT"
+          : `${beat.lives} ${beat.lives === 1 ? "LIFE" : "LIVES"} LEFT - REBOOTING SPARKY...`,
+        W / 2,
+        cardY + 56,
+        accent,
         8,
         "center",
         true
       );
-      const next = LEVELS[s.level] ? LEVELS[s.level].name.toUpperCase() : "";
-      if (next) txt(ctx, `NEXT WING: ${next}`, W / 2, y + 80, pal.hudDim, 8, "center", true);
-      else txt(ctx, "BRASSWORKS RESTORED", W / 2, y + 80, pal.hudDim, 8, "center", true);
+      const prog = clamp(beat.timer / beat.duration, 0, 1);
+      fr(ctx, W / 2 - 82, cardY + 76, 164, 5, "#1c2430");
+      fr(ctx, W / 2 - 82, cardY + 76, Math.round(164 * prog), 5, accent);
+      txt(
+        ctx,
+        final ? `${cfg.worldName} GOES DARK...` : "EMERGENCY REBOOT...",
+        W / 2,
+        cardY + 90,
+        accent,
+        6,
+        "center",
+        true
+      );
       return;
     }
-
-    txt(ctx, cfg.kicker, W / 2, y + 9, pal.accent, 8, "center", true);
-    txt(ctx, cfg.name.toUpperCase(), W / 2, y + 22, pal.hudText, 16, "center", true);
-    const lines = cfg.introLines || [];
-    for (let i = 0; i < lines.length; i += 1) {
-      txt(ctx, lines[i], W / 2, y + 50 + i * 11, pal.hudText, 8, "center", true);
+    if (beat.kind === "clear" || beat.kind === "world") {
+      const isWorld = beat.kind === "world";
+      const accent = isWorld ? pal.exitFrameHi : pal.accent;
+      ctx.globalAlpha = 0.5;
+      fr(ctx, 0, 24, W, H - 24, "#04080c");
+      ctx.globalAlpha = 1;
+      const x = 18;
+      const y = 46;
+      const w = 284;
+      const h = 146;
+      fr(ctx, x, y, w, h, "rgba(9,13,20,0.94)");
+      fr(ctx, x, y, w, 2, accent);
+      fr(ctx, x, y + h - 2, w, 2, accent);
+      fr(ctx, x, y, 2, h, accent);
+      fr(ctx, x + w - 2, y, 2, h, accent);
+      const kicker = isWorld
+        ? `WORLD ${beat.world} CLEAR${beat.cycle > 1 ? `  ·  CYCLE ${beat.cycle}` : ""}`
+        : `STAGE ${beat.world}-${beat.stage} CLEAR${beat.cycle > 1 ? `  ·  CYCLE ${beat.cycle}` : ""}`;
+      txt(ctx, kicker, W / 2, y + 8, accent, 8, "center", true);
+      txt(ctx, beat.stageName.toUpperCase(), W / 2, y + 20, pal.hudText, 14, "center", true);
+      fr(ctx, W / 2 - 86, y + 38, 172, 1, pal.hudLine);
+      txt(ctx, beat.story, W / 2, y + 44, "#e8f0f4", 7, "center", true);
+      if (isWorld) {
+        const desc = beat.nextWorld
+          ? `BRASSWORKS SAFE - THE STAIRWAY OPENS INTO ${beat.nextWorld}`
+          : "";
+        if (desc) txt(ctx, desc, W / 2, y + 55, pal.exitFrameHi, 6, "center", true);
+      }
+      txt(
+        ctx,
+        `SCORE ${String(beat.stats.score).padStart(7, "0")}   +${beat.clearBonus} BONUS`,
+        W / 2,
+        y + 66,
+        pal.accent,
+        8,
+        "center",
+        true
+      );
+      txt(
+        ctx,
+        `CREW THIS STAGE ${beat.stats.levelWorkers}/${beat.stats.cagesTotal}  TOTAL ${beat.stats.workers}  TIME ${beat.stats.time}s`,
+        W / 2,
+        y + 79,
+        pal.hudText,
+        6,
+        "center",
+        true
+      );
+      txt(ctx, beat.nextLabel, W / 2, y + 93, pal.exitFrameHi, 7, "center", true);
+      const prog = clamp(beat.timer / beat.duration, 0, 1);
+      fr(ctx, W / 2 - 88, y + 111, 176, 5, "#1c2430");
+      fr(ctx, W / 2 - 88, y + 111, Math.round(176 * prog), 5, accent);
+      const canSkip = beat.age >= beat.skipDelay;
+      txt(ctx, canSkip ? "A / B SKIP" : "HOLD...", W / 2, y + 121, canSkip ? pal.accent : pal.hudDim, 6, "center", true);
+      return;
     }
-    txt(ctx, "D-PAD  MOVE      A  PLACE CHARGE", W / 2, y + 86, pal.accent, 8, "center", true);
+    if (beat.kind === "complete") {
+      ctx.globalAlpha = 0.55;
+      fr(ctx, 0, 24, W, H - 24, "#0a0612");
+      ctx.globalAlpha = 1;
+      const pulse = 0.5 + 0.5 * Math.sin(beat.age * 3.4);
+      const glowR = 54 + Math.floor(pulse * 20);
+      ctx.globalAlpha = 0.12;
+      fr(ctx, W / 2 - glowR, 120 - glowR, glowR * 2, glowR * 2, "#ff7ad9");
+      fr(ctx, W / 2 - glowR + 16, 120 - glowR + 16, glowR * 2 - 32, glowR * 2 - 32, "#ffe27a");
+      ctx.globalAlpha = 1;
+      // deterministic rising embers
+      for (let i = 0; i < 20; i += 1) {
+        const t = (beat.age * (0.32 + (i % 4) * 0.08) + i * 0.117) % 1;
+        const ex = 22 + Math.floor((i * 53 + beat.age * 8) % 276);
+        const ey = 202 - Math.floor(t * 152);
+        const sz = i % 3 === 0 ? 3 : 2;
+        fr(ctx, ex, ey, sz, sz, i % 3 === 0 ? "#ffe27a" : i % 3 === 1 ? "#ff8a6a" : "#ffd0ec");
+      }
+      const x = 18;
+      const y = 36;
+      const w = 284;
+      const h = 172;
+      fr(ctx, x, y, w, h, "rgba(12,8,20,0.95)");
+      fr(ctx, x, y, w, 2, "#ffd06a");
+      fr(ctx, x, y + h - 2, w, 2, pal.accent);
+      fr(ctx, x + 2, y + 2, 2, h - 4, "#4a2a46");
+      fr(ctx, x + w - 4, y + 2, 2, h - 4, "#4a2a46");
+      const heading = beat.maxCycle
+        ? `CYCLE ${beat.cycle} MASTERED`
+        : beat.cycle > 1
+          ? `CYCLE ${beat.cycle} COMPLETE`
+          : "CAMPAIGN COMPLETE";
+      txt(ctx, heading, W / 2, y + 8, "#ffe27a", 15, "center", true);
+      txt(
+        ctx,
+        `CINDER CROWN DIMS  ·  ${beat.rewardName} CLAIMED`,
+        W / 2,
+        y + 27,
+        pal.accent,
+        7,
+        "center",
+        true
+      );
+      fr(ctx, W / 2 - 100, y + 39, 200, 1, "#4a2a46");
+      txt(
+        ctx,
+        "The Cinder Crown cools. Sparky claims the Eternal Ember and",
+        W / 2,
+        y + 45,
+        "#e8eef5",
+        7,
+        "center",
+        true
+      );
+      txt(
+        ctx,
+        "the freed crew rides the lift home as both factories glow warm.",
+        W / 2,
+        y + 56,
+        "#e8eef5",
+        7,
+        "center",
+        true
+      );
+      txt(
+        ctx,
+        `REWARD: ${beat.rewardName}  +${beat.rewardBonus}  |  CLEAR BONUS +${beat.clearBonus}`,
+        W / 2,
+        y + 69,
+        pal.accent,
+        6,
+        "center",
+        true
+      );
+      fr(ctx, W / 2 - 100, y + 81, 200, 1, "#3a2a3a");
+      txt(
+        ctx,
+        `SCORE ${String(beat.stats.score).padStart(7, "0")}  CREW ${beat.stats.workers}  TIME ${beat.stats.time}s  LIVES ${beat.stats.lives}`,
+        W / 2,
+        y + 86,
+        "#c8fdff",
+        7,
+        "center",
+        true
+      );
+      txt(
+        ctx,
+        `CRATES ${beat.stats.crates}  SENTRIES ${beat.stats.bots}  POWER-UPS ${beat.stats.pickups}`,
+        W / 2,
+        y + 98,
+        "#c8fdff",
+        7,
+        "center",
+        true
+      );
+      const nextC = beat.nextCycle;
+      const nextT = cycleTuning(nextC);
+      if (beat.maxCycle) {
+        txt(ctx, "MAX CYCLE REACHED - THE FACTORY STANDS TEMPERED", W / 2, y + 115, "#ffe27a", 7, "center", true);
+      } else {
+        txt(
+          ctx,
+          `NEXT: CYCLE ${nextC} - STRONGER MACHINES, FULLER BONUSES`,
+          W / 2,
+          y + 115,
+          "#ffe27a",
+          7,
+          "center",
+          true
+        );
+        txt(
+          ctx,
+          `MACHINERY x${fmtMul(nextT.enemyHpMul)}  PRESSURE x${fmtMul(nextT.pressureMul)}  SCORE x${fmtMul(nextT.scoreMul)}`,
+          W / 2,
+          y + 127,
+          "#9fdfe8",
+          6,
+          "center",
+          true
+        );
+      }
+      const prog = clamp(beat.timer / beat.duration, 0, 1);
+      fr(ctx, W / 2 - 100, y + 143, 200, 5, "#241c2c");
+      fr(ctx, W / 2 - 100, y + 143, Math.round(200 * prog), 5, pal.accent);
+      const canSkip = beat.age >= beat.skipDelay;
+      txt(
+        ctx,
+        canSkip ? "A / B SKIP" : "ENDING...",
+        W / 2,
+        y + 153,
+        canSkip ? "#ffe27a" : pal.hudDim,
+        7,
+        "center",
+        true
+      );
+    }
   }
 
   function drawEnding(ctx, pal) {
@@ -2239,28 +3282,31 @@ export function createGame({ seed = 1 } = {}) {
     fr(ctx, 0, 24, W, H - 24, "#05080c");
     ctx.globalAlpha = 1;
     const x = 16;
-    const y = 36;
+    const y = 34;
     const w = 288;
-    const h = 184;
+    const h = 186;
     fr(ctx, x, y, w, h, "#0b1118");
     fr(ctx, x, y, w, 2, pal.exitFrameHi);
     fr(ctx, x, y + h - 2, w, 2, pal.exitFrameHi);
     fr(ctx, x, y, 2, h, pal.exitFrameHi);
     fr(ctx, x + w - 2, y, 2, h, pal.exitFrameHi);
 
-    txt(ctx, "BRASSWORKS RESTORED!", W / 2, y + 10, pal.exitFrameHi, 15, "center", true);
-    txt(ctx, "FURNACE HEART OFFLINE", W / 2, y + 30, pal.accent, 8, "center", true);
-    txt(ctx, "The runaway core cools to a dull ember.", W / 2, y + 46, pal.hudText, 8, "center", true);
-    txt(ctx, "Sparky leads the freed crew up the lift as the", W / 2, y + 57, pal.hudText, 8, "center", true);
-    txt(ctx, "Brassworks lights flicker warmly back to life.", W / 2, y + 68, pal.hudText, 8, "center", true);
+    const nextC = nextCycle(s.cycle);
+    const nextT = cycleTuning(nextC);
+    const heading = s.cycle > 1 ? `CYCLE ${s.cycle} CLEARED!` : "BRASSWORKS & DEEPFORGE FREE!";
+    txt(ctx, heading, W / 2, y + 8, pal.exitFrameHi, 14, "center", true);
+    txt(ctx, "CINDER CROWN DIMS - ETERNAL EMBER CLAIMED", W / 2, y + 27, pal.accent, 7, "center", true);
+    txt(ctx, "The Furnace Heart cools and the Cinder Crown dims.", W / 2, y + 42, pal.hudText, 7, "center", true);
+    txt(ctx, "Sparky claims the Eternal Ember and rides the lift", W / 2, y + 53, pal.hudText, 7, "center", true);
+    txt(ctx, "home with the freed crew as both factories glow warm.", W / 2, y + 64, pal.hudText, 7, "center", true);
 
     txt(
       ctx,
       `SCORE ${String(Math.floor(s.score)).padStart(7, "0")}   CREW ${s.totals.workers}   TIME ${Math.floor(s.time)}s`,
       W / 2,
-      y + 92,
+      y + 82,
       pal.accent,
-      9,
+      8,
       "center",
       true
     );
@@ -2268,17 +3314,34 @@ export function createGame({ seed = 1 } = {}) {
       ctx,
       `CRATES ${s.totals.crates}   SENTRIES ${s.totals.bots}   POWER-UPS ${s.totals.pickups}`,
       W / 2,
-      y + 106,
+      y + 94,
       pal.hudDim,
-      8,
+      7,
       "center",
       true
     );
+    const nextLine =
+      s.cycle >= 99
+        ? "CYCLE 99 MASTERED - THE FACTORY STANDS TEMPERED"
+        : `CYCLE ${s.cycle} COMPLETE  |  NEXT: CYCLE ${nextC}`;
+    txt(ctx, nextLine, W / 2, y + 110, pal.exitFrameHi, 8, "center", true);
+    if (s.cycle < 99) {
+      txt(
+        ctx,
+        `NEXT CYCLE ${nextC}: MACHINERY x${fmtMul(nextT.enemyHpMul)}  PRESSURE x${fmtMul(nextT.pressureMul)}  SCORE x${fmtMul(nextT.scoreMul)}`,
+        W / 2,
+        y + 122,
+        pal.accent,
+        6,
+        "center",
+        true
+      );
+    }
 
     // Celebratory Sparky + freed worker pixel vignette
-    drawSparkySprite(ctx, 54, y + 144, 2, 1, 0, { bob: Math.floor(s.clock * 2) % 2, blink: false });
+    drawSparkySprite(ctx, 54, y + 158, 2, 1, 0, { bob: Math.floor(s.clock * 2) % 2, blink: false });
     const wx = 262;
-    const wy = y + 144;
+    const wy = y + 158;
     fr(ctx, wx - 9, wy - 10, 18, 5, "#3a6ba8");
     fr(ctx, wx - 7, wy - 5, 14, 11, "#ffd9ad");
     fr(ctx, wx - 4, wy - 2, 3, 3, "#2a1d14");
@@ -2288,7 +3351,7 @@ export function createGame({ seed = 1 } = {}) {
     const wave = Math.floor(s.clock * 8) % 2 === 0;
     fr(ctx, wx + 10, wy - (wave ? 4 : 0), 4, 9, "#ffd9ad");
 
-    txt(ctx, "THANK YOU FOR PLAYING", W / 2, y + h - 16, pal.hudDim, 8, "center", true);
+    txt(ctx, "THANK YOU FOR PLAYING", W / 2, y + h - 14, pal.hudDim, 7, "center", true);
   }
 
   function drawGameOver(ctx, pal, cfg) {
@@ -2297,32 +3360,50 @@ export function createGame({ seed = 1 } = {}) {
     fr(ctx, 0, 24, W, H - 24, "#12070a");
     ctx.globalAlpha = 1;
     const x = 26;
-    const y = 54;
+    const y = 50;
     const w = 268;
-    const h = 140;
+    const h = 148;
     fr(ctx, x, y, w, h, "#160d10");
     fr(ctx, x, y, w, 2, pal.exitLocked);
     fr(ctx, x, y + h - 2, w, 2, pal.exitLocked);
     fr(ctx, x, y, 2, h, pal.exitLocked);
     fr(ctx, x + w - 2, y, 2, h, pal.exitLocked);
 
-    txt(ctx, "SPARKY SCRAPPED!", W / 2, y + 12, "#ff8475", 15, "center", true);
-    txt(ctx, "The Brassworks stays sealed... for now.", W / 2, y + 34, pal.hudText, 8, "center", true);
-    txt(ctx, "TIP: back off blast rays, watch hazard warnings,", W / 2, y + 50, pal.hudDim, 8, "center", true);
-    txt(ctx, "and grab Shield or Speed Boots from crates.", W / 2, y + 61, pal.hudDim, 8, "center", true);
+    txt(ctx, "SPARKY SCRAPPED!", W / 2, y + 10, "#ff8475", 15, "center", true);
     txt(
       ctx,
-      `WING ${s.level}/${s.levels}   SCORE ${String(Math.floor(s.score)).padStart(7, "0")}   CREW ${s.totals.workers}`,
+      `${cfg.worldName} STAYS SEALED... FOR NOW`,
       W / 2,
-      y + 84,
+      y + 30,
+      pal.hudText,
+      7,
+      "center",
+      true
+    );
+    txt(ctx, "TIP: back off blast rays, watch hazard warnings,", W / 2, y + 46, pal.hudDim, 7, "center", true);
+    txt(ctx, "use B to snap charges early, and grab Shield/Boots.", W / 2, y + 57, pal.hudDim, 7, "center", true);
+    txt(
+      ctx,
+      `STAGE ${cfg.world}-${cfg.stage} ${cfg.stageName.toUpperCase()}  ${s.cycle > 1 ? `CYCLE ${s.cycle}  ` : ""}SCORE ${String(Math.floor(s.score)).padStart(7, "0")}`,
+      W / 2,
+      y + 78,
       pal.accent,
-      9,
+      8,
+      "center",
+      true
+    );
+    txt(
+      ctx,
+      `CREW ${s.totals.workers}  LIVES ${s.lives}  TIME ${Math.floor(s.time)}s`,
+      W / 2,
+      y + 92,
+      pal.hudDim,
+      7,
       "center",
       true
     );
     const blink = Math.floor(s.clock * 3) % 2 === 0;
-    txt(ctx, "PRESS A / START TO RETRY", W / 2, y + 110, blink ? pal.exitFrameHi : pal.hudDim, 9, "center", true);
-    void cfg;
+    txt(ctx, "PRESS A / START TO RETRY", W / 2, y + 118, blink ? pal.exitFrameHi : pal.hudDim, 9, "center", true);
   }
 
   function drawTitle(ctx) {
@@ -2468,29 +3549,63 @@ export function createGame({ seed = 1 } = {}) {
 
     // Story lines
     for (let i = 0; i < TITLE_STORY.length; i += 1) {
-      txt(ctx, TITLE_STORY[i], W / 2, 135 + i * 10, "#cfe0e3", 8, "center", true);
+      txt(ctx, TITLE_STORY[i], W / 2, 133 + i * 9, "#cfe0e3", 7, "center", true);
     }
 
     // Controls box
-    fr(ctx, 30, 168, 260, 26, "#0a1218");
-    fr(ctx, 30, 168, 260, 1, "#2b5e62");
-    fr(ctx, 30, 193, 260, 1, "#2b5e62");
-    txt(ctx, "D-PAD  MOVE      A  PLACE CHARGE", W / 2, 171, "#ffe27a", 9, "center", true);
-    txt(ctx, "3 WINGS  ·  6 POWER-UPS  ·  3 LIVES", W / 2, 182, "#7fe3d4", 7, "center", true);
+    const tc = titleCycleNow();
+    const tt = cycleTuning(tc);
+    fr(ctx, 24, 161, 272, 36, "#0a1218");
+    fr(ctx, 24, 161, 272, 1, "#2b5e62");
+    fr(ctx, 24, 196, 272, 1, "#2b5e62");
+    txt(ctx, "D-PAD MOVE   A PLACE CHARGE   B DETONATE", W / 2, 164, "#ffe27a", 8, "center", true);
+    txt(ctx, "B SNAPS ALL LIVE CHARGES EARLY (TAUGHT IN 2-1)", W / 2, 175, "#7fe3d4", 6, "center", true);
+    if (tc > 1) {
+      txt(
+        ctx,
+        `CYCLE ${tc}: MACHINERY x${fmtMul(tt.enemyHpMul)}  PRESSURE x${fmtMul(tt.pressureMul)}  SCORE x${fmtMul(tt.scoreMul)}`,
+        W / 2,
+        185,
+        "#ffe27a",
+        6,
+        "center",
+        true
+      );
+    } else {
+      txt(ctx, "6 STAGES  ·  2 WORLDS  ·  3 LIVES  ·  6 POWER-UPS", W / 2, 185, "#7fe3d4", 6, "center", true);
+    }
 
-    // Press start prompt (blinking box, text always readable)
+    // Press start prompt or Continue/New Run menu
     const on = Math.floor(t * 2.2) % 2 === 0;
-    fr(ctx, 82, 200, 156, 20, on ? "#ffc247" : "#2a2012");
-    fr(ctx, 82, 200, 156, 2, "#fff2b8");
-    fr(ctx, 82, 218, 156, 2, "#7a4d16");
-    fr(ctx, 82, 200, 2, 20, "#fff2b8");
-    fr(ctx, 236, 200, 2, 20, "#7a4d16");
-    txt(ctx, "PRESS A / START", W / 2, 205, on ? "#241308" : "#ffc247", 11, "center", true);
+    if (s.titleCheckpoint) {
+      const cpCfg = LEVELS[clamp(s.titleCheckpoint.level, 1, LEVEL_COUNT) - 1];
+      const cpCycle = normalizeCycle(s.titleCheckpoint.cycle, 1);
+      const contSel = s.titleChoice === "continue";
+      fr(ctx, 24, 204, 134, 14, contSel ? "#382a12" : "#101820");
+      fr(ctx, 24, 204, 134, 1, contSel ? "#ffe27a" : "#2f4254");
+      fr(ctx, 164, 204, 132, 14, !contSel ? "#382a12" : "#101820");
+      fr(ctx, 164, 204, 132, 1, !contSel ? "#ffe27a" : "#2f4254");
+      const contLabel =
+        cpCycle > 1
+          ? `CONTINUE ${cpCfg.world}-${cpCfg.stage} C${cpCycle}`
+          : `CONTINUE ${cpCfg.world}-${cpCfg.stage} ${cpCfg.stageName.toUpperCase()}`;
+      txt(ctx, contLabel, 91, 208, contSel ? "#ffe27a" : "#7f96aa", 6, "center", true);
+      txt(ctx, "NEW RUN", 230, 208, !contSel ? "#ffe27a" : "#7f96aa", 7, "center", true);
+      txt(ctx, "A / START CONFIRM  |  D-PAD TOGGLE", W / 2, 222, on ? "#ffe27a" : "#ffc247", 7, "center", true);
+    } else {
+      fr(ctx, 82, 203, 156, 20, on ? "#ffc247" : "#2a2012");
+      fr(ctx, 82, 203, 156, 2, "#fff2b8");
+      fr(ctx, 82, 221, 156, 2, "#7a4d16");
+      fr(ctx, 82, 203, 2, 20, "#fff2b8");
+      fr(ctx, 236, 203, 2, 20, "#7a4d16");
+      txt(ctx, "PRESS A / START", W / 2, 208, on ? "#241308" : "#ffc247", 11, "center", true);
+    }
 
-    txt(ctx, "DEMOLITION UNIT SPARKY  ·  THE BRASSWORKS", W / 2, 226, "#5b7f83", 7, "center", true);
+    txt(ctx, "SPARKY  ·  THE BRASSWORKS > THE DEEPFORGE", W / 2, 230, "#5b7f83", 6, "center", true);
   }
 
-  function render(ctx) {
+  function render(ctx, alpha) {
+    void alpha;
     if (!ctx) return;
     ctx.imageSmoothingEnabled = false;
     ctx.globalAlpha = 1;
@@ -2507,12 +3622,24 @@ export function createGame({ seed = 1 } = {}) {
     // subtle side pipes / level glow in the 4px margins
     fr(ctx, 0, 24, 4, H - 24, pal.floorEdge);
     fr(ctx, W - 4, 24, 4, H - 24, pal.floorEdge);
-    if (cfg.id === "furnace" && s.boss && !s.boss.dead) {
-      const g = 0.16 + Math.abs(Math.sin(s.clock * 3)) * 0.12;
+    if (cfg.boss && s.boss && !s.boss.dead) {
+      const g = 0.12 + Math.abs(Math.sin(s.clock * 3)) * 0.1;
       ctx.globalAlpha = g;
-      fr(ctx, 0, 24, W, H - 24, "#ff5a2a");
+      fr(ctx, 0, 24, W, H - 24, pal.furnace);
       ctx.globalAlpha = 1;
     }
+
+    let shakeX = 0;
+    let shakeY = 0;
+    if (s.shakeTimer > 0) {
+      const ratio = clamp(s.shakeTimer / Math.max(0.01, s.shakeDuration), 0, 1);
+      const amp = Math.max(1, Math.round(4 * ratio));
+      shakeX = Math.round(Math.sin(s.clock * 92) * amp);
+      shakeY = Math.round(Math.cos(s.clock * 71) * amp * 0.6);
+    }
+
+    ctx.save();
+    ctx.translate(shakeX, shakeY);
 
     // Floor / walls / objects
     for (let r = 0; r < ROWS; r += 1) {
@@ -2572,7 +3699,7 @@ export function createGame({ seed = 1 } = {}) {
     drawBoss(ctx, pal, cfg);
 
     // Player
-    if (s.mode !== "title" && s.player) drawPlayer(ctx, pal);
+    if (s.player) drawPlayer(ctx, pal);
 
     // Sentry shots
     for (const shot of s.shots) drawShot(ctx, shot);
@@ -2587,14 +3714,26 @@ export function createGame({ seed = 1 } = {}) {
 
     // Floating score pops
     drawFloaters(ctx);
+    ctx.restore();
+
+    // Impact flash wash (keeps playfield visible)
+    if (s.impactFlash > 0) {
+      const a = clamp(s.impactFlash / IMPACT_FLASH_TIME, 0, 1);
+      ctx.globalAlpha = a * 0.22;
+      fr(ctx, 0, 24, W, H - 24, "#fff2d0");
+      ctx.globalAlpha = a * 0.16;
+      fr(ctx, 0, 24, W, H - 24, "#ff5a3d");
+      ctx.globalAlpha = 1;
+    }
 
     // HUD / hints
     drawHud(ctx, pal, cfg);
     drawFooterHint(ctx, pal, cfg);
     drawToast(ctx);
 
-    // Banners and endings
-    drawBanner(ctx, pal, cfg);
+    // Intro banner, transition beats, endings
+    if (s.phase === "intro") drawBanner(ctx, pal, cfg);
+    if (s.beat) drawBeatCard(ctx, pal, cfg);
     drawEnding(ctx, pal);
     drawGameOver(ctx, pal, cfg);
 
@@ -2607,25 +3746,57 @@ export function createGame({ seed = 1 } = {}) {
   // ---------- State ----------
 
   function getLabel() {
-    if (s.mode === "title") return "BRASSWORKS ON LOCKDOWN";
-    if (s.mode === "won") return "BRASSWORKS RESTORED";
+    if (s.mode === "title") {
+      if (s.titleCheckpoint && s.titleChoice === "continue") {
+        const cpCfg = LEVELS[clamp(s.titleCheckpoint.level, 1, LEVEL_COUNT) - 1];
+        const cpC = normalizeCycle(s.titleCheckpoint.cycle, 1);
+        return `CONTINUE ${cpCfg.world}-${cpCfg.stage}${cpC > 1 ? ` C${cpC}` : ""}`;
+      }
+      return "STAGE 1-1/6";
+    }
+    if (s.mode === "won") {
+      return s.cycle > 1 ? `CAMPAIGN COMPLETE CYCLE ${s.cycle}` : "BRASSWORKS & DEEPFORGE FREE";
+    }
     if (s.mode === "over") return "SPARKY SCRAPPED";
+    if (s.phase === "respawn") return `SPARKY DOWN - ${s.lives} ${s.lives === 1 ? "LIFE" : "LIVES"} LEFT`;
+    if (s.phase === "defeat") return "SPARKY SCRAPPED";
     const cfg = currentLevel();
+    let label;
     if (s.boss) {
       const b = s.boss;
-      if (b.dead) return "CORE OFFLINE - EXIT OPEN";
-      if (b.exposed) return `CORE ${b.hp}/${b.maxHp} EXPOSED`;
-      return `CORE ${b.hp}/${b.maxHp} SHIELD ${b.shield}/${b.maxShield}`;
+      const bn = (b.name || "CORE").toUpperCase();
+      if (b.dead) label = `${bn} OFFLINE - EXIT OPEN`;
+      else if (b.exposed) label = `${bn} ${b.hp}/${b.maxHp} EXPOSED`;
+      else label = `${bn} ${b.hp}/${b.maxHp} SHIELD ${b.shield}/${b.maxShield}`;
+    } else if (s.phase === "clear" || s.phase === "complete") {
+      label = `${cfg.stageName.toUpperCase()} CLEAR`;
+    } else {
+      label = `${cfg.short} CRATES ${s.cratesCleared}/${s.cratesTotal} CREW ${s.levelWorkersFreed}/${s.cagesTotal}`;
+      if (s.bots.length > 0) label = `${cfg.short} CRATES ${s.cratesCleared}/${s.cratesTotal} SENTRIES ${s.bots.length}`;
     }
-    return `${cfg.short} CRATES ${s.cratesCleared}/${s.cratesTotal} CREW ${s.levelWorkersFreed}/${s.cagesTotal}`;
+    if (s.cycle > 1) label += ` CYCLE ${s.cycle}`;
+    return label;
   }
 
   function getState() {
+    let displayLevel = s.level;
+    if (s.mode === "title") {
+      displayLevel =
+        s.titleCheckpoint && s.titleChoice === "continue" ? s.titleCheckpoint.level : 1;
+    }
+    displayLevel = clamp(displayLevel, 1, LEVEL_COUNT);
+    const cfg = LEVELS[displayLevel - 1] || LEVELS[0];
+    const displayCycle = s.mode === "title" ? titleCycleNow() : s.cycle;
     return {
       state: s.mode,
       score: Math.floor(s.score),
-      level: s.level,
-      levels: s.levels,
+      level: displayLevel,
+      levels: LEVEL_COUNT,
+      world: cfg.world,
+      stage: cfg.stage,
+      worldName: cfg.worldName,
+      stageName: cfg.stageName,
+      cycle: displayCycle,
       lives: s.lives,
       time: Math.floor(s.time),
       label: getLabel(),
@@ -2633,7 +3804,34 @@ export function createGame({ seed = 1 } = {}) {
     };
   }
 
-  reset(seed);
+  function getCheckpoint() {
+    if (s.mode === "title") {
+      return s.titleCheckpoint ? cloneCheckpoint(s.titleCheckpoint) : null;
+    }
+    if (s.mode === "won") {
+      const first = LEVELS[0];
+      return {
+        v: CHECKPOINT_VERSION,
+        seed: Number.isFinite(Number(s.runSeed)) ? Math.floor(Number(s.runSeed)) >>> 0 : 1,
+        level: 1,
+        world: first.world,
+        stage: first.stage,
+        cycle: nextCycle(s.cycle),
+        score: 0,
+        lives: 3,
+        time: 0,
+        workers: 0,
+        crates: 0,
+        bots: 0,
+        pickups: 0,
+        coins: 0,
+      };
+    }
+    if (!s.stageCheckpoint) return null;
+    return cloneCheckpoint(s.stageCheckpoint);
+  }
+
+  reset(seed, { checkpoint });
   return {
     reset(newSeed = 1, options = {}) {
       reset(newSeed, options);
@@ -2644,11 +3842,14 @@ export function createGame({ seed = 1 } = {}) {
     update(input, dt) {
       update(input, dt);
     },
-    render(ctx) {
-      render(ctx);
+    render(ctx, alpha) {
+      render(ctx, alpha);
     },
     getState() {
       return getState();
+    },
+    getCheckpoint() {
+      return getCheckpoint();
     },
   };
 }

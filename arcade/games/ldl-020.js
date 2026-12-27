@@ -1,9 +1,18 @@
-// LDL-020 Iron Outpost
-// Top-down arena defense. Commander Vega protects generator Kestrel-9
-// from the Rustclaw Legion across three escalating assaults.
+// Iron Outpost — Cmdr. Vega defends generator Kestrel-9 with an armored tank.
+// Wave 3 campaign slice: World 1 RUSTCLAW FRONT (Outer Bunkers, Supply Yard,
+// Core Bastion) and World 2 ASHEN FOUNDRY (Slag Gate, Molten Rails, Slag Throne).
+// Wave 3.1: Cycle progression (1-99) scales enemy HP/pressure and bonuses/score.
+// Controls: D-pad drive, A fire, B Aegis Pulse (World 2 mastery verb).
+// START/Home are handled by the shell.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
+import {
+  cycleTuning,
+  mixCycleSeed,
+  nextCycle,
+  normalizeCycle,
+} from "../engine/progression.js";
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
@@ -20,7 +29,37 @@ const RAPID_FIRE_CD = 0.13;
 const PLAYER_SHELL_SPEED = 230;
 const GEN_MAX_HP = 100;
 const BOSS_MAX_HP = 26;
-const LEVEL_COUNT = 3;
+const LEVEL_COUNT = 6;
+const WORLD1_LAST_INDEX = 2;
+const WORLD2_LAST_INDEX = 5;
+const DEFAULT_INTRO_TIME = 1.8;
+const STAGE_CLEAR_TIME = 2.6;
+const WORLD_CLEAR_TIME = 3.4;
+const CAMPAIGN_CLEAR_TIME = 3.5;
+const CLEAR_SKIP_DELAY = 0.4;
+const CAMPAIGN_SKIP_DELAY = 0.8;
+const LIFE_LOST_TIME = 0.85;
+const DEFEAT_BEAT_TIME = 1.7;
+const SHAKE_TIME = 0.32;
+const AEGIS_COOLDOWN = 4.5;
+const AEGIS_RADIUS = 76;
+const AEGIS_SHELL_RADIUS = 68;
+const AEGIS_STUN = 1.6;
+const AEGIS_DAMAGE = 2;
+
+const WORLD_NAMES = {
+  1: "RUSTCLAW FRONT",
+  2: "ASHEN FOUNDRY",
+};
+
+const WORLD1_CLEAR_TEXT =
+  "OUTPOST HELD! Cmdr. Vega destroys the Rustclaw Colossus and saves generator Kestrel-9. " +
+  "The Legion retreats — but smoke rises from their Ashen Foundry, where a new siege is being forged.";
+
+const ENDING_TEXT =
+  "The Slag Behemoth collapses and the Ashen Foundry falls silent. " +
+  "Kestrel-9 holds through the night, and the Rustclaw Legion loses its last forge. " +
+  "Yet deep beneath the cooled slag, older gears begin to turn again...";
 
 const DIR_VECS = [
   [0, -1],
@@ -55,6 +94,9 @@ const ENEMY_LABEL = {
 
 const LEVELS = [
   {
+    world: 1,
+    stage: 1,
+    worldName: "RUSTCLAW FRONT",
     name: "OUTER BUNKERS",
     intro: "Rustclaw scout tanks probe the bunker line. Hold the approaches and keep Kestrel-9 online.",
     clearLine: "The outer bunker line holds. Kestrel-9 still hums with power.",
@@ -106,6 +148,9 @@ const LEVELS = [
     },
   },
   {
+    world: 1,
+    stage: 2,
+    worldName: "RUSTCLAW FRONT",
     name: "SUPPLY YARD",
     intro: "Artillery and kamikaze tanks strike from the yard. Shell fuel cells to refuel Kestrel-9; watch for mines.",
     clearLine: "Supply yard secured. Fuel lines are stable and the Legion is falling back.",
@@ -161,6 +206,12 @@ const LEVELS = [
     },
   },
   {
+    world: 1,
+    stage: 3,
+    worldName: "RUSTCLAW FRONT",
+    bossName: "RUSTCLAW COLOSSUS",
+    bossHp: BOSS_MAX_HP,
+    bossVariant: "colossus",
     name: "CORE BASTION",
     intro: "The Rustclaw Colossus guards the core. Shoot its glowing weak vent, dodge lasers and mortar fire.",
     clearLine: "The Colossus is scrap. Kestrel-9's core burns steady and the outpost stands.",
@@ -211,6 +262,180 @@ const LEVELS = [
       fuelMid: "#7a2f6a",
       fuelLight: "#ff7ad9",
       accent: "#ff6fd8",
+      danger: "#ff5a4d",
+    },
+  },
+  {
+    world: 2,
+    stage: 1,
+    worldName: "ASHEN FOUNDRY",
+    name: "SLAG GATE",
+    intro: "A safe probe of the foundry gate. Test B AEGIS PULSE: it clears shells, stuns tanks, and sweeps mines. A alone still clears.",
+    verbHint: "NEW: B AEGIS PULSE — CLEAR SHELLS & STUN TANKS",
+    clearLine: "Slag Gate falls. Vega's Aegis Pulse hums steady as the foundry road opens.",
+    total: 7,
+    maxActive: 2,
+    spawnInterval: 1.25,
+    script: ["scout", "scout", "scout", "artillery", "scout", "scout", "scout"],
+    spawnPoints: DEFAULT_SPAWNS,
+    playerSpawn: [7, 8],
+    mines: [],
+    ambientLaser: null,
+    ambientMortar: null,
+    map: [
+      "...............",
+      "..BB.......BB..",
+      "...............",
+      "...B..F.F..B...",
+      "..C..B...B..C..",
+      "...............",
+      "..BB..C.C..BB..",
+      "....B.....B....",
+      "...............",
+      "..BB.......BB..",
+      "......GGG......",
+    ],
+    palette: {
+      bg: "#0d0705",
+      frame: "#6b4a38",
+      floorA: "#261a15",
+      floorB: "#33221b",
+      floorLine: "#1a100c",
+      floorMark: "#4a2f22",
+      brickDark: "#5a2115",
+      brickMid: "#8c3a24",
+      brickLight: "#c96a42",
+      brickTop: "#f09a68",
+      steelDark: "#2b2730",
+      steelMid: "#4a414f",
+      steelLight: "#8e7f96",
+      steelCore: "#65586e",
+      crateDark: "#5a3a0e",
+      crateMid: "#a06a1c",
+      crateLight: "#ffc857",
+      fuelDark: "#3a1508",
+      fuelMid: "#8a3a12",
+      fuelLight: "#ffb347",
+      accent: "#ff9a3d",
+      danger: "#ff5a4d",
+    },
+  },
+  {
+    world: 2,
+    stage: 2,
+    worldName: "ASHEN FOUNDRY",
+    name: "MOLTEN RAILS",
+    intro: "Forgemaster Kraag's armored engine guards the rails. Break the rival while the Legion presses in.",
+    rivalName: "FORGEMASTER KRAAG",
+    rivalHp: 16,
+    clearLine: "Forgemaster Kraag's engine is scrap. The rail line to the throne lies open.",
+    total: 8,
+    maxActive: 3,
+    spawnInterval: 1.5,
+    script: ["rival", "scout", "artillery", "heavy", "kamikaze", "scout", "artillery", "heavy"],
+    spawnPoints: DEFAULT_SPAWNS,
+    playerSpawn: [7, 8],
+    mines: [
+      [4, 5],
+      [10, 5],
+    ],
+    ambientLaser: null,
+    ambientMortar: { first: 6.0, interval: 7.2, damage: 4 },
+    map: [
+      "...............",
+      "...............",
+      "...S.......S...",
+      "..B..C...C..B..",
+      ".....B...B.....",
+      "..C.........C..",
+      "....B.....B....",
+      "..B...F.F...B..",
+      "...............",
+      "..BB.......BB..",
+      "......GGG......",
+    ],
+    palette: {
+      bg: "#0c0810",
+      frame: "#6a4a5e",
+      floorA: "#221620",
+      floorB: "#2d1d2a",
+      floorLine: "#160e16",
+      floorMark: "#4a2c40",
+      brickDark: "#4a1830",
+      brickMid: "#7a2a4a",
+      brickLight: "#b34a70",
+      brickTop: "#e07a9a",
+      steelDark: "#242032",
+      steelMid: "#3e3650",
+      steelLight: "#7e7398",
+      steelCore: "#564c6a",
+      crateDark: "#6a3a10",
+      crateMid: "#b0641a",
+      crateLight: "#ffb65a",
+      fuelDark: "#3a1830",
+      fuelMid: "#7a2a55",
+      fuelLight: "#ff8fd0",
+      accent: "#ff6f9a",
+      danger: "#ff5a4d",
+    },
+  },
+  {
+    world: 2,
+    stage: 3,
+    worldName: "ASHEN FOUNDRY",
+    bossName: "SLAG BEHEMOTH",
+    bossHp: 34,
+    bossVariant: "slag",
+    name: "SLAG THRONE",
+    intro: "The Slag Behemoth rises from the forge throne. Shatter its glowing vents and end the foundry's siege.",
+    clearLine: "The Slag Behemoth collapses. The Ashen Foundry falls silent and its forge-fires cool.",
+    total: 9,
+    maxActive: 4,
+    spawnInterval: 2.2,
+    script: ["boss", "heavy", "artillery", "kamikaze", "scout", "heavy", "artillery", "kamikaze", "scout"],
+    spawnPoints: DEFAULT_SPAWNS,
+    playerSpawn: [7, 8],
+    mines: [
+      [4, 5],
+      [10, 5],
+    ],
+    ambientLaser: { first: 3.2, interval: 4.4 },
+    ambientMortar: { first: 4.0, interval: 5.4, damage: 6 },
+    map: [
+      "...............",
+      ".S..B.....B..S.",
+      "..B.........B..",
+      ".....S...S.....",
+      "..C.B.....B.C..",
+      "...............",
+      "..BB.......BB..",
+      ".....B...B.....",
+      "..C..B...B..C..",
+      "....S.....S....",
+      "......GGG......",
+    ],
+    palette: {
+      bg: "#08060f",
+      frame: "#5c456e",
+      floorA: "#1a1426",
+      floorB: "#241b34",
+      floorLine: "#100c18",
+      floorMark: "#3a2a52",
+      brickDark: "#3a1c4a",
+      brickMid: "#5c2c72",
+      brickLight: "#8f4aa8",
+      brickTop: "#c47ad6",
+      steelDark: "#25203a",
+      steelMid: "#41385e",
+      steelLight: "#8a7cb0",
+      steelCore: "#5e5380",
+      crateDark: "#6e4a14",
+      crateMid: "#b8802a",
+      crateLight: "#ffe27a",
+      fuelDark: "#4a1c3a",
+      fuelMid: "#8a2f6a",
+      fuelLight: "#ff7ad9",
+      accent: "#d08cff",
       danger: "#ff5a4d",
     },
   },
@@ -267,7 +492,7 @@ function wrapLines(str, maxChars) {
   return lines.length ? lines : [""];
 }
 
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   const s = {
     seed,
     rng: createRng(seed),
@@ -283,6 +508,11 @@ export function createGame({ seed = 1 } = {}) {
     phase: "intro",
     phaseTimer: 0,
     clearBonus: 0,
+    clearTimer: 0,
+    clearDuration: 0,
+    clearKind: "stage",
+    clearSkipDelay: CLEAR_SKIP_DELAY,
+    pendingLevel: 1,
     kills: 0,
     defeated: 0,
     spawned: 0,
@@ -302,6 +532,8 @@ export function createGame({ seed = 1 } = {}) {
     lasers: [],
     boss: null,
     bossDefeated: false,
+    rival: null,
+    rivalDefeated: false,
     dropCounter: 0,
     nextId: 1,
     flash: 0,
@@ -312,7 +544,24 @@ export function createGame({ seed = 1 } = {}) {
     x2Timer: 0,
     laserTimer: 0,
     mortarTimer: 0,
+    cycle: 1,
+    tuning: cycleTuning(1),
+    playerBeat: null,
+    shakeTimer: 0,
+    screenFlash: 0,
+    aegisCd: 0,
+    aegisPulse: 0,
+    verbPromptTimer: 0,
+    winCheckpoint: null,
+    stageCheckpoint: null,
+    restoredCheckpoint: null,
+    titleMenuSel: "new",
   };
+
+  function setCycle(value) {
+    s.cycle = normalizeCycle(value);
+    s.tuning = cycleTuning(s.cycle);
+  }
 
   function clearTransient() {
     s.enemies = [];
@@ -324,6 +573,8 @@ export function createGame({ seed = 1 } = {}) {
     s.lasers = [];
     s.boss = null;
     s.bossDefeated = false;
+    s.rival = null;
+    s.rivalDefeated = false;
     s.flash = 0;
     s.flashText = "";
     s.rapidTimer = 0;
@@ -331,6 +582,12 @@ export function createGame({ seed = 1 } = {}) {
     s.shieldTimer = 0;
     s.x2Timer = 0;
     s.genFlash = 0;
+    s.playerBeat = null;
+    s.shakeTimer = 0;
+    s.screenFlash = 0;
+    s.aegisCd = 0;
+    s.aegisPulse = 0;
+    s.verbPromptTimer = 0;
   }
 
   function enterTitle() {
@@ -347,6 +604,11 @@ export function createGame({ seed = 1 } = {}) {
     s.phase = "intro";
     s.phaseTimer = 0;
     s.clearBonus = 0;
+    s.clearTimer = 0;
+    s.clearDuration = 0;
+    s.clearKind = "stage";
+    s.clearSkipDelay = CLEAR_SKIP_DELAY;
+    s.pendingLevel = 1;
     s.kills = 0;
     s.defeated = 0;
     s.spawned = 0;
@@ -358,24 +620,13 @@ export function createGame({ seed = 1 } = {}) {
     s.player = null;
     s.dropCounter = 0;
     s.nextId = 1;
+    s.winCheckpoint = null;
+    s.stageCheckpoint = null;
+    s.restoredCheckpoint = null;
+    s.titleMenuSel = "new";
   }
 
-  function reset(newSeed = 1, options = {}) {
-    s.seed = newSeed;
-    s.rng = createRng(newSeed);
-    if (options && options.skipTitle === true) {
-      beginRun();
-    } else {
-      enterTitle();
-    }
-  }
-
-  function startRun() {
-    s.rng = createRng(s.seed);
-    beginRun();
-  }
-
-  function beginRun() {
+  function resetRunFields() {
     clearTransient();
     s.mode = "playing";
     s.message = "";
@@ -383,7 +634,6 @@ export function createGame({ seed = 1 } = {}) {
     s.lives = 3;
     s.armor = 0;
     s.time = 0;
-    s.levelIndex = 0;
     s.kills = 0;
     s.defeated = 0;
     s.spawned = 0;
@@ -391,12 +641,116 @@ export function createGame({ seed = 1 } = {}) {
     s.spawnPointIdx = 0;
     s.dropCounter = 0;
     s.nextId = 1;
-    loadLevel(0);
+    s.winCheckpoint = null;
+    s.stageCheckpoint = null;
+    s.restoredCheckpoint = null;
+    s.clearBonus = 0;
+    s.clearTimer = 0;
+    s.clearDuration = 0;
+    s.clearKind = "stage";
+    s.clearSkipDelay = CLEAR_SKIP_DELAY;
+    s.pendingLevel = 1;
+  }
+
+  function validateCheckpoint(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.v !== 1) return null;
+    const levelN = Number(raw.level);
+    if (!Number.isInteger(levelN) || levelN < 1 || levelN > LEVEL_COUNT) return null;
+    const def = LEVELS[levelN - 1];
+    if (!def) return null;
+    if (Number(raw.world) !== def.world || Number(raw.stage) !== def.stage) return null;
+    const seedN = Number(raw.seed);
+    if (!Number.isFinite(seedN)) return null;
+    const scoreN = Number(raw.score);
+    if (!Number.isFinite(scoreN) || scoreN < 0) return null;
+    const livesN = Number(raw.lives);
+    if (!Number.isInteger(livesN) || livesN < 1 || livesN > 3) return null;
+    return {
+      v: 1,
+      seed: seedN,
+      level: levelN,
+      world: def.world,
+      stage: def.stage,
+      score: Math.floor(scoreN),
+      lives: livesN,
+      cycle: normalizeCycle(raw.cycle),
+    };
+  }
+
+  function buildNextCycleCheckpoint() {
+    return {
+      v: 1,
+      seed: s.seed,
+      level: 1,
+      world: LEVELS[0].world,
+      stage: LEVELS[0].stage,
+      score: 0,
+      lives: 3,
+      cycle: nextCycle(s.cycle),
+    };
+  }
+
+  function applyCheckpoint(cp) {
+    setCycle(cp.cycle);
+    s.seed = cp.seed;
+    s.rng = createRng(cp.seed);
+    beginRunAt(cp.level - 1, cp.score, cp.lives);
+  }
+
+  function reset(newSeed = 1, options = {}) {
+    const opts = options || {};
+    s.seed = newSeed;
+    s.rng = createRng(newSeed);
+    enterTitle();
+    const cp = validateCheckpoint(opts.checkpoint);
+    s.restoredCheckpoint = cp;
+    setCycle(cp ? cp.cycle : 1);
+    if (cp) {
+      s.titleMenuSel = "continue";
+      s.levelIndex = cp.level - 1;
+      s.levelName = LEVELS[s.levelIndex].name;
+      s.score = cp.score;
+      s.lives = cp.lives;
+    } else {
+      s.titleMenuSel = "new";
+    }
+    if (opts.skipTitle === true) {
+      if (s.restoredCheckpoint) {
+        s.titleMenuSel = "continue";
+        startRun();
+      } else {
+        s.titleMenuSel = "new";
+        startRun();
+      }
+    }
+  }
+
+  function startRun() {
+    if (s.restoredCheckpoint && s.titleMenuSel === "continue") {
+      const cp = s.restoredCheckpoint;
+      applyCheckpoint(cp);
+      return;
+    }
+    s.restoredCheckpoint = null;
+    s.titleMenuSel = "new";
+    setCycle(1);
+    beginRunAt(0, 0, 3);
+  }
+
+  function beginRunAt(levelIdx, startScore, startLives) {
+    resetRunFields();
+    s.score = startScore;
+    s.lives = startLives;
+    loadLevel(levelIdx);
   }
 
   function loadLevel(idx) {
-    const lv = LEVELS[idx];
-    s.levelIndex = idx;
+    const safeIdx = Math.max(0, Math.min(LEVEL_COUNT - 1, idx));
+    const lv = LEVELS[safeIdx];
+    const stageSeed = mixCycleSeed(s.seed, s.cycle);
+    s.rng = createRng(((stageSeed ^ Math.imul(safeIdx + 1, 2654435761)) >>> 0) || 1);
+    s.levelIndex = safeIdx;
     s.levelName = lv.name;
     s.tiles = lv.map.map((row) => row.split(""));
     s.enemies = [];
@@ -407,9 +761,16 @@ export function createGame({ seed = 1 } = {}) {
     s.particles = [];
     s.boss = null;
     s.bossDefeated = false;
+    s.rival = null;
+    s.rivalDefeated = false;
     s.phase = "intro";
-    s.phaseTimer = 1.8;
+    s.phaseTimer = DEFAULT_INTRO_TIME;
     s.clearBonus = 0;
+    s.clearTimer = 0;
+    s.clearDuration = 0;
+    s.clearKind = "stage";
+    s.clearSkipDelay = CLEAR_SKIP_DELAY;
+    s.pendingLevel = safeIdx + 1;
     s.kills = 0;
     s.defeated = 0;
     s.spawned = 0;
@@ -424,8 +785,14 @@ export function createGame({ seed = 1 } = {}) {
     s.pierceTimer = 0;
     s.shieldTimer = 0;
     s.x2Timer = 0;
-    s.laserTimer = lv.ambientLaser ? lv.ambientLaser.first : 0;
-    s.mortarTimer = lv.ambientMortar ? lv.ambientMortar.first : 0;
+    s.playerBeat = null;
+    s.shakeTimer = 0;
+    s.screenFlash = 0;
+    s.aegisCd = 0;
+    s.aegisPulse = 0;
+    s.verbPromptTimer = lv.verbHint ? 11 : 0;
+    s.laserTimer = lv.ambientLaser ? lv.ambientLaser.first / s.tuning.pressureMul : 0;
+    s.mortarTimer = lv.ambientMortar ? lv.ambientMortar.first / s.tuning.pressureMul : 0;
     s.mines = [];
     for (const m of lv.mines || []) {
       const cx = m[0];
@@ -450,6 +817,19 @@ export function createGame({ seed = 1 } = {}) {
       fireCd: 0,
       alive: true,
     };
+    s.message = lv.intro;
+    s.stageCheckpoint = {
+      v: 1,
+      seed: s.seed,
+      level: safeIdx + 1,
+      world: lv.world,
+      stage: lv.stage,
+      score: s.score,
+      lives: s.lives,
+      cycle: s.cycle,
+    };
+    s.winCheckpoint = null;
+    s.restoredCheckpoint = null;
   }
 
   // ---------- Helpers ----------
@@ -465,7 +845,21 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function addScore(base) {
-    return s.x2Timer > 0 ? base * 2 : base;
+    const raw = base * (s.x2Timer > 0 ? 2 : 1) * s.tuning.scoreMul;
+    return Math.round(raw);
+  }
+
+  function isDown(input, bit) {
+    return Boolean(input && typeof input.down === "function" && input.down(bit));
+  }
+
+  function isHit(input, bit) {
+    return Boolean(input && typeof input.hit === "function" && input.hit(bit));
+  }
+
+  function fmtMul(value) {
+    const rounded = Math.round(value * 100) / 100;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0+$/, "");
   }
 
   function burst(x, y, color, count = 8, speed = 70) {
@@ -530,6 +924,7 @@ export function createGame({ seed = 1 } = {}) {
 
   function activeCount() {
     let n = s.boss && s.boss.alive ? 1 : 0;
+    if (s.rival && s.rival.alive) n += 1;
     for (const e of s.enemies) {
       if (e.alive) n++;
     }
@@ -547,34 +942,98 @@ export function createGame({ seed = 1 } = {}) {
 
   // ---------- Damage / state changes ----------
 
-  function overGame(msg) {
-    if (s.mode !== "playing") return;
-    s.mode = "over";
-    s.message = msg;
+  function defeatExplain(kind) {
+    const lv = LEVELS[s.levelIndex];
+    if (kind === "generator") {
+      return lv.world === 2
+        ? "GENERATOR DOWN — Kestrel-9 falls and the Ashen Foundry's siege breaks the outpost."
+        : "GENERATOR DOWN — Kestrel-9 falls to the Rustclaw Legion.";
+    }
+    return lv.world === 2
+      ? "TANK LOST — Cmdr. Vega's tank is wrecked in the Ashen Foundry."
+      : "TANK LOST — Cmdr. Vega's tank is destroyed defending Kestrel-9.";
   }
 
-  function finishRun() {
-    if (s.mode !== "playing") return;
-    const endBonus = s.lives * 100 + s.armor * 50;
-    if (endBonus > 0) s.score += addScore(endBonus);
-    s.mode = "won";
-    s.message =
-      "OUTPOST HELD! Cmdr. Vega destroys the Rustclaw Colossus and saves generator Kestrel-9. The Rustclaw Legion retreats.";
+  function startPlayerBeat(kind, final, cause, callout, explain, x, y) {
+    const dur = final ? DEFEAT_BEAT_TIME : LIFE_LOST_TIME;
+    s.phase = final ? "defeat" : "dying";
+    s.playerBeat = {
+      kind,
+      final,
+      timer: dur,
+      dur,
+      cause: cause || "SHELL HIT",
+      callout: callout || (final ? "OUTPOST LOST" : "TANK HIT"),
+      explain: explain || "",
+      x,
+      y,
+      emberTimer: 0.1,
+    };
+    s.shakeTimer = SHAKE_TIME;
+    s.screenFlash = 0.24;
+    s.message = final ? explain || callout : `${callout} · ${cause}`;
+    if (kind === "tank") {
+      burst(x, y, "#7fd6b4", 14, 85);
+      burst(x, y, "#ff5a4d", 10, 70);
+      burst(x, y, "#ffb347", 8, 60);
+    } else {
+      burst(x, y, "#ffb347", 22, 105);
+      burst(x, y, "#ff5a4d", 16, 85);
+      burst(x, y, "#49c6e5", 10, 65);
+    }
+  }
+
+  function updatePlayerBeat(dt) {
+    const b = s.playerBeat;
+    if (!b) return;
+    b.timer -= dt;
+    b.emberTimer -= dt;
+    if (b.emberTimer <= 0 && b.timer > 0.08) {
+      b.emberTimer = 0.12;
+      const ex = b.x + (s.rng.next() - 0.5) * 30;
+      const ey = b.y + (s.rng.next() - 0.5) * 24;
+      burst(ex, ey, s.rng.chance(0.5) ? "#ffb347" : "#ff5a4d", 4, 55);
+    }
+    if (b.timer > 0) return;
+    b.timer = 0;
+    s.playerBeat = null;
+    if (b.final) {
+      s.mode = "over";
+      s.phase = "over";
+      s.message = b.explain || b.callout || b.cause;
+      return;
+    }
+    s.phase = "combat";
+    const p = s.player;
+    if (p) {
+      p.alive = true;
+      respawnPlayer();
+      burst(p.px, p.py, "#7fd6b4", 10, 60);
+    }
+    s.message = `${s.levelName} — tank rebuilt, hold the line.`;
   }
 
   function damageGenerator(amount) {
     if (s.mode !== "playing" || s.phase !== "combat") return;
     s.genHp = Math.max(0, s.genHp - amount);
     s.genFlash = 0.24;
+    s.shakeTimer = Math.max(s.shakeTimer, 0.14);
     const gx = PLAY_X + 7.5 * TILE;
     const gy = PLAY_Y + 9.8 * TILE;
     burst(gx, gy, "#ff5a4d", 6, 55);
     burst(gx, gy, "#49c6e5", 4, 45);
     setFlash("GENERATOR HIT!", 0.55);
     if (s.genHp <= 0) {
-      burst(gx, gy - 8, "#ffb347", 20, 100);
-      burst(gx, gy - 8, "#ff5a4d", 14, 80);
-      overGame("GENERATOR DOWN — Kestrel-9 falls to the Rustclaw Legion.");
+      s.genHp = 0;
+      startPlayerBeat(
+        "generator",
+        true,
+        "GENERATOR DOWN",
+        "GENERATOR DOWN",
+        defeatExplain("generator"),
+        gx,
+        gy - 8,
+      );
     }
   }
 
@@ -595,9 +1054,9 @@ export function createGame({ seed = 1 } = {}) {
     p.invuln = 2.2;
   }
 
-  function damagePlayer() {
+  function damagePlayer(cause = "SHELL HIT") {
     const p = s.player;
-    if (!p || !p.alive || s.mode !== "playing") return false;
+    if (!p || !p.alive || s.mode !== "playing" || s.phase !== "combat") return false;
     if (p.invuln > 0) return false;
     if (s.shieldTimer > 0) {
       p.invuln = 0.6;
@@ -614,18 +1073,31 @@ export function createGame({ seed = 1 } = {}) {
       return true;
     }
     s.lives -= 1;
-    p.invuln = 2.0;
-    burst(p.px, p.py, "#7fd6b4", 10, 70);
-    burst(p.px, p.py, "#ff5a4d", 8, 60);
-    setFlash("TANK HIT!", 1.0);
+    const causeLabel = String(cause || "SHELL HIT").toUpperCase();
     if (s.lives <= 0) {
       s.lives = 0;
       p.alive = false;
-      burst(p.px, p.py, "#ffb347", 18, 95);
-      overGame("TANK LOST — Cmdr. Vega's tank is destroyed defending Kestrel-9.");
+      startPlayerBeat(
+        "tank",
+        true,
+        causeLabel,
+        "TANK LOST",
+        defeatExplain("tank"),
+        p.px,
+        p.py,
+      );
       return true;
     }
-    respawnPlayer();
+    p.alive = false;
+    startPlayerBeat(
+      "tank",
+      false,
+      causeLabel,
+      `TANK HIT — ${s.lives} ${s.lives === 1 ? "LIFE" : "LIVES"} LEFT`,
+      "",
+      p.px,
+      p.py,
+    );
     return true;
   }
 
@@ -680,32 +1152,33 @@ export function createGame({ seed = 1 } = {}) {
     const px = pl ? pl.px : p.x;
     const py = pl ? pl.py : p.y;
     let msg = meta.label;
+    const bonusDur = s.tuning.bonusMul;
     if (p.kind === "armor") {
       s.armor = Math.min(3, s.armor + 1);
       msg = `ARMOR PLATE +1 (${s.armor}/3)`;
     } else if (p.kind === "rapid") {
-      s.rapidTimer = Math.min(20, s.rapidTimer + 10);
+      s.rapidTimer = Math.min(30, s.rapidTimer + 10 * bonusDur);
       msg = "RAPID FIRE ONLINE";
     } else if (p.kind === "pierce") {
-      s.pierceTimer = Math.min(20, s.pierceTimer + 10);
+      s.pierceTimer = Math.min(30, s.pierceTimer + 10 * bonusDur);
       msg = "PIERCING SHELL LOADED";
     } else if (p.kind === "repair") {
       const healed = Math.min(GEN_MAX_HP - s.genHp, 25);
       s.genHp += healed;
       msg = healed > 0 ? `REPAIR KIT +${healed} GEN` : "REPAIR KIT +200";
-      if (healed === 0) s.score += addScore(200);
+      if (healed === 0) s.score += addScore(Math.round(200 * bonusDur));
       if (healed > 0) {
         const g = genCenter();
         burst(g.x, g.y - 8, "#6df08a", 9, 55);
       }
     } else if (p.kind === "shield") {
-      s.shieldTimer = Math.min(16, s.shieldTimer + 8);
+      s.shieldTimer = Math.min(24, s.shieldTimer + 8 * bonusDur);
       msg = "SHIELD ONLINE";
     } else if (p.kind === "x2") {
-      s.x2Timer = Math.min(20, s.x2Timer + 10);
+      s.x2Timer = Math.min(30, s.x2Timer + 10 * bonusDur);
       msg = "SCORE x2 ACTIVE";
     }
-    s.score += addScore(50);
+    s.score += addScore(Math.round(50 * bonusDur));
     burst(px, py, meta.color, 9, 60);
     setFlash(msg, 0.9);
   }
@@ -714,8 +1187,9 @@ export function createGame({ seed = 1 } = {}) {
     s.dropCounter += 1;
     const chanceByKind =
       e.kind === "heavy" ? 0.62 : e.kind === "artillery" ? 0.5 : e.kind === "kamikaze" ? 0.32 : 0.28;
-    const chance = chanceByKind + s.levelIndex * 0.05;
-    if (s.dropCounter % 3 === 0 || s.rng.chance(chance)) {
+    const chance = Math.min(0.95, (chanceByKind + s.levelIndex * 0.04) * s.tuning.bonusMul);
+    const every = Math.max(2, Math.round(3 / Math.min(3, s.tuning.bonusMul)));
+    if (s.dropCounter % every === 0 || s.rng.chance(chance)) {
       dropPickup(e.px, e.py);
     }
   }
@@ -748,14 +1222,14 @@ export function createGame({ seed = 1 } = {}) {
     setFlash("KAMIKAZE BLAST!", 0.75);
     if (nearGenerator(e.px, e.py, 8)) {
       damageGenerator(10);
-      if (s.mode !== "playing") return;
+      if (s.phase !== "combat") return;
     }
     const p = s.player;
     if (p && p.alive) {
       const dx = p.px - e.px;
       const dy = p.py - e.py;
       if (dx * dx + dy * dy < 24 * 24) {
-        damagePlayer();
+        damagePlayer("KAMIKAZE BLAST");
       }
     }
     s.spawnTimer = Math.max(s.spawnTimer, 0.45);
@@ -791,14 +1265,38 @@ export function createGame({ seed = 1 } = {}) {
     burst(b.x, b.y, "#ffb347", 28, 120);
     burst(b.x, b.y, "#ff5a4d", 22, 100);
     burst(b.x, b.y, "#fff3c4", 12, 70);
-    setFlash(`RUSTCLAW COLOSSUS DESTROYED +${gained}`, 1.4);
+    setFlash(`${b.name || "RUSTCLAW COLOSSUS"} DESTROYED +${gained}`, 1.4);
     dropPickup(b.x, b.y - 6, "repair");
     dropPickup(b.x - 16, b.y, "x2");
     dropPickup(b.x + 16, b.y, "shield");
+    if (b.variant === "slag") {
+      s.armor = Math.min(3, s.armor + 1);
+      dropPickup(b.x, b.y + 12, "pierce");
+      dropPickup(b.x - 16, b.y - 10, "rapid");
+    }
     for (const sh of s.shells) {
       if (sh.owner !== "player") sh.dead = true;
     }
     s.spawnTimer = Math.max(s.spawnTimer, 0.8);
+  }
+
+  function killRival() {
+    const r = s.rival;
+    if (!r || !r.alive) return;
+    r.alive = false;
+    s.rivalDefeated = true;
+    s.defeated += 1;
+    s.kills += 1;
+    const gained = addScore(900);
+    s.score += gained;
+    burst(r.x, r.y, "#ffb347", 24, 115);
+    burst(r.x, r.y, "#ff5a4d", 18, 95);
+    burst(r.x, r.y, "#fff3c4", 10, 65);
+    setFlash(`${r.name} DESTROYED +${gained}`, 1.4);
+    dropPickup(r.x, r.y + 8, "repair");
+    dropPickup(r.x - 14, r.y, "shield");
+    dropPickup(r.x + 14, r.y, "x2");
+    s.spawnTimer = Math.max(s.spawnTimer, 0.7);
   }
 
   // ---------- Hazards ----------
@@ -820,8 +1318,8 @@ export function createGame({ seed = 1 } = {}) {
       const dy = p.py - st.y;
       const r = st.radius + 3;
       if (dx * dx + dy * dy < r * r) {
-        damagePlayer();
-        if (s.mode !== "playing") return;
+        damagePlayer("MORTAR BLAST");
+        if (s.phase !== "combat") return;
       }
     }
     if (nearGenerator(st.x, st.y, 4)) {
@@ -865,13 +1363,20 @@ export function createGame({ seed = 1 } = {}) {
         if (s.boss.hp <= 0) killBoss();
       }
     }
+    if (s.rival && s.rival.alive) {
+      const dx = s.rival.x - m.x;
+      const dy = s.rival.y - m.y;
+      if (dx * dx + dy * dy < 32 * 32) {
+        hurtRival(1);
+      }
+    }
     const p = s.player;
     if (p && p.alive) {
       const dx = p.px - m.x;
       const dy = p.py - m.y;
       if (dx * dx + dy * dy < 19 * 19) {
-        damagePlayer();
-        if (s.mode !== "playing") return;
+        damagePlayer("MINE BLAST");
+        if (s.phase !== "combat") return;
       }
     }
     if (nearGenerator(m.x, m.y, 8)) {
@@ -892,8 +1397,11 @@ export function createGame({ seed = 1 } = {}) {
       if ((e.cx === cx && e.cy === cy) || (e.prog < 1 && e.tx === cx && e.ty === cy)) return false;
     }
     const c = cellCenter(cx, cy);
-    const hp = kind === "heavy" ? 2 : kind === "artillery" ? 2 : 1;
+    const baseHp = kind === "heavy" ? 2 : kind === "artillery" ? 2 : 1;
+    const hp = Math.max(1, Math.ceil(baseHp * s.tuning.enemyHpMul));
     const speed = kind === "kamikaze" ? 0.12 : kind === "heavy" ? 0.23 : kind === "artillery" ? 0.25 : 0.16;
+    const baseFireCd =
+      kind === "artillery" ? 1.2 + s.rng.next() * 0.5 : kind === "kamikaze" ? 99 : 0.9 + s.rng.next() * 0.7;
     s.enemies.push({
       id: s.nextId++,
       kind,
@@ -908,37 +1416,70 @@ export function createGame({ seed = 1 } = {}) {
       hp,
       maxHp: hp,
       speed,
-      fireCd: kind === "artillery" ? 1.2 + s.rng.next() * 0.5 : kind === "kamikaze" ? 99 : 0.9 + s.rng.next() * 0.7,
+      fireCd: kind === "kamikaze" ? 99 : baseFireCd / s.tuning.pressureMul,
       thinkCd: 0.18 + s.rng.next() * 0.18,
       alive: true,
       flash: 0,
       shieldFlash: 0,
+      stunTimer: 0,
     });
     burst(c.x, c.y, "#ff8a3d", 4, 40);
     return true;
   }
 
   function spawnBoss() {
+    const lv = LEVELS[s.levelIndex];
+    const baseHp = lv.bossHp || BOSS_MAX_HP;
+    const hp = Math.max(1, Math.ceil(baseHp * s.tuning.enemyHpMul));
     const b = {
       alive: true,
-      hp: BOSS_MAX_HP,
-      maxHp: BOSS_MAX_HP,
+      name: lv.bossName || "RUSTCLAW COLOSSUS",
+      variant: lv.bossVariant || "colossus",
+      hp,
+      maxHp: hp,
       x: PLAY_X + PLAY_W / 2,
       y: PLAY_Y + 44,
       baseY: PLAY_Y + 44,
       vx: 36,
       weakSlot: 0,
       weakTimer: 2.2,
-      cannonCd: 1.6,
-      mortarCd: 3.2,
+      cannonCd: 1.6 / s.tuning.pressureMul,
+      mortarCd: 3.2 / s.tuning.pressureMul,
       flash: 0,
       pulse: 0,
       phase2: false,
     };
     s.boss = b;
-    s.spawnTimer = LEVELS[s.levelIndex].spawnInterval;
-    setFlash("RUSTCLAW COLOSSUS!", 1.3);
+    s.spawnTimer = lv.spawnInterval / s.tuning.pressureMul;
+    setFlash(`${b.name}!`, 1.3);
     burst(b.x, b.y, "#ff8a3d", 16, 90);
+  }
+
+  function spawnRival() {
+    const lv = LEVELS[s.levelIndex];
+    const baseHp = lv.rivalHp || 16;
+    const hp = Math.max(1, Math.ceil(baseHp * s.tuning.enemyHpMul));
+    const r = {
+      alive: true,
+      name: lv.rivalName || "FORGEMASTER KRAAG",
+      hp,
+      maxHp: hp,
+      x: PLAY_X + PLAY_W / 2,
+      y: PLAY_Y + 30,
+      baseY: PLAY_Y + 30,
+      vx: 46,
+      dir: 3,
+      fireCd: 1.5 / s.tuning.pressureMul,
+      mortarCd: 4.0 / s.tuning.pressureMul,
+      stunTimer: 0,
+      flash: 0,
+      pulse: 0,
+      phase2: false,
+    };
+    s.rival = r;
+    s.spawnTimer = lv.spawnInterval / s.tuning.pressureMul;
+    setFlash(`${r.name}!`, 1.3);
+    burst(r.x, r.y, "#ff6f9a", 16, 90);
   }
 
   function spawnNext() {
@@ -947,6 +1488,13 @@ export function createGame({ seed = 1 } = {}) {
     const kind = lv.script[s.scriptIdx];
     if (kind === "boss") {
       if (!s.boss && !s.bossDefeated) spawnBoss();
+      s.scriptIdx += 1;
+      s.spawned += 1;
+      s.spawnPointIdx += 1;
+      return true;
+    }
+    if (kind === "rival") {
+      if (!s.rival && !s.rivalDefeated) spawnRival();
       s.scriptIdx += 1;
       s.spawned += 1;
       s.spawnPointIdx += 1;
@@ -1141,7 +1689,7 @@ export function createGame({ seed = 1 } = {}) {
       e.dir = 1;
       if (e.fireCd <= 0) {
         fireEnemyShell(e, 1);
-        e.fireCd = (e.kind === "heavy" ? 1.7 : 1.25) + s.rng.next() * 0.5;
+        e.fireCd = ((e.kind === "heavy" ? 1.7 : 1.25) + s.rng.next() * 0.5) / s.tuning.pressureMul;
       }
       e.thinkCd = 0.16;
       return;
@@ -1154,7 +1702,7 @@ export function createGame({ seed = 1 } = {}) {
         if ((dx === 0 || dy === 0) && Math.abs(dx) + Math.abs(dy) <= 8 && s.rng.chance(0.35)) {
           e.dir = dx === 0 ? (dy > 0 ? 1 : 0) : dx > 0 ? 3 : 2;
           fireEnemyShell(e, e.dir);
-          e.fireCd = (e.kind === "heavy" ? 2.0 : 1.5) + s.rng.next() * 0.6;
+          e.fireCd = ((e.kind === "heavy" ? 2.0 : 1.5) + s.rng.next() * 0.6) / s.tuning.pressureMul;
           e.thinkCd = 0.24;
           return;
         }
@@ -1162,7 +1710,7 @@ export function createGame({ seed = 1 } = {}) {
       if (e.cx >= 6 && e.cx <= 8 && e.cy >= 3 && e.cy < 9 && s.rng.chance(0.45)) {
         e.dir = 1;
         fireEnemyShell(e, 1);
-        e.fireCd = (e.kind === "heavy" ? 1.9 : 1.25) + s.rng.next() * 0.5;
+        e.fireCd = ((e.kind === "heavy" ? 1.9 : 1.25) + s.rng.next() * 0.5) / s.tuning.pressureMul;
         e.thinkCd = 0.22;
         return;
       }
@@ -1179,7 +1727,7 @@ export function createGame({ seed = 1 } = {}) {
         if (isDestructible(tileAt(e.cx + dx, e.cy + dy))) {
           e.dir = dirFromVec(dx, dy);
           fireEnemyShell(e, e.dir);
-          e.fireCd = (e.kind === "heavy" ? 1.8 : 1.1) + s.rng.next() * 0.4;
+          e.fireCd = ((e.kind === "heavy" ? 1.8 : 1.1) + s.rng.next() * 0.4) / s.tuning.pressureMul;
           e.thinkCd = 0.22;
           return;
         }
@@ -1205,7 +1753,7 @@ export function createGame({ seed = 1 } = {}) {
         }
         spawnMortar(tx, ty, 6, 1.15, 17);
         burst(e.px, e.py - 8, "#ffcf5a", 4, 35);
-        e.fireCd = 2.1 + s.rng.next() * 0.7;
+        e.fireCd = (2.1 + s.rng.next() * 0.7) / s.tuning.pressureMul;
         e.thinkCd = 0.28;
         return;
       }
@@ -1214,7 +1762,7 @@ export function createGame({ seed = 1 } = {}) {
       if (p && p.alive && Math.abs(p.cx - e.cx) <= 1) dir = p.cy > e.cy ? 1 : 0;
       e.dir = dir;
       fireEnemyShell(e, dir, { speed: 98, dmg: 9, heavy: false });
-      e.fireCd = 1.9 + s.rng.next() * 0.6;
+      e.fireCd = (1.9 + s.rng.next() * 0.6) / s.tuning.pressureMul;
       e.thinkCd = 0.25;
       return;
     }
@@ -1235,7 +1783,7 @@ export function createGame({ seed = 1 } = {}) {
         if (isDestructible(tileAt(e.cx + dx, e.cy + dy))) {
           e.dir = dirFromVec(dx, dy);
           fireEnemyShell(e, e.dir, { speed: 98, dmg: 9, heavy: false });
-          e.fireCd = 1.7 + s.rng.next() * 0.4;
+          e.fireCd = (1.7 + s.rng.next() * 0.4) / s.tuning.pressureMul;
           e.thinkCd = 0.22;
           return;
         }
@@ -1286,6 +1834,10 @@ export function createGame({ seed = 1 } = {}) {
       e.fireCd -= dt;
       if (e.flash > 0) e.flash = Math.max(0, e.flash - dt);
       if (e.shieldFlash > 0) e.shieldFlash = Math.max(0, e.shieldFlash - dt);
+      if (e.stunTimer > 0) {
+        e.stunTimer = Math.max(0, e.stunTimer - dt);
+        continue;
+      }
 
       if (e.prog < 1) {
         e.prog += dt / e.speed;
@@ -1313,20 +1865,20 @@ export function createGame({ seed = 1 } = {}) {
 
       if (!e.alive) continue;
 
-      if (e.kind === "kamikaze" && s.mode === "playing") {
+      if (e.kind === "kamikaze" && s.phase === "combat") {
         const p = s.player;
         if (p && p.alive) {
           const dx = p.px - e.px;
           const dy = p.py - e.py;
           if (dx * dx + dy * dy < 15 * 15) {
             explodeKamikaze(e);
-            if (s.mode !== "playing") return;
+            if (s.phase !== "combat") return;
             continue;
           }
         }
         if (e.py >= PLAY_Y + 9 * TILE - 4 && e.px > PLAY_X + 6 * TILE - 8 && e.px < PLAY_X + 9 * TILE + 8) {
           explodeKamikaze(e);
-          if (s.mode !== "playing") return;
+          if (s.phase !== "combat") return;
           continue;
         }
       }
@@ -1362,7 +1914,7 @@ export function createGame({ seed = 1 } = {}) {
     if (!b.phase2 && b.hp <= b.maxHp * 0.5) {
       b.phase2 = true;
       b.vx = b.vx > 0 ? 48 : -48;
-      setFlash("COLOSSUS ENRAGED!", 1.1);
+      setFlash(`${b.name || "COLOSSUS"} ENRAGED!`, 1.1);
       burst(b.x, b.y, "#ff5a4d", 16, 95);
     }
 
@@ -1380,7 +1932,7 @@ export function createGame({ seed = 1 } = {}) {
           84
         );
       }
-      b.cannonCd = b.phase2 ? 1.75 : 2.15;
+      b.cannonCd = (b.phase2 ? 1.75 : 2.15) / s.tuning.pressureMul;
     }
 
     b.mortarCd -= dt;
@@ -1403,7 +1955,78 @@ export function createGame({ seed = 1 } = {}) {
           );
         }
       }
-      b.mortarCd = b.phase2 ? 4.0 : 5.0;
+      b.mortarCd = (b.phase2 ? 4.0 : 5.0) / s.tuning.pressureMul;
+    }
+  }
+
+  function hurtRival(dmg) {
+    const r = s.rival;
+    if (!r || !r.alive) return;
+    r.hp -= dmg;
+    r.flash = 0.16;
+    if (r.hp <= 0) {
+      killRival();
+    } else {
+      burst(r.x, r.y, "#ffcf5a", 4, 45);
+    }
+  }
+
+  function updateRival(dt) {
+    const r = s.rival;
+    if (!r || !r.alive) return;
+    if (r.flash > 0) r.flash = Math.max(0, r.flash - dt);
+    if (r.stunTimer > 0) {
+      r.stunTimer = Math.max(0, r.stunTimer - dt);
+      return;
+    }
+    r.pulse += dt;
+    const speed = (r.phase2 ? 66 : 48) * Math.min(1.5, s.tuning.pressureMul);
+    r.x += Math.sign(r.vx || 1) * speed * dt;
+    const minX = PLAY_X + 34;
+    const maxX = PLAY_X + PLAY_W - 34;
+    if (r.x < minX) {
+      r.x = minX;
+      r.vx = Math.abs(r.vx || 1);
+    } else if (r.x > maxX) {
+      r.x = maxX;
+      r.vx = -Math.abs(r.vx || 1);
+    }
+    r.y = r.baseY + Math.sin(r.pulse * 2.0) * 5;
+
+    if (!r.phase2 && r.hp <= r.maxHp * 0.5) {
+      r.phase2 = true;
+      setFlash(`${r.name} ENRAGED!`, 1.0);
+      burst(r.x, r.y, "#ff5a4d", 14, 90);
+    }
+
+    r.fireCd -= dt;
+    if (r.fireCd <= 0) {
+      const p = s.player;
+      const g = genCenter();
+      const target =
+        p && p.alive && s.rng.chance(0.6) ? { x: p.px, y: p.py } : { x: g.x, y: g.y };
+      fireBossShell(r, target, r.phase2 ? 104 : 92);
+      if (r.phase2) {
+        fireBossShell(
+          r,
+          { x: target.x + (s.rng.chance(0.5) ? -20 : 20), y: target.y },
+          96,
+        );
+      }
+      r.fireCd = (r.phase2 ? 1.15 : 1.55) / s.tuning.pressureMul;
+    }
+
+    r.mortarCd -= dt;
+    if (r.mortarCd <= 0) {
+      const g = genCenter();
+      const p = s.player;
+      const hitGen = s.rng.chance(0.5) || !p || !p.alive;
+      if (hitGen) {
+        spawnMortar(g.x + s.rng.int(-16, 16), g.y + s.rng.int(-3, 3), 5, 1.1, 16);
+      } else {
+        spawnMortar(p.px + s.rng.int(-12, 12), p.py + s.rng.int(-12, 12), 5, 1.15, 16);
+      }
+      r.mortarCd = (r.phase2 ? 3.4 : 4.6) / s.tuning.pressureMul;
     }
   }
 
@@ -1422,7 +2045,7 @@ export function createGame({ seed = 1 } = {}) {
         const dy = p.py - m.y;
         if (dx * dx + dy * dy < 14 * 14) {
           explodeMine(m, false);
-          if (s.mode !== "playing") return;
+          if (s.phase !== "combat") return;
         }
       }
     }
@@ -1434,7 +2057,7 @@ export function createGame({ seed = 1 } = {}) {
       if (st.timer <= 0 && !st.dead) {
         st.dead = true;
         explodeStrike(st);
-        if (s.mode !== "playing") return;
+        if (s.phase !== "combat") return;
       }
     }
     s.strikes = s.strikes.filter((st) => !st.dead);
@@ -1453,15 +2076,15 @@ export function createGame({ seed = 1 } = {}) {
             const by = PLAY_Y + l.idx * TILE + TILE / 2;
             if (Math.abs(p.py - by) <= 9) {
               burst(p.px, p.py, "#ff5fd2", 6, 55);
-              damagePlayer();
-              if (s.mode !== "playing") return;
+              damagePlayer("LASER BURN");
+              if (s.phase !== "combat") return;
             }
           } else {
             const bx = PLAY_X + l.idx * TILE + TILE / 2;
             if (Math.abs(p.px - bx) <= 9 && p.py < PLAY_Y + 10 * TILE) {
               burst(p.px, p.py, "#ff5fd2", 6, 55);
-              damagePlayer();
-              if (s.mode !== "playing") return;
+              damagePlayer("LASER BURN");
+              if (s.phase !== "combat") return;
             }
           }
         }
@@ -1470,17 +2093,18 @@ export function createGame({ seed = 1 } = {}) {
     }
     s.lasers = s.lasers.filter((l) => !l.dead);
 
-    // Ambient laser grid (Core Bastion).
+    // Ambient laser grid (Core Bastion / Slag Throne).
     if (lv.ambientLaser) {
       s.laserTimer -= dt;
       if (s.laserTimer <= 0) {
         spawnLaser();
         const fast = s.boss && s.boss.alive && s.boss.phase2;
-        s.laserTimer = lv.ambientLaser.interval * (fast ? 0.7 : 1) + s.rng.next() * 0.4;
+        s.laserTimer =
+          (lv.ambientLaser.interval * (fast ? 0.7 : 1) + s.rng.next() * 0.4) / s.tuning.pressureMul;
       }
     }
 
-    // Ambient mortar barrage (Core Bastion).
+    // Ambient mortar barrage.
     if (lv.ambientMortar) {
       s.mortarTimer -= dt;
       if (s.mortarTimer <= 0) {
@@ -1492,7 +2116,7 @@ export function createGame({ seed = 1 } = {}) {
         } else {
           spawnMortar(p.px + s.rng.int(-14, 14), p.py + s.rng.int(-14, 14), lv.ambientMortar.damage, 1.25, 17);
         }
-        s.mortarTimer = lv.ambientMortar.interval + s.rng.next() * 0.8;
+        s.mortarTimer = (lv.ambientMortar.interval + s.rng.next() * 0.8) / s.tuning.pressureMul;
       }
     }
   }
@@ -1550,7 +2174,7 @@ export function createGame({ seed = 1 } = {}) {
         sh.dead = true;
         if (sh.owner === "enemy") {
           damageGenerator(sh.dmg || 8);
-          if (s.mode !== "playing") return;
+          if (s.phase !== "combat") return;
         } else {
           burst(sh.x, sh.y, "#cfe0ef", 3, 35);
         }
@@ -1565,7 +2189,7 @@ export function createGame({ seed = 1 } = {}) {
             if (sh.pierce > 0) sh.pierce -= 1;
             else sh.dead = true;
             explodeMine(m, true);
-            if (s.mode !== "playing") return;
+            if (s.phase !== "combat") return;
             if (sh.dead) continue outer;
             break;
           }
@@ -1609,7 +2233,27 @@ export function createGame({ seed = 1 } = {}) {
           } else {
             sh.dead = true;
           }
-          if (s.mode !== "playing") return;
+          if (s.phase !== "combat") return;
+          if (sh.dead) continue;
+        }
+      }
+
+      // Rival collision.
+      if (sh.owner === "player" && s.rival && s.rival.alive) {
+        const r = s.rival;
+        if (
+          !sh.hits.includes("rival") &&
+          Math.abs(sh.x - r.x) < 24 &&
+          Math.abs(sh.y - r.y) < 16
+        ) {
+          sh.hits.push("rival");
+          hurtRival(1);
+          burst(sh.x, sh.y, "#ffcf5a", 4, 45);
+          if (sh.pierce > 0 && s.rival && s.rival.alive) {
+            sh.pierce -= 1;
+          } else {
+            sh.dead = true;
+          }
           if (sh.dead) continue;
         }
       }
@@ -1644,8 +2288,8 @@ export function createGame({ seed = 1 } = {}) {
         const p = s.player;
         if (p && p.alive && Math.abs(p.px - sh.x) < 9 && Math.abs(p.py - sh.y) < 9) {
           sh.dead = true;
-          damagePlayer();
-          if (s.mode !== "playing") return;
+          damagePlayer("SHELL HIT");
+          if (s.phase !== "combat") return;
           continue;
         }
       }
@@ -1670,23 +2314,172 @@ export function createGame({ seed = 1 } = {}) {
     const lv = LEVELS[s.levelIndex];
     if (s.scriptIdx < lv.script.length) return;
     if (activeCount() > 0) return;
-    s.phase = "clear";
-    s.phaseTimer = 2.4;
+    if (s.levelIndex >= WORLD2_LAST_INDEX) {
+      startCampaignClear();
+    } else if (s.levelIndex === WORLD1_LAST_INDEX) {
+      startWorldClear();
+    } else {
+      startStageClear();
+    }
+  }
+
+  function stageClearBonus(base) {
+    return addScore(Math.round(base * s.tuning.bonusMul));
+  }
+
+  function startStageClear() {
+    const lv = LEVELS[s.levelIndex];
     const hpBonus = Math.floor(s.genHp) * 3;
-    const bonus = addScore(250 + s.levelIndex * 150 + hpBonus);
+    const bonus = stageClearBonus(250 + s.levelIndex * 150 + hpBonus);
     s.clearBonus = bonus;
     s.score += bonus;
+    s.clearKind = "stage";
+    s.phase = "clear";
+    s.clearDuration = STAGE_CLEAR_TIME;
+    s.clearTimer = STAGE_CLEAR_TIME;
+    s.clearSkipDelay = CLEAR_SKIP_DELAY;
+    s.pendingLevel = s.levelIndex + 1;
+    s.message = lv.clearLine;
     const g = genCenter();
     burst(g.x, g.y - 8, "#69f0ae", 14, 75);
     burst(g.x, g.y - 8, "#49c6e5", 10, 60);
   }
 
-  function advanceAfterClear() {
-    if (s.levelIndex + 1 < LEVEL_COUNT) {
-      loadLevel(s.levelIndex + 1);
+  function startWorldClear() {
+    const hpBonus = Math.floor(s.genHp) * 3;
+    const bonus = stageClearBonus(500 + hpBonus * 2);
+    s.clearBonus = bonus;
+    s.score += bonus;
+    s.clearKind = "world";
+    s.phase = "worldclear";
+    s.clearDuration = WORLD_CLEAR_TIME;
+    s.clearTimer = WORLD_CLEAR_TIME;
+    s.clearSkipDelay = CLEAR_SKIP_DELAY;
+    s.pendingLevel = WORLD1_LAST_INDEX + 1;
+    s.message = WORLD1_CLEAR_TEXT;
+    s.enemies = [];
+    s.shells = [];
+    s.strikes = [];
+    s.lasers = [];
+    s.boss = null;
+    s.rival = null;
+    const g = genCenter();
+    burst(g.x, g.y - 8, "#69f0ae", 18, 85);
+    burst(g.x, g.y - 8, "#ffe27a", 12, 70);
+  }
+
+  function startCampaignClear() {
+    const hpBonus = Math.floor(s.genHp) * 3;
+    const bonus = stageClearBonus(1000 + hpBonus * 4 + s.lives * 100 + s.armor * 50);
+    s.clearBonus = bonus;
+    s.score += bonus;
+    s.armor = Math.min(3, s.armor + 1);
+    s.clearKind = "campaign";
+    s.phase = "campaignclear";
+    s.clearDuration = CAMPAIGN_CLEAR_TIME;
+    s.clearTimer = CAMPAIGN_CLEAR_TIME;
+    s.clearSkipDelay = CAMPAIGN_SKIP_DELAY;
+    s.pendingLevel = -1;
+    s.message = ENDING_TEXT;
+    s.winCheckpoint = buildNextCycleCheckpoint();
+    s.enemies = [];
+    s.shells = [];
+    s.strikes = [];
+    s.lasers = [];
+    s.mines = [];
+    s.boss = null;
+    s.rival = null;
+    const g = genCenter();
+    burst(g.x, g.y - 8, "#ffe27a", 22, 100);
+    burst(g.x, g.y - 8, "#d08cff", 14, 80);
+    burst(g.x, g.y - 8, "#69f0ae", 10, 65);
+  }
+
+  function finishCampaignWin() {
+    if (s.mode !== "playing") return;
+    if (!s.winCheckpoint) s.winCheckpoint = buildNextCycleCheckpoint();
+    s.stageCheckpoint = null;
+    s.playerBeat = null;
+    s.mode = "won";
+    s.phase = "won";
+    s.message = ENDING_TEXT;
+  }
+
+  function updateClearPhase(input, dt) {
+    const elapsed = s.clearDuration - s.clearTimer;
+    s.clearTimer = Math.max(0, s.clearTimer - dt);
+    const skip =
+      elapsed >= s.clearSkipDelay && (isHit(input, BUTTON_BITS.A) || isHit(input, BUTTON_BITS.B));
+    if (s.clearTimer > 0 && !skip) return;
+    s.clearTimer = 0;
+    if (s.clearKind === "campaign") {
+      finishCampaignWin();
     } else {
-      finishRun();
+      loadLevel(s.pendingLevel);
     }
+  }
+
+  function applyAegisPulse() {
+    const p = s.player;
+    if (!p || !p.alive) return false;
+    s.aegisCd = AEGIS_COOLDOWN;
+    s.aegisPulse = 0.36;
+    const cx = p.px;
+    const cy = p.py;
+    let cleared = 0;
+    for (const sh of s.shells) {
+      if (sh.dead || sh.owner === "player") continue;
+      const dx = sh.x - cx;
+      const dy = sh.y - cy;
+      if (dx * dx + dy * dy <= AEGIS_SHELL_RADIUS * AEGIS_SHELL_RADIUS) {
+        sh.dead = true;
+        cleared += 1;
+        burst(sh.x, sh.y, "#8ff2ff", 5, 50);
+      }
+    }
+    for (const m of s.mines) {
+      if (m.dead) continue;
+      const dx = m.x - cx;
+      const dy = m.y - cy;
+      if (dx * dx + dy * dy <= AEGIS_RADIUS * AEGIS_RADIUS) {
+        m.dead = true;
+        burst(m.x, m.y, "#8ff2ff", 8, 65);
+        s.score += addScore(25);
+      }
+    }
+    for (const e of s.enemies) {
+      if (!e.alive) continue;
+      const dx = e.px - cx;
+      const dy = e.py - cy;
+      if (dx * dx + dy * dy <= AEGIS_RADIUS * AEGIS_RADIUS) {
+        e.stunTimer = Math.max(e.stunTimer || 0, AEGIS_STUN);
+        hurtEnemy(e, AEGIS_DAMAGE, true);
+      }
+    }
+    if (s.rival && s.rival.alive) {
+      const dx = s.rival.x - cx;
+      const dy = s.rival.y - cy;
+      const rr = AEGIS_RADIUS + 16;
+      if (dx * dx + dy * dy <= rr * rr) {
+        s.rival.stunTimer = Math.max(s.rival.stunTimer || 0, 1.0);
+        hurtRival(AEGIS_DAMAGE);
+      }
+    }
+    if (s.boss && s.boss.alive) {
+      const dx = s.boss.x - cx;
+      const dy = s.boss.y - cy;
+      const rr = AEGIS_RADIUS + 26;
+      if (dx * dx + dy * dy <= rr * rr) {
+        s.boss.hp -= AEGIS_DAMAGE;
+        s.boss.flash = 0.15;
+        burst(s.boss.x, s.boss.y, "#8ff2ff", 6, 55);
+        if (s.boss.hp <= 0) killBoss();
+      }
+    }
+    burst(cx, cy, "#8ff2ff", 16, 80);
+    burst(cx, cy, "#ffffff", 8, 55);
+    setFlash(cleared > 0 ? `AEGIS PULSE — ${cleared} SHELLS CLEARED!` : "AEGIS PULSE!", 0.8);
+    return true;
   }
 
   // ---------- Update ----------
@@ -1695,6 +2488,16 @@ export function createGame({ seed = 1 } = {}) {
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 1 / 60;
     if (s.mode === "title") {
       s.titleTime += step;
+      if (s.restoredCheckpoint && input && typeof input.hit === "function") {
+        if (
+          input.hit(BUTTON_BITS.UP) ||
+          input.hit(BUTTON_BITS.DOWN) ||
+          input.hit(BUTTON_BITS.LEFT) ||
+          input.hit(BUTTON_BITS.RIGHT)
+        ) {
+          s.titleMenuSel = s.titleMenuSel === "continue" ? "new" : "continue";
+        }
+      }
       return;
     }
     if (s.mode !== "playing") return;
@@ -1702,10 +2505,15 @@ export function createGame({ seed = 1 } = {}) {
     s.time += step;
     if (s.flash > 0) s.flash = Math.max(0, s.flash - step);
     if (s.genFlash > 0) s.genFlash = Math.max(0, s.genFlash - step);
+    if (s.shakeTimer > 0) s.shakeTimer = Math.max(0, s.shakeTimer - step);
+    if (s.screenFlash > 0) s.screenFlash = Math.max(0, s.screenFlash - step);
+    if (s.aegisCd > 0) s.aegisCd = Math.max(0, s.aegisCd - step);
+    if (s.aegisPulse > 0) s.aegisPulse = Math.max(0, s.aegisPulse - step);
+    if (s.verbPromptTimer > 0) s.verbPromptTimer = Math.max(0, s.verbPromptTimer - step);
+    updateParticles(step);
 
     if (s.phase === "intro") {
       s.phaseTimer -= step;
-      updateParticles(step);
       if (s.phaseTimer <= 0) {
         s.phase = "combat";
         s.phaseTimer = 0;
@@ -1714,14 +2522,17 @@ export function createGame({ seed = 1 } = {}) {
       return;
     }
 
-    if (s.phase === "clear") {
-      s.phaseTimer -= step;
-      updateParticles(step);
-      if (s.phaseTimer <= 0) {
-        advanceAfterClear();
-      }
+    if (s.phase === "dying" || s.phase === "defeat") {
+      updatePlayerBeat(step);
       return;
     }
+
+    if (s.phase === "clear" || s.phase === "worldclear" || s.phase === "campaignclear") {
+      updateClearPhase(input, step);
+      return;
+    }
+
+    if (s.phase !== "combat") return;
 
     s.rapidTimer = Math.max(0, s.rapidTimer - step);
     s.pierceTimer = Math.max(0, s.pierceTimer - step);
@@ -1731,23 +2542,31 @@ export function createGame({ seed = 1 } = {}) {
     const lv = LEVELS[s.levelIndex];
     s.spawnTimer -= step;
     if (s.spawnTimer <= 0 && s.scriptIdx < lv.script.length && activeCount() < lv.maxActive) {
+      const kind = lv.script[s.scriptIdx];
       if (spawnNext()) {
-        if (lv.script[s.scriptIdx - 1] !== "boss") s.spawnTimer = lv.spawnInterval;
+        if (kind !== "boss" && kind !== "rival") {
+          s.spawnTimer = lv.spawnInterval / s.tuning.pressureMul;
+        }
       } else {
         s.spawnTimer = 0.25;
       }
     }
 
     updatePlayer(input, step);
+    if (s.phase !== "combat") return;
+    if (lv.world === 2 && isHit(input, BUTTON_BITS.B) && s.aegisCd <= 0) {
+      applyAegisPulse();
+    }
     updateEnemies(step);
-    if (s.mode !== "playing") return;
+    if (s.phase !== "combat") return;
+    updateRival(step);
+    if (s.phase !== "combat") return;
     updateBoss(step);
     updateHazards(step);
-    if (s.mode !== "playing") return;
+    if (s.phase !== "combat") return;
     updateShells(step);
-    if (s.mode !== "playing") return;
+    if (s.phase !== "combat") return;
     updatePickups(step);
-    updateParticles(step);
     checkLevelClear();
   }
 
@@ -1808,6 +2627,22 @@ export function createGame({ seed = 1 } = {}) {
         fill(ctx, x, PLAY_Y + 52, 4, 4, pal.accent);
         fill(ctx, x + 16, PLAY_Y + 112, 4, 4, pal.accent);
         fill(ctx, x, PLAY_Y + 172, 4, 4, pal.accent);
+      }
+    } else if (s.levelIndex >= 3) {
+      // Ashen Foundry slag runs and cooling grates.
+      for (let lane = 0; lane < 3; lane++) {
+        const ly = PLAY_Y + 46 + lane * 60;
+        fill(ctx, PLAY_X + 6, ly, PLAY_W - 12, 1, pal.floorMark);
+        fill(ctx, PLAY_X + 6, ly + 1, PLAY_W - 12, 1, pal.floorLine);
+        for (let i = 0; i < 10; i++) {
+          const x = PLAY_X + 10 + i * 28;
+          fill(ctx, x, ly, 8, 2, i % 2 === 0 ? pal.accent : pal.fuelMid);
+        }
+      }
+      for (let i = 0; i < 5; i++) {
+        const gx = PLAY_X + 28 + i * 58;
+        fill(ctx, gx, PLAY_Y + 24, 10, 3, pal.steelDark);
+        fill(ctx, gx + 2, PLAY_Y + 25, 6, 1, pal.fuelLight);
       }
     }
 
@@ -2074,14 +2909,107 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
+  function drawWreck(ctx, beat) {
+    const x = Math.round(beat.x);
+    const y = Math.round(beat.y);
+    const pulse = Math.floor(s.time * 10) % 2 === 0;
+    fill(ctx, x - 10, y + 7, 20, 3, "rgba(0,0,0,0.4)");
+    fill(ctx, x - 8, y - 7, 4, 14, "#202c2c");
+    fill(ctx, x + 4, y - 7, 4, 14, "#202c2c");
+    fill(ctx, x - 5, y - 5, 10, 11, "#3a4c46");
+    fill(ctx, x - 3, y - 6, 6, 7, "#5a6e64");
+    fill(ctx, x - 1, y - 4, 2, 2, "#1a2420");
+    fill(ctx, x - 6, y + 2, 5, 5, "#242e2c");
+    fill(ctx, x + 2, y - 2, 4, 6, "#2c3a36");
+    fill(ctx, x - 1, y - 1, 2, 2, pulse ? "#ffb347" : "#ff5a4d");
+    if (pulse) {
+      fill(ctx, x - 9, y - 10, 2, 2, "#ffcf5a");
+      fill(ctx, x + 7, y - 6, 2, 2, "#ff8a3d");
+    }
+  }
+
+  function drawAegisPulse(ctx) {
+    if (s.aegisPulse <= 0) return;
+    const p = s.player;
+    if (!p || !p.alive) return;
+    const t = 1 - s.aegisPulse / 0.36;
+    const radius = 12 + t * (AEGIS_RADIUS - 12);
+    const alpha = Math.max(0, 1 - t);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = "#8ff2ff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(Math.round(p.px), Math.round(p.py), radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(Math.round(p.px), Math.round(p.py), Math.max(4, radius - 5), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  function drawRival(ctx, r) {
+    if (!r || !r.alive) return;
+    const x = Math.round(r.x);
+    const y = Math.round(r.y);
+    const flash = r.flash > 0;
+    const body = flash ? "#ffe0ea" : r.phase2 ? "#a8325c" : "#7a2f56";
+    const dark = "#3a1630";
+    const light = r.phase2 ? "#ff9ab8" : "#d478a0";
+    const pulse = Math.floor(s.time * 6) % 2 === 0;
+    fill(ctx, x - 20, y + 12, 40, 4, "rgba(0,0,0,0.4)");
+    // treads
+    fill(ctx, x - 22, y - 12, 6, 25, dark);
+    fill(ctx, x + 16, y - 12, 6, 25, dark);
+    for (let i = 0; i < 4; i++) {
+      fill(ctx, x - 21, y - 10 + i * 6, 4, 2, light);
+      fill(ctx, x + 17, y - 10 + i * 6, 4, 2, light);
+    }
+    // armored hull with hazard stripes
+    fill(ctx, x - 17, y - 12, 34, 23, body);
+    fill(ctx, x - 15, y - 14, 30, 4, light);
+    fill(ctx, x - 16, y + 7, 32, 4, dark);
+    fill(ctx, x - 14, y - 4, 28, 3, "#ffcf5a");
+    fill(ctx, x - 14, y + 2, 28, 2, "#ffcf5a");
+    for (let i = 0; i < 4; i++) {
+      fill(ctx, x - 14 + i * 8, y - 4, 2, 3, dark);
+      fill(ctx, x - 11 + i * 8, y + 2, 2, 2, dark);
+    }
+    // twin cannons pointing down
+    fill(ctx, x - 12, y + 7, 5, 13, dark);
+    fill(ctx, x + 7, y + 7, 5, 13, dark);
+    fill(ctx, x - 11, y + 15, 3, 5, light);
+    fill(ctx, x + 8, y + 15, 3, 5, light);
+    // turret
+    fill(ctx, x - 8, y - 7, 16, 12, body);
+    fill(ctx, x - 6, y - 5, 12, 8, dark);
+    fill(ctx, x - 4, y - 3, 8, 4, r.phase2 ? "#ff5a4d" : "#ffb347");
+    fill(ctx, x - 2, y - 2, 4, 2, pulse ? "#fff8d8" : "#ffe27a");
+    if (r.stunTimer > 0) {
+      fill(ctx, x - 12, y - 17, 4, 2, "#8ff2ff");
+      fill(ctx, x + 8, y - 17, 4, 2, "#8ff2ff");
+      fill(ctx, x - 2, y - 19, 4, 2, "#ffffff");
+    }
+  }
+
   function drawBoss(ctx, b) {
     if (!b || !b.alive) return;
     const x = Math.round(b.x);
     const y = Math.round(b.y);
     const flash = b.flash > 0;
-    const body = flash ? "#ffd9b0" : b.phase2 ? "#9a3426" : "#862f22";
-    const dark = "#4a1a14";
-    const light = b.phase2 ? "#ffb06a" : "#d87850";
+    const slag = b.variant === "slag";
+    const body = flash
+      ? "#ffd9b0"
+      : slag
+        ? b.phase2 ? "#6e2a86" : "#45265e"
+        : b.phase2 ? "#9a3426" : "#862f22";
+    const dark = slag ? "#21102c" : "#4a1a14";
+    const light = slag
+      ? b.phase2 ? "#ff9ae8" : "#d08cff"
+      : b.phase2 ? "#ffb06a" : "#d87850";
     fill(ctx, x - 22, y + 12, 44, 4, "rgba(0,0,0,0.4)");
     // treads
     fill(ctx, x - 24, y - 14, 6, 28, dark);
@@ -2093,9 +3021,9 @@ export function createGame({ seed = 1 } = {}) {
     // hull
     fill(ctx, x - 18, y - 13, 36, 26, body);
     fill(ctx, x - 16, y - 15, 32, 4, light);
-    fill(ctx, x - 15, y - 12, 30, 3, "#b5553a");
+    fill(ctx, x - 15, y - 12, 30, 3, slag ? "#8a5ab0" : "#b5553a");
     fill(ctx, x - 18, y + 8, 36, 5, dark);
-    fill(ctx, x - 14, y - 4, 28, 10, "#6b261c");
+    fill(ctx, x - 14, y - 4, 28, 10, slag ? "#2e1840" : "#6b261c");
     fill(ctx, x - 10, y - 9, 20, 6, light);
     // twin siege cannons pointing down
     fill(ctx, x - 12, y + 8, 6, 11, dark);
@@ -2105,22 +3033,22 @@ export function createGame({ seed = 1 } = {}) {
     // turret core
     const pulse = Math.floor(s.time * 6) % 2 === 0;
     fill(ctx, x - 8, y - 6, 16, 12, body);
-    fill(ctx, x - 6, y - 4, 12, 8, "#4a1a14");
-    fill(ctx, x - 4, y - 2, 8, 4, b.phase2 ? "#ff5a4d" : "#ffb347");
+    fill(ctx, x - 6, y - 4, 12, 8, dark);
+    fill(ctx, x - 4, y - 2, 8, 4, b.phase2 ? "#ff5a4d" : slag ? "#d08cff" : "#ffb347");
     fill(ctx, x - 2, y - 1, 4, 2, pulse ? "#fff8d8" : "#ffe27a");
     // weak vents
     const w = bossWeakPoint(b);
-    const active = pulse ? "#fff8c4" : "#ffe27a";
+    const active = pulse ? "#fff8c4" : slag ? "#ffb6f0" : "#ffe27a";
     const wx = Math.round(w.x);
     const wy = Math.round(w.y);
     const otherX = Math.round(b.x + (b.weakSlot === 0 ? 11 : -11));
-    fill(ctx, otherX - 4, wy - 4, 8, 8, "#3a1410");
-    fill(ctx, otherX - 2, wy - 2, 4, 4, "#7a3020");
-    fill(ctx, wx - 6, wy - 6, 12, 12, "#8a3a1e");
+    fill(ctx, otherX - 4, wy - 4, 8, 8, slag ? "#24102e" : "#3a1410");
+    fill(ctx, otherX - 2, wy - 2, 4, 4, slag ? "#5c2a70" : "#7a3020");
+    fill(ctx, wx - 6, wy - 6, 12, 12, slag ? "#6e2e8a" : "#8a3a1e");
     fill(ctx, wx - 4, wy - 4, 8, 8, active);
     fill(ctx, wx - 2, wy - 2, 4, 4, "#ffffff");
-    fill(ctx, wx - 7, wy - 1, 1, 3, "#ffe27a");
-    fill(ctx, wx + 6, wy - 1, 1, 3, "#ffe27a");
+    fill(ctx, wx - 7, wy - 1, 1, 3, slag ? "#d08cff" : "#ffe27a");
+    fill(ctx, wx + 6, wy - 1, 1, 3, slag ? "#d08cff" : "#ffe27a");
   }
 
   function drawMine(ctx, m) {
@@ -2298,6 +3226,9 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     label(ctx, String(Math.floor(s.score)).padStart(6, "0"), W - 4, 4, "#ffdd55", 9, "right", true);
+    if (s.cycle > 1) {
+      label(ctx, `CYCLE ${s.cycle}`, 196, 4, "#ffdd55", 6, "left", true);
+    }
 
     // Second HUD line: bonus timers or level name.
     let bx = 4;
@@ -2307,23 +3238,35 @@ export function createGame({ seed = 1 } = {}) {
     if (s.shieldTimer > 0) badges.push(["SHLD " + Math.ceil(s.shieldTimer), "#5fd7ff"]);
     if (s.x2Timer > 0) badges.push(["x2 " + Math.ceil(s.x2Timer), "#ff7ad9"]);
     if (badges.length === 0) {
-      label(ctx, lv.name, 4, 12, pal.accent, 6, "left", true);
+      label(ctx, `W${lv.world}-${lv.stage} ${lv.name}`, 4, 12, pal.accent, 6, "left", true);
     } else {
+      const limit = lv.world === 2 ? W - 86 : W - 4;
       for (const [txt, col] of badges) {
         const w = txt.length * 4 + 5;
-        if (bx + w > W - 4) break;
+        if (bx + w > limit) break;
         fill(ctx, bx, 11, w, 7, "#111a24");
         fill(ctx, bx, 11, 2, 7, col);
         label(ctx, txt, bx + 3, 11, col, 6, "left", true);
         bx += w + 3;
       }
     }
+    if (lv.world === 2) {
+      const ready = s.aegisCd <= 0;
+      const txt = ready ? "B AEGIS READY" : `B AEGIS ${s.aegisCd.toFixed(1)}s`;
+      label(ctx, txt, W - 4, 12, ready ? "#8ff2ff" : "#6f8ba3", 6, "right", true);
+    }
     if (s.boss && s.boss.alive) {
       const b = s.boss;
-      label(ctx, "RUSTCLAW COLOSSUS", W / 2, 12, "#ff9a7a", 6, "center", true);
+      label(ctx, b.name || "RUSTCLAW COLOSSUS", W / 2, 12, "#ff9a7a", 6, "center", true);
       fill(ctx, W / 2 - 46, 19, 92, 4, "#2a1418");
       fill(ctx, W / 2 - 45, 20, Math.round(90 * Math.max(0, b.hp / b.maxHp)), 2,
         b.phase2 ? "#ff5a4d" : "#ffb347");
+    } else if (s.rival && s.rival.alive) {
+      const r = s.rival;
+      label(ctx, r.name || "FORGEMASTER KRAAG", W / 2, 12, "#ff9ab8", 6, "center", true);
+      fill(ctx, W / 2 - 46, 19, 92, 4, "#2a1828");
+      fill(ctx, W / 2 - 45, 20, Math.round(90 * Math.max(0, r.hp / r.maxHp)), 2,
+        r.phase2 ? "#ff5a4d" : "#ff6f9a");
     }
   }
 
@@ -2364,10 +3307,16 @@ export function createGame({ seed = 1 } = {}) {
     drawStrikes(ctx, lv);
     for (const pk of s.pickups) drawPickup(ctx, pk);
     if (s.boss) drawBoss(ctx, s.boss);
+    if (s.rival) drawRival(ctx, s.rival);
     for (const e of s.enemies) {
       if (e.alive) drawEnemy(ctx, e);
     }
-    drawPlayer(ctx);
+    if (s.playerBeat && s.playerBeat.kind === "tank") {
+      drawWreck(ctx, s.playerBeat);
+    } else {
+      drawPlayer(ctx);
+    }
+    drawAegisPulse(ctx);
     drawShells(ctx);
     drawLasers(ctx);
 
@@ -2380,6 +3329,13 @@ export function createGame({ seed = 1 } = {}) {
     frame(ctx, PLAY_X - 3, PLAY_Y - 3, PLAY_W + 6, PLAY_H + 6, pal.frame);
     drawHud(ctx, lv);
     drawFlash(ctx);
+    if (lv.verbHint && s.phase === "combat" && s.verbPromptTimer > 0) {
+      const blink = Math.floor(s.time * 4) % 2 === 0;
+      fill(ctx, 26, 184, 268, 30, "rgba(8,14,24,0.86)");
+      frame(ctx, 26, 184, 268, 30, "#8ff2ff", 1);
+      label(ctx, "NEW: B AEGIS PULSE", W / 2, 188, blink ? "#e8fdff" : "#8ff2ff", 8, "center", true);
+      label(ctx, "CLEARS SHELLS · STUNS TANKS · SWEEPS MINES — A ALONE CLEARS", W / 2, 200, "#9fc8d8", 6, "center");
+    }
   }
 
   // ---------- Banners ----------
@@ -2387,9 +3343,9 @@ export function createGame({ seed = 1 } = {}) {
   function drawIntroBanner(ctx, lv) {
     const pal = lv.palette;
     const x = 18;
-    const y = 62;
+    const y = 54;
     const w = 284;
-    const h = 110;
+    const h = 144;
     ctx.globalAlpha = 0.94;
     fill(ctx, x, y, w, h, "#080d14");
     ctx.globalAlpha = 1;
@@ -2398,40 +3354,194 @@ export function createGame({ seed = 1 } = {}) {
     fill(ctx, x + w - 14, y + 8, 6, 6, pal.accent);
     fill(ctx, x + 8, y + h - 14, 6, 6, pal.accent);
     fill(ctx, x + w - 14, y + h - 14, 6, 6, pal.accent);
-    label(ctx, `ASSAULT ${s.levelIndex + 1} / ${LEVEL_COUNT}`, W / 2, y + 12, "#cfe0ef", 8, "center", true);
-    label(ctx, lv.name, W / 2, y + 26, pal.accent, 14, "center", true);
-    fill(ctx, x + 40, y + 45, w - 80, 1, pal.frame);
-    const lines = wrapLines(lv.intro, 46);
-    for (let i = 0; i < Math.min(2, lines.length); i++) {
-      label(ctx, lines[i], W / 2, y + 54 + i * 11, "#e2edf5", 8, "center");
+    label(ctx, `${lv.worldName} · W${lv.world}-${lv.stage}`, x + 16, y + 10, "#ffdd55", 7, "left", true);
+    label(ctx, `STAGE ${s.levelIndex + 1}/${LEVEL_COUNT}`, x + w - 18, y + 10, "#9fb7c9", 7, "right", true);
+    label(ctx, lv.name, W / 2, y + 24, pal.accent, 15, "center", true);
+    fill(ctx, x + 40, y + 44, w - 80, 1, pal.frame);
+    const lines = wrapLines(lv.intro, 48);
+    for (let i = 0; i < Math.min(3, lines.length); i++) {
+      label(ctx, lines[i], W / 2, y + 52 + i * 10, "#e2edf5", 7, "center");
     }
-    const pulse = Math.floor(s.time * 3) % 2 === 0;
-    label(ctx, "GET READY", W / 2, y + h - 20, pulse ? "#ffe27a" : "#ffffff", 9, "center", true);
+    let fy = y + 86;
+    if (lv.verbHint) {
+      const pulse = Math.floor(s.time * 4) % 2 === 0;
+      label(ctx, lv.verbHint, W / 2, fy, pulse ? "#e8fdff" : "#8ff2ff", 8, "center", true);
+      fy += 12;
+    }
+    if (s.cycle > 1) {
+      label(
+        ctx,
+        `CYCLE ${s.cycle}: ENEMY HP x${fmtMul(s.tuning.enemyHpMul)} · FIRE x${fmtMul(s.tuning.pressureMul)} · BONUS x${fmtMul(s.tuning.bonusMul)}`,
+        W / 2,
+        fy,
+        "#ffdd55",
+        6,
+        "center",
+        true,
+      );
+    } else {
+      label(ctx, "HOLD THE LINE · PROTECT KESTREL-9", W / 2, fy, "#9fb7c9", 6, "center", true);
+    }
+    const readyPulse = Math.floor(s.time * 3) % 2 === 0;
+    label(ctx, "GET READY", W / 2, y + h - 18, readyPulse ? "#ffe27a" : "#ffffff", 9, "center", true);
   }
 
-  function drawClearBanner(ctx, lv) {
+  function drawClearCard(ctx, lv) {
     const pal = lv.palette;
-    const x = 18;
-    const y = 62;
-    const w = 284;
-    const h = 112;
-    ctx.globalAlpha = 0.94;
-    fill(ctx, x, y, w, h, "#080d14");
-    ctx.globalAlpha = 1;
-    frame(ctx, x, y, w, h, "#69f0ae", 2);
-    fill(ctx, x + 8, y + 8, 6, 6, pal.accent);
-    fill(ctx, x + w - 14, y + 8, 6, 6, pal.accent);
-    label(ctx, `ASSAULT ${s.levelIndex + 1} REPELLED`, W / 2, y + 12, "#69f0ae", 11, "center", true);
-    label(ctx, lv.name, W / 2, y + 28, pal.accent, 10, "center", true);
-    const lines = wrapLines(lv.clearLine, 46);
-    for (let i = 0; i < Math.min(2, lines.length); i++) {
-      label(ctx, lines[i], W / 2, y + 44 + i * 11, "#e2edf5", 8, "center");
+    const elapsed = s.clearDuration - s.clearTimer;
+    const nextDef = s.pendingLevel >= 0 ? LEVELS[s.pendingLevel] : null;
+    if (s.clearKind === "campaign") {
+      const next = nextCycle(s.cycle);
+      const nextTune = cycleTuning(next);
+      const story = wrapLines(ENDING_TEXT, 50);
+      ctx.globalAlpha = 0.9;
+      fill(ctx, 12, 14, 296, 208, "#080d14");
+      ctx.globalAlpha = 1;
+      frame(ctx, 12, 14, 296, 208, "#ffdd55", 2);
+      label(ctx, `CYCLE ${s.cycle} CLEAR`, W / 2, 24, "#ffdd55", 16, "center", true);
+      label(ctx, "ASHEN FOUNDRY SECURED — OUTPOST HELD", W / 2, 44, "#8ff2ff", 7, "center", true);
+      fill(ctx, 40, 54, 240, 1, pal.frame);
+      for (let i = 0; i < Math.min(4, story.length); i++) {
+        label(ctx, story[i], W / 2, 62 + i * 10, i === story.length - 1 ? "#d08cff" : "#e2edf5", 7, "center");
+      }
+      label(
+        ctx,
+        `SCORE ${Math.floor(s.score)} · TIME ${Math.floor(s.time)}s · LIVES ${s.lives} · GEN ${Math.ceil(s.genHp)}%`,
+        W / 2,
+        110,
+        "#ffffff",
+        8,
+        "center",
+        true,
+      );
+      label(ctx, `CLEAR BONUS +${s.clearBonus} · REWARD: ARMOR +1`, W / 2, 124, "#ffdd55", 7, "center", true);
+      label(ctx, `NEXT: CYCLE ${next} — ENEMY HP x${fmtMul(nextTune.enemyHpMul)}`, W / 2, 142, "#8ff2ff", 7, "center", true);
+      label(
+        ctx,
+        `BONUS x${fmtMul(nextTune.bonusMul)} · SCORE x${fmtMul(nextTune.scoreMul)} · FIRE x${fmtMul(nextTune.pressureMul)}`,
+        W / 2,
+        154,
+        "#9fb7c9",
+        6,
+        "center",
+      );
+      if (elapsed >= s.clearSkipDelay) {
+        const blink = Math.floor(s.time * 4) % 2 === 0;
+        label(ctx, `A / B SKIP — BEGIN CYCLE ${next}`, W / 2, 194, blink ? "#e8fdff" : "#5f8098", 8, "center", true);
+      } else {
+        label(ctx, "FORGE-FIRES COOLING — VICTORY CONFIRMED", W / 2, 194, "#7f9cc4", 7, "center");
+      }
+    } else if (s.clearKind === "world") {
+      const story = wrapLines(WORLD1_CLEAR_TEXT, 50);
+      ctx.globalAlpha = 0.9;
+      fill(ctx, 12, 26, 296, 190, "#080d14");
+      ctx.globalAlpha = 1;
+      frame(ctx, 12, 26, 296, 190, "#ffdd55", 2);
+      label(ctx, "WORLD 1 CLEAR", W / 2, 36, "#ffdd55", 18, "center", true);
+      label(ctx, `RUSTCLAW FRONT SECURED · W1-3 ${lv.name}`, W / 2, 58, "#8ff2ff", 7, "center", true);
+      fill(ctx, 40, 68, 240, 1, pal.frame);
+      for (let i = 0; i < Math.min(4, story.length); i++) {
+        label(ctx, story[i], W / 2, 76 + i * 10, i === story.length - 1 ? "#ffcf5a" : "#e2edf5", 7, "center");
+      }
+      label(
+        ctx,
+        `SCORE ${Math.floor(s.score)} · GEN ${Math.ceil(s.genHp)}% · CLEAR BONUS +${s.clearBonus}`,
+        W / 2,
+        120,
+        "#ffdd55",
+        8,
+        "center",
+        true,
+      );
+      if (s.cycle > 1) {
+        label(ctx, `CYCLE ${s.cycle}`, W / 2, 134, "#ffdd55", 8, "center", true);
+      }
+      const nextWorld = nextDef ? `WORLD ${nextDef.world} — ${nextDef.worldName}` : "WORLD 2 — ASHEN FOUNDRY";
+      label(ctx, `NEXT: ${nextWorld}`, W / 2, 148, "#ff9a3d", 8, "center", true);
+      label(ctx, nextDef ? `W${nextDef.world}-${nextDef.stage} ${nextDef.name}` : "W2-1 SLAG GATE", W / 2, 160, "#cfe0ef", 7, "center");
+      label(ctx, "NEW VERB IN WORLD 2: B AEGIS PULSE", W / 2, 172, "#8ff2ff", 6, "center", true);
+      if (elapsed >= s.clearSkipDelay) {
+        const blink = Math.floor(s.time * 4) % 2 === 0;
+        label(ctx, "A / B SKIP — DEPLOY TO W2-1 SLAG GATE", W / 2, 194, blink ? "#e8fdff" : "#5f8098", 8, "center", true);
+      } else {
+        label(ctx, "CONVOY ROLLING OUT...", W / 2, 194, "#7f9cc4", 7, "center");
+      }
+    } else {
+      const story = wrapLines(lv.clearLine, 50);
+      ctx.globalAlpha = 0.9;
+      fill(ctx, 18, 52, 284, 146, "#080d14");
+      ctx.globalAlpha = 1;
+      frame(ctx, 18, 52, 284, 146, "#69f0ae", 2);
+      const rivalDown = s.levelIndex === 4;
+      label(ctx, rivalDown ? "RIVAL DOWN" : "STAGE CLEAR", W / 2, 62, "#69f0ae", 15, "center", true);
+      label(ctx, `W${lv.world}-${lv.stage} · ${lv.name}`, W / 2, 82, pal.accent, 9, "center", true);
+      if (rivalDown) {
+        label(ctx, "FORGEMASTER KRAAG'S ENGINE IS SCRAP", W / 2, 94, "#ff9ab8", 6, "center", true);
+      }
+      fill(ctx, 40, rivalDown ? 102 : 92, 240, 1, pal.frame);
+      const storyY = rivalDown ? 108 : 100;
+      for (let i = 0; i < Math.min(2, story.length); i++) {
+        label(ctx, story[i], W / 2, storyY + i * 10, "#e2edf5", 7, "center");
+      }
+      label(ctx, `CLEAR BONUS +${s.clearBonus}`, W / 2, 132, "#ffdd55", 10, "center", true);
+      label(
+        ctx,
+        `SCORE ${Math.floor(s.score)} · GEN ${Math.ceil(s.genHp)}% · LIVES ${s.lives}`,
+        W / 2,
+        146,
+        "#cfe0ef",
+        7,
+        "center",
+      );
+      if (s.cycle > 1) {
+        label(ctx, `CYCLE ${s.cycle}`, W / 2, 158, "#ffdd55", 7, "center", true);
+      }
+      const nextText = nextDef
+        ? `NEXT: W${nextDef.world}-${nextDef.stage} ${nextDef.name}`
+        : "NEXT: SLAG THRONE";
+      label(ctx, nextText, W / 2, 170, pal.accent, 7, "center", true);
+      if (elapsed >= s.clearSkipDelay) {
+        const blink = Math.floor(s.time * 4) % 2 === 0;
+        label(ctx, "A / B SKIP", W / 2, 185, blink ? "#e8fdff" : "#5f8098", 7, "center", true);
+      } else {
+        label(ctx, "SECURING SECTOR...", W / 2, 185, "#7f9cc4", 6, "center");
+      }
     }
-    label(ctx, `CLEAR BONUS +${s.clearBonus}`, W / 2, y + 70, "#ffe27a", 10, "center", true);
-    label(ctx, `GEN ${Math.ceil(s.genHp)}%   SCORE ${Math.floor(s.score)}`, W / 2, y + 84, "#cfe0ef", 8, "center");
-    const pulse = Math.floor(s.time * 3) % 2 === 0;
-    const footer = s.levelIndex + 1 < LEVEL_COUNT ? `ADVANCING TO ASSAULT ${s.levelIndex + 2}` : "KESTREL-9 HOLDS";
-    label(ctx, footer, W / 2, y + h - 17, pulse ? "#ffe27a" : "#ffffff", 8, "center", true);
+  }
+
+  function drawHitBeatOverlay(ctx) {
+    const b = s.playerBeat;
+    if (!b) return;
+    const pal = LEVELS[s.levelIndex].palette;
+    const x = 28;
+    const y = 68;
+    const w = 264;
+    const h = b.final ? 104 : 68;
+    ctx.globalAlpha = 0.88;
+    fill(ctx, x, y, w, h, "#0a0d12");
+    ctx.globalAlpha = 1;
+    frame(ctx, x, y, w, h, b.final ? "#ff5a4d" : "#ffb347", 2);
+    label(ctx, b.callout, W / 2, y + 10, b.final ? "#ff7a6a" : "#ffcf5a", 13, "center", true);
+    label(ctx, `CAUSE: ${b.cause}`, W / 2, y + 30, "#e2edf5", 8, "center", true);
+    if (b.final) {
+      const lines = wrapLines(b.explain, 48);
+      for (let i = 0; i < Math.min(3, lines.length); i++) {
+        label(ctx, lines[i], W / 2, y + 46 + i * 10, "#cfe0ef", 7, "center");
+      }
+      const pulse = Math.floor(s.time * 4) % 2 === 0;
+      label(ctx, "OUTPOST LOST", W / 2, y + h - 18, pulse ? "#ff7a6a" : "#ffffff", 8, "center", true);
+    } else {
+      label(ctx, `HULL BREACH — LIVES LEFT: ${s.lives}`, W / 2, y + 46, "#ffdd55", 8, "center", true);
+      const pulse = Math.floor(s.time * 4) % 2 === 0;
+      label(ctx, "RESPAWNING TANK...", W / 2, y + h - 15, pulse ? pal.accent : "#ffffff", 7, "center", true);
+    }
+  }
+
+  function drawScreenFlash(ctx) {
+    if (s.screenFlash <= 0) return;
+    const alpha = Math.min(0.45, (s.screenFlash / 0.24) * 0.34);
+    ctx.fillStyle = `rgba(255,90,77,${alpha.toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
   }
 
   // ---------- Title screen ----------
@@ -2486,7 +3596,7 @@ export function createGame({ seed = 1 } = {}) {
     fill(ctx, 0, 0, W, 14, "#060a10");
     fill(ctx, 0, 14, W, 1, "#2c3d52");
     label(ctx, "KESTREL-9 DEFENSE", 6, 4, "#9fb7c9", 7, "left", true);
-    label(ctx, "3 ASSAULTS", W - 6, 4, "#ffb347", 7, "right", true);
+    label(ctx, s.cycle > 1 ? `CYCLE ${s.cycle} · 6 STAGES` : "6 STAGES · 2 WORLDS", W - 6, 4, "#ffb347", 7, "right", true);
 
     // Logo flanking mini tanks.
     const flankBob = Math.round(Math.sin(t * 1.8) * 1);
@@ -2553,30 +3663,81 @@ export function createGame({ seed = 1 } = {}) {
     const e2x = ax + aw - 98 + Math.sin(t * 0.9 + 1.5) * 5;
     drawTank(ctx, e2x, ay + 43, 2, "#8a4a9a", "#44204c", "#c47ad6", false);
 
+    const promptPulse = Math.floor(t * 3) % 2 === 0;
+    const promptCol = promptPulse ? "#ffe27a" : "#ffffff";
+    if (s.restoredCheckpoint) {
+      const cp = s.restoredCheckpoint;
+      const cpDef = LEVELS[cp.level - 1] || LEVELS[0];
+      const selContinue = s.titleMenuSel === "continue";
+      label(ctx, `DEFENSE PAUSED AT W${cp.world}-${cp.stage} · ${cpDef.worldName}`, W / 2, 158, "#e2edf5", 7, "center");
+      fill(ctx, 46, 170, 228, 13, selContinue ? "#14304a" : "#081226");
+      fill(ctx, 46, 170, 228, 1, selContinue ? "#8ff2ff" : "#1d3a57");
+      label(
+        ctx,
+        `${selContinue ? ">" : " "} CONTINUE  CYCLE ${cp.cycle}  W${cp.world}-${cp.stage} ${cpDef.name}`,
+        W / 2,
+        174,
+        selContinue ? "#e8fdff" : "#7f9cc4",
+        7,
+        "center",
+        true,
+      );
+      fill(ctx, 46, 185, 228, 13, !selContinue ? "#14304a" : "#081226");
+      fill(ctx, 46, 185, 228, 1, !selContinue ? "#8ff2ff" : "#1d3a57");
+      label(
+        ctx,
+        `${!selContinue ? ">" : " "} NEW RUN  START FROM OUTER BUNKERS`,
+        W / 2,
+        189,
+        !selContinue ? "#e8fdff" : "#7f9cc4",
+        7,
+        "center",
+        true,
+      );
+      label(ctx, "D-PAD DRIVE · A FIRE · B AEGIS PULSE (WORLD 2)", W / 2, 203, "#9fe1ff", 7, "center");
+      label(ctx, "PRESS A / START  ·  D-PAD SELECT", W / 2, 215, promptCol, 8, "center", true);
+      label(ctx, "6 STAGES  /  2 WORLDS  /  6 POWER-UPS", W / 2, 229, "#6f8ba3", 6, "center", true);
+      return;
+    }
+
     // Story lines.
     label(ctx, "The Rustclaw Legion surrounds generator Kestrel-9.", W / 2, 156, "#e2edf5", 8, "center");
-    label(ctx, "Cmdr. Vega must hold the outpost through 3 assaults", W / 2, 167, "#e2edf5", 8, "center");
-    label(ctx, "and topple the Rustclaw Colossus.", W / 2, 178, "#e2edf5", 8, "center");
+    label(ctx, "Cmdr. Vega must hold 6 stages across two worlds", W / 2, 167, "#e2edf5", 8, "center");
+    if (s.cycle > 1) {
+      label(
+        ctx,
+        `CYCLE ${s.cycle}: ENEMY HP x${fmtMul(s.tuning.enemyHpMul)} · FIRE x${fmtMul(s.tuning.pressureMul)} · BONUS x${fmtMul(s.tuning.bonusMul)}`,
+        W / 2,
+        178,
+        "#ffdd55",
+        6,
+        "center",
+        true,
+      );
+    } else {
+      label(ctx, "and topple the Rustclaw Colossus — then the Ashen Foundry.", W / 2, 178, "#e2edf5", 8, "center");
+    }
 
     // Controls strip.
     const cy = 190;
-    fill(ctx, 64, cy, 92, 14, "#0d1620");
-    frame(ctx, 64, cy, 92, 14, "#46586e", 1);
-    label(ctx, "D-PAD  DRIVE", 110, cy + 4, "#cfe0ef", 8, "center", true);
-    fill(ctx, 164, cy, 92, 14, "#0d1620");
-    frame(ctx, 164, cy, 92, 14, "#46586e", 1);
-    label(ctx, "A  FIRE", 210, cy + 4, "#ffcf5a", 8, "center", true);
+    fill(ctx, 12, cy, 94, 14, "#0d1620");
+    frame(ctx, 12, cy, 94, 14, "#46586e", 1);
+    label(ctx, "D-PAD DRIVE", 59, cy + 4, "#cfe0ef", 7, "center", true);
+    fill(ctx, 112, cy, 94, 14, "#0d1620");
+    frame(ctx, 112, cy, 94, 14, "#46586e", 1);
+    label(ctx, "A  FIRE", 159, cy + 4, "#ffcf5a", 7, "center", true);
+    fill(ctx, 212, cy, 96, 14, "#0d1620");
+    frame(ctx, 212, cy, 96, 14, "#46586e", 1);
+    label(ctx, "B  AEGIS (W2)", 260, cy + 4, "#8ff2ff", 7, "center", true);
 
     // Prompt.
-    const promptPulse = Math.floor(t * 3) % 2 === 0;
-    const promptCol = promptPulse ? "#ffe27a" : "#ffffff";
     label(ctx, "PRESS A / START", W / 2, 209, promptCol, 11, "center", true);
     fill(ctx, 90, 215, 6, 2, promptCol);
     fill(ctx, 86, 213, 2, 6, promptCol);
     fill(ctx, 224, 215, 6, 2, promptCol);
     fill(ctx, 232, 213, 2, 6, promptCol);
 
-    label(ctx, "3 ASSAULTS  /  6 POWER-UPS  /  ONE GENERATOR", W / 2, 228, "#6f8ba3", 6, "center", true);
+    label(ctx, "6 STAGES  /  2 WORLDS  /  6 POWER-UPS  /  ONE GENERATOR", W / 2, 228, "#6f8ba3", 6, "center", true);
   }
 
   // ---------- End screens ----------
@@ -2587,10 +3748,10 @@ export function createGame({ seed = 1 } = {}) {
     ctx.fillRect(0, 0, W, H);
     const won = s.mode === "won";
     const accent = won ? "#69f0ae" : "#ff5a4d";
-    const px = 26;
-    const py = 34;
-    const pw = 268;
-    const ph = 172;
+    const px = 18;
+    const py = 22;
+    const pw = 284;
+    const ph = 196;
     fill(ctx, px, py, pw, ph, "#0a1118");
     frame(ctx, px, py, pw, ph, accent, 2);
     fill(ctx, px + 8, py + 8, 6, 6, accent);
@@ -2598,37 +3759,80 @@ export function createGame({ seed = 1 } = {}) {
     fill(ctx, px + 8, py + ph - 14, 6, 6, accent);
     fill(ctx, px + pw - 14, py + ph - 14, 6, 6, accent);
 
-    const tankLost = !won && /TANK LOST/i.test(s.message);
-    label(ctx, won ? "OUTPOST SECURED" : tankLost ? "TANK LOST" : "GENERATOR DOWN", W / 2, py + 12, accent, 14, "center", true);
-    label(ctx, won ? "VICTORY" : "DEFEAT", W / 2, py + 31, "#e2edf5", 9, "center", true);
-    fill(ctx, px + 28, py + 45, pw - 56, 1, "#34465a");
+    const generatorDown = !won && /GENERATOR/i.test(s.message);
+    const title = won
+      ? "CAMPAIGN COMPLETE"
+      : generatorDown
+        ? "GENERATOR DOWN"
+        : "TANK LOST";
+    label(ctx, title, W / 2, py + 12, accent, 13, "center", true);
+    label(
+      ctx,
+      won
+        ? "ASHEN FOUNDRY SECURED · WORLD 2 CLEAR"
+        : `DEFEAT · W${LEVELS[s.levelIndex].world}-${LEVELS[s.levelIndex].stage}`,
+      W / 2,
+      py + 31,
+      won ? "#8ff2ff" : "#e2edf5",
+      7,
+      "center",
+      true,
+    );
+    fill(ctx, px + 24, py + 43, pw - 48, 1, "#34465a");
 
     const story = won
-      ? [
-          "The Rustclaw Colossus lies in ruins.",
-          "Generator Kestrel-9 still burns bright.",
-          "Cmdr. Vega and the Iron Outpost hold",
-          "the line; the Rustclaw Legion retreats.",
-        ]
-      : [
-          "Kestrel-9 goes dark as the Rustclaw",
-          "Legion overruns the Iron Outpost.",
-          "Cmdr. Vega vows to rebuild the line",
-          "and reclaim the outpost another day.",
-        ];
+      ? wrapLines(ENDING_TEXT, 52).slice(0, 4)
+      : LEVELS[s.levelIndex].world === 2
+        ? [
+            "The Ashen Foundry overruns the outpost.",
+            "Kestrel-9 goes dark beneath the slag.",
+            "Cmdr. Vega vows to rebuild the line",
+            "and reclaim the foundry another day.",
+          ]
+        : [
+            "Kestrel-9 goes dark as the Rustclaw",
+            "Legion overruns the Iron Outpost.",
+            "Cmdr. Vega vows to rebuild the line",
+            "and reclaim the outpost another day.",
+          ];
     for (let i = 0; i < story.length; i++) {
-      label(ctx, story[i], W / 2, py + 55 + i * 11, "#cfe0ef", 8, "center");
+      label(ctx, story[i], W / 2, py + 52 + i * 10, "#cfe0ef", 7, "center");
     }
-    fill(ctx, px + 28, py + 105, pw - 56, 1, "#34465a");
-    label(ctx, `SCORE ${Math.floor(s.score)}`, W / 2, py + 113, "#ffe27a", 11, "center", true);
-    label(ctx, `ASSAULT ${s.levelIndex + 1}/${LEVEL_COUNT}  ·  ${s.levelName}`, W / 2, py + 129, "#9fb7c9", 7, "center");
+    fill(ctx, px + 24, py + 98, pw - 48, 1, "#34465a");
+    label(ctx, `${won ? "FINAL " : ""}SCORE ${Math.floor(s.score)}`, W / 2, py + 105, "#ffe27a", 11, "center", true);
+    label(
+      ctx,
+      `W${LEVELS[s.levelIndex].world}-${LEVELS[s.levelIndex].stage} · ${s.levelName}${s.cycle > 1 ? ` · CYCLE ${s.cycle}` : ""}`,
+      W / 2,
+      py + 122,
+      "#9fb7c9",
+      7,
+      "center",
+    );
+    if (won) {
+      const next = nextCycle(s.cycle);
+      const nt = cycleTuning(next);
+      label(ctx, `CYCLE ${s.cycle} CLEAR — NEXT: CYCLE ${next}`, W / 2, py + 139, "#8ff2ff", 8, "center", true);
+      label(
+        ctx,
+        `NEXT: ENEMY HP x${fmtMul(nt.enemyHpMul)} · BONUS x${fmtMul(nt.bonusMul)} · SCORE x${fmtMul(nt.scoreMul)}`,
+        W / 2,
+        py + 152,
+        "#ffdd55",
+        6,
+        "center",
+      );
+    } else {
+      label(ctx, `LIVES ${s.lives} · GEN ${Math.ceil(s.genHp)}%`, W / 2, py + 139, "#9fb7c9", 7, "center");
+    }
     const pulse = Math.floor(s.time * 3) % 2 === 0;
-    label(ctx, "PRESS A / START TO RETRY", W / 2, py + ph - 22, pulse ? "#ffe27a" : "#ffffff", 8, "center", true);
+    label(ctx, "PRESS A / START TO RETRY", W / 2, py + ph - 19, pulse ? "#ffe27a" : "#ffffff", 8, "center", true);
   }
 
   // ---------- Main render ----------
 
-  function render(ctx) {
+  function render(ctx, alpha) {
+    void alpha;
     if (!ctx) return;
     ctx.imageSmoothingEnabled = false;
     ctx.globalAlpha = 1;
@@ -2640,32 +3844,111 @@ export function createGame({ seed = 1 } = {}) {
       renderEnd(ctx);
       return;
     }
-    renderScene(ctx);
-    if (s.phase === "intro") drawIntroBanner(ctx, LEVELS[s.levelIndex]);
-    else if (s.phase === "clear") drawClearBanner(ctx, LEVELS[s.levelIndex]);
+    const lv = LEVELS[s.levelIndex];
+    const drawScene = () => {
+      renderScene(ctx);
+      if (s.phase === "intro") drawIntroBanner(ctx, lv);
+      else if (s.phase === "clear" || s.phase === "worldclear" || s.phase === "campaignclear") {
+        drawClearCard(ctx, lv);
+      } else if (s.phase === "dying" || s.phase === "defeat") {
+        drawHitBeatOverlay(ctx);
+      }
+    };
+    let shakeX = 0;
+    let shakeY = 0;
+    if (s.shakeTimer > 0) {
+      const mag = 4 * Math.min(1, s.shakeTimer / SHAKE_TIME);
+      shakeX = Math.round(Math.sin(s.time * 93) * mag);
+      shakeY = Math.round(Math.cos(s.time * 71) * mag);
+    }
+    if (shakeX || shakeY) {
+      fill(ctx, 0, 0, W, H, lv.palette.bg);
+      ctx.save();
+      ctx.translate(shakeX, shakeY);
+      drawScene();
+      ctx.restore();
+    } else {
+      drawScene();
+    }
+    drawScreenFlash(ctx);
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
+    ctx.globalAlpha = 1;
   }
 
   function getState() {
     const lv = LEVELS[s.levelIndex];
-    const status =
-      s.mode === "title"
-        ? "KESTREL-9 DEFENSE"
-        : `${lv.name} FOES ${s.defeated}/${lv.total} GEN ${Math.ceil(s.genHp)}%`;
+    let status = "";
+    if (s.mode === "title") {
+      status = s.cycle > 1 ? `CYCLE ${s.cycle} · KESTREL-9 DEFENSE` : "KESTREL-9 DEFENSE";
+    } else if (s.mode === "won") {
+      status = `CYCLE ${s.cycle} CLEAR`;
+    } else if (s.mode === "over") {
+      status = /GENERATOR/i.test(s.message) ? "GENERATOR DOWN" : "TANK LOST";
+    } else if (s.phase === "dying") {
+      status = `TANK HIT — ${s.lives} ${s.lives === 1 ? "LIFE" : "LIVES"} LEFT`;
+    } else if (s.phase === "defeat") {
+      status = s.playerBeat && s.playerBeat.kind === "generator" ? "GENERATOR DOWN" : "TANK LOST";
+    } else if (s.phase === "worldclear") {
+      status = "WORLD 1 CLEAR";
+    } else if (s.phase === "campaignclear") {
+      status = `CYCLE ${s.cycle} CLEAR`;
+    } else if (s.phase === "clear") {
+      status = "STAGE CLEAR";
+    } else if (s.rival && s.rival.alive) {
+      status = `RIVAL: ${s.rival.name}`;
+    } else if (s.boss && s.boss.alive) {
+      status = `${s.boss.name} · W${lv.world}-${lv.stage}`;
+    } else if (s.phase === "intro") {
+      status = `W${lv.world}-${lv.stage} ${lv.name}`;
+    } else {
+      status = `W${lv.world}-${lv.stage} ${lv.name} FOES ${s.defeated}/${lv.total} GEN ${Math.ceil(s.genHp)}%`;
+    }
     return {
       state: s.mode,
       score: Math.floor(s.score),
       level: s.levelIndex + 1,
       levels: LEVEL_COUNT,
+      world: lv.world,
+      stage: lv.stage,
+      worldName: lv.worldName || WORLD_NAMES[lv.world],
+      stageName: lv.name,
       lives: s.lives,
       generator: Math.max(0, Math.ceil(s.genHp)),
       time: Math.round(s.time * 10) / 10,
       label: status,
       message: s.message,
+      phase: s.phase,
+      cycle: s.cycle,
+      verbReady: lv.world === 2 ? s.aegisCd <= 0 : null,
+      checkpointAvailable: Boolean(
+        s.mode === "title"
+          ? s.restoredCheckpoint
+          : s.mode === "won"
+            ? s.winCheckpoint
+            : s.phase === "campaignclear"
+              ? s.winCheckpoint
+              : s.stageCheckpoint,
+      ),
     };
   }
 
-  reset(seed);
-  return { reset, startRun, update, render, getState };
+  function getCheckpoint() {
+    if (s.mode === "title") {
+      return s.restoredCheckpoint ? { ...s.restoredCheckpoint } : null;
+    }
+    if (s.mode === "won") {
+      return s.winCheckpoint ? { ...s.winCheckpoint } : null;
+    }
+    if (s.mode === "over") {
+      return s.stageCheckpoint ? { ...s.stageCheckpoint } : null;
+    }
+    if (s.phase === "campaignclear" && s.winCheckpoint) {
+      return { ...s.winCheckpoint };
+    }
+    return s.stageCheckpoint ? { ...s.stageCheckpoint } : null;
+  }
+
+  reset(seed, { checkpoint });
+  return { reset, startRun, update, render, getState, getCheckpoint };
 }

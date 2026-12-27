@@ -41,19 +41,17 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
   controls, and a start prompt, then runs themed levels with new enemies,
   hazards, bonus pickups/power-ups, escalating objectives, and an ending. The
   game HUD tracks score, best, world/stage (or level), and optional lives/time.
-- **Wave 3 campaign slices** now cover seven cartridges: Orbital Defense
-  (Kestrel Corridor, B Ward), Pulse Court (Prism Circuit, X Charge), Gravity
-  Foundry (The Underforge, X Swap), Dust Circuit (Copper Mesa Grand Prix, B
-  Clutch), Lantern Labyrinth (The Gloam Undercroft, B Douse), Marsh Crossing
-  (Thundermarsh, B Ripple), and Star Swarm (Cryo Comb, B Sting). Each currently
-  has 6 stages across two worlds, stage-start checkpoints with title
-  Continue/New Run, and a supersampled 4:3 canvas with optional 30 Hz render
-  cadence. D-pad + A (or the game's original movement baseline) remains the
-  guaranteed path; extra face buttons are progressive, optional mastery tools.
-- **Cycles (Wave 3.1)** apply to campaign slices: beat the final stage to unlock
-  the next Cycle from World 1-1 with enemy/objective strength ×3 and compounded
-  bonus potency/score ×2 per cycle (×9/×4 on Cycle 3), with the HUD showing
-  `CYCLE n` and checkpoints persisting the current/next cycle.
+- **Wave 3 campaign slices** now cover all 20 cartridges: every game has 6
+  stages across two themed worlds, a World 2 mastery verb (B or X), a named
+  rival/mini-boss, a World 2 climax/boss + reward, stage-start checkpoints with
+  title Continue/New Run, and a supersampled 4:3 canvas with optional 30 Hz
+  render cadence. D-pad + A (or the game's original movement baseline) remains
+  the guaranteed path; extra face buttons are progressive, optional mastery
+  tools.
+- **Cycles (Wave 3.1)** apply to all campaign slices: beat the final stage to
+  unlock the next Cycle from World 1-1 with enemy/objective strength ×3 and
+  compounded bonus potency/score ×2 per cycle (×9/×4 on Cycle 3), with the HUD
+  showing `CYCLE n` and checkpoints persisting the current/next cycle.
 - Browse **All Games** (alphabetical by title), **Favorites**, and **Recently
   Played** with the D-pad; A launches, B goes back, X favorites, Y/Start cycles
   views. Each tile shows a gameplay screenshot from the beginning of level 1.

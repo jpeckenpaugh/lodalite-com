@@ -1,28 +1,61 @@
-// LDL-018 Midnight Courier — Wave 2 expansion
-// Mara must deliver sealed parcels across Tower Nocturne before the clock
-// strikes twelve. Three floors/blocks: Lobby & Lifts, Records Floor, and the
-// Penthouse Vault. Core traversal is still the cross-section lift game.
-// Controls: D-pad move / ride lifts, A interact / deliver.
+// LDL-018 Midnight Courier — Wave 3 campaign slice
+// Mara delivers sealed parcels across Tower Nocturne and the Lower Spine.
+// World 1: Tower Nocturne (1-1 Lobby & Lifts, 1-2 Records Floor,
+//          1-3 Penthouse Vault — World 1 clear story beat).
+// World 2: The Lower Spine (2-1 Service Spine — safe B Courier Dash intro,
+//          2-2 Clockwork Gallery — rival Inspector Mercer,
+//          2-3 The Midnight Engine — the Clockwarden + campaign finale).
+// Controls: D-pad move / ride lifts, A interact / deliver, B Courier Dash.
+// Cycles: 1..99, scaling enemy pressure, objective seals, bonuses and score.
+// START/Home are owned by the console shell.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
+import {
+  cycleTuning,
+  normalizeCycle,
+  nextCycle,
+  mixCycleSeed,
+} from "../engine/progression.js";
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
 const HUD_H = 22;
-const TOTAL_LEVELS = 3;
+const TOTAL_LEVELS = 6;
+const CHECKPOINT_VERSION = 1;
+const STAGE_SEED_MIX = 0x9e3779b9;
 const BASE_LIVES = 3;
 const WALK_SPEED = 82;
 const ELEV_SPEED = 86;
 const CALL_CD = 0.22;
 const DELIVER_RADIUS = 14;
 
+// B Courier Dash: short burst with brief i-frames. Mastery / economy verb;
+// every stage is still clearable with D-pad + A alone.
+const DASH_SPEED = 268;
+const DASH_TIME = 0.16;
+const DASH_CD = 2.2;
+const DASH_INVULN = 0.42;
+
+// Transition beats (Wave 3.2)
+const INTRO_TIME = 1.6;
+const LIFE_BEAT_TIME = 1.05;
+const DEFEAT_BEAT_TIME = 1.7;
+const STAGE_CLEAR_TIME = 2.6;
+const WORLD_CLEAR_TIME = 3.0;
+const VICTORY_BEAT_TIME = 3.5;
+const CLEAR_SKIP_DELAY = 0.4;
+const VICTORY_SKIP_DELAY = 0.8;
+const HIT_FLASH_TIME = 0.24;
+const HIT_SHAKE_TIME = 0.28;
+
 const UP = BUTTON_BITS.UP;
 const DOWN = BUTTON_BITS.DOWN;
 const LEFT = BUTTON_BITS.LEFT;
 const RIGHT = BUTTON_BITS.RIGHT;
 const A = BUTTON_BITS.A;
+const B = BUTTON_BITS.B;
 
 const PICKUP_TYPES = {
   cloak: {
@@ -75,8 +108,8 @@ const PICKUP_TYPES = {
   },
 };
 
-const ENDING_MESSAGE =
-  "Three sealed parcels delivered before midnight. The penthouse vault opens, Head of Security Voss is exposed, and Mara slips away as the clock strikes twelve.";
+const WORLD1_CLEAR_MESSAGE =
+  "Three sealed parcels delivered. The penthouse vault opens, Head of Security Voss is exposed, and Tower Nocturne's midnight lock releases. Yet beneath the lobby, the Lower Spine begins to turn, and a fresh set of sealed summons waits in the courier desk.";
 
 const ENDING_LINES = [
   "The final parcel clicks into the penthouse vault.",
@@ -85,6 +118,70 @@ const ENDING_LINES = [
   "Voss can only watch as the lifts fall silent.",
   "By the time the clock strikes twelve, the courier is gone.",
 ];
+
+const WIN_MESSAGE =
+  "The Clockwarden halts and the Midnight Engine settles. Mara's last sealed parcel locks the Lower Spine for good, ending the lockout that bound both tower and undercity. A new sealed summons waits at the courier desk for the next cycle.";
+
+const WIN_LINES = [
+  "The last parcel locks the Midnight Engine cold.",
+  "The Clockwarden yields and the Lower Spine falls quiet.",
+  "Mara claims the Midnight Key and seals the old lockout.",
+  "At dawn, a fresh sealed summons waits for the next cycle.",
+];
+
+const OVER_MESSAGE = "Midnight claims the route. The parcels stay sealed, and Tower Nocturne locks until the courier tries again.";
+
+function stageSeed(runSeed, lvl, cycle = 1) {
+  let base = Number(runSeed);
+  if (!Number.isFinite(base)) base = 1;
+  let h = (Math.floor(base) >>> 0) ^ Math.imul(Math.max(1, lvl | 0), STAGE_SEED_MIX);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  return mixCycleSeed(h || 1, cycle);
+}
+
+function sanitizeCheckpoint(cp) {
+  if (!cp || typeof cp !== "object" || Array.isArray(cp)) return null;
+  if (cp.v !== CHECKPOINT_VERSION) return null;
+  const lvl = cp.level;
+  if (!Number.isInteger(lvl) || lvl < 1 || lvl > TOTAL_LEVELS) return null;
+  const seedNum = Number(cp.seed);
+  if (!Number.isFinite(seedNum)) return null;
+  const scoreNum = Number(cp.score);
+  if (!Number.isFinite(scoreNum) || scoreNum < 0) return null;
+  const livesNum = Number(cp.lives);
+  if (!Number.isFinite(livesNum) || livesNum < 1) return null;
+  const cfg = LEVELS[lvl - 1];
+  return {
+    v: CHECKPOINT_VERSION,
+    seed: Math.floor(seedNum) >>> 0,
+    level: lvl,
+    world: cfg.world,
+    stage: cfg.stage,
+    cycle: normalizeCycle(cp.cycle),
+    score: Math.floor(scoreNum),
+    lives: Math.max(1, Math.min(BASE_LIVES, Math.floor(livesNum))),
+  };
+}
+
+function wrapTextLines(text, maxChars = 52, maxLines = 4) {
+  const words = String(text || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let cur = "";
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (!cur) cur = w;
+    else if ((cur + " " + w).length <= maxChars) cur += " " + w;
+    else {
+      lines.push(cur);
+      cur = w;
+      if (lines.length >= maxLines) break;
+    }
+  }
+  if (cur && lines.length < maxLines) lines.push(cur);
+  return lines;
+}
 
 const TITLE_STARS = [];
 for (let i = 0; i < 52; i++) {
@@ -232,10 +329,152 @@ const THEME_VAULT = {
   titleAccent2: "#ffe27a",
 };
 
+const THEME_SPINE = {
+  wallA: "#241d1a",
+  wallB: "#201916",
+  brick: "#352a22",
+  glass: "#120f0d",
+  glassLit: "#ffb454",
+  glassDim: "#40342a",
+  slab: "#7a6450",
+  slabHi: "#b89a78",
+  slabDark: "#3d3228",
+  shaft: "#0d0907",
+  shaftRail: "#2a1f18",
+  shaftEdge: "#4a382c",
+  exterior: "#0d0a08",
+  extWindow: "#ffb454",
+  extWindowDim: "#4a382c",
+  accent: "#46d6c4",
+  accent2: "#ffb454",
+  hudBg: "#0f0b09",
+  hudLine: "#4a3a2e",
+  hudText: "#f2e4cf",
+  hudSub: "#b09a80",
+  hint: "#9c8a72",
+  doorIdle: "#2c241e",
+  doorDone: "#1f5a48",
+  doorAccent: "#ffb454",
+  doorDoneAccent: "#69f0ae",
+  guardCoat: "#8a4f2c",
+  guardCoatDark: "#5e3520",
+  guardCap: "#2c3440",
+  guardSkin: "#f0c69a",
+  frame: "#c98a4a",
+  frameDark: "#80552c",
+  frameInner: "#241c16",
+  frameInnerMove: "#1a130e",
+  frameRail: "#d8b48a",
+  frameGlow: "#46d6c4",
+  frameGlowMove: "#ffdd55",
+  carStyle: "steel",
+  bgOuter: "#0c0907",
+  titleSky: ["#0a0806", "#1a120c", "#2a1c12", "#3a281a"],
+  titleAccent: "#ffb454",
+  titleAccent2: "#46d6c4",
+};
+
+const THEME_GALLERY = {
+  wallA: "#261b2e",
+  wallB: "#21172a",
+  brick: "#3b2a4a",
+  glass: "#120c1a",
+  glassLit: "#ffd27a",
+  glassDim: "#45345a",
+  slab: "#7a648a",
+  slabHi: "#b89cd4",
+  slabDark: "#3e2e4e",
+  shaft: "#0a0610",
+  shaftRail: "#251a33",
+  shaftEdge: "#4a3662",
+  exterior: "#0c0812",
+  extWindow: "#ffd27a",
+  extWindowDim: "#4a3662",
+  accent: "#ffcf5a",
+  accent2: "#ff8ad0",
+  hudBg: "#0d0812",
+  hudLine: "#4e3a62",
+  hudText: "#f4e8ff",
+  hudSub: "#b49cc8",
+  hint: "#a08cb8",
+  doorIdle: "#30243c",
+  doorDone: "#1f5a48",
+  doorAccent: "#ffd27a",
+  doorDoneAccent: "#69f0ae",
+  guardCoat: "#5a3a8a",
+  guardCoatDark: "#3c2660",
+  guardCap: "#21163a",
+  guardSkin: "#e8be92",
+  frame: "#ffcf5a",
+  frameDark: "#a87a2c",
+  frameInner: "#2a1e3a",
+  frameInnerMove: "#1e1430",
+  frameRail: "#e8d4ff",
+  frameGlow: "#ff8ad0",
+  frameGlowMove: "#ffdd55",
+  carStyle: "brass",
+  clock: true,
+  bgOuter: "#0d0814",
+  titleSky: ["#0d0814", "#1a1028", "#28163c", "#382050"],
+  titleAccent: "#ffcf5a",
+  titleAccent2: "#ff8ad0",
+};
+
+const THEME_ENGINE = {
+  wallA: "#321a1a",
+  wallB: "#2b1616",
+  brick: "#4a2622",
+  glass: "#170b0b",
+  glassLit: "#ff7a5a",
+  glassDim: "#54302a",
+  slab: "#8a5a54",
+  slabHi: "#d49a8a",
+  slabDark: "#4a2a26",
+  shaft: "#0f0606",
+  shaftRail: "#2e1919",
+  shaftEdge: "#5a2e2a",
+  exterior: "#100808",
+  extWindow: "#ff7a5a",
+  extWindowDim: "#5a2e2a",
+  accent: "#ff6a5a",
+  accent2: "#ffe27a",
+  hudBg: "#120808",
+  hudLine: "#5a2e2a",
+  hudText: "#ffe8dc",
+  hudSub: "#c49a8a",
+  hint: "#b08a7c",
+  doorIdle: "#3a2220",
+  doorDone: "#1f5a48",
+  doorAccent: "#ffe27a",
+  doorDoneAccent: "#69f0ae",
+  guardCoat: "#a83a2c",
+  guardCoatDark: "#70241c",
+  guardCap: "#301614",
+  guardSkin: "#f0c69a",
+  frame: "#ffb06a",
+  frameDark: "#a05a2c",
+  frameInner: "#2a1414",
+  frameInnerMove: "#1e0e0e",
+  frameRail: "#ffd8b8",
+  frameGlow: "#ff6a5a",
+  frameGlowMove: "#ffe27a",
+  carStyle: "glass",
+  bgOuter: "#120909",
+  titleSky: ["#120909", "#241010", "#381818", "#4c2020"],
+  titleAccent: "#ff6a5a",
+  titleAccent2: "#ffe27a",
+};
+
 const LEVELS = [
   {
+    id: "1-1",
+    world: 1,
+    stage: 1,
+    worldName: "TOWER NOCTURNE",
+    stageName: "LOBBY & LIFTS",
     name: "LOBBY & LIFTS",
     sub: "Tower Nocturne — Ground Lobby",
+    clearLine: "Lobby lifts secured. The first sealed parcel climbs toward the archive.",
     time: 80,
     floors: 3,
     bottomY: 208,
@@ -272,8 +511,14 @@ const LEVELS = [
     fail: "LOBBY SEALED AT MIDNIGHT",
   },
   {
+    id: "1-2",
+    world: 1,
+    stage: 2,
+    worldName: "TOWER NOCTURNE",
+    stageName: "RECORDS FLOOR",
     name: "RECORDS FLOOR",
     sub: "Archive stacks & security wing",
+    clearLine: "Archive stacks cleared. Security logs point to the penthouse vault.",
     time: 105,
     floors: 4,
     bottomY: 212,
@@ -328,8 +573,14 @@ const LEVELS = [
     fail: "RECORDS SEALED AT MIDNIGHT",
   },
   {
+    id: "1-3",
+    world: 1,
+    stage: 3,
+    worldName: "TOWER NOCTURNE",
+    stageName: "PENTHOUSE VAULT",
     name: "PENTHOUSE VAULT",
     sub: "Tower summit — Head of Security",
+    clearLine: WORLD1_CLEAR_MESSAGE,
     time: 120,
     floors: 3,
     bottomY: 210,
@@ -375,6 +626,14 @@ const LEVELS = [
       chargeTime: 1.15,
       chargeSpeed: 135,
       stunTime: 0.95,
+      kind: "voss",
+      name: "CHIEF VOSS",
+      short: "VOSS",
+      tag: "HEAD OF SECURITY",
+      alertLabel: "VOSS — ALERTED!",
+      causeCharge: "VOSS CHARGE!",
+      causeContact: "SECURITY CHIEF!",
+      causeBolt: "VOSS TASER!",
     },
     pickups: [
       { floor: 0, x: 32, type: "extra", respawn: 16 },
@@ -387,9 +646,198 @@ const LEVELS = [
     theme: THEME_VAULT,
     fail: "VAULT LOCKED AT MIDNIGHT",
   },
+  {
+    id: "2-1",
+    world: 2,
+    stage: 1,
+    worldName: "THE LOWER SPINE",
+    stageName: "SERVICE SPINE",
+    name: "SERVICE SPINE",
+    sub: "Lower Spine — NEW VERB: B COURIER DASH",
+    clearLine: "Service Spine open. Mara tests courier dash between the copper lifts.",
+    tutorial: true,
+    time: 95,
+    floors: 3,
+    bottomY: 208,
+    floorGap: 56,
+    start: { floor: 0, x: 28 },
+    shafts: [
+      { x: 64, w: 24 },
+      { x: 232, w: 24 },
+    ],
+    cars: [
+      { shaft: 0, floor: 0 },
+      { shaft: 1, floor: 1 },
+    ],
+    doors: [
+      { floor: 0, x: 118 },
+      { floor: 1, x: 282 },
+      { floor: 2, x: 146 },
+    ],
+    guards: [
+      { floor: 0, lo: 138, hi: 200, x: 160, dir: 1, speed: 24 },
+      { floor: 1, lo: 120, hi: 194, x: 180, dir: -1, speed: 29 },
+      { floor: 2, lo: 200, hi: 232, x: 214, dir: -1, speed: 26 },
+    ],
+    dogs: [],
+    cameras: [{ floor: 2, x: 146, range: 22, speed: 1.5, phase: 0.4 }],
+    lasers: [],
+    gridBars: [],
+    boss: null,
+    pickups: [
+      { floor: 0, x: 32, type: "double", respawn: 16 },
+      { floor: 0, x: 286, type: "speed", respawn: 16 },
+      { floor: 1, x: 32, type: "extra", respawn: 16 },
+      { floor: 2, x: 286, type: "shield", respawn: 18 },
+      { floor: 2, x: 32, type: "cloak", respawn: 18 },
+    ],
+    theme: THEME_SPINE,
+    fail: "SPINE SEALED AT MIDNIGHT",
+  },
+  {
+    id: "2-2",
+    world: 2,
+    stage: 2,
+    worldName: "THE LOWER SPINE",
+    stageName: "CLOCKWORK GALLERY",
+    name: "CLOCKWORK GALLERY",
+    sub: "Rival Inspector Mercer patrols the gallery",
+    clearLine: "Inspector Mercer is left behind in the clockwork gallery. The toll gate unlocks.",
+    time: 112,
+    floors: 3,
+    bottomY: 210,
+    floorGap: 54,
+    start: { floor: 0, x: 28 },
+    shafts: [
+      { x: 56, w: 24 },
+      { x: 232, w: 24 },
+    ],
+    cars: [
+      { shaft: 0, floor: 0 },
+      { shaft: 1, floor: 2 },
+    ],
+    doors: [
+      { floor: 0, x: 96 },
+      { floor: 1, x: 186 },
+      { floor: 2, x: 156 },
+    ],
+    guards: [
+      { floor: 0, lo: 112, hi: 152, x: 126, dir: 1, speed: 46 },
+      { floor: 1, lo: 112, hi: 212, x: 160, dir: -1, speed: 50 },
+    ],
+    dogs: [{ floor: 0, lo: 170, hi: 220, x: 196, dir: -1, speed: 62, phase: 0.4 }],
+    cameras: [{ floor: 2, x: 186, range: 26, speed: 1.8, phase: 0.5 }],
+    lasers: [{ floor: 1, min: 104, max: 212, speed: 38, phase: 0.8, cycle: 2.3, onFrac: 0.68 }],
+    gridBars: [],
+    boss: {
+      floor: 1,
+      x: 160,
+      lo: 100,
+      hi: 222,
+      dir: -1,
+      speed: 40,
+      patrolTime: 3.0,
+      chargeWindup: 0.58,
+      chargeTime: 1.0,
+      chargeSpeed: 120,
+      stunTime: 1.0,
+      kind: "rival",
+      name: "INSPECTOR MERCER",
+      short: "MERCER",
+      tag: "RIVAL INSPECTOR",
+      alertLabel: "MERCER ON THE HUNT!",
+      causeCharge: "MERCER RUSH!",
+      causeContact: "INSPECTOR MERCER!",
+      causeBolt: "MERCER TASER!",
+    },
+    pickups: [
+      { floor: 0, x: 32, type: "extra", respawn: 16 },
+      { floor: 0, x: 286, type: "cloak", respawn: 16 },
+      { floor: 1, x: 32, type: "speed", respawn: 16 },
+      { floor: 1, x: 286, type: "shield", respawn: 18 },
+      { floor: 2, x: 32, type: "double", respawn: 18 },
+      { floor: 2, x: 286, type: "repair", respawn: 18 },
+    ],
+    theme: THEME_GALLERY,
+    fail: "GALLERY LOCKED AT MIDNIGHT",
+  },
+  {
+    id: "2-3",
+    world: 2,
+    stage: 3,
+    worldName: "THE LOWER SPINE",
+    stageName: "THE MIDNIGHT ENGINE",
+    name: "THE MIDNIGHT ENGINE",
+    sub: "Climax — the Clockwarden guards the engine core",
+    clearLine: WIN_MESSAGE,
+    time: 128,
+    floors: 3,
+    bottomY: 210,
+    floorGap: 54,
+    start: { floor: 0, x: 30 },
+    shafts: [
+      { x: 56, w: 24 },
+      { x: 232, w: 24 },
+    ],
+    cars: [
+      { shaft: 0, floor: 0 },
+      { shaft: 1, floor: 1 },
+    ],
+    doors: [
+      { floor: 0, x: 96 },
+      { floor: 1, x: 186 },
+      { floor: 2, x: 156, vault: true },
+    ],
+    guards: [
+      { floor: 0, lo: 112, hi: 152, x: 126, dir: 1, speed: 54, elite: true },
+      { floor: 0, lo: 172, hi: 214, x: 196, dir: -1, speed: 58, elite: true },
+    ],
+    dogs: [],
+    cameras: [{ floor: 1, x: 186, range: 28, speed: 2.0, phase: 0.5 }],
+    lasers: [
+      { floor: 0, min: 104, max: 212, speed: 42, phase: 0, cycle: 2.1, onFrac: 0.7 },
+      { floor: 1, min: 94, max: 212, speed: 48, phase: 1.0, cycle: 2.0, onFrac: 0.7 },
+    ],
+    gridBars: [
+      { floor: 2, min: 92, max: 218, speed: 40, phase: 0, glow: "#ff7a5a" },
+      { floor: 2, min: 92, max: 218, speed: 54, phase: 1.4, glow: "#ffe27a" },
+      { floor: 2, min: 92, max: 218, speed: 34, phase: 2.9, glow: "#ff7a5a" },
+    ],
+    boss: {
+      floor: 2,
+      x: 156,
+      lo: 96,
+      hi: 216,
+      dir: -1,
+      speed: 42,
+      patrolTime: 3.0,
+      chargeWindup: 0.6,
+      chargeTime: 1.02,
+      chargeSpeed: 122,
+      stunTime: 0.98,
+      kind: "warden",
+      name: "THE CLOCKWARDEN",
+      short: "WARDEN",
+      tag: "ENGINE WARDEN",
+      alertLabel: "CLOCKWARDEN ENRAGED!",
+      causeCharge: "WARDEN CHARGE!",
+      causeContact: "THE CLOCKWARDEN!",
+      causeBolt: "WARDEN TASER!",
+    },
+    pickups: [
+      { floor: 0, x: 32, type: "extra", respawn: 16 },
+      { floor: 0, x: 286, type: "repair", respawn: 18 },
+      { floor: 1, x: 32, type: "cloak", respawn: 16 },
+      { floor: 1, x: 286, type: "double", respawn: 18 },
+      { floor: 2, x: 32, type: "shield", respawn: 18 },
+      { floor: 2, x: 286, type: "speed", respawn: 18 },
+    ],
+    theme: THEME_ENGINE,
+    fail: "ENGINE LOCKED AT MIDNIGHT",
+  },
 ];
 
-// ---------- Small input helpers (only D-pad + A are ever read) ----------
+// ---------- Small input helpers (D-pad + A / B only) ----------
 
 function isDown(input, bit) {
   if (!input) return false;
@@ -439,10 +887,11 @@ function pixelCircle(ctx, cx, cy, r, color) {
   }
 }
 
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   const s = {
     rng: createRng(seed),
     seed,
+    baseSeed: seed,
     mode: "title",
     phase: "title",
     anim: 0,
@@ -453,6 +902,12 @@ export function createGame({ seed = 1 } = {}) {
     delivered: 0,
     message: "",
     levelCfg: LEVELS[0],
+    cycle: 1,
+    tuning: cycleTuning(1),
+    titleCheckpoint: null,
+    titleChoice: "new",
+    stageCheckpoint: null,
+    nextCheckpoint: null,
     player: {
       x: 30,
       floor: 0,
@@ -461,6 +916,9 @@ export function createGame({ seed = 1 } = {}) {
       facing: 1,
       invuln: 0,
       moving: false,
+      dashCd: 0,
+      dashTime: 0,
+      dashDir: 1,
     },
     cars: [],
     doors: [],
@@ -477,8 +935,14 @@ export function createGame({ seed = 1 } = {}) {
     effects: { cloak: 0, speed: 0, double: 0, shield: false },
     introTimer: 0,
     clearTimer: 0,
+    clearAge: 0,
+    clearKind: "stage",
+    clearData: null,
     clearBonus: 0,
     finalBonus: 0,
+    hitBeat: null,
+    hitFlash: 0,
+    hitShake: 0,
     callCd: 0,
     flash: 0,
     flashText: "",
@@ -490,26 +954,48 @@ export function createGame({ seed = 1 } = {}) {
     return cfg.bottomY - f * cfg.floorGap;
   }
 
-  function initTitle() {
+  function refreshTuning() {
+    s.cycle = normalizeCycle(s.cycle);
+    s.tuning = cycleTuning(s.cycle);
+  }
+
+  function scoreGain(base) {
+    const mult = s.effects.double > 0 ? 2 : 1;
+    return Math.max(0, Math.floor(base * mult * s.tuning.scoreMul));
+  }
+
+  function resetPlayer(cfg, invuln) {
+    s.player = {
+      x: cfg.start.x,
+      floor: cfg.start.floor,
+      mode: "walk",
+      shaft: 0,
+      facing: 1,
+      invuln,
+      moving: false,
+      dashCd: 0,
+      dashTime: 0,
+      dashDir: 1,
+    };
+  }
+
+  function initTitle(cp) {
     s.mode = "title";
     s.phase = "title";
     s.anim = 0;
     s.score = 0;
     s.lives = BASE_LIVES;
     s.time = 0;
-    s.level = 1;
     s.delivered = 0;
     s.message = "";
-    s.levelCfg = LEVELS[0];
-    s.player = {
-      x: LEVELS[0].start.x,
-      floor: LEVELS[0].start.floor,
-      mode: "walk",
-      shaft: 0,
-      facing: 1,
-      invuln: 0,
-      moving: false,
-    };
+    s.titleCheckpoint = cp || null;
+    s.titleChoice = cp ? "continue" : "new";
+    s.nextCheckpoint = null;
+    s.cycle = cp ? normalizeCycle(cp.cycle) : 1;
+    refreshTuning();
+    s.level = cp ? cp.level : 1;
+    s.levelCfg = LEVELS[s.level - 1] || LEVELS[0];
+    resetPlayer(s.levelCfg, 0);
     s.cars = [];
     s.doors = [];
     s.guards = [];
@@ -525,25 +1011,45 @@ export function createGame({ seed = 1 } = {}) {
     s.effects = { cloak: 0, speed: 0, double: 0, shield: false };
     s.introTimer = 0;
     s.clearTimer = 0;
+    s.clearAge = 0;
+    s.clearKind = "stage";
+    s.clearData = null;
     s.clearBonus = 0;
     s.finalBonus = 0;
+    s.hitBeat = null;
+    s.hitFlash = 0;
+    s.hitShake = 0;
     s.callCd = 0;
     s.flash = 0;
     s.flashText = "";
     s.flashColor = "#ffe27a";
+    s.stageCheckpoint = cp || null;
   }
 
   function loadLevel(n, opts = {}) {
-    s.level = n;
-    const cfg = LEVELS[n - 1];
+    const idx = Math.max(0, Math.min(TOTAL_LEVELS - 1, (Number.isFinite(n) ? Math.floor(n) : 1) - 1));
+    s.level = idx + 1;
+    const cfg = LEVELS[idx];
     s.levelCfg = cfg;
+    refreshTuning();
+    const pressure = s.tuning.pressureMul;
+    const hpScale = s.tuning.enemyHpMul;
+    s.rng = createRng(stageSeed(s.seed, s.level, s.cycle));
     s.delivered = 0;
-    s.time = cfg.time;
+    s.time = Math.max(25, cfg.time / pressure);
     s.message = "";
+    s.mode = "playing";
     s.phase = "play";
-    s.introTimer = opts.skipIntro ? 0 : 1.6;
+    s.introTimer = opts.skipIntro ? 0 : INTRO_TIME;
     s.clearTimer = 0;
+    s.clearAge = 0;
+    s.clearKind = "stage";
+    s.clearData = null;
     s.clearBonus = 0;
+    s.hitBeat = null;
+    s.hitFlash = 0;
+    s.hitShake = 0;
+    s.nextCheckpoint = null;
     s.callCd = 0;
     s.flash = 0;
     s.flashText = "";
@@ -552,16 +1058,7 @@ export function createGame({ seed = 1 } = {}) {
     s.popups = [];
     s.bolts = [];
     s.effects = { cloak: 0, speed: 0, double: 0, shield: false };
-
-    s.player = {
-      x: cfg.start.x,
-      floor: cfg.start.floor,
-      mode: "walk",
-      shaft: 0,
-      facing: 1,
-      invuln: 1.0,
-      moving: false,
-    };
+    resetPlayer(cfg, opts.skipIntro ? 0.4 : 1.0);
 
     s.cars = cfg.cars.map((c, i) => {
       const sh = cfg.shafts[c.shaft ?? i];
@@ -576,39 +1073,53 @@ export function createGame({ seed = 1 } = {}) {
         moving: false,
       };
     });
+    const sealCount = Math.max(1, Math.round(hpScale));
     s.doors = cfg.doors.map((d) => ({
       floor: d.floor,
       x: d.x,
       delivered: false,
       vault: !!d.vault,
+      seal: sealCount,
+      sealMax: sealCount,
     }));
     s.guards = cfg.guards.map((g, i) => ({
       ...g,
+      speed: (g.speed ?? 30) * pressure,
       dir: g.dir ?? 1,
       phase: i * 0.37,
     }));
     s.dogs = cfg.dogs.map((d, i) => ({
       ...d,
+      speed: (d.speed ?? 60) * pressure,
       dir: d.dir ?? 1,
       phase: d.phase ?? i * 0.8,
       sniffing: false,
     }));
     s.cameras = cfg.cameras.map((c) => ({
       ...c,
+      speed: (c.speed ?? 2) * pressure,
       charge: 0,
       cd: 0,
       beamX: c.x,
       detecting: false,
     }));
-    s.lasers = cfg.lasers.map((l) => ({ ...l, x: l.min, on: true }));
+    s.lasers = cfg.lasers.map((l) => ({
+      ...l,
+      speed: l.speed * pressure,
+      cycle: (l.cycle ?? 2.4) / pressure,
+      x: l.min,
+      on: true,
+    }));
     s.gridBars = cfg.gridBars.map((b, i) => ({
       ...b,
+      speed: b.speed * pressure,
       x: b.min,
       y: floorY(Number.isFinite(b.floor) ? b.floor : cfg.floors - 1),
       idx: i,
     }));
     s.pickups = cfg.pickups.map((p, i) => ({
       ...p,
+      respawn: (p.respawn ?? 16) / Math.max(1, Math.sqrt(s.tuning.bonusMul)),
       idx: i,
       active: true,
       respawnTimer: 0,
@@ -617,16 +1128,28 @@ export function createGame({ seed = 1 } = {}) {
       ? {
           ...cfg.boss,
           state: "patrol",
-          timer: cfg.boss.patrolTime,
-          boltCd: 1.8,
+          timer: cfg.boss.patrolTime / pressure,
+          boltCd: 1.8 / pressure,
           enraged: false,
         }
       : null;
+
+    s.stageCheckpoint = {
+      v: CHECKPOINT_VERSION,
+      seed: s.seed,
+      level: s.level,
+      world: cfg.world,
+      stage: cfg.stage,
+      cycle: s.cycle,
+      score: Math.max(0, Math.floor(s.score)),
+      lives: Math.max(1, Math.min(BASE_LIVES, Math.floor(s.lives))),
+    };
   }
 
   function beginRun(runSeed, skipIntro) {
-    s.rng = createRng(runSeed);
     s.seed = runSeed;
+    s.cycle = 1;
+    refreshTuning();
     s.mode = "playing";
     s.phase = "play";
     s.anim = 0;
@@ -635,22 +1158,57 @@ export function createGame({ seed = 1 } = {}) {
     s.delivered = 0;
     s.message = "";
     s.finalBonus = 0;
+    s.titleCheckpoint = null;
+    s.nextCheckpoint = null;
     loadLevel(1, { skipIntro: !!skipIntro });
   }
 
+  function restoreCheckpoint(cp, skipIntro) {
+    s.seed = cp.seed;
+    s.cycle = normalizeCycle(cp.cycle);
+    refreshTuning();
+    s.score = cp.score;
+    s.lives = Math.max(1, Math.min(BASE_LIVES, cp.lives));
+    s.message = "";
+    s.finalBonus = 0;
+    s.anim = 0;
+    s.titleCheckpoint = null;
+    s.nextCheckpoint = null;
+    s.mode = "playing";
+    s.phase = "play";
+    loadLevel(cp.level, { skipIntro: !!skipIntro });
+  }
+
   function reset(newSeed = 1, options = {}) {
-    s.seed = newSeed;
-    s.rng = createRng(newSeed);
-    if (options && options.skipTitle === true) {
-      beginRun(newSeed, true);
+    const opts = options && typeof options === "object" ? options : {};
+    const parsed = Number(newSeed);
+    const base = Number.isFinite(parsed) ? Math.floor(parsed) : 1;
+    s.baseSeed = base;
+    let cp = null;
+    if (Object.prototype.hasOwnProperty.call(opts, "checkpoint")) {
+      cp = sanitizeCheckpoint(opts.checkpoint);
+    }
+    s.seed = cp ? cp.seed : base;
+    s.rng = createRng(s.seed);
+    s.cycle = cp ? normalizeCycle(cp.cycle) : 1;
+    refreshTuning();
+    if (opts.skipTitle === true) {
+      if (cp) restoreCheckpoint(cp, true);
+      else beginRun(base, true);
     } else {
-      initTitle();
+      initTitle(cp);
     }
   }
 
   function startRun() {
     if (s.mode !== "title") return;
-    beginRun(s.seed, false);
+    if (s.titleCheckpoint && s.titleChoice === "continue") {
+      const cp = s.titleCheckpoint;
+      restoreCheckpoint(cp, false);
+    } else {
+      beginRun(s.baseSeed, false);
+    }
+    s.titleCheckpoint = null;
   }
 
   function quota() {
@@ -697,43 +1255,133 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function addScore(base) {
-    const mult = s.effects.double > 0 ? 2 : 1;
-    const gained = Math.floor(base * mult);
+    const gained = scoreGain(base);
     s.score += gained;
     return gained;
   }
 
-  function gameOver(msg) {
-    if (s.mode !== "playing") return;
-    s.mode = "over";
-    s.phase = "over";
-    s.message = msg;
+  function triggerDefeat(cause, failMessage) {
+    if (s.mode !== "playing" || s.phase !== "play") return;
+    const p = s.player;
+    const py = playerFeetY();
+    s.phase = "hit";
+    s.hitFlash = HIT_FLASH_TIME;
+    s.hitShake = HIT_SHAKE_TIME;
+    s.hitBeat = {
+      kind: "defeat",
+      timer: DEFEAT_BEAT_TIME,
+      max: DEFEAT_BEAT_TIME,
+      age: 0,
+      cause,
+      livesAfter: s.lives,
+      message: failMessage || OVER_MESSAGE,
+    };
+    s.message = failMessage || OVER_MESSAGE;
     s.player.moving = false;
+    s.player.dashTime = 0;
+    burst(p.x, py - 12, "#ff7a6a", 16, 80);
+    burst(p.x, py - 12, "#ffcf5a", 10, 55);
   }
 
-  function finishLevel() {
-    if (s.mode !== "playing" || s.level >= TOTAL_LEVELS) return;
-    const bonus = 500 + Math.floor(s.time) * 10;
-    s.score += bonus;
-    s.clearBonus = bonus;
+  function finishStage() {
+    if (s.mode !== "playing" || s.phase !== "play") return;
+    const cfg = s.levelCfg;
+    const isFinal = s.level >= TOTAL_LEVELS;
+    const isWorldClear = cfg.world === 1 && cfg.stage === 3 && !isFinal;
+    const kind = isFinal ? "victory" : isWorldClear ? "world" : "stage";
+    const duration = isFinal ? VICTORY_BEAT_TIME : isWorldClear ? WORLD_CLEAR_TIME : STAGE_CLEAR_TIME;
+    const baseBonus = 400 + Math.floor(s.time) * 10 + s.level * 100;
+    const bonusBase = Math.floor(baseBonus * s.tuning.bonusMul);
+    const gained = addScore(bonusBase);
+    s.clearBonus = gained;
+    let reward = 0;
+    if (isFinal) {
+      reward = addScore(2500);
+      s.finalBonus = reward;
+      s.lives = Math.min(BASE_LIVES, s.lives + 1);
+    }
     s.phase = "clear";
-    s.clearTimer = 1.9;
-    s.message = "FLOOR CLEAR";
+    s.clearKind = kind;
+    s.clearTimer = duration;
+    s.clearAge = 0;
+    s.hitBeat = null;
     s.player.moving = false;
-    burst(s.player.x, playerFeetY() - 16, "#ffe27a", 14, 75);
+    s.player.dashTime = 0;
+    burst(s.player.x, playerFeetY() - 16, "#ffe27a", isFinal ? 18 : 14, isFinal ? 85 : 75);
+    if (isFinal) burst(s.player.x, playerFeetY() - 16, "#69f0ae", 12, 65);
+    if (isWorldClear) burst(s.player.x, playerFeetY() - 16, "#ff6ad5", 10, 60);
+    const stats = isFinal
+      ? [
+          `SCORE ${Math.floor(s.score)} · CLEAR BONUS +${gained} · LIVES ${s.lives}`,
+          `STAGE ${cfg.world}-${cfg.stage} CLEAR · TIME ${Math.floor(s.time)}s · MIDNIGHT KEY +${reward}`,
+        ]
+      : [
+          `SCORE ${Math.floor(s.score)} · TIME BONUS +${gained} · LIVES ${s.lives}`,
+          `STAGE ${cfg.world}-${cfg.stage} CLEAR · TIME LEFT ${Math.floor(s.time)}s · CYCLE ${s.cycle}`,
+        ];
+    const cycleLine = isFinal
+      ? `CYCLE ${s.cycle} CLEAR · NEXT: CYCLE ${nextCycle(s.cycle)}`
+      : s.cycle > 1
+        ? `CYCLE ${s.cycle}`
+        : "";
+    s.clearData = {
+      kind,
+      title: isFinal ? "CAMPAIGN COMPLETE" : isWorldClear ? "WORLD 1 CLEAR" : "STAGE CLEAR",
+      subtitle: `${cfg.stageName} · STAGE ${cfg.world}-${cfg.stage} · ${s.delivered}/${quota()} PARCELS`,
+      story: isFinal ? WIN_MESSAGE : isWorldClear ? WORLD1_CLEAR_MESSAGE : cfg.clearLine,
+      stats,
+      cycleLine,
+      footer: isFinal ? "A / B SKIP · NEXT CYCLE READY" : "A / B SKIP",
+    };
+    s.message = isFinal ? WIN_MESSAGE : cfg.clearLine;
   }
 
-  function win() {
-    if (s.mode !== "playing") return;
-    const bonus = 1000;
-    s.score += bonus;
-    s.finalBonus = bonus;
-    s.mode = "won";
-    s.phase = "won";
-    s.message = ENDING_MESSAGE;
-    s.player.moving = false;
-    burst(s.player.x, playerFeetY() - 18, "#ffe27a", 18, 85);
-    burst(s.player.x, playerFeetY() - 18, "#69f0ae", 12, 65);
+  function finishClear() {
+    if (s.mode !== "playing" || s.phase !== "clear") return;
+    const kind = s.clearKind;
+    s.clearTimer = 0;
+    s.clearAge = 0;
+    s.clearKind = "stage";
+    s.clearData = null;
+    s.message = "";
+    s.phase = "play";
+    if (kind === "victory") {
+      const finishedCycle = s.cycle;
+      s.mode = "won";
+      s.phase = "won";
+      s.message =
+        finishedCycle > 1
+          ? `Cycle ${finishedCycle} complete! ${WIN_MESSAGE}`
+          : WIN_MESSAGE;
+      s.nextCheckpoint = {
+        v: CHECKPOINT_VERSION,
+        seed: s.seed,
+        level: 1,
+        world: LEVELS[0].world,
+        stage: LEVELS[0].stage,
+        cycle: nextCycle(finishedCycle),
+        score: Math.max(0, Math.floor(s.score)),
+        lives: BASE_LIVES,
+      };
+      s.stageCheckpoint = { ...s.nextCheckpoint };
+      return;
+    }
+    loadLevel(s.level + 1, { skipIntro: false });
+  }
+
+  function respawnAfterHit() {
+    const cfg = s.levelCfg;
+    const p = s.player;
+    p.x = cfg.start.x;
+    p.floor = cfg.start.floor;
+    p.mode = "walk";
+    p.shaft = 0;
+    p.facing = 1;
+    p.moving = false;
+    p.invuln = 2.0;
+    p.dashCd = 0;
+    p.dashTime = 0;
+    p.dashDir = 1;
   }
 
   function carAtFloor(car, floor) {
@@ -754,25 +1402,42 @@ export function createGame({ seed = 1 } = {}) {
       return true;
     }
 
-    const cfg = s.levelCfg;
+    const py = playerFeetY();
     s.lives -= 1;
-    p.invuln = 2.0;
-    burst(p.x, playerFeetY() - 12, "#ffb347", 12, 70);
-    setFlash(reason, 1.25, "#ff7a6a");
+    s.hitFlash = HIT_FLASH_TIME;
+    s.hitShake = HIT_SHAKE_TIME;
+    s.player.dashTime = 0;
+    burst(p.x, py - 12, "#ffb347", 14, 72);
+    burst(p.x, py - 12, "#ff7a6a", 8, 52);
+    setFlash(reason, 1.1, "#ff7a6a");
     if (s.lives <= 0) {
       s.lives = 0;
-      gameOver("COURIER DOWN");
+      s.phase = "hit";
+      s.hitBeat = {
+        kind: "defeat",
+        timer: DEFEAT_BEAT_TIME,
+        max: DEFEAT_BEAT_TIME,
+        age: 0,
+        cause: reason,
+        livesAfter: 0,
+        message: OVER_MESSAGE,
+      };
+      s.message = OVER_MESSAGE;
+      s.player.moving = false;
+      burst(p.x, py - 12, "#ffe27a", 12, 62);
       return true;
     }
-    addPopup("-1 LIFE", p.x, playerFeetY() - 28, "#ff7a6a");
-    // Back to the entrance lift lobby.
-    p.x = cfg.start.x;
-    p.floor = cfg.start.floor;
-    p.mode = "walk";
-    p.shaft = 0;
-    p.facing = 1;
-    p.moving = false;
-    p.invuln = 2.0;
+    s.phase = "hit";
+    s.hitBeat = {
+      kind: "life",
+      timer: LIFE_BEAT_TIME,
+      max: LIFE_BEAT_TIME,
+      age: 0,
+      cause: reason,
+      livesAfter: s.lives,
+      message: "",
+    };
+    s.player.moving = false;
     return true;
   }
 
@@ -795,18 +1460,21 @@ export function createGame({ seed = 1 } = {}) {
     addScore(150);
     addPopup(def.name, pk.x, py - 10, def.color);
     setFlash(def.flash, 1.05, def.color);
+    const bonusMul = s.tuning.bonusMul;
+    const duration = def.duration > 0 ? def.duration * bonusMul : 0;
 
     if (pk.type === "cloak") {
-      s.effects.cloak = Math.max(s.effects.cloak, def.duration);
+      s.effects.cloak = Math.max(s.effects.cloak, duration);
     } else if (pk.type === "speed") {
-      s.effects.speed = Math.max(s.effects.speed, def.duration);
+      s.effects.speed = Math.max(s.effects.speed, duration);
     } else if (pk.type === "double") {
-      s.effects.double = Math.max(s.effects.double, def.duration);
+      s.effects.double = Math.max(s.effects.double, duration);
     } else if (pk.type === "shield") {
       s.effects.shield = true;
     } else if (pk.type === "extra") {
-      s.time += 15;
-      addPopup("+15 SEC", pk.x, py - 22, def.color);
+      const extra = Math.round(15 * bonusMul);
+      s.time += extra;
+      addPopup(`+${extra} SEC`, pk.x, py - 22, def.color);
     } else if (pk.type === "repair") {
       if (s.lives < BASE_LIVES) {
         s.lives += 1;
@@ -880,78 +1548,117 @@ export function createGame({ seed = 1 } = {}) {
       if (d.delivered) continue;
       if (d.floor !== p.floor) continue;
       if (Math.abs(d.x - p.x) > DELIVER_RADIUS) continue;
+      const doorY = floorY(d.floor) - 16;
+      if (d.seal > 1) {
+        d.seal -= 1;
+        const cracked = d.sealMax - d.seal;
+        const pts = addScore(40);
+        burst(d.x, doorY, "#7fe9ff", 7, 46);
+        addPopup(`SEAL ${cracked}/${d.sealMax} +${pts}`, d.x, doorY - 18, "#7fe9ff");
+        setFlash(`SEAL ${cracked}/${d.sealMax} — KEEP PRESSING A`, 0.9, "#7fe9ff");
+        return true;
+      }
       d.delivered = true;
       s.delivered += 1;
       const q = quota();
       const gained = addScore(300 + s.level * 100);
-      burst(d.x, floorY(d.floor) - 16, "#ffdd55", 10, 58);
-      burst(d.x, floorY(d.floor) - 16, "#69f0ae", 6, 42);
-      addPopup(`+${gained}`, d.x, floorY(d.floor) - 36, "#ffe27a");
+      burst(d.x, doorY, "#ffdd55", 10, 58);
+      burst(d.x, doorY, "#69f0ae", 6, 42);
+      addPopup(`+${gained}`, d.x, doorY - 20, "#ffe27a");
       if (s.levelCfg.boss && s.delivered === q - 1 && s.boss && !s.boss.enraged) {
+        const pressure = s.tuning.pressureMul;
         s.boss.enraged = true;
-        s.boss.timer = Math.min(s.boss.timer, 1.4);
-        if (s.boss.boltCd > 0.8) s.boss.boltCd = 0.8;
-        setFlash(`PACKAGE ${s.delivered}/${q} — VOSS ALERTED!`, 1.5, "#ff7a6a");
+        s.boss.timer = Math.min(s.boss.timer, 1.4 / pressure);
+        if (s.boss.boltCd > 0.8 / pressure) s.boss.boltCd = 0.8 / pressure;
+        const alertText = s.boss.alertLabel || `${s.boss.short || "BOSS"} ALERTED!`;
+        setFlash(`PACKAGE ${s.delivered}/${q} — ${alertText}`, 1.5, "#ff7a6a");
       } else {
         setFlash(`PACKAGE ${s.delivered}/${q} DELIVERED`, 1.2, "#ffe27a");
       }
-      if (s.delivered >= q) {
-        if (s.level < TOTAL_LEVELS) finishLevel();
-        else win();
-      }
+      if (s.delivered >= q) finishStage();
       return true;
     }
     return false;
   }
 
+  function moveWalkX(p, dx, cfg) {
+    let nx = p.x + dx;
+    for (const car of s.cars) {
+      const sh = cfg.shafts[car.shaft];
+      const atFloor = carAtFloor(car, p.floor);
+      if (!atFloor && nx > sh.x - 2 && nx < sh.x + sh.w + 2) {
+        if (p.x <= sh.x + sh.w / 2) nx = Math.min(nx, sh.x - 2);
+        else nx = Math.max(nx, sh.x + sh.w + 2);
+      }
+    }
+    p.x = Math.max(14, Math.min(306, nx));
+  }
+
+  function tryDash(input) {
+    if (!isHit(input, B)) return false;
+    const p = s.player;
+    if (p.mode !== "walk" || p.dashCd > 0 || p.dashTime > 0) return false;
+    const ax = readAxisX(input);
+    p.dashDir = ax !== 0 ? ax : p.facing || 1;
+    p.facing = p.dashDir;
+    p.dashTime = DASH_TIME;
+    p.dashCd = DASH_CD / (1 + 0.08 * (s.tuning.bonusMul - 1));
+    p.invuln = Math.max(p.invuln, DASH_INVULN);
+    p.moving = true;
+    const fy = playerFeetY();
+    burst(p.x, fy - 12, "#7fe9ff", 8, 46);
+    addPopup("DASH!", p.x, fy - 30, "#7fe9ff");
+    setFlash("COURIER DASH!", 0.6, "#7fe9ff");
+    return true;
+  }
+
   function updatePlayer(input, dt) {
     const p = s.player;
     const cfg = s.levelCfg;
+    if (p.dashCd > 0) p.dashCd = Math.max(0, p.dashCd - dt);
     const ax = readAxisX(input);
     const ay = readAxisY(input);
     const speedMul = s.effects.speed > 0 ? 1.55 : 1;
 
     if (p.mode === "walk") {
-      if (ax !== 0) p.facing = ax;
-      p.moving = ax !== 0;
+      tryDash(input);
+      if (p.dashTime > 0) {
+        p.dashTime = Math.max(0, p.dashTime - dt);
+        p.moving = true;
+        p.facing = p.dashDir;
+        moveWalkX(p, p.dashDir * DASH_SPEED * dt, cfg);
+      } else {
+        if (ax !== 0) p.facing = ax;
+        p.moving = ax !== 0;
+        moveWalkX(p, ax * WALK_SPEED * speedMul * dt, cfg);
 
-      let nx = p.x + ax * WALK_SPEED * speedMul * dt;
-      for (const car of s.cars) {
-        const sh = cfg.shafts[car.shaft];
-        const atFloor = carAtFloor(car, p.floor);
-        if (!atFloor && nx > sh.x - 2 && nx < sh.x + sh.w + 2) {
-          if (p.x <= sh.x + sh.w / 2) nx = Math.min(nx, sh.x - 2);
-          else nx = Math.max(nx, sh.x + sh.w + 2);
+        let onCarIdx = -1;
+        for (const car of s.cars) {
+          const sh = cfg.shafts[car.shaft];
+          if (p.x > sh.x && p.x < sh.x + sh.w && carAtFloor(car, p.floor)) {
+            onCarIdx = car.shaft;
+            break;
+          }
         }
-      }
-      p.x = Math.max(14, Math.min(306, nx));
 
-      let onCarIdx = -1;
-      for (const car of s.cars) {
-        const sh = cfg.shafts[car.shaft];
-        if (p.x > sh.x && p.x < sh.x + sh.w && carAtFloor(car, p.floor)) {
-          onCarIdx = car.shaft;
-          break;
-        }
-      }
-
-      if (ay !== 0 && s.callCd <= 0) {
-        if (onCarIdx >= 0) {
-          boardOrRide(s.cars[onCarIdx], ay);
-          s.callCd = CALL_CD;
-        } else {
-          for (const car of s.cars) {
-            const sh = cfg.shafts[car.shaft];
-            if (Math.abs(p.x - (sh.x + sh.w / 2)) < 22) {
-              if (carAtFloor(car, p.floor)) {
-                boardOrRide(car, ay);
-              } else {
-                car.targetFloor = p.floor;
-                car.moving = true;
-                setFlash("LIFT CALLED", 0.7, cfg.theme.accent);
+        if (ay !== 0 && s.callCd <= 0) {
+          if (onCarIdx >= 0) {
+            boardOrRide(s.cars[onCarIdx], ay);
+            s.callCd = CALL_CD;
+          } else {
+            for (const car of s.cars) {
+              const sh = cfg.shafts[car.shaft];
+              if (Math.abs(p.x - (sh.x + sh.w / 2)) < 22) {
+                if (carAtFloor(car, p.floor)) {
+                  boardOrRide(car, ay);
+                } else {
+                  car.targetFloor = p.floor;
+                  car.moving = true;
+                  setFlash("LIFT CALLED", 0.7, cfg.theme.accent);
+                }
+                s.callCd = 0.28;
+                break;
               }
-              s.callCd = 0.28;
-              break;
             }
           }
         }
@@ -959,6 +1666,7 @@ export function createGame({ seed = 1 } = {}) {
     } else {
       // Riding a lift.
       p.moving = false;
+      p.dashTime = 0;
       const car = s.cars[p.shaft];
       const sh = cfg.shafts[car.shaft];
       p.x = sh.x + sh.w / 2;
@@ -1068,10 +1776,13 @@ export function createGame({ seed = 1 } = {}) {
   function updateBoss(dt) {
     const b = s.boss;
     if (!b) return;
-    b.speed = b.enraged ? 58 : 44;
+    const pressure = s.tuning.pressureMul;
+    const stunResist = 1 + 0.12 * (s.tuning.enemyHpMul - 1);
+    const stunTimer = () => Math.max(0.12, b.stunTime / pressure / stunResist);
+    const patrolSpeed = (b.enraged ? (b.speed ?? 44) * 1.3 : (b.speed ?? 44)) * pressure;
 
     if (b.state === "patrol") {
-      b.x += b.dir * b.speed * dt;
+      b.x += b.dir * patrolSpeed * dt;
       if (b.x <= b.lo) {
         b.x = b.lo;
         b.dir = 1;
@@ -1083,7 +1794,7 @@ export function createGame({ seed = 1 } = {}) {
       b.boltCd -= dt;
       if (b.timer <= 0) {
         b.state = "windup";
-        b.timer = b.chargeWindup;
+        b.timer = b.chargeWindup / pressure;
         const p = s.player;
         if (Math.abs(playerFeetY() - floorY(b.floor)) < 18) {
           b.dir = p.x < b.x ? -1 : 1;
@@ -1100,42 +1811,42 @@ export function createGame({ seed = 1 } = {}) {
             y: floorY(b.floor) - 12,
             floor: b.floor,
             dir,
-            speed: b.enraged ? 112 : 88,
+            speed: (b.enraged ? 112 : 88) * pressure,
             life: 1.15,
           });
-          b.boltCd = b.enraged ? 2.0 : 2.8;
+          b.boltCd = (b.enraged ? 2.0 : 2.8) / pressure;
         } else {
-          b.boltCd = 0.25;
+          b.boltCd = 0.25 / pressure;
         }
       }
     } else if (b.state === "windup") {
       b.timer -= dt;
       if (b.timer <= 0) {
         b.state = "charge";
-        b.timer = b.chargeTime;
+        b.timer = b.chargeTime / pressure;
       }
     } else if (b.state === "charge") {
       b.timer -= dt;
-      b.x += b.dir * b.chargeSpeed * dt;
+      b.x += b.dir * b.chargeSpeed * pressure * dt;
       if (b.x <= b.lo) {
         b.x = b.lo;
         b.state = "stun";
-        b.timer = b.stunTime;
+        b.timer = stunTimer();
         burst(b.x, floorY(b.floor) - 16, "#ffcf5a", 8, 55);
       } else if (b.x >= b.hi) {
         b.x = b.hi;
         b.state = "stun";
-        b.timer = b.stunTime;
+        b.timer = stunTimer();
         burst(b.x, floorY(b.floor) - 16, "#ffcf5a", 8, 55);
       } else if (b.timer <= 0) {
         b.state = "stun";
-        b.timer = b.stunTime;
+        b.timer = stunTimer();
       }
     } else {
       b.timer -= dt;
       if (b.timer <= 0) {
         b.state = "patrol";
-        b.timer = b.enraged ? 2.6 : 3.4;
+        b.timer = (b.enraged ? 2.6 : 3.4) / pressure;
       }
     }
   }
@@ -1175,12 +1886,16 @@ export function createGame({ seed = 1 } = {}) {
           Math.abs(py - floorY(b.floor)) < 16 &&
           Math.abs(b.x - p.x) < (b.state === "charge" ? 15 : 12)
         ) {
-          if (damagePlayer(b.state === "charge" ? "VOSS CHARGE!" : "SECURITY CHIEF!")) return;
+          const cause =
+            b.state === "charge"
+              ? b.causeCharge || `${b.short || "BOSS"} CHARGE!`
+              : b.causeContact || b.name || "BOSS HIT!";
+          if (damagePlayer(cause)) return;
         }
         for (const bolt of s.bolts) {
           if (Math.abs(py - floorY(bolt.floor)) < 14 && Math.abs(bolt.x - p.x) < 9) {
             bolt.life = 0;
-            if (damagePlayer("VOSS TASER!")) return;
+            if (damagePlayer(b.causeBolt || `${b.short || "BOSS"} TASER!`)) return;
           }
         }
       }
@@ -1191,17 +1906,17 @@ export function createGame({ seed = 1 } = {}) {
       const inBeam = Math.abs(p.x - cam.beamX) < 12;
       cam.detecting = !hidden && p.invuln <= 0 && onFloor && inBeam && cam.cd <= 0;
       if (!hidden && p.invuln <= 0 && onFloor && inBeam && cam.cd <= 0) {
-        cam.charge += dt;
+        cam.charge += dt * s.tuning.pressureMul;
         if (cam.charge >= 0.55) {
           cam.charge = 0;
-          cam.cd = 2.6;
+          cam.cd = 2.6 / s.tuning.pressureMul;
           s.time -= 4;
           burst(cam.beamX, floorY(cam.floor) - 10, "#ff5a4d", 10, 60);
           setFlash("CAMERA ALARM! -4 SEC", 1.2, "#ff7a6a");
           addPopup("-4 SEC", cam.beamX, floorY(cam.floor) - 26, "#ff7a6a");
           if (s.time <= 0) {
             s.time = 0;
-            gameOver(s.levelCfg.fail);
+            triggerDefeat("CAMERA ALARM", s.levelCfg.fail);
             return;
           }
         }
@@ -1235,8 +1950,17 @@ export function createGame({ seed = 1 } = {}) {
     const step = Number.isFinite(dt) ? Math.max(0, dt) : 0;
 
     if (s.mode === "title") {
-      // Title animation only; gameplay input is ignored.
+      // Title animation only; gameplay input is ignored except D-pad menu.
       s.anim += step;
+      if (
+        s.titleCheckpoint &&
+        (isHit(input, LEFT) ||
+          isHit(input, RIGHT) ||
+          isHit(input, UP) ||
+          isHit(input, DOWN))
+      ) {
+        s.titleChoice = s.titleChoice === "continue" ? "new" : "continue";
+      }
       return;
     }
 
@@ -1245,41 +1969,74 @@ export function createGame({ seed = 1 } = {}) {
       updateParticles(step);
       updatePopups(step);
       if (s.flash > 0) s.flash = Math.max(0, s.flash - step);
+      if (s.hitFlash > 0) s.hitFlash = Math.max(0, s.hitFlash - step);
+      if (s.hitShake > 0) s.hitShake = Math.max(0, s.hitShake - step);
       return;
     }
 
     s.anim += step;
     if (s.flash > 0) s.flash = Math.max(0, s.flash - step);
+    if (s.hitFlash > 0) s.hitFlash = Math.max(0, s.hitFlash - step);
+    if (s.hitShake > 0) s.hitShake = Math.max(0, s.hitShake - step);
     updateParticles(step);
     updatePopups(step);
 
+    if (s.introTimer > 0) s.introTimer = Math.max(0, s.introTimer - step);
+
+    // Life-loss / final-defeat beat: hold playfield + callout before respawn/over.
+    if (s.phase === "hit" && s.hitBeat) {
+      s.hitBeat.age += step;
+      s.hitBeat.timer = Math.max(0, s.hitBeat.timer - step);
+      if (s.hitBeat.timer <= 0) {
+        const finished = s.hitBeat;
+        s.hitBeat = null;
+        if (finished.kind === "defeat") {
+          s.mode = "over";
+          s.phase = "over";
+          s.message = finished.message || OVER_MESSAGE;
+          s.player.moving = false;
+          s.player.dashTime = 0;
+        } else {
+          s.phase = "play";
+          respawnAfterHit();
+          burst(s.player.x, playerFeetY() - 12, "#7fe9ff", 8, 44);
+        }
+      }
+      return;
+    }
+
+    // Stage / world / campaign clear card beat.
     if (s.phase === "clear") {
-      s.clearTimer -= step;
-      if (s.clearTimer <= 0) loadLevel(s.level + 1, { skipIntro: false });
+      s.clearAge += step;
+      s.clearTimer = Math.max(0, s.clearTimer - step);
+      const skipAfter = s.clearKind === "victory" ? VICTORY_SKIP_DELAY : CLEAR_SKIP_DELAY;
+      if (s.clearAge >= skipAfter && (isHit(input, A) || isHit(input, B))) {
+        s.clearTimer = 0;
+      }
+      if (s.clearTimer <= 0) finishClear();
       return;
     }
 
     if (s.phase !== "play") return;
 
-    if (s.introTimer > 0) s.introTimer = Math.max(0, s.introTimer - step);
     s.callCd = Math.max(0, s.callCd - step);
     s.time -= step;
     if (s.time <= 0) {
       s.time = 0;
-      gameOver(s.levelCfg.fail);
+      triggerDefeat("TIME EXPIRED", s.levelCfg.fail);
       return;
     }
 
     updateEffects(step);
     updateHazards(step);
-    if (s.mode !== "playing") return;
+    if (s.mode !== "playing" || s.phase !== "play") return;
     updateCars(step);
     updatePlayer(input, step);
     if (s.mode !== "playing" || s.phase !== "play") return;
 
     checkPickups();
     checkHazards(step);
-    if (s.mode !== "playing") return;
+    if (s.mode !== "playing" || s.phase !== "play") return;
   }
 
   // ---------- Rendering helpers ----------
@@ -1560,14 +2317,18 @@ export function createGame({ seed = 1 } = {}) {
       box(ctx, x + 2, gy - 2, 5, 2, "#0e0a18");
     }
 
-    // Long security coat
-    const coat = flash ? "#ffd0d0" : enraged ? "#7a1f3a" : "#5a2440";
-    const coatDark = enraged ? "#4a1024" : "#3a1630";
+    // Long coat / rival uniform
+    const kind = b.kind || "voss";
+    const baseCoat = kind === "rival" ? "#2a4f7a" : kind === "warden" ? "#6a2a1e" : "#5a2440";
+    const baseCoatDark = kind === "rival" ? "#1a3350" : kind === "warden" ? "#421810" : "#3a1630";
+    const baseSash = kind === "rival" ? "#ffcf5a" : kind === "warden" ? "#ffe27a" : "#b23a5c";
+    const coat = flash ? "#ffd0d0" : enraged ? (kind === "rival" ? "#3a6a9a" : kind === "warden" ? "#8a2a1a" : "#7a1f3a") : baseCoat;
+    const coatDark = baseCoatDark;
     box(ctx, x - 8, gy - 26, 16, 17, coat);
     box(ctx, x - 9, gy - 16, 18, 7, coatDark);
     box(ctx, x - 1, gy - 25, 2, 15, "#ffcf5a");
-    // crimson sash
-    box(ctx, x - 8, gy - 24, 3, 11, "#b23a5c");
+    // sash
+    box(ctx, x - 8, gy - 24, 3, 11, baseSash);
     box(ctx, x - 7, gy - 21, 3, 2, "#ffcf5a");
     // shoulders
     box(ctx, x - 10, gy - 27, 20, 4, coatDark);
@@ -1580,10 +2341,11 @@ export function createGame({ seed = 1 } = {}) {
 
     // Head
     box(ctx, x - 5, gy - 33, 10, 7, "#e8be92");
-    // Peak cap
-    box(ctx, x - 7, gy - 36, 14, 4, "#2a1638");
+    // Peak cap / helmet
+    const cap = kind === "rival" ? "#1a2a44" : kind === "warden" ? "#2a1410" : "#2a1638";
+    box(ctx, x - 7, gy - 36, 14, 4, cap);
     box(ctx, x - 7, gy - 33, 14, 1, "#ffcf5a");
-    box(ctx, x + (b.dir > 0 ? 6 : -9), gy - 32, 4, 2, "#2a1638");
+    box(ctx, x + (b.dir > 0 ? 6 : -9), gy - 32, 4, 2, cap);
     // eyes / visor glint
     box(ctx, x + (b.dir > 0 ? 1 : -4), gy - 30, 3, 1, enraged || windup ? "#ff3b3b" : "#1a1a22");
     // Stun stars
@@ -1601,9 +2363,10 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     // Name tag
-    const label = enraged ? "VOSS — ALERTED!" : "HEAD OF SECURITY";
+    const label = enraged ? b.alertLabel || "ALERTED!" : b.tag || "SECURITY";
     const labelColor = enraged ? "#ff7a6a" : "#ffcf5a";
-    box(ctx, x - 28, gy - 48, 56, 9, "#050810");
+    const labelW = Math.max(56, label.length * 4 + 10);
+    box(ctx, x - labelW / 2, gy - 48, labelW, 9, "#050810");
     ctx.fillStyle = labelColor;
     ctx.font = "bold 6px monospace";
     ctx.textAlign = "center";
@@ -1715,8 +2478,16 @@ export function createGame({ seed = 1 } = {}) {
       box(ctx, p.x - 8, feet - 24, 16, 1, "#d9c8ff");
       box(ctx, p.x - 7, feet - 4, 14, 1, "#b48cff");
       ctx.globalAlpha = 1;
-    } else if (!(p.invuln > 0 && Math.floor(s.anim * 18) % 2 === 0)) {
+    } else if (!(p.invuln > 0 && !s.hitBeat && p.dashTime <= 0 && s.phase === "play" && Math.floor(s.anim * 18) % 2 === 0)) {
       drawCourier(ctx, p.x, feet, p.facing, moving);
+    }
+
+    if (p.dashTime > 0) {
+      ctx.globalAlpha = 0.55;
+      const dir = p.dashDir || p.facing || 1;
+      box(ctx, p.x - dir * 12, feet - 18, dir * 10, 2, "#7fe9ff");
+      box(ctx, p.x - dir * 16, feet - 10, dir * 12, 2, "#7fe9ff");
+      ctx.globalAlpha = 1;
     }
 
     if (s.effects.speed > 0) {
@@ -1870,6 +2641,20 @@ export function createGame({ seed = 1 } = {}) {
           box(ctx, 20, gy - 2, W - 40, 2, "#4a2a66");
           box(ctx, 26, gy - 2, W - 52, 1, th.accent);
         }
+      }
+      if (th.clock) {
+        // Clockwork Gallery: a giant gear clock set into each landing.
+        const gx = 160;
+        const gyy = top + Math.max(16, Math.floor(roomH / 2) - 2);
+        pixelCircle(ctx, gx, gyy, 12, th.brick);
+        pixelCircle(ctx, gx, gyy, 10, th.accent2);
+        pixelCircle(ctx, gx, gyy, 8, th.glass);
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + s.anim * 0.35 * (k % 2 === 0 ? 1 : -1);
+          box(ctx, gx + Math.cos(a) * 10 - 1, gyy + Math.sin(a) * 10 - 1, 3, 3, th.glassDim);
+        }
+        box(ctx, gx - 1, gyy - 6, 2, 6, th.accent2);
+        box(ctx, gx, gyy - 1, 5, 2, th.accent2);
       }
     }
   }
@@ -2059,6 +2844,12 @@ export function createGame({ seed = 1 } = {}) {
         if (d.vault) {
           box(ctx, x - 6, y - 16 + bob, 12, 1, "#ffe27a");
         }
+        if (d.sealMax > 1) {
+          const pips = Math.min(9, d.sealMax);
+          for (let pi = 0; pi < pips; pi++) {
+            box(ctx, x - pips * 2 + pi * 4, gy - 3, 3, 2, pi < d.seal ? "#7fe9ff" : "#33404f");
+          }
+        }
       }
     }
     void cfg;
@@ -2100,6 +2891,13 @@ export function createGame({ seed = 1 } = {}) {
       ctx.fillRect(lx + 1, 6, 6, 2);
     }
 
+    if (s.cycle > 1) {
+      ctx.fillStyle = th.accent;
+      ctx.font = "bold 7px monospace";
+      ctx.textAlign = "left";
+      ctx.fillText(`CYCLE ${s.cycle}`, 174, 8);
+    }
+
     ctx.fillStyle = "#ffdd55";
     ctx.font = "bold 10px monospace";
     ctx.textAlign = "right";
@@ -2132,8 +2930,17 @@ export function createGame({ seed = 1 } = {}) {
 
   function drawHint(ctx, cfg, th) {
     let hint = "D-PAD MOVE / RIDE LIFTS   A DELIVER";
-    if (cfg.theme.carStyle === "steel") hint = "D-PAD MOVE / RIDE   A DELIVER   AVOID DOGS, CAMERAS & LASERS";
-    else if (cfg.theme.carStyle === "glass") hint = "D-PAD MOVE / RIDE   A DELIVER   DODGE VOSS & THE LASER GRID";
+    if (cfg.world === 2 && cfg.stage === 1) {
+      hint = "D-PAD MOVE / RIDE   A DELIVER   B: COURIER DASH";
+    } else if (cfg.world === 2 && cfg.stage === 2) {
+      hint = "D-PAD MOVE / RIDE   A DELIVER   B: DASH   BEWARE MERCER";
+    } else if (cfg.world === 2 && cfg.stage === 3) {
+      hint = "D-PAD MOVE / RIDE   A DELIVER   B: DASH   DODGE THE WARDEN";
+    } else if (cfg.theme.carStyle === "steel") {
+      hint = "D-PAD MOVE / RIDE   A DELIVER   AVOID DOGS, CAMERAS & LASERS";
+    } else if (cfg.theme.carStyle === "glass") {
+      hint = "D-PAD MOVE / RIDE   A DELIVER   DODGE VOSS & THE LASER GRID";
+    }
     ctx.fillStyle = th.hint;
     ctx.font = "bold 7px monospace";
     ctx.textAlign = "center";
@@ -2198,50 +3005,128 @@ export function createGame({ seed = 1 } = {}) {
     const th = cfg.theme;
     const a = Math.min(1, s.introTimer * 2.2);
     ctx.globalAlpha = Math.max(0.25, a);
-    box(ctx, 30, 28, 260, 48, "#050a14");
-    box(ctx, 30, 28, 260, 1, th.accent);
-    box(ctx, 30, 75, 260, 1, th.accent);
+    box(ctx, 24, 26, 272, 52, "#050a14");
+    box(ctx, 24, 26, 272, 1, th.accent);
+    box(ctx, 24, 77, 272, 1, th.accent);
     ctx.globalAlpha = 1;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.fillStyle = th.accent;
     ctx.font = "bold 8px monospace";
-    ctx.fillText(`FLOOR ${s.level} / ${TOTAL_LEVELS}  ·  ${quota()} PARCELS`, W / 2, 33);
+    ctx.fillText(
+      `WORLD ${cfg.world}-${cfg.stage}  ·  ${quota()} PARCELS${s.cycle > 1 ? `  ·  CYCLE ${s.cycle}` : ""}`,
+      W / 2,
+      31,
+    );
     ctx.fillStyle = th.accent2;
     ctx.font = "bold 13px monospace";
-    ctx.fillText(cfg.name, W / 2, 44);
+    ctx.fillText(cfg.stageName, W / 2, 42);
     ctx.fillStyle = th.hudSub;
     ctx.font = "bold 7px monospace";
-    ctx.fillText(cfg.sub.toUpperCase(), W / 2, 62);
+    ctx.fillText(`${cfg.worldName}  ·  ${cfg.sub.toUpperCase()}`, W / 2, 62);
     ctx.textAlign = "left";
   }
 
-  function drawClearBanner(ctx) {
-    const cfg = s.levelCfg;
-    const th = cfg.theme;
-    const next = LEVELS[s.level];
-    ctx.globalAlpha = 0.4;
+  function drawClearCard(ctx) {
+    const d = s.clearData;
+    const th = s.levelCfg.theme;
+    if (!d) return;
+    ctx.globalAlpha = 0.42;
     box(ctx, 0, 0, W, H, "#020610");
     ctx.globalAlpha = 1;
-    box(ctx, 38, 66, 244, 94, "#050a14");
-    box(ctx, 38, 66, 244, 2, "#69f0ae");
-    box(ctx, 38, 158, 244, 2, th.accent);
+    const accent = d.kind === "victory" ? "#ffcf5a" : d.kind === "world" ? "#ff6ad5" : "#69f0ae";
+    box(ctx, 20, 30, 280, 180, "#050a14");
+    box(ctx, 20, 30, 280, 2, accent);
+    box(ctx, 20, 208, 280, 2, th.accent);
+
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    ctx.fillStyle = "#69f0ae";
-    ctx.font = "bold 15px monospace";
-    ctx.fillText("FLOOR CLEAR!", W / 2, 75);
+    ctx.fillStyle = accent;
+    ctx.font = "bold 14px monospace";
+    ctx.fillText(d.title, W / 2, 39);
     ctx.fillStyle = th.hudText;
-    ctx.font = "bold 9px monospace";
-    ctx.fillText(cfg.name, W / 2, 98);
+    ctx.font = "bold 8px monospace";
+    ctx.fillText(d.subtitle, W / 2, 57);
+
+    const lines = wrapTextLines(d.story, 54, 4);
+    ctx.fillStyle = "#cfe0ef";
+    ctx.font = "7px monospace";
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], W / 2, 73 + i * 10);
+    }
+
+    box(ctx, 32, 116, 256, 1, "#2a3a55");
+    ctx.fillStyle = "#ffe27a";
+    ctx.font = "bold 8px monospace";
+    for (let i = 0; i < d.stats.length; i++) {
+      ctx.fillText(d.stats[i], W / 2, 123 + i * 11);
+    }
+    if (d.cycleLine) {
+      ctx.fillStyle = s.cycle > 1 || d.kind === "victory" ? "#ff6ad5" : th.accent;
+      ctx.font = "bold 8px monospace";
+      ctx.fillText(d.cycleLine, W / 2, 147);
+    }
+
+    const skipAfter = d.kind === "victory" ? VICTORY_SKIP_DELAY : CLEAR_SKIP_DELAY;
+    if (s.clearAge >= skipAfter) {
+      const blink = Math.floor(s.anim * 5) % 2 === 0;
+      ctx.fillStyle = blink ? accent : th.hudSub;
+      ctx.font = "bold 7px monospace";
+      ctx.fillText(d.footer, W / 2, 167);
+    }
+    ctx.fillStyle = th.hudSub;
+    ctx.font = "bold 7px monospace";
+    ctx.fillText(`SCORE ${Math.floor(s.score)}  ·  LIVES ${s.lives}  ·  TIME ${Math.max(0, Math.ceil(s.time))}s`, W / 2, 188);
+    ctx.textAlign = "left";
+  }
+
+  function drawHitCard(ctx) {
+    const hb = s.hitBeat;
+    if (!hb) return;
+    const defeat = hb.kind === "defeat";
+    if (s.hitFlash > 0) {
+      ctx.globalAlpha = 0.45 * (s.hitFlash / HIT_FLASH_TIME);
+      box(ctx, 0, 0, W, H, "#fff0d0");
+      ctx.globalAlpha = 1;
+    }
+    if (defeat) {
+      const progress = 1 - hb.timer / hb.max;
+      ctx.globalAlpha = 0.18 + progress * 0.28;
+      box(ctx, 0, 0, W, H, "#12040a");
+      ctx.globalAlpha = 1;
+    }
+    const accent = defeat ? "#ff5a4d" : "#ffb347";
+    const w = 248;
+    const x = (W - w) / 2;
+    const y = 64;
+    box(ctx, x, y, w, 74, "#050a14");
+    box(ctx, x, y, w, 2, accent);
+    box(ctx, x, y + 72, w, 2, defeat ? "#5a2630" : "#7a4a20");
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = accent;
+    ctx.font = "bold 14px monospace";
+    ctx.fillText(defeat ? "COURIER DOWN" : "HIT!", W / 2, y + 8);
     ctx.fillStyle = "#ffe27a";
     ctx.font = "bold 9px monospace";
-    ctx.fillText(`TIME BONUS +${s.clearBonus}`, W / 2, 114);
-    ctx.fillStyle = th.accent;
-    ctx.font = "bold 7px monospace";
-    ctx.fillText(`NEXT: FLOOR ${s.level + 1} — ${next ? next.name : ""}`, W / 2, 132);
-    ctx.fillStyle = th.hudSub;
-    ctx.fillText(`SCORE ${Math.floor(s.score)}   LIVES ${s.lives}`, W / 2, 143);
+    ctx.fillText(hb.cause || "SECURITY", W / 2, y + 27);
+    ctx.fillStyle = "#cfe0ef";
+    ctx.font = "bold 8px monospace";
+    if (defeat) {
+      ctx.fillText("NO LIVES LEFT · MIDNIGHT LOCKOUT", W / 2, y + 42);
+      const lines = wrapTextLines(hb.message || OVER_MESSAGE, 46, 2);
+      ctx.fillStyle = "#9fb0c8";
+      ctx.font = "7px monospace";
+      for (let i = 0; i < lines.length; i++) {
+        ctx.fillText(lines[i], W / 2, y + 54 + i * 8);
+      }
+    } else {
+      const left = `${hb.livesAfter} ${hb.livesAfter === 1 ? "LIFE" : "LIVES"} LEFT`;
+      ctx.fillText(`${left} · RESPAWNING AT LOBBY`, W / 2, y + 42);
+      ctx.fillStyle = "#9fb0c8";
+      ctx.font = "7px monospace";
+      ctx.fillText("THE PARCELS ARE STILL SEALED · HOLD ON", W / 2, y + 55);
+    }
     ctx.textAlign = "left";
   }
 
@@ -2265,26 +3150,34 @@ export function createGame({ seed = 1 } = {}) {
   }
 
   function renderOverOverlay(ctx) {
+    const cfg = s.levelCfg;
     ctx.globalAlpha = 0.68;
     box(ctx, 0, 0, W, H, "#040712");
     ctx.globalAlpha = 1;
-    box(ctx, 44, 82, 232, 78, "#0a1226");
-    box(ctx, 44, 82, 232, 2, "#ff5a4d");
-    box(ctx, 44, 158, 232, 2, "#5a2630");
+    box(ctx, 34, 76, 252, 92, "#0a1226");
+    box(ctx, 34, 76, 252, 2, "#ff5a4d");
+    box(ctx, 34, 166, 252, 2, "#5a2630");
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.fillStyle = "#ff7a6a";
     ctx.font = "bold 15px monospace";
-    ctx.fillText("MIDNIGHT LOCKOUT", W / 2, 91);
+    ctx.fillText("MIDNIGHT LOCKOUT", W / 2, 84);
     ctx.fillStyle = "#ffe27a";
-    ctx.font = "bold 9px monospace";
-    ctx.fillText(s.message || "GAME OVER", W / 2, 116);
+    ctx.font = "bold 8px monospace";
+    const lines = wrapTextLines(s.message || OVER_MESSAGE, 46, 2);
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], W / 2, 106 + i * 10);
+    }
     ctx.fillStyle = "#cfe0ef";
     ctx.font = "bold 8px monospace";
-    ctx.fillText(`SCORE ${Math.floor(s.score)}   FLOOR ${s.level}/${TOTAL_LEVELS}`, W / 2, 134);
+    ctx.fillText(
+      `SCORE ${Math.floor(s.score)}   STAGE ${cfg.world}-${cfg.stage}/${TOTAL_LEVELS}${s.cycle > 1 ? `   CYCLE ${s.cycle}` : ""}`,
+      W / 2,
+      132,
+    );
     ctx.fillStyle = "#8fa3b8";
     ctx.font = "bold 7px monospace";
-    ctx.fillText("MARA NEEDS ONE MORE TRY", W / 2, 147);
+    ctx.fillText("MARA NEEDS ONE MORE TRY", W / 2, 150);
     ctx.textAlign = "left";
   }
 
@@ -2293,52 +3186,56 @@ export function createGame({ seed = 1 } = {}) {
     ctx.globalAlpha = 0.78;
     box(ctx, 0, 0, W, H, "#040712");
     ctx.globalAlpha = 1;
-    box(ctx, 14, 20, 292, 200, "#0a1226");
-    box(ctx, 14, 20, 292, 2, "#ffe27a");
-    box(ctx, 14, 218, 292, 2, "#ff6ad5");
-    box(ctx, 18, 24, 284, 1, "#2fa4a8");
+    box(ctx, 14, 18, 292, 204, "#0a1226");
+    box(ctx, 14, 18, 292, 2, "#ffe27a");
+    box(ctx, 14, 220, 292, 2, "#ff6ad5");
+    box(ctx, 18, 22, 284, 1, "#2fa4a8");
 
     // Tiny clock emblem.
     ctx.globalAlpha = 1;
-    pixelCircle(ctx, 38, 42, 9, "#ffe27a");
-    pixelCircle(ctx, 38, 42, 7, "#0a1226");
-    box(ctx, 37, 36, 2, 6, "#ffe27a");
-    box(ctx, 38, 41, 4, 2, "#ffe27a");
+    pixelCircle(ctx, 38, 40, 9, "#ffe27a");
+    pixelCircle(ctx, 38, 40, 7, "#0a1226");
+    box(ctx, 37, 34, 2, 6, "#ffe27a");
+    box(ctx, 38, 39, 4, 2, "#ffe27a");
 
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillStyle = "#ffe27a";
     ctx.font = "bold 14px monospace";
-    ctx.fillText("PARCELS DELIVERED", 54, 31);
+    ctx.fillText("MIDNIGHT ENGINE SEALED", 54, 29);
     ctx.fillStyle = "#69f0ae";
     ctx.font = "bold 8px monospace";
-    ctx.fillText("TOWER NOCTURNE — 12:00 AM", 54, 49);
+    ctx.fillText(`LOWER SPINE CLEAR  ·  CYCLE ${s.cycle} COMPLETE`, 54, 47);
 
-    // Story beat.
+    // Epilogue lines.
     ctx.fillStyle = "#cfe0ef";
     ctx.font = "8px monospace";
-    for (let i = 0; i < ENDING_LINES.length; i++) {
-      ctx.fillText(ENDING_LINES[i], 30, 74 + i * 12);
+    for (let i = 0; i < WIN_LINES.length; i++) {
+      ctx.fillText(WIN_LINES[i], 28, 68 + i * 11);
     }
 
-    box(ctx, 28, 138, 264, 1, "#3a4a5e");
+    box(ctx, 26, 116, 268, 1, "#3a4a5e");
     ctx.fillStyle = "#8fa3b8";
     ctx.font = "bold 7px monospace";
-    ctx.fillText("ROUTE: LOBBY & LIFTS > RECORDS FLOOR > PENTHOUSE VAULT", 30, 146);
+    ctx.fillText("ROUTE: 1-1 > 1-2 > 1-3 > 2-1 > 2-2 > 2-3", 28, 122);
 
     ctx.fillStyle = "#ffe27a";
     ctx.font = "bold 10px monospace";
-    ctx.fillText(`FINAL SCORE ${Math.floor(s.score)}`, 30, 163);
+    ctx.fillText(`FINAL SCORE ${Math.floor(s.score)}`, 28, 137);
     ctx.fillStyle = "#69f0ae";
     ctx.font = "bold 8px monospace";
-    ctx.fillText(`ENDING BONUS +${s.finalBonus}   LIVES ${s.lives}`, 30, 178);
+    ctx.fillText(`MIDNIGHT KEY +${s.finalBonus}  ·  LIVES ${s.lives}`, 28, 153);
 
     ctx.fillStyle = "#ff6ad5";
     ctx.font = "bold 8px monospace";
-    ctx.fillText("THE CITY SLEEPS. THE COURIER IS GONE.", 30, 197);
+    ctx.fillText(`CYCLE ${s.cycle} CLEAR  ·  NEXT CYCLE ${nextCycle(s.cycle)} READY`, 28, 171);
+
+    ctx.fillStyle = "#ffe27a";
+    ctx.font = "bold 8px monospace";
+    ctx.fillText("THE CITY SLEEPS. THE COURIER IS GONE.", 28, 189);
     ctx.fillStyle = "#8fa3b8";
     ctx.font = "bold 7px monospace";
-    ctx.fillText("MIDNIGHT COURIER", 30, 208);
+    ctx.fillText("MIDNIGHT COURIER  ·  TOWER NOCTURNE & THE LOWER SPINE", 28, 205);
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
   }
@@ -2492,20 +3389,48 @@ export function createGame({ seed = 1 } = {}) {
     // Tagline.
     ctx.fillStyle = "#cfe0ef";
     ctx.font = "bold 8px monospace";
-    ctx.fillText("THREE SEALED PARCELS. ONE MIDNIGHT TOWER.", W / 2, 60);
+    ctx.fillText("SIX SEALED PARCELS. TOWER NOCTURNE & THE LOWER SPINE.", W / 2, 60);
 
-    // Story + controls panel.
-    box(ctx, 12, 182, 296, 25, "#070d1e");
-    box(ctx, 12, 182, 296, 1, "#2a3a55");
-    box(ctx, 12, 206, 296, 1, "#2a3a55");
-    ctx.fillStyle = "#cfe0ef";
-    ctx.font = "bold 8px monospace";
-    ctx.fillText("Mara must deliver three sealed parcels across Tower Nocturne", W / 2, 185);
-    ctx.fillText("before the clock strikes twelve. Ride lifts. Dodge security.", W / 2, 195);
+    if (s.titleCheckpoint && s.titleCheckpoint.cycle > 1) {
+      ctx.fillStyle = "#ff6ad5";
+      ctx.font = "bold 7px monospace";
+      ctx.fillText(`RESTORED CYCLE ${s.titleCheckpoint.cycle}`, W / 2, 70);
+    }
+
+    if (s.titleCheckpoint) {
+      const cp = s.titleCheckpoint;
+      const cpCfg = LEVELS[Math.max(0, Math.min(TOTAL_LEVELS - 1, cp.level - 1))];
+      const contSel = s.titleChoice === "continue";
+      box(ctx, 12, 182, 296, 25, "#070d1e");
+      box(ctx, 12, 182, 296, 1, "#2a3a55");
+      box(ctx, 12, 206, 296, 1, "#2a3a55");
+      box(ctx, 16, 186, 140, 17, contSel ? "#1f4f55" : "#101a2c");
+      box(ctx, 16, 186, 140, 1, contSel ? "#69f0ae" : "#2a3a55");
+      box(ctx, 164, 186, 140, 17, !contSel ? "#4a3a1c" : "#101a2c");
+      box(ctx, 164, 186, 140, 1, !contSel ? "#ffe27a" : "#2a3a55");
+      ctx.font = "bold 7px monospace";
+      ctx.fillStyle = contSel ? "#e8fff6" : "#8fa3b8";
+      ctx.fillText(
+        `CONTINUE ${cpCfg.world}-${cpCfg.stage}${cp.cycle > 1 ? ` · CYCLE ${cp.cycle}` : ""}`,
+        86,
+        191,
+      );
+      ctx.fillStyle = !contSel ? "#fff3c4" : "#8fa3b8";
+      ctx.fillText("NEW RUN · CYCLE 1", 234, 191);
+    } else {
+      // Story + controls panel.
+      box(ctx, 12, 182, 296, 25, "#070d1e");
+      box(ctx, 12, 182, 296, 1, "#2a3a55");
+      box(ctx, 12, 206, 296, 1, "#2a3a55");
+      ctx.fillStyle = "#cfe0ef";
+      ctx.font = "bold 8px monospace";
+      ctx.fillText("Mara must deliver sealed parcels across Tower Nocturne", W / 2, 185);
+      ctx.fillText("and the Lower Spine before the clock strikes twelve.", W / 2, 195);
+    }
 
     ctx.fillStyle = "#ffcf5a";
     ctx.font = "bold 8px monospace";
-    ctx.fillText("D-PAD: MOVE / RIDE LIFTS    A: INTERACT / DELIVER", W / 2, 210);
+    ctx.fillText("D-PAD: MOVE / RIDE   A: DELIVER   B: COURIER DASH", W / 2, 210);
 
     // Press prompt.
     const press = Math.floor(anim * 2.2) % 2 === 0;
@@ -2515,7 +3440,7 @@ export function createGame({ seed = 1 } = {}) {
 
     ctx.fillStyle = "#4f6382";
     ctx.font = "bold 6px monospace";
-    ctx.fillText("ORIGINAL CARTRIDGE  ·  TOWER NOCTURNE AT MIDNIGHT", W / 2, 235);
+    ctx.fillText("ORIGINAL CARTRIDGE  ·  TOWER NOCTURNE & THE LOWER SPINE", W / 2, 235);
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
   }
@@ -2535,10 +3460,27 @@ export function createGame({ seed = 1 } = {}) {
       renderScene(ctx);
       renderOverOverlay(ctx);
     } else {
-      renderScene(ctx);
-      if (s.phase === "clear") drawClearBanner(ctx);
-      else if (s.introTimer > 0) drawIntroBanner(ctx);
-      if (s.flash > 0) drawFlash(ctx);
+      // Deterministic render-only shake while recovering from an impact.
+      if (s.hitShake > 0 && typeof ctx.save === "function") {
+        const amp = Math.max(0, Math.min(1, s.hitShake / HIT_SHAKE_TIME));
+        ctx.save();
+        ctx.translate(
+          Math.round(Math.sin(s.anim * 95) * 3 * amp),
+          Math.round(Math.cos(s.anim * 83) * 2 * amp),
+        );
+        renderScene(ctx);
+        ctx.restore();
+      } else {
+        renderScene(ctx);
+      }
+      if (s.phase === "clear" && s.clearData) {
+        drawClearCard(ctx);
+      } else if (s.phase === "hit" && s.hitBeat) {
+        drawHitCard(ctx);
+      } else {
+        if (s.introTimer > 0) drawIntroBanner(ctx);
+        if (s.flash > 0) drawFlash(ctx);
+      }
     }
 
     ctx.globalAlpha = 1;
@@ -2546,38 +3488,142 @@ export function createGame({ seed = 1 } = {}) {
     ctx.textBaseline = "alphabetic";
   }
 
-  function getState() {
-    let label = "TOWER NOCTURNE";
+  function shownCycle() {
     if (s.mode === "title") {
-      label = "TOWER NOCTURNE";
+      return s.titleCheckpoint && s.titleChoice === "continue"
+        ? normalizeCycle(s.titleCheckpoint.cycle)
+        : 1;
+    }
+    return s.cycle;
+  }
+
+  function getState() {
+    let displayLevel = s.level;
+    if (s.mode === "title") {
+      displayLevel =
+        s.titleCheckpoint && s.titleChoice === "continue"
+          ? s.titleCheckpoint.level
+          : 1;
+    }
+    displayLevel = Math.max(1, Math.min(TOTAL_LEVELS, displayLevel));
+    const cfg = LEVELS[displayLevel - 1] || LEVELS[0];
+    const cycleShown = shownCycle();
+    let label = "";
+    if (s.mode === "title") {
+      label =
+        s.titleCheckpoint && s.titleChoice === "continue"
+          ? `CONTINUE ${cfg.world}-${cfg.stage}${cycleShown > 1 ? ` · CYCLE ${cycleShown}` : ""}`
+          : "TOWER NOCTURNE";
     } else if (s.mode === "won") {
-      label = "ALL PARCELS DELIVERED";
+      label = `CYCLE ${s.cycle} COMPLETE`;
     } else if (s.mode === "over") {
       label = "LOCKOUT";
     } else if (s.phase === "clear") {
-      label = `FLOOR ${s.level} CLEAR`;
+      label = s.clearKind === "victory" ? "CAMPAIGN COMPLETE" : `STAGE ${cfg.world}-${cfg.stage} CLEAR`;
+    } else if (s.phase === "hit") {
+      label = s.hitBeat && s.hitBeat.kind === "defeat" ? "COURIER DOWN" : "HIT!";
     } else {
       const fx = [];
       if (s.effects.cloak > 0) fx.push("CLOAK");
       if (s.effects.speed > 0) fx.push("SPD");
       if (s.effects.double > 0) fx.push("X2");
       if (s.effects.shield) fx.push("SHIELD");
-      label = `PKG ${s.delivered}/${quota()}${s.levelCfg.name ? ` · ${s.levelCfg.name}` : ""}${
-        fx.length ? ` · ${fx.join(" ")}` : ""
-      }`;
+      label = `PKG ${s.delivered}/${quota()} · ${cfg.stageName}${fx.length ? ` · ${fx.join(" ")}` : ""}`;
     }
     return {
       state: s.mode,
       score: Math.floor(s.score),
-      level: s.level,
+      level: displayLevel,
       levels: TOTAL_LEVELS,
+      world: cfg.world,
+      stage: cfg.stage,
+      worldName: cfg.worldName,
+      stageName: cfg.stageName,
+      cycle: cycleShown,
       lives: s.lives,
       time: Math.max(0, Math.ceil(s.time)),
       label,
-      message: s.message,
+      message: s.message || "",
     };
   }
 
-  reset(seed);
-  return { reset, update, render, getState, startRun };
+  function getCheckpoint() {
+    if (s.mode === "title") {
+      return s.titleCheckpoint ? { ...s.titleCheckpoint } : null;
+    }
+    if (s.mode === "won" && s.nextCheckpoint) {
+      return { ...s.nextCheckpoint };
+    }
+    if (!s.stageCheckpoint) return null;
+    return { ...s.stageCheckpoint };
+  }
+
+  function getDebugState() {
+    return {
+      cycle: s.cycle,
+      tuning: {
+        enemyHpMul: s.tuning.enemyHpMul,
+        pressureMul: s.tuning.pressureMul,
+        bonusMul: s.tuning.bonusMul,
+        scoreMul: s.tuning.scoreMul,
+      },
+      stageSeed: stageSeed(s.seed, s.level, s.cycle),
+      phase: s.phase,
+      level: s.level,
+      doorSeals: s.doors.map((d) => ({
+        floor: d.floor,
+        x: d.x,
+        seal: d.seal,
+        sealMax: d.sealMax,
+        delivered: d.delivered,
+      })),
+      player: {
+        x: s.player.x,
+        floor: s.player.floor,
+        mode: s.player.mode,
+        shaft: s.player.shaft,
+        dashCd: s.player.dashCd,
+        dashTime: s.player.dashTime,
+        invuln: s.player.invuln,
+      },
+      cars: s.cars.map((c) => ({
+        shaft: c.shaft,
+        x: c.x,
+        w: c.w,
+        floor: c.floor,
+        targetFloor: c.targetFloor,
+        moving: c.moving,
+        y: c.y,
+      })),
+      shafts: s.levelCfg.shafts.map((sh) => ({ x: sh.x, w: sh.w })),
+      guards: s.guards.map((g) => ({ speed: g.speed, x: g.x, floor: g.floor, lo: g.lo, hi: g.hi })),
+      dogs: s.dogs.map((d) => ({ speed: d.speed, x: d.x, floor: d.floor, lo: d.lo, hi: d.hi })),
+      cameras: s.cameras.map((c) => ({ speed: c.speed, charge: c.charge, floor: c.floor, x: c.x, beamX: c.beamX })),
+      lasers: s.lasers.map((l) => ({ speed: l.speed, cycle: l.cycle, floor: l.floor, x: l.x, on: l.on })),
+      gridBars: s.gridBars.map((b) => ({ speed: b.speed, x: b.x, floor: b.floor ?? s.levelCfg.floors - 1 })),
+      boss: s.boss
+        ? {
+            name: s.boss.name,
+            state: s.boss.state,
+            floor: s.boss.floor,
+            x: s.boss.x,
+            speed: s.boss.speed,
+            effectiveSpeed: (s.boss.enraged ? s.boss.speed * 1.3 : s.boss.speed) * s.tuning.pressureMul,
+            chargeSpeed: s.boss.chargeSpeed,
+            boltCd: s.boss.boltCd,
+            enraged: s.boss.enraged,
+            stunResist: 1 + 0.12 * (s.tuning.enemyHpMul - 1),
+          }
+        : null,
+      hitBeat: s.hitBeat
+        ? { kind: s.hitBeat.kind, cause: s.hitBeat.cause, timer: s.hitBeat.timer, age: s.hitBeat.age }
+        : null,
+      clear: s.clearData
+        ? { kind: s.clearKind, timer: s.clearTimer, age: s.clearAge, title: s.clearData.title }
+        : null,
+    };
+  }
+
+  reset(seed, { checkpoint });
+  return { reset, update, render, getState, getCheckpoint, startRun, getDebugState };
 }

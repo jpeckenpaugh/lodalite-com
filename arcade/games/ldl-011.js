@@ -1,21 +1,32 @@
-// LDL-011 Garden Siege
+// Garden Siege
 // Gardener Fern defends the glasshouse from the Gloombug brood.
-// D-pad moves Fern; A fires seed pellets. Hit middle joints to split segmented
-// crawlers, dodge burrowers and armored beetles, pop falling sap, and bring
-// down the Grub Queen in the midnight Glasshouse.
-// Three beds: Sprout Row -> Mushroom Hollow -> The Glasshouse.
-// Controls: D-pad move, A Fire. START pauses and Home exits (shell-owned).
+// Wave 3 campaign slice: World 1 GLASSHOUSE GROUNDS (Sprout Row, Mushroom
+// Hollow, The Glasshouse) and World 2 BRAMBLE DEEP (Ember Trellis,
+// Mycelium Court, Sunken Arbor). 6 stages total.
+// Wave 3.1 Cycles: every campaign clear advances to the next cycle with
+// tougher pests/segments, faster pressure, and richer bonuses/score.
+// Wave 3.2 transition beats: crop-loss/respawn callouts, a defeat beat before
+// "over", stage/world clear cards, and a campaign-complete story beat.
+// Controls: D-pad move, A Fire, B Bramble Ward (World 2 mastery verb).
+// START/Home are handled by the shell.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 import { createRng } from "../engine/rng.js";
 import { clear, rect, text } from "../engine/draw.js";
+import {
+  cycleTuning,
+  mixCycleSeed,
+  nextCycle,
+  normalizeCycle,
+} from "../engine/progression.js";
 
 const UP = BUTTON_BITS.UP;
 const DOWN = BUTTON_BITS.DOWN;
 const LEFT = BUTTON_BITS.LEFT;
 const RIGHT = BUTTON_BITS.RIGHT;
 const A = BUTTON_BITS.A;
+const B = BUTTON_BITS.B;
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
@@ -44,14 +55,72 @@ const HIT_HALF_W = 8;
 const HIT_HALF_H = 8.5;
 
 const SEEDLING_Y = 232;
-const LEVEL_COUNT = 3;
+const LEVEL_COUNT = 6;
+const MAX_SEEDLINGS = 5;
+const MAX_SCORE = 99999999;
+
+const WARD_COOLDOWN = 2.4;
+const WARD_RADIUS = 56;
+const WARD_DAMAGE = 2;
+const WARD_VISUAL = 0.4;
+const WARD_TUTORIAL_TIME = 12;
+
+const STAGE_CLEAR_TIME = 2.6;
+const WORLD_CLEAR_TIME = 3.1;
+const CAMPAIGN_CLEAR_TIME = 3.5;
+const CLEAR_SKIP_DELAY = 0.4;
+const CAMPAIGN_SKIP_DELAY = 0.8;
+const CROP_HIT_TIME = 0.95;
+const DEFEAT_BEAT_TIME = 1.8;
+
+const WORLD1_CLEAR_TEXT =
+  "The Grub Queen retreats into the soil. Fern's lanterns glow over the " +
+  "seedlings and the glasshouse wakes to a new morning. But below the " +
+  "roots, the Bramble Deep stirs with a deeper brood...";
+
+const ENDING_TEXT =
+  "The Briar Matriarch falls and the Sunken Arbor blooms with dawn-light. " +
+  "Fern gathers the Golden Bloom seed and the Gloombug brood scatters into " +
+  "the dark. The glasshouse is safe — until the next cycle calls.";
+
+function mix32(value) {
+  let x = value >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x7feb352d) >>> 0;
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b) >>> 0;
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
+function wrapLines(str, maxChars = 42) {
+  const words = String(str || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = "";
+  for (const w of words) {
+    if (!line) line = w;
+    else if ((line + " " + w).length <= maxChars) line += " " + w;
+    else {
+      lines.push(line);
+      line = w;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+const fmtMul = (value) => {
+  const r = Math.round(value * 100) / 100;
+  return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, "");
+};
 
 const LEVELS = [
   {
     id: "sprout",
+    world: 1,
+    stage: 1,
+    worldName: "GLASSHOUSE GROUNDS",
     name: "SPROUT ROW",
     short: "SPROUT ROW",
     introStory: "Gloombug scouts probe the morning sprout beds.",
+    clearStory: "The scouts scatter and the first bed holds firm.",
     seedX: [52, 160, 268],
     bloomSpots: [{ x: 248, y: 118 }],
     startBlooms: 1,
@@ -74,9 +143,13 @@ const LEVELS = [
   },
   {
     id: "mushroom",
+    world: 1,
+    stage: 2,
+    worldName: "GLASSHOUSE GROUNDS",
     name: "MUSHROOM HOLLOW",
     short: "HOLLOW",
     introStory: "Shielded joints and burrowers lurk under the caps.",
+    clearStory: "The hollow falls quiet beneath the toadstool caps.",
     seedX: [46, 122, 198, 274],
     bloomSpots: [{ x: 64, y: 142 }, { x: 256, y: 142 }, { x: 160, y: 128 }],
     startBlooms: 2,
@@ -99,9 +172,13 @@ const LEVELS = [
   },
   {
     id: "glasshouse",
+    world: 1,
+    stage: 3,
+    worldName: "GLASSHOUSE GROUNDS",
     name: "THE GLASSHOUSE",
     short: "GLASSHOUSE",
     introStory: "Midnight. The Grub Queen rises beneath the glass!",
+    clearStory: "The Grub Queen retreats and the glasshouse greets the dawn.",
     seedX: [36, 96, 156, 216, 276],
     bloomSpots: [{ x: 48, y: 128 }, { x: 272, y: 128 }, { x: 160, y: 112 }],
     startBlooms: 2,
@@ -121,6 +198,93 @@ const LEVELS = [
     slotBg: "#102832",
     slotTop: "#28546a",
     seedPal: { l: "#79e6c8", L: "#2d8b78" },
+  },
+  {
+    id: "trellis",
+    world: 2,
+    stage: 1,
+    worldName: "BRAMBLE DEEP",
+    name: "EMBER TRELLIS",
+    short: "TRELLIS",
+    introStory: "Golden vines glow warm. Test your new ward in peace.",
+    clearStory: "The ember lanterns burn bright and the trellis is safe.",
+    seedX: [58, 160, 262],
+    bloomSpots: [{ x: 250, y: 116 }, { x: 70, y: 108 }],
+    startBlooms: 1,
+    maxBlooms: 2,
+    bloomInterval: 16,
+    dropChance: 0.12,
+    accent: "#ffb347",
+    bannerBg: "#2a1b0d",
+    hudBg: "#1c1208",
+    hudLine: "#5a3a1c",
+    hudLine2: "#9a6a2f",
+    hudText: "#fff1d0",
+    hudMuted: "#c7a374",
+    trayBg: "#1e130b",
+    trayEdge: "#5a3a1c",
+    trayEdge2: "#3d2814",
+    slotBg: "#2a1c10",
+    slotTop: "#4a3220",
+    seedPal: { l: "#ffcf6b", L: "#b57a2d" },
+  },
+  {
+    id: "court",
+    world: 2,
+    stage: 2,
+    worldName: "BRAMBLE DEEP",
+    name: "MYCELIUM COURT",
+    short: "COURT",
+    introStory: "Rustmandible, the Orchard Marshal, bars the way!",
+    clearStory: "Rustmandible yields and the mycelium court bows to Fern.",
+    seedX: [48, 124, 196, 272],
+    bloomSpots: [{ x: 62, y: 140 }, { x: 258, y: 138 }, { x: 160, y: 122 }],
+    startBlooms: 2,
+    maxBlooms: 2,
+    bloomInterval: 13,
+    dropChance: 0.14,
+    accent: "#7ff0c4",
+    bannerBg: "#0d2620",
+    hudBg: "#081a16",
+    hudLine: "#1d5145",
+    hudLine2: "#3d8e79",
+    hudText: "#e4fff5",
+    hudMuted: "#84b8a8",
+    trayBg: "#0c1e19",
+    trayEdge: "#2c6252",
+    trayEdge2: "#1b4237",
+    slotBg: "#122b24",
+    slotTop: "#29564a",
+    seedPal: { l: "#8ff0d0", L: "#2f9a7c" },
+  },
+  {
+    id: "arbor",
+    world: 2,
+    stage: 3,
+    worldName: "BRAMBLE DEEP",
+    name: "SUNKEN ARBOR",
+    short: "ARBOR",
+    introStory: "Deep below the roots, the Briar Matriarch awakens!",
+    clearStory: "The Briar Matriarch falls and the Sunken Arbor blooms.",
+    seedX: [40, 100, 160, 220, 280],
+    bloomSpots: [{ x: 52, y: 126 }, { x: 268, y: 126 }, { x: 160, y: 108 }],
+    startBlooms: 2,
+    maxBlooms: 2,
+    bloomInterval: 13,
+    dropChance: 0.15,
+    accent: "#d6a4ff",
+    bannerBg: "#150e2a",
+    hudBg: "#0c081a",
+    hudLine: "#39265c",
+    hudLine2: "#6a4aa0",
+    hudText: "#f2e8ff",
+    hudMuted: "#a48cc9",
+    trayBg: "#100c1e",
+    trayEdge: "#4a3a70",
+    trayEdge2: "#2f254a",
+    slotBg: "#18122c",
+    slotTop: "#3a2f5e",
+    seedPal: { l: "#d6a4ff", L: "#6f4aa8" },
   },
 ];
 
@@ -328,6 +492,59 @@ const SPR_QUEEN_BODY = [
   "..qqqqqqqq..",
 ];
 
+const PAL_BRIAR = {
+  Q: "#e6d4ff",
+  q: "#3a2358",
+  c: "#ff8fae",
+  e: "#8ff0d0",
+  m: "#ffb347",
+  p: "#ffd166",
+  l: "#f6eeff",
+};
+const PAL_BRIAR_ENRAGED = {
+  Q: "#ffd4e8",
+  q: "#5e1740",
+  c: "#ffe27a",
+  e: "#fff6a0",
+  m: "#ff6b3c",
+  p: "#ff9ecb",
+  l: "#ffffff",
+};
+
+// Rustmandible, the Orchard Marshal (World 2 rival).
+const SPR_RIVAL = [
+  "..a............a..",
+  ".aa............aa.",
+  "..aa..........aa..",
+  "...mm........mm...",
+  "..mMMmmmmmmmmMMm..",
+  ".mMMllMMMMMMllMMm.",
+  ".mMMMlMMMMMMlMMMm.",
+  ".mMMMMMMMMMMMMMMm.",
+  ".mMMrrMMMMMMrrMMm.",
+  ".mMMMMMssssMMMMMm.",
+  "..mMMMMMMMMMMMMm..",
+  "...mmMmmMMmmMmm...",
+  "....l.l....l.l....",
+  "...l..l....l..l...",
+];
+const PAL_RIVAL = {
+  m: "#3a2418",
+  M: "#b5562c",
+  l: "#ffd166",
+  r: "#fff0c2",
+  s: "#9a3a1c",
+  a: "#ffe0a8",
+};
+const PAL_RIVAL_FLASH = {
+  m: "#fff2cc",
+  M: "#ffffff",
+  l: "#ffffff",
+  r: "#ffffff",
+  s: "#ffd9a0",
+  a: "#ffffff",
+};
+
 const SPR_MUSHROOM = [
   "......rrrrrrrr......",
   "....rrRRRRRRRRrr....",
@@ -501,7 +718,7 @@ function drawMound(ctx, x, y) {
   rect(ctx, x + 2, y + 1, 2, 1, "#332216");
 }
 
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   let runSeed = seed;
   let titleRng;
   let rng;
@@ -512,12 +729,21 @@ export function createGame({ seed = 1 } = {}) {
   let state = "title";
   let level = 1;
   let levelPhase = "intro";
+  let clearTier = "stage";
   let score = 0;
   let elapsed = 0;
   let message = "";
   let introTimer = 0;
   let clearTimer = 0;
   let clearBonusInfo = null;
+  let clearFxCascade = 0;
+  let clearFxTick = 0;
+  let hitBeat = null;
+  let cycle = 1;
+  let tuning = cycleTuning(1);
+  let restoredCheckpoint = null;
+  let winCheckpoint = null;
+  let titleMenuSel = "new";
 
   let player = { x: W / 2, y: 196 };
   let seedlings = [];
@@ -531,12 +757,18 @@ export function createGame({ seed = 1 } = {}) {
   let particles = [];
   let floaters = [];
   let boss = null;
+  let rival = null;
 
   let fireCooldown = 0;
   let dangerFlash = 0;
   let shieldFlash = 0;
   let nextChainId = 1;
   let bloomTimer = 0;
+  let spawnPressureTimer = 0;
+  let wardCooldown = 0;
+  let wardTimer = 0;
+  let wardUses = 0;
+  let verbPromptTimer = 0;
   let active = { triple: 0, rapid: 0, shield: 0, honey: 0, double: 0 };
 
   const currentConfig = () => LEVELS[clamp(level, 1, LEVEL_COUNT) - 1];
@@ -548,10 +780,16 @@ export function createGame({ seed = 1 } = {}) {
   const totalSeedlings = () => seedlings.length || currentConfig().seedX.length;
   const slowFactor = () => (active.honey > 0 ? 0.52 : 1);
   const scoreMult = () => (active.double > 0 ? 2 : 1);
+  const scaledHp = (base) => Math.max(1, Math.ceil(base * tuning.enemyHpMul));
+
+  const setCycle = (value) => {
+    cycle = normalizeCycle(value);
+    tuning = cycleTuning(cycle);
+  };
 
   const addScore = (amount) => {
-    const gained = Math.max(0, Math.round(amount)) * scoreMult();
-    score += gained;
+    const gained = Math.max(0, Math.round(amount * scoreMult() * tuning.scoreMul));
+    score = Math.max(0, Math.min(MAX_SCORE, score + gained));
     return gained;
   };
 
@@ -600,6 +838,14 @@ export function createGame({ seed = 1 } = {}) {
     return best;
   };
 
+  const makeSeedMask = () => {
+    let mask = 0;
+    for (let i = 0; i < seedlings.length; i++) {
+      if (seedlings[i].alive) mask |= 1 << i;
+    }
+    return mask;
+  };
+
   // -------------------------------------------------------------------------
   // Setup / level building
   // -------------------------------------------------------------------------
@@ -618,11 +864,12 @@ export function createGame({ seed = 1 } = {}) {
     const segs = [];
     for (let i = 0; i < count; i++) {
       const armored = !!(opts.armorEvery && i > 0 && i % opts.armorEvery === 0);
+      const hp = scaledHp(armored ? 2 : 1);
       segs.push({
         x: x - dir * i * BODY_SPACING,
         y,
-        hp: armored ? 2 : 1,
-        maxHp: armored ? 2 : 1,
+        hp,
+        maxHp: hp,
         armored,
         flash: 0,
       });
@@ -645,83 +892,101 @@ export function createGame({ seed = 1 } = {}) {
     };
   };
 
-  const makeBeetle = (x, y, cfg) => ({
-    kind: "beetle",
-    x,
-    y,
-    hp: 3,
-    maxHp: 3,
-    dir: rng.chance(0.5) ? 1 : -1,
-    speed: 27 + rng.int(0, 4),
-    wobble: rng.next() * 6.283,
-    phase: rng.next() * 6.283,
-    ground: false,
-    feastTimer: 0,
-    flash: 0,
-    dead: false,
-    tint: cfg.id === "mushroom" ? "l2" : "l1",
-  });
+  const makeBeetle = (x, y, cfg) => {
+    const hp = scaledHp(3);
+    return {
+      kind: "beetle",
+      x,
+      y,
+      hp,
+      maxHp: hp,
+      dir: rng.chance(0.5) ? 1 : -1,
+      speed: 27 + rng.int(0, 4),
+      wobble: rng.next() * 6.283,
+      phase: rng.next() * 6.283,
+      ground: false,
+      feastTimer: 0,
+      flash: 0,
+      dead: false,
+      tint: cfg.id === "mushroom" ? "l2" : cfg.world === 2 ? "w2" : "l1",
+    };
+  };
 
-  const makeBurrower = (x, y, cfg, dir = 1) => ({
-    kind: "burrower",
-    x,
-    y,
-    hp: 2,
-    maxHp: 2,
-    dir: dir || (rng.chance(0.5) ? 1 : -1),
-    speed: 31 + rng.int(0, 4),
-    state: "surface",
-    stateTimer: 1.15 + rng.next() * 0.45,
-    burrowDur: 0.62,
-    burrowFromX: x,
-    burrowFromY: y,
-    burrowToX: x,
-    targetY: y,
-    dustTimer: 0,
-    phase: rng.next() * 6.283,
-    ground: false,
-    feastTimer: 0,
-    flash: 0,
-    dead: false,
-  });
+  const makeBurrower = (x, y, cfg, dir = 1) => {
+    const hp = scaledHp(2);
+    return {
+      kind: "burrower",
+      x,
+      y,
+      hp,
+      maxHp: hp,
+      dir: dir || (rng.chance(0.5) ? 1 : -1),
+      speed: 31 + rng.int(0, 4),
+      state: "surface",
+      stateTimer: (1.15 + rng.next() * 0.45) / tuning.pressureMul,
+      burrowDur: 0.62,
+      burrowFromX: x,
+      burrowFromY: y,
+      burrowToX: x,
+      targetY: y,
+      dustTimer: 0,
+      phase: rng.next() * 6.283,
+      ground: false,
+      feastTimer: 0,
+      flash: 0,
+      dead: false,
+    };
+  };
 
-  const makeAphid = (x, y, vxBase, cfg) => ({
-    kind: "aphid",
-    x,
-    y,
-    hp: 1,
-    maxHp: 1,
-    vx: vxBase || 0,
-    vy: 38 + rng.int(0, 8),
-    speed: 46 + rng.int(0, 6),
-    phase: rng.next() * 6.283,
-    state: "air",
-    ground: false,
-    feastTimer: 0,
-    flash: 0,
-    dead: false,
-    tint: cfg.id === "glasshouse" ? "night" : "day",
-  });
+  const makeAphid = (x, y, vxBase, cfg) => {
+    const hp = scaledHp(1);
+    return {
+      kind: "aphid",
+      x,
+      y,
+      hp,
+      maxHp: hp,
+      vx: vxBase || 0,
+      vy: (38 + rng.int(0, 8)) * Math.min(1.6, tuning.pressureMul),
+      speed: 46 + rng.int(0, 6),
+      phase: rng.next() * 6.283,
+      state: "air",
+      ground: false,
+      feastTimer: 0,
+      flash: 0,
+      dead: false,
+      tint: cfg.id === "glasshouse" || cfg.id === "arbor" ? "night" : cfg.world === 2 ? "w2" : "day",
+    };
+  };
 
-  const makeBoss = () => {
+  const makeBoss = (cfg) => {
+    const id = cfg ? cfg.id : "glasshouse";
+    const isRival = id === "court";
+    const isBriar = id === "arbor";
+    const baseHp = isRival ? 20 : isBriar ? 46 : 36;
+    const hp = scaledHp(baseHp);
     const b = {
-      kind: "boss",
+      kind: isRival ? "rival" : "boss",
+      variant: isRival ? "rival" : isBriar ? "briar" : "queen",
+      name: isRival ? "RUSTMANDIBLE" : isBriar ? "BRIAR MATRIARCH" : "GRUB QUEEN",
       x: W / 2,
-      y: 64,
+      y: isRival ? 78 : 64,
       dir: 1,
-      hp: 36,
-      maxHp: 36,
-      speed: 34,
+      hp,
+      maxHp: hp,
+      speed: isRival ? 42 : 34,
       wiggle: 0,
-      attackTimer: 2.0,
+      attackTimer: (isRival ? 2.4 : 2.0) / tuning.pressureMul,
       pattern: 0,
       hitFlash: 0,
       dropStage: 0,
       enraged: false,
       dead: false,
       segs: [],
+      homeY: isRival ? 78 : 64,
     };
-    for (let i = 0; i < 5; i++) {
+    const segCount = isRival ? 0 : 5;
+    for (let i = 0; i < segCount; i++) {
       b.segs.push({ x: b.x - 10 - i * 10, y: b.y });
     }
     return b;
@@ -737,10 +1002,22 @@ export function createGame({ seed = 1 } = {}) {
     });
   };
 
-  const startLevel = (n) => {
+  const startLevel = (n, restoreMask = null) => {
     level = clamp(n, 1, LEVEL_COUNT);
     const cfg = currentConfig();
     seedlings = makeSeedlings(cfg);
+    if (restoreMask !== null && restoreMask !== undefined) {
+      let any = false;
+      for (let i = 0; i < seedlings.length; i++) {
+        seedlings[i].alive = (restoreMask & (1 << i)) !== 0;
+        if (seedlings[i].alive) any = true;
+      }
+      if (!any) for (const s of seedlings) s.alive = true;
+    }
+    const seedBase = Number.isFinite(Number(runSeed)) ? Number(runSeed) >>> 0 : 1;
+    const stageSeed =
+      mix32(seedBase ^ Math.imul(cfg.world, 0x9e3779b9) ^ Math.imul(level, 0x85ebca6b)) || 1;
+    rng = createRng(mixCycleSeed(stageSeed, cycle));
     player = { x: W / 2, y: 196 };
     bullets = [];
     chains = [];
@@ -752,15 +1029,21 @@ export function createGame({ seed = 1 } = {}) {
     particles = [];
     floaters = [];
     boss = null;
+    rival = null;
     fireCooldown = 0;
     dangerFlash = 0;
     shieldFlash = 0;
     nextChainId = 1;
     active = { triple: 0, rapid: 0, shield: 0, honey: 0, double: 0 };
+    wardCooldown = 0;
+    wardTimer = 0;
+    verbPromptTimer = cfg.id === "trellis" ? WARD_TUTORIAL_TIME : 0;
     levelPhase = "intro";
     introTimer = 1.65;
     clearTimer = 0;
     clearBonusInfo = null;
+    clearFxCascade = 0;
+    hitBeat = null;
     message = `${cfg.name}: ${cfg.introStory}`;
 
     // Initial blooms.
@@ -781,19 +1064,46 @@ export function createGame({ seed = 1 } = {}) {
       bugs.push(makeBurrower(96, 76, cfg, 1));
       bugs.push(makeBurrower(264, 88, cfg, -1));
       // Toadstool screens that absorb seed pellets (shoot or route around them).
-      mushrooms.push({ x: 74, y: 112, hp: 2, maxHp: 2, r: 11, variant: 0, hitFlash: 0, dead: false });
-      mushrooms.push({ x: 244, y: 100, hp: 2, maxHp: 2, r: 11, variant: 1, hitFlash: 0, dead: false });
-      mushrooms.push({ x: 160, y: 84, hp: 2, maxHp: 2, r: 11, variant: 2, hitFlash: 0, dead: false });
-    } else {
+      for (const [mx, my, variant] of [[74, 112, 0], [244, 100, 1], [160, 84, 2]]) {
+        const hp = scaledHp(2);
+        mushrooms.push({ x: mx, y: my, hp, maxHp: hp, r: 11, variant, hitFlash: 0, dead: false });
+      }
+    } else if (cfg.id === "glasshouse") {
       // Midnight Glasshouse: the Grub Queen and her brood.
-      boss = makeBoss();
+      boss = makeBoss(cfg);
       bugs.push(makeAphid(44, 44, 16, cfg));
       bugs.push(makeAphid(276, 44, -16, cfg));
+    } else if (cfg.id === "trellis") {
+      // World 2 safe intro: one slow crawler and a dawdling beetle to test B on.
+      chains.push(makeChain(104, 58, 5, 1, 0.86 + rng.next() * 0.1, 28 + rng.int(0, 2), { tint: "w2" }));
+      bugs.push(makeBeetle(184, 96, cfg));
+    } else if (cfg.id === "court") {
+      // World 2 rival encounter: Rustmandible and the orchard guard.
+      boss = makeBoss(cfg);
+      chains.push(makeChain(76, 46, 5, 1, 0.5 + rng.next() * 0.08, 46 + rng.int(0, 4), { armorEvery: 3, tint: "w2" }));
+      chains.push(makeChain(250, 62, 5, -1, 0.58 + rng.next() * 0.1, 44 + rng.int(0, 4), { armorEvery: 3, tint: "w2" }));
+      bugs.push(makeBurrower(104, 92, cfg, 1));
+      bugs.push(makeBurrower(220, 96, cfg, -1));
+      for (const [mx, my, variant] of [[70, 128, 2], [250, 124, 0]]) {
+        const hp = scaledHp(2);
+        mushrooms.push({ x: mx, y: my, hp, maxHp: hp, r: 11, variant, hitFlash: 0, dead: false });
+      }
+    } else {
+      // World 2 climax: the Briar Matriarch in the Sunken Arbor.
+      boss = makeBoss(cfg);
+      chains.push(makeChain(64, 40, 5, 1, 0.44 + rng.next() * 0.08, 50 + rng.int(0, 4), { armorEvery: 2, tint: "l2" }));
+      chains.push(makeChain(256, 56, 5, -1, 0.5 + rng.next() * 0.1, 48 + rng.int(0, 4), { armorEvery: 2, tint: "l2" }));
+      bugs.push(makeAphid(40, 46, 18, cfg));
+      bugs.push(makeAphid(280, 46, -18, cfg));
+      const hp = scaledHp(3);
+      mushrooms.push({ x: 160, y: 104, hp, maxHp: hp, r: 11, variant: 1, hitFlash: 0, dead: false });
     }
+    spawnPressureTimer = (cfg.id === "trellis" ? 18 : cfg.id === "court" ? 14 : cfg.id === "arbor" ? 11 : 0) / tuning.pressureMul;
   };
 
   const resetTitleState = (seedValue) => {
-    runSeed = seedValue === undefined ? 1 : seedValue;
+    const numericSeed = Number(seedValue);
+    runSeed = seedValue === undefined || !Number.isFinite(numericSeed) ? 1 : numericSeed;
     titleRng = createRng(String(runSeed) + ":title");
     titleTime = 0;
     titleSparks = [];
@@ -809,6 +1119,7 @@ export function createGame({ seed = 1 } = {}) {
     state = "title";
     level = 1;
     levelPhase = "intro";
+    clearTier = "stage";
     score = 0;
     elapsed = 0;
     message = "";
@@ -816,6 +1127,9 @@ export function createGame({ seed = 1 } = {}) {
     introTimer = 0;
     clearTimer = 0;
     clearBonusInfo = null;
+    clearFxCascade = 0;
+    hitBeat = null;
+    winCheckpoint = null;
     player = { x: W / 2, y: 196 };
     seedlings = makeSeedlings(LEVELS[0]);
     bullets = [];
@@ -828,17 +1142,75 @@ export function createGame({ seed = 1 } = {}) {
     particles = [];
     floaters = [];
     boss = null;
+    rival = null;
     fireCooldown = 0;
     dangerFlash = 0;
     shieldFlash = 0;
     nextChainId = 1;
     bloomTimer = 0;
+    spawnPressureTimer = 0;
+    wardCooldown = 0;
+    wardTimer = 0;
+    wardUses = 0;
+    verbPromptTimer = 0;
     active = { triple: 0, rapid: 0, shield: 0, honey: 0, double: 0 };
     rng = createRng(runSeed);
   };
 
+  const validateCheckpoint = (raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.v !== 1) return null;
+    const levelN = Number(raw.level);
+    if (!Number.isInteger(levelN) || levelN < 1 || levelN > LEVEL_COUNT) return null;
+    const def = LEVELS[levelN - 1];
+    if (!def) return null;
+    if (Number(raw.world) !== def.world || Number(raw.stage) !== def.stage) return null;
+    const seedN = Number(raw.seed);
+    if (!Number.isFinite(seedN)) return null;
+    const scoreN = Number(raw.score);
+    if (!Number.isFinite(scoreN) || scoreN < 0 || scoreN > MAX_SCORE) return null;
+    const livesN = Number(raw.lives);
+    if (!Number.isInteger(livesN) || livesN < 1 || livesN > MAX_SEEDLINGS) return null;
+    const cycleN = normalizeCycle(raw.cycle);
+    const seedList = def.seedX.length;
+    let maskN = Number(raw.seedMask);
+    if (!Number.isInteger(maskN) || maskN < 0 || maskN >= 1 << seedList) {
+      maskN = (1 << Math.min(livesN, seedList)) - 1;
+    }
+    if (maskN === 0) maskN = (1 << seedList) - 1;
+    return {
+      v: 1,
+      seed: seedN,
+      level: levelN,
+      world: def.world,
+      stage: def.stage,
+      score: Math.floor(scoreN),
+      lives: Math.max(1, Math.min(seedList, livesN)),
+      cycle: cycleN,
+      seedMask: maskN,
+    };
+  };
+
+  const applyCheckpoint = (cp) => {
+    setCycle(cp.cycle);
+    runSeed = cp.seed;
+    resetTitleState(cp.seed);
+    score = cp.score;
+    state = "playing";
+    restoredCheckpoint = null;
+    titleMenuSel = "new";
+    startLevel(cp.level, cp.seedMask);
+  };
+
   const startRun = () => {
-    rng = createRng(runSeed);
+    if (restoredCheckpoint && titleMenuSel === "continue") {
+      applyCheckpoint(restoredCheckpoint);
+      return;
+    }
+    restoredCheckpoint = null;
+    titleMenuSel = "new";
+    resetTitleState(runSeed);
+    setCycle(1);
     state = "playing";
     score = 0;
     elapsed = 0;
@@ -849,8 +1221,27 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const reset = (seedValue = 1, options = {}) => {
+    const opts = options || {};
     resetTitleState(seedValue);
-    if (options && options.skipTitle === true) startRun();
+    restoredCheckpoint = validateCheckpoint(opts.checkpoint);
+    winCheckpoint = null;
+    setCycle(restoredCheckpoint ? restoredCheckpoint.cycle : 1);
+    if (restoredCheckpoint) {
+      level = restoredCheckpoint.level;
+      titleMenuSel = "continue";
+    } else {
+      level = 1;
+      titleMenuSel = "new";
+    }
+    if (opts.skipTitle === true) {
+      if (restoredCheckpoint) {
+        titleMenuSel = "continue";
+        startRun();
+      } else {
+        titleMenuSel = "new";
+        startRun();
+      }
+    }
   };
 
   // -------------------------------------------------------------------------
@@ -884,14 +1275,15 @@ export function createGame({ seed = 1 } = {}) {
     if (!def) return;
     p.dead = true;
     addScore(50);
+    const dur = def.dur * tuning.bonusMul;
     let label = `${def.name}!`;
-    if (p.type === "triple") active.triple = Math.max(active.triple, def.dur);
-    else if (p.type === "rapid") active.rapid = Math.max(active.rapid, def.dur);
+    if (p.type === "triple") active.triple = Math.max(active.triple, dur);
+    else if (p.type === "rapid") active.rapid = Math.max(active.rapid, dur);
     else if (p.type === "shield") {
-      active.shield = Math.max(active.shield, def.dur);
+      active.shield = Math.max(active.shield, dur);
       shieldFlash = 0.6;
-    } else if (p.type === "honey") active.honey = Math.max(active.honey, def.dur);
-    else if (p.type === "double") active.double = Math.max(active.double, def.dur);
+    } else if (p.type === "honey") active.honey = Math.max(active.honey, dur);
+    else if (p.type === "double") active.double = Math.max(active.double, dur);
     else if (p.type === "repair") {
       const deadSeed = seedlings.find((s) => !s.alive);
       if (deadSeed) {
@@ -914,7 +1306,8 @@ export function createGame({ seed = 1 } = {}) {
   // -------------------------------------------------------------------------
 
   const dropFromPest = (x, y, chance) => {
-    if (rng.chance(chance)) spawnPickup(x, y);
+    const boosted = Math.min(0.85, chance * tuning.bonusMul);
+    if (rng.chance(boosted)) spawnPickup(x, y);
   };
 
   const killBug = (bug, opts = {}) => {
@@ -937,16 +1330,21 @@ export function createGame({ seed = 1 } = {}) {
     }
   };
 
-  const hitBugDamage = (bug, hitX, hitY) => {
+  const damageBug = (bug, dmg, hitX, hitY) => {
     if (!bug || bug.dead) return;
-    if (bug.hp > 1) {
-      bug.hp -= 1;
+    const n = Math.max(1, Math.round(dmg));
+    if (bug.hp > n) {
+      bug.hp -= n;
       bug.flash = 0.13;
       addScore(5);
       spawnBurst(hitX, hitY, ["#fff3a0", "#ffd166", "#ffffff"], 5, 60);
     } else {
       killBug(bug);
     }
+  };
+
+  const hitBugDamage = (bug, hitX, hitY) => {
+    damageBug(bug, 1, hitX, hitY);
   };
 
   const hitMushroom = (m, hitX, hitY) => {
@@ -959,7 +1357,7 @@ export function createGame({ seed = 1 } = {}) {
       addScore(20);
       spawnBurst(m.x, m.y, [pal.R, pal.W, pal.s, "#8a6a48"], 14, 70);
       addFloater(m.x, m.y - 8, "+20", "#ffe9a6");
-      if (rng.chance(0.28)) spawnPickup(m.x, m.y);
+      if (rng.chance(Math.min(0.8, 0.28 * tuning.bonusMul))) spawnPickup(m.x, m.y);
     } else {
       addScore(5);
       spawnBurst(hitX, hitY, [pal.W, pal.R, "#fff3a0"], 4, 45);
@@ -985,6 +1383,8 @@ export function createGame({ seed = 1 } = {}) {
       ? ["#6f8ba1", "#d3e6f2", "#ffd166"]
       : chain.tint === "l2"
       ? ["#9a63d6", "#e2c6ff", "#ffc15a"]
+      : chain.tint === "w2"
+      ? ["#ffb347", "#ffe0a8", "#9a5a2c"]
       : ["#c6f27c", "#7fdc4a", "#b56cff"];
     spawnBurst(seg.x, seg.y, colors, seg.armored ? 8 : 5, 50);
     const cfg = currentConfig();
@@ -1024,11 +1424,12 @@ export function createGame({ seed = 1 } = {}) {
     }
   };
 
-  const hitChainSeg = (chain, index, hitX, hitY) => {
+  const damageChainSeg = (chain, index, dmg, hitX, hitY) => {
     const seg = chain.segs[index];
     if (!seg) return;
-    if (seg.hp > 1) {
-      seg.hp -= 1;
+    const n = Math.max(1, Math.round(dmg));
+    if (seg.hp > n) {
+      seg.hp -= n;
       seg.flash = 0.14;
       addScore(3);
       spawnBurst(hitX, hitY, ["#d3e6f2", "#ffd166", "#ffffff"], 5, 55);
@@ -1037,23 +1438,162 @@ export function createGame({ seed = 1 } = {}) {
     destroyJoint(chain, index);
   };
 
+  const hitChainSeg = (chain, index, hitX, hitY) => {
+    damageChainSeg(chain, index, 1, hitX, hitY);
+  };
+
+  const startCropHitBeat = ({ final, cause, x, y }) => {
+    const cfg = currentConfig();
+    const remaining = aliveSeedlings();
+    hitBeat = {
+      final: !!final,
+      timer: final ? DEFEAT_BEAT_TIME : CROP_HIT_TIME,
+      dur: final ? DEFEAT_BEAT_TIME : CROP_HIT_TIME,
+      flash: final ? 0.3 : 0.22,
+      x: clamp(x, 20, W - 20),
+      y: clamp(y, HUD_H + 20, TRAY_Y - 10),
+      cause: String(cause || "GLOOMBUG BROOD").toUpperCase(),
+      lives: remaining,
+      stageName: cfg.name,
+    };
+    levelPhase = final ? "defeat" : "hit";
+    if (final) {
+      message = `${cfg.name} overrun — ${hitBeat.cause}. Fern will replant at dawn.`;
+    } else {
+      message = `${hitBeat.cause} ate a seedling! ${remaining} seedling${remaining === 1 ? "" : "s"} left.`;
+    }
+  };
+
+  const causeName = (source) => {
+    if (!source) return "GLOOMBUG BROOD";
+    if (source.kind === "beetle") return "ARMORED BEETLE";
+    if (source.kind === "burrower") return "BURROWER";
+    if (source.kind === "aphid") return "SAP APHID";
+    if (source.kind === "hazard" || source.kind === "sap") return "FALLING SAP";
+    if (source.kind === "rival") return (source.name || "RIVAL") + "'S GUARD";
+    if (source.kind === "boss") return (source.name || "BROOD") + "'S BROOD";
+    if (source.segs) return source.tint === "w2" ? "EMBER CRAWLER" : "GLOOMBUG CRAWLER";
+    return "GLOOMBUG BROOD";
+  };
+
   const eatSeedling = (source, seed) => {
     if (!seed || !seed.alive) return;
+    if (levelPhase !== "play") return;
     seed.alive = false;
     seed.eatFlash = 0.7;
     dangerFlash = 0.5;
     addFloater(seed.x, seed.y - 30, "SEEDLING LOST!", "#ff8a6b");
     spawnBurst(seed.x, seed.y - 20, ["#9ee36b", "#5fd35f", "#f4e6a8", "#7a5a36"], 14, 75);
+    spawnBurst(seed.x, seed.y - 14, ["#ffd166", "#ff8a6b", "#ffffff"], 8, 45);
     for (const other of chains) {
       if (other !== source && other.segs.length && !other.ground) {
         other.zigTimer = Math.min(other.zigTimer, 0.16);
       }
     }
     if (source && typeof source.feastTimer === "number") source.feastTimer = FEAST_PAUSE;
-    if (aliveSeedlings() === 0) {
-      state = "over";
-      message = `The Gloombug brood overran ${currentConfig().name}. Fern will replant at dawn.`;
+    const remaining = aliveSeedlings();
+    startCropHitBeat({
+      final: remaining === 0,
+      cause: causeName(source),
+      x: seed.x,
+      y: seed.y - 18,
+    });
+  };
+
+  const updateCropHitBeat = (dt) => {
+    const b = hitBeat;
+    if (!b) return;
+    if (b.flash > 0) b.flash = Math.max(0, b.flash - dt);
+    b.timer -= dt;
+    if (b.final && b.timer > 0.15) {
+      // Smolder / embers during the defeat beat.
+      if (rng.chance(0.12)) {
+        spawnBurst(
+          clamp(b.x + rng.int(-20, 20), 10, W - 10),
+          clamp(b.y + rng.int(-10, 14), HUD_H + 12, TRAY_Y - 8),
+          ["#ff8a6b", "#ffd166", "#7a5a36"],
+          2,
+          34,
+        );
+      }
     }
+    if (b.timer > 0) return;
+    b.timer = 0;
+    if (b.final) {
+      hitBeat = null;
+      levelPhase = "over";
+      state = "over";
+      message = `${currentConfig().name} overrun — ${b.cause}. Fern will replant at dawn.`;
+      return;
+    }
+    hitBeat = null;
+    levelPhase = "play";
+    const cfg = currentConfig();
+    message = `${cfg.name}: hold the bed — ${aliveSeedlings()} seedling${aliveSeedlings() === 1 ? "" : "s"} left!`;
+  };
+
+  const triggerWard = () => {
+    const cfg = currentConfig();
+    if (cfg.world < 2 || levelPhase !== "play" || state !== "playing") return false;
+    if (wardCooldown > 0) return false;
+    wardCooldown = WARD_COOLDOWN;
+    wardTimer = WARD_VISUAL;
+    wardUses += 1;
+    let hits = 0;
+    const wx = player.x;
+    const wy = player.y - 4;
+    spawnBurst(wx, wy, ["#8ff0c4", "#6ee7b7", "#ffd166", "#ffffff"], 18, 95);
+    // Damage nearby chains (from tail to head so indices stay valid).
+    for (const chain of chains) {
+      if (chain.dead) continue;
+      for (let i = chain.segs.length - 1; i >= 0; i--) {
+        const seg = chain.segs[i];
+        if (!seg) continue;
+        if (Math.hypot(seg.x - wx, seg.y - wy) <= WARD_RADIUS) {
+          hits += 1;
+          damageChainSeg(chain, i, WARD_DAMAGE, seg.x, seg.y);
+          if (chain.dead) break;
+        }
+      }
+    }
+    for (const bug of bugs) {
+      if (bug.dead) continue;
+      if (bug.kind === "burrower" && bug.state === "burrow") continue;
+      if (Math.hypot(bug.x - wx, bug.y - wy) <= WARD_RADIUS) {
+        hits += 1;
+        damageBug(bug, WARD_DAMAGE, bug.x, bug.y);
+      }
+    }
+    for (const h of hazards) {
+      if (h.dead) continue;
+      if (Math.hypot(h.x - wx, h.y - wy) <= WARD_RADIUS) {
+        hits += 1;
+        popHazard(h, false);
+      }
+    }
+    if (boss && !boss.dead) {
+      if (Math.hypot(boss.x - wx, boss.y - wy) <= WARD_RADIUS + 10) {
+        hits += 1;
+        hitBoss(WARD_DAMAGE, boss.x, boss.y + 6);
+      } else {
+        for (const seg of boss.segs) {
+          if (seg && Math.hypot(seg.x - wx, seg.y - wy) <= WARD_RADIUS) {
+            hits += 1;
+            hitBoss(WARD_DAMAGE, seg.x, seg.y);
+            break;
+          }
+        }
+      }
+    }
+    for (const m of mushrooms) {
+      if (m.dead) continue;
+      if (Math.hypot(m.x - wx, m.y - wy) <= WARD_RADIUS) {
+        hitMushroom(m, m.x, m.y);
+      }
+    }
+    addFloater(wx, wy - 14, hits > 0 ? `BRAMBLE WARD! x${hits}` : "BRAMBLE WARD!", "#8ff0c4");
+    message = `${cfg.name}: Bramble Ward bursts around Fern!`;
+    return true;
   };
 
   const repelWithShield = (x, y, label) => {
@@ -1102,7 +1642,7 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const updateChain = (chain, dtE, dtReal) => {
-    if (chain.dead) return;
+    if (chain.dead || levelPhase !== "play") return;
     for (const s of chain.segs) if (s.flash > 0) s.flash = Math.max(0, s.flash - dtReal);
     const head = chain.segs[0];
     if (!head) {
@@ -1175,6 +1715,7 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const updateGroundBug = (bug, dtE, speed) => {
+    if (levelPhase !== "play") return;
     const target = nearestAliveSeed(bug.x);
     if (!target) {
       bug.dead = true;
@@ -1194,7 +1735,7 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const updateBug = (bug, dtE, dtReal) => {
-    if (bug.dead) return;
+    if (bug.dead || levelPhase !== "play") return;
     if (bug.flash > 0) bug.flash = Math.max(0, bug.flash - dtReal);
     const cfg = currentConfig();
 
@@ -1319,8 +1860,10 @@ export function createGame({ seed = 1 } = {}) {
     return n;
   };
 
+  const liveAphidCap = () => Math.min(10, 6 + Math.floor((tuning.pressureMul - 1) * 4));
+
   const spawnAphidsFromBoss = (count, cfg) => {
-    if (liveAphids() >= 6) return false;
+    if (!boss || liveAphids() >= liveAphidCap()) return false;
     for (let i = 0; i < count; i++) {
       const ax = clamp(boss.x + (i === 0 ? -8 : 10), LANE_MIN + 12, LANE_MAX - 12);
       const ay = boss.y + 8;
@@ -1361,11 +1904,11 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const updateBoss = (dtE, dtReal) => {
-    if (!boss || boss.dead) return;
+    if (!boss || boss.dead || levelPhase !== "play") return;
     const cfg = currentConfig();
     if (boss.hitFlash > 0) boss.hitFlash = Math.max(0, boss.hitFlash - dtReal);
     boss.wiggle += dtE * 3;
-    const speed = boss.speed * (boss.enraged ? 1.25 : 1);
+    const speed = boss.speed * (boss.enraged ? 1.25 : 1) * Math.min(1.25, 0.85 + 0.15 * tuning.pressureMul);
     boss.x += boss.dir * speed * dtE;
     if (boss.x > 250) {
       boss.x = 250;
@@ -1374,7 +1917,7 @@ export function createGame({ seed = 1 } = {}) {
       boss.x = 70;
       boss.dir = 1;
     }
-    boss.y = 64 + Math.sin(boss.wiggle * 0.9) * 7;
+    boss.y = (boss.homeY || 64) + Math.sin(boss.wiggle * 0.9) * 7;
 
     // Segments follow the queen's head like a rope.
     for (let i = 0; i < boss.segs.length; i++) {
@@ -1394,20 +1937,23 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     const slowTimer = active.honey > 0 ? 0.72 : 1;
-    boss.attackTimer -= dtE * slowTimer * (boss.enraged ? 1.35 : 1);
+    const press = tuning.pressureMul;
+    boss.attackTimer -= dtE * slowTimer * (boss.enraged ? 1.35 : 1) * press;
     if (boss.attackTimer <= 0) {
       let did = false;
+      const sapCount = Math.min(7, Math.max(1, Math.round((boss.enraged ? 3 : 2) * press)));
+      const aphidCount = Math.min(4, Math.max(1, Math.round((boss.enraged ? 2 : 1) * press)));
       if (boss.pattern === 0) {
-        did = spawnAphidsFromBoss(boss.enraged ? 2 : 1, cfg);
+        did = spawnAphidsFromBoss(aphidCount, cfg);
         if (!did) {
-          spawnSapVolley(boss.enraged ? 3 : 2);
+          spawnSapVolley(sapCount);
           did = true;
         }
       } else {
-        spawnSapVolley(boss.enraged ? 3 : 2);
+        spawnSapVolley(sapCount);
       }
       boss.pattern = (boss.pattern + 1) % 2;
-      boss.attackTimer = (boss.enraged ? 2.15 : 2.95) + rng.next() * 0.25;
+      boss.attackTimer = ((boss.enraged ? 2.15 : 2.95) + rng.next() * 0.25) / press;
     }
   };
 
@@ -1427,7 +1973,7 @@ export function createGame({ seed = 1 } = {}) {
     if (!boss.enraged && boss.hp <= boss.maxHp * 0.5) {
       boss.enraged = true;
       dangerFlash = 0.5;
-      addFloater(boss.x, boss.y - 16, "GRUB QUEEN ENRAGED!", "#ff7ab0");
+      addFloater(boss.x, boss.y - 16, `${boss.name} ENRAGED!`, "#ff7ab0");
       spawnBurst(boss.x, boss.y, ["#ff5c8a", "#ffd166", "#ffffff"], 16, 90);
     }
     if (boss.hp <= 0) killBoss();
@@ -1438,8 +1984,10 @@ export function createGame({ seed = 1 } = {}) {
     const deadBoss = boss;
     deadBoss.dead = true;
     boss = null;
-    addScore(500);
-    addFloater(deadBoss.x, deadBoss.y - 12, "GRUB QUEEN DOWN! +500", "#ffe9a6");
+    const isRival = deadBoss.kind === "rival";
+    const rewardPts = isRival ? 300 : 500;
+    addScore(rewardPts);
+    addFloater(deadBoss.x, deadBoss.y - 12, `${deadBoss.name} DOWN! +${rewardPts}`, "#ffe9a6");
     spawnBurst(deadBoss.x, deadBoss.y, ["#efe0ff", "#ff5c8a", "#ffd166", "#8fe7ff"], 36, 130);
     for (const seg of deadBoss.segs) spawnBurst(seg.x, seg.y, ["#efe0ff", "#ffb3c7"], 6, 80);
     // Shockwave clears the remaining brood and sap.
@@ -1461,6 +2009,25 @@ export function createGame({ seed = 1 } = {}) {
     }
     hazards = [];
     bullets = [];
+    // World 2 climax reward: Golden Bloom restores a seedling and drops bonuses.
+    const cfg = currentConfig();
+    if (cfg.id === "arbor") {
+      const deadSeed = seedlings.find((s) => !s.alive);
+      if (deadSeed) {
+        deadSeed.alive = true;
+        deadSeed.eatFlash = 0;
+        deadSeed.reviveFlash = 0.9;
+        spawnBurst(deadSeed.x, deadSeed.y - 16, ["#9cf06b", "#fff3a0", "#6ee7b7"], 14, 80);
+        addFloater(deadSeed.x, deadSeed.y - 30, "GOLDEN BLOOM REVIVE!", "#9cf06b");
+      } else {
+        addScore(200);
+      }
+      spawnPickup(deadBoss.x - 26, deadBoss.y + 12, "double");
+      spawnPickup(deadBoss.x + 26, deadBoss.y + 12, "shield");
+      addFloater(W / 2, 120, "GOLDEN BLOOM REWARD!", "#ffe27a");
+    } else if (cfg.id === "court") {
+      spawnPickup(deadBoss.x, deadBoss.y + 14, "rapid");
+    }
   };
 
   // -------------------------------------------------------------------------
@@ -1545,6 +2112,45 @@ export function createGame({ seed = 1 } = {}) {
     return false;
   };
 
+  const updateParticles = (step) => {
+    for (const p of particles) {
+      p.life -= step;
+      p.x += p.vx * step;
+      p.y += p.vy * step;
+      p.vy += 150 * step;
+    }
+    particles = particles.filter((p) => p.life > 0);
+    for (const f of floaters) {
+      f.life -= step;
+      f.y += f.vy * step;
+    }
+    floaters = floaters.filter((f) => f.life > 0);
+  };
+
+  const finishWin = () => {
+    const next = nextCycle(cycle);
+    const firstLen = LEVELS[0].seedX.length;
+    winCheckpoint = {
+      v: 1,
+      seed: runSeed,
+      level: 1,
+      world: 1,
+      stage: 1,
+      score: 0,
+      lives: firstLen,
+      cycle: next,
+      seedMask: (1 << firstLen) - 1,
+    };
+    state = "won";
+    levelPhase = "won";
+    hitBeat = null;
+    boss = null;
+    rival = null;
+    hazards = [];
+    bullets = [];
+    message = `${ENDING_TEXT} Next: CYCLE ${next}.`;
+  };
+
   const clearLevel = () => {
     if (state !== "playing" || levelPhase !== "play") return;
     const cfg = currentConfig();
@@ -1553,21 +2159,24 @@ export function createGame({ seed = 1 } = {}) {
     const baseRaw = 100 + level * 50;
     const seedRaw = alive * 25;
     const perfectRaw = alive === total ? 50 : 0;
-    const victoryRaw = level >= LEVEL_COUNT ? 500 : 0;
-    const mult = scoreMult();
+    const victoryRaw = level === 3 ? 300 : level === 6 ? 500 : 0;
+    const mult = scoreMult() * tuning.scoreMul;
     const before = score;
     addScore(baseRaw);
     addScore(seedRaw);
     if (perfectRaw) addScore(perfectRaw);
     if (victoryRaw) addScore(victoryRaw);
     clearBonusInfo = {
-      base: baseRaw * mult,
-      seedPts: seedRaw * mult,
-      perfect: perfectRaw * mult,
-      victory: victoryRaw * mult,
+      base: Math.round(baseRaw * mult),
+      seedPts: Math.round(seedRaw * mult),
+      perfect: Math.round(perfectRaw * mult),
+      victory: Math.round(victoryRaw * mult),
       alive,
       total,
       gained: score - before,
+      stageName: cfg.name,
+      world: cfg.world,
+      stage: cfg.stage,
     };
     hazards = [];
     bullets = [];
@@ -1576,13 +2185,64 @@ export function createGame({ seed = 1 } = {}) {
       c.segs = [];
       c.dead = true;
     }
+    for (const m of mushrooms) m.dead = true;
+    mushrooms = [];
+    boss = null;
+    hitBeat = null;
+    clearFxTick = 0;
     if (level >= LEVEL_COUNT) {
-      state = "won";
-      message = `Grub Queen defeated! Fern's glasshouse blooms again at dawn. Final score ${Math.floor(score)}.`;
+      clearTier = "campaign";
+      levelPhase = "campaignclear";
+      clearTimer = CAMPAIGN_CLEAR_TIME;
+      clearFxCascade = 1.3;
+      message = ENDING_TEXT;
+    } else if (cfg.world === 1 && cfg.stage === 3) {
+      clearTier = "world";
+      levelPhase = "worldclear";
+      clearTimer = WORLD_CLEAR_TIME;
+      clearFxCascade = 1.0;
+      message = WORLD1_CLEAR_TEXT;
     } else {
+      clearTier = "stage";
       levelPhase = "clear";
-      clearTimer = 2.0;
-      message = `${cfg.name} cleared! ${alive} seedling${alive === 1 ? "" : "s"} saved.`;
+      clearTimer = STAGE_CLEAR_TIME;
+      clearFxCascade = 0.9;
+      message = `${cfg.clearStory} ${alive} seedling${alive === 1 ? "" : "s"} saved.`;
+    }
+    addFloater(W / 2, 112, level === 3 ? "WORLD 1 CLEAR!" : level === 6 ? "BRAMBLE DEEP CLEAR!" : "STAGE CLEAR!", "#ffe9a6");
+    spawnBurst(W / 2, 92, ["#ffd166", "#fff6c2", "#8fe7ff", "#9cf06b"], 18, 95);
+  };
+
+  const updateClearPhase = (input, dt) => {
+    const total = clearTier === "campaign" ? CAMPAIGN_CLEAR_TIME : clearTier === "world" ? WORLD_CLEAR_TIME : STAGE_CLEAR_TIME;
+    const skipDelay = clearTier === "campaign" ? CAMPAIGN_SKIP_DELAY : CLEAR_SKIP_DELAY;
+    const elapsedClear = total - clearTimer;
+    const skip =
+      elapsedClear >= skipDelay && (isHit(input, A) || isHit(input, B));
+    clearTimer -= dt;
+    clearFxTick -= dt;
+    if (clearFxCascade > 0 && clearFxTick <= 0) {
+      clearFxCascade = Math.max(0, clearFxCascade - 0.12);
+      clearFxTick = 0.12;
+      const cx = clamp(W / 2 + (rng.next() - 0.5) * 220, 20, W - 20);
+      const cy = clamp(88 + (rng.next() - 0.5) * 100, HUD_H + 12, 172);
+      const cols =
+        clearTier === "campaign"
+          ? ["#ffe27a", "#d6a4ff", "#8ff0c4", "#ffffff"]
+          : clearTier === "world"
+          ? ["#ffe27a", "#8fe7ff", "#9cf06b", "#ffffff"]
+          : [currentConfig().accent, "#ffe27a", "#ffffff"];
+      spawnBurst(cx, cy, cols, 5, 75);
+    }
+    updateParticles(dt);
+    if (clearTimer > 0 && !skip) return;
+    clearTimer = 0;
+    if (clearTier === "campaign") {
+      finishWin();
+    } else if (level < LEVEL_COUNT) {
+      startLevel(level + 1);
+    } else {
+      finishWin();
     }
   };
 
@@ -1596,6 +2256,12 @@ export function createGame({ seed = 1 } = {}) {
 
     if (state === "title") {
       titleTime += dt;
+      if (restoredCheckpoint && input && typeof input.hit === "function") {
+        // D-pad toggles Continue / New Run; A/START is handled by the shell.
+        if (input.hit(UP) || input.hit(DOWN) || input.hit(LEFT) || input.hit(RIGHT)) {
+          titleMenuSel = titleMenuSel === "continue" ? "new" : "continue";
+        }
+      }
       return;
     }
     if (state === "won" || state === "over") {
@@ -1606,21 +2272,6 @@ export function createGame({ seed = 1 } = {}) {
 
     animTime += dt;
 
-    const updateParticles = (step) => {
-      for (const p of particles) {
-        p.life -= step;
-        p.x += p.vx * step;
-        p.y += p.vy * step;
-        p.vy += 150 * step;
-      }
-      particles = particles.filter((p) => p.life > 0);
-      for (const f of floaters) {
-        f.life -= step;
-        f.y += f.vy * step;
-      }
-      floaters = floaters.filter((f) => f.life > 0);
-    };
-
     if (levelPhase === "intro") {
       introTimer -= dt;
       for (const bl of blooms) bl.age += dt;
@@ -1629,23 +2280,26 @@ export function createGame({ seed = 1 } = {}) {
       return;
     }
 
-    if (levelPhase === "clear") {
-      clearTimer -= dt;
+    if (levelPhase === "hit" || levelPhase === "defeat") {
+      updateCropHitBeat(dt);
       updateParticles(dt);
-      if (clearTimer <= 0) {
-        if (level < LEVEL_COUNT) {
-          startLevel(level + 1);
-        } else {
-          state = "won";
-        }
-      }
       return;
     }
+
+    if (levelPhase === "clear" || levelPhase === "worldclear" || levelPhase === "campaignclear") {
+      updateClearPhase(input, dt);
+      return;
+    }
+
+    if (levelPhase !== "play") return;
 
     elapsed += dt;
     if (fireCooldown > 0) fireCooldown -= dt;
     if (dangerFlash > 0) dangerFlash -= dt;
     if (shieldFlash > 0) shieldFlash -= dt;
+    if (wardCooldown > 0) wardCooldown = Math.max(0, wardCooldown - dt);
+    if (wardTimer > 0) wardTimer = Math.max(0, wardTimer - dt);
+    if (verbPromptTimer > 0) verbPromptTimer = Math.max(0, verbPromptTimer - dt);
 
     for (const key of ["triple", "rapid", "shield", "honey", "double"]) {
       if (active[key] > 0) {
@@ -1686,13 +2340,31 @@ export function createGame({ seed = 1 } = {}) {
       }
     }
 
+    // B: World 2 mastery verb — Bramble Ward (optional; A alone clears).
+    if (isHit(input, B)) triggerWard();
+
+    // World 2 pressure spawns (scaled by pressureMul).
+    const cfg = currentConfig();
+    if (cfg.world === 2 && spawnPressureTimer > 0) {
+      spawnPressureTimer -= dt;
+      if (spawnPressureTimer <= 0) {
+        const intervalBase = cfg.id === "trellis" ? 18 : cfg.id === "court" ? 14 : 11;
+        spawnPressureTimer = intervalBase / tuning.pressureMul;
+        if (liveAphids() < liveAphidCap() && bugs.length < 14) {
+          const side = rng.chance(0.5) ? -1 : 1;
+          const sx = side < 0 ? 34 : W - 34;
+          bugs.push(makeAphid(sx, 50 + rng.int(0, 26), side * 18, cfg));
+          spawnBurst(sx, 58, ["#ffd166", "#ffe9a6", "#8ff0b5"], 4, 40);
+        }
+      }
+    }
+
     const dtE = dt * slowFactor();
 
     for (const chain of chains) updateChain(chain, dtE, dt);
     for (const bug of bugs) updateBug(bug, dtE, dt);
     updateBoss(dtE, dt);
-    if (state !== "playing") {
-      // A seedling was eaten this frame; keep state frozen cleanly.
+    if (levelPhase !== "play") {
       chains = chains.filter((c) => !c.dead && c.segs.length > 0);
       bugs = bugs.filter((b) => !b.dead);
       updateParticles(dt);
@@ -1713,13 +2385,14 @@ export function createGame({ seed = 1 } = {}) {
           repelWithShield(h.x, TRAY_Y - 10, "SAP BLOCKED!");
         } else if (target && Math.abs(target.x - h.targetX) < 16) {
           eatSeedling(h, target);
+          if (levelPhase !== "play") break;
         } else {
           spawnBurst(h.x, TRAY_Y - 6, ["#c084fc", "#ffd166", "#7a5a36"], 8, 55);
         }
       }
     }
     hazards = hazards.filter((h) => !h.dead);
-    if (state !== "playing") {
+    if (levelPhase !== "play") {
       updateParticles(dt);
       return;
     }
@@ -1736,7 +2409,7 @@ export function createGame({ seed = 1 } = {}) {
           (spot) => !blooms.some((b) => !b.dead && Math.abs(b.x - spot.x) < 4 && Math.abs(b.y - spot.y) < 4)
         );
         if (free.length > 0) spawnBloom(rng.pick(free));
-        bloomTimer = currentConfig().bloomInterval;
+        bloomTimer = currentConfig().bloomInterval / Math.min(1.5, tuning.pressureMul);
       }
     } else {
       bloomTimer = currentConfig().bloomInterval;
@@ -1920,6 +2593,139 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, LANE_MAX + 6, HUD_H + 2, 2, 170, "#143a50");
   };
 
+  const drawEmberBackground = (ctx) => {
+    clear(ctx, "#1b1108");
+    for (let row = 0, y = HUD_H; y < TRAY_Y; row++, y += 22) {
+      rect(ctx, 0, y, W, 22, row % 2 === 0 ? "#24160b" : "#2b1a0d");
+      rect(ctx, 0, y + 21, W, 1, "#452a13");
+    }
+    // Warm sunset glow through the trellis slats.
+    rect(ctx, 0, HUD_H, W, 52, "rgba(255,170,70,0.07)");
+    rect(ctx, 30, HUD_H, 20, TRAY_Y - HUD_H, "rgba(255,200,90,0.035)");
+    rect(ctx, 250, HUD_H, 16, TRAY_Y - HUD_H, "rgba(255,200,90,0.03)");
+    // Trellis lattice.
+    for (let x = 0; x <= W; x += 32) {
+      rect(ctx, x, HUD_H, 2, TRAY_Y - HUD_H, "#3a2412");
+      rect(ctx, x + 1, HUD_H, 1, TRAY_Y - HUD_H, "#5a3a1c");
+    }
+    for (const y of [72, 124, 176]) {
+      rect(ctx, 0, y, W, 2, "#3a2412");
+      rect(ctx, 0, y + 1, W, 1, "#5a3a1c");
+    }
+    // Hanging ember lanterns.
+    const lanternXs = [46, 118, 202, 274];
+    for (let i = 0; i < lanternXs.length; i++) {
+      const lx = lanternXs[i];
+      const ly = 48 + (i % 2) * 16;
+      const glow = (Math.floor(animTime * 3 + i) % 2) === 0;
+      rect(ctx, lx, HUD_H, 1, ly - HUD_H, "#3a2412");
+      rect(ctx, lx - 3, ly, 7, 8, glow ? "#ffb347" : "#d9862f");
+      rect(ctx, lx - 1, ly + 2, 3, 4, "#fff0a8");
+    }
+    // Falling embers.
+    for (let i = 0; i < 12; i++) {
+      const ex = (i * 67 + 23 + Math.sin(animTime * 0.7 + i * 1.7) * 7 + W) % W;
+      const ey = HUD_H + ((i * 41 + animTime * (9 + (i % 3) * 4)) % (TRAY_Y - HUD_H - 8));
+      rect(ctx, Math.round(ex), Math.round(ey), 2, 2, i % 3 === 0 ? "#ffe0a8" : "#ff9a3c");
+    }
+    const plantPalette = { g: "#6b3a1c", G: "#9a5a2c", s: "#4a2814", p: "#b5562c", P: "#ffb347" };
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 5; col++) {
+        const variant = (row + col * 2) % 3;
+        const px = 22 + col * 62 + (row % 2 ? 10 : 0);
+        const py = 44 + row * 38;
+        if (variant === 0) drawSprite(ctx, SPR_PLANT_A, plantPalette, px, py);
+        else if (variant === 1) drawSprite(ctx, SPR_PLANT_B, plantPalette, px, py);
+        else drawSprite(ctx, SPR_PLANT_C, plantPalette, px, py);
+      }
+    }
+    rect(ctx, LANE_MIN - 8, HUD_H + 2, 2, 170, "#5a3a1c");
+    rect(ctx, LANE_MAX + 6, HUD_H + 2, 2, 170, "#5a3a1c");
+  };
+
+  const drawCourtBackground = (ctx) => {
+    clear(ctx, "#0a1a16");
+    for (let row = 0, y = HUD_H; y < TRAY_Y; row++, y += 22) {
+      rect(ctx, 0, y, W, 22, row % 2 === 0 ? "#0f241e" : "#132b23");
+      rect(ctx, 0, y + 21, W, 1, "#1f4538");
+    }
+    // Giant mycelium silhouettes.
+    const darkCap = { r: "#123a30", R: "#1b5242", W: "#2a6a56", s: "#0e2c24", S: "#164034" };
+    drawSprite(ctx, SPR_MUSHROOM, darkCap, 4, 72, false, 2);
+    drawSprite(ctx, SPR_MUSHROOM, darkCap, 256, 62, false, 2);
+    drawSprite(ctx, SPR_MUSHROOM, darkCap, 126, 48, false, 2);
+    // Glowing court rings on the floor.
+    for (let i = 0; i < 3; i++) {
+      const cy = 150 + i * 16;
+      const pulse = (Math.floor(animTime * 2 + i) % 3) === 0;
+      rect(ctx, 60 + i * 26, cy, W - 120 - i * 52, 1, pulse ? "#7ff0c4" : "#2f6f5c");
+      rect(ctx, 90 + i * 18, cy + 3, W - 180 - i * 36, 1, "#1f5144");
+    }
+    // Drifting glowing spores.
+    for (let i = 0; i < 16; i++) {
+      const sx = (i * 59 + 13 + Math.sin(animTime * 0.5 + i * 1.4) * 12 + W) % W;
+      const sy = HUD_H + ((i * 39 + animTime * (5 + (i % 3) * 3)) % (TRAY_Y - HUD_H - 10));
+      const bright = (i + Math.floor(animTime * 2)) % 4 === 0;
+      rect(ctx, Math.round(sx), Math.round(sy), bright ? 2 : 1, bright ? 2 : 1, bright ? "#b8ffe0" : "#4f9a82");
+    }
+    const plantPalette = { g: "#1f5a48", G: "#2f8a6c", s: "#163f34", p: "#3f8a79", P: "#7ff0c4" };
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 5; col++) {
+        const variant = (row * 2 + col) % 3;
+        const px = 18 + col * 62 + (row % 2 ? 12 : 0);
+        const py = 42 + row * 38;
+        if (variant === 0) drawSprite(ctx, SPR_PLANT_A, plantPalette, px, py);
+        else if (variant === 1) drawSprite(ctx, SPR_PLANT_B, plantPalette, px, py);
+        else drawSprite(ctx, SPR_PLANT_C, plantPalette, px, py);
+      }
+    }
+    rect(ctx, LANE_MIN - 8, HUD_H + 2, 2, 170, "#1d5145");
+    rect(ctx, LANE_MAX + 6, HUD_H + 2, 2, 170, "#1d5145");
+  };
+
+  const drawArborBackground = (ctx) => {
+    clear(ctx, "#0b0718");
+    for (let row = 0, y = HUD_H; y < TRAY_Y; row++, y += 19) {
+      rect(ctx, 0, y, W, 19, row % 2 === 0 ? "#120c26" : "#160f2e");
+      rect(ctx, 0, y + 18, W, 1, "#261a48");
+    }
+    // Moonlit water shafts below the roots.
+    rect(ctx, 0, 150, W, 56, "rgba(110,90,190,0.07)");
+    for (let i = 0; i < 5; i++) {
+      const ry = 154 + i * 10;
+      const off = Math.round(Math.sin(animTime * 1.1 + i * 1.7) * 12);
+      rect(ctx, 40 + off, ry, 240, 1, i % 2 === 0 ? "#3a2a66" : "#2a1e4e");
+    }
+    // Gnarled arbor roots/trunks framing the lane.
+    for (let i = 0; i < 7; i++) {
+      const side = i % 2 === 0 ? 0 : W - 14;
+      rect(ctx, side, HUD_H + i * 22, 14, 22, i % 2 === 0 ? "#1f1438" : "#211640");
+      rect(ctx, side + (i % 2 === 0 ? 10 : 2), HUD_H + i * 22 + 6, 8, 2, "#35245c");
+    }
+    // Floating briar lights.
+    for (let i = 0; i < 18; i++) {
+      const sx = (i * 47 + 31 + Math.sin(animTime * 0.6 + i * 1.2) * 10 + W) % W;
+      const sy = HUD_H + ((i * 35 + animTime * (4 + (i % 4) * 2)) % 122);
+      const twinkle = (i + Math.floor(animTime * 2.4)) % 5 === 0;
+      if (twinkle || i % 3 === 0) {
+        rect(ctx, Math.round(sx), Math.round(sy), twinkle ? 2 : 1, twinkle ? 2 : 1, twinkle ? "#d6a4ff" : "#7a5ab8");
+      }
+    }
+    const plantPalette = { g: "#2a1f4e", G: "#46307a", s: "#1c1438", p: "#6f4aa8", P: "#d6a4ff" };
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 5; col++) {
+        const variant = (row * 2 + col + 1) % 3;
+        const px = 22 + col * 62 + (row % 2 ? 10 : 0);
+        const py = 42 + row * 39;
+        if (variant === 0) drawSprite(ctx, SPR_PLANT_A, plantPalette, px, py);
+        else if (variant === 1) drawSprite(ctx, SPR_PLANT_B, plantPalette, px, py);
+        else drawSprite(ctx, SPR_PLANT_C, plantPalette, px, py);
+      }
+    }
+    rect(ctx, LANE_MIN - 8, HUD_H + 2, 2, 170, "#39265c");
+    rect(ctx, LANE_MAX + 6, HUD_H + 2, 2, 170, "#39265c");
+  };
+
   const drawTray = (ctx, cfg) => {
     rect(ctx, 0, TRAY_Y, W, H - TRAY_Y, cfg.trayBg);
     rect(ctx, 0, TRAY_Y, W, 2, cfg.trayEdge);
@@ -1933,6 +2739,9 @@ export function createGame({ seed = 1 } = {}) {
   const drawBackground = (ctx, cfg) => {
     if (cfg.id === "sprout") drawSproutBackground(ctx, cfg);
     else if (cfg.id === "mushroom") drawHollowBackground(ctx);
+    else if (cfg.id === "trellis") drawEmberBackground(ctx);
+    else if (cfg.id === "court") drawCourtBackground(ctx);
+    else if (cfg.id === "arbor") drawArborBackground(ctx);
     else drawGlasshouseBackground(ctx);
     drawTray(ctx, cfg);
   };
@@ -2049,8 +2858,28 @@ export function createGame({ seed = 1 } = {}) {
   const drawBoss = (ctx) => {
     if (!boss || boss.dead) return;
     const flash = boss.hitFlash > 0;
-    const pal = flash ? PAL_QUEEN_FLASH : boss.enraged ? PAL_QUEEN_ENRAGED : PAL_QUEEN;
     const bob = Math.round(Math.sin(boss.wiggle * 1.7) * 1);
+    if (boss.kind === "rival") {
+      const pal = flash ? PAL_RIVAL_FLASH : PAL_RIVAL;
+      const rx = Math.round(boss.x) - 18;
+      const ry = Math.round(boss.y) - 14 + bob;
+      rect(ctx, rx + 6, ry + 30, 24, 3, "rgba(0,0,0,0.32)");
+      drawSprite(ctx, SPR_RIVAL, pal, rx, ry, boss.dir < 0, 2);
+      if (boss.enraged && !flash) {
+        const sparkle = Math.floor(animTime * 10) % 2 === 0;
+        rect(ctx, rx + (boss.dir < 0 ? 8 : 24), ry - 4, 3, 3, sparkle ? "#fff05a" : "#ff7ab0");
+      }
+      return;
+    }
+    const pal = flash
+      ? PAL_QUEEN_FLASH
+      : boss.variant === "briar"
+      ? boss.enraged
+        ? PAL_BRIAR_ENRAGED
+        : PAL_BRIAR
+      : boss.enraged
+      ? PAL_QUEEN_ENRAGED
+      : PAL_QUEEN;
     for (let i = boss.segs.length - 1; i >= 0; i--) {
       const seg = boss.segs[i];
       drawSprite(ctx, SPR_QUEEN_BODY, pal, Math.round(seg.x) - 6, Math.round(seg.y) - 3 + (i % 2 ? 1 : 0));
@@ -2257,13 +3086,13 @@ export function createGame({ seed = 1 } = {}) {
     const pipStart = W - 8 - total * 8;
     for (let i = 0; i < total; i++) {
       const ix = pipStart + i * 8;
-      const on = i < alive;
+      const on = seedlings[i] ? seedlings[i].alive : i < alive;
       rect(ctx, ix, 6, 5, 5, on ? cfg.seedPal.l : "#2a3a3f");
       rect(ctx, ix + 1, 5, 3, 2, on ? "#d8ffc0" : "#2a3a3f");
       rect(ctx, ix + 2, 11, 1, 2, on ? cfg.seedPal.L : "#2a3a3f");
     }
 
-    // Second row: active power-up timers, or the bed name.
+    // Second row: active power-up timers, or the stage name.
     let drewBuff = false;
     let cx = 5;
     for (const def of PICKUP_DEFS) {
@@ -2276,10 +3105,17 @@ export function createGame({ seed = 1 } = {}) {
       drewBuff = true;
     }
     if (!drewBuff) {
-      text(ctx, `BED ${level}/${LEVEL_COUNT}  ${cfg.name}`, 5, 14, {
+      text(ctx, `W${cfg.world}-${cfg.stage} ${cfg.name}`, 5, 14, {
         color: cfg.hudMuted,
         size: 7,
         align: "left",
+      });
+    }
+    if (cycle > 1) {
+      text(ctx, `CYCLE ${cycle}`, W - 5, 14, {
+        color: "#ffe27a",
+        size: 7,
+        align: "right",
       });
     }
 
@@ -2293,10 +3129,11 @@ export function createGame({ seed = 1 } = {}) {
       const fw = Math.max(0, Math.round((bw - 2) * ratio));
       rect(ctx, bx, by, bw - 2, 5, "#2a1c2c");
       if (fw > 0) {
-        rect(ctx, bx, by, fw, 5, boss.enraged ? "#ff5c8a" : "#ff9ecb");
-        rect(ctx, bx, by, fw, 2, "#ffe0ef");
+        const barCol = boss.kind === "rival" ? "#ffb347" : boss.variant === "briar" ? "#d6a4ff" : "#ff9ecb";
+        rect(ctx, bx, by, fw, 5, barCol);
+        rect(ctx, bx, by, fw, 2, "#fff0f8");
       }
-      text(ctx, "GRUB QUEEN", W / 2, HUD_H + 13, {
+      text(ctx, boss.name, W / 2, HUD_H + 13, {
         color: boss.enraged ? "#ff7ab0" : "#ffd6ea",
         size: 7,
         align: "center",
@@ -2306,9 +3143,8 @@ export function createGame({ seed = 1 } = {}) {
 
   const drawBanner = (ctx) => {
     const cfg = currentConfig();
-    const isIntro = levelPhase === "intro";
     const panelY = 76;
-    const panelH = isIntro ? 68 : 72;
+    const panelH = 68;
     rect(ctx, 18, panelY + 3, 284, panelH, "rgba(0,0,0,0.35)");
     rect(ctx, 20, panelY, 280, panelH, cfg.bannerBg);
     rect(ctx, 20, panelY, 280, 2, cfg.accent);
@@ -2320,47 +3156,26 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, 24, panelY + panelH - 6, 2, 2, "#fff6c2");
     rect(ctx, 294, panelY + panelH - 6, 2, 2, "#fff6c2");
 
-    if (isIntro) {
-      drawPixelText(ctx, `BED ${level}/${LEVEL_COUNT}`, W / 2, panelY + 8, 1, cfg.accent, "center");
-      drawPixelText(ctx, cfg.name, W / 2, panelY + 19, 2, "#fff5cf", "center", "#12241c");
-      text(ctx, cfg.introStory, W / 2, panelY + 39, {
-        color: "#e8e0c0",
+    drawPixelText(ctx, `WORLD ${cfg.world}-${cfg.stage}`, W / 2, panelY + 8, 1, cfg.accent, "center");
+    drawPixelText(ctx, cfg.name, W / 2, panelY + 19, 2, "#fff5cf", "center", "#12241c");
+    text(ctx, cfg.introStory, W / 2, panelY + 39, {
+      color: "#e8e0c0",
+      size: 7,
+      align: "center",
+    });
+    if (cycle > 1) {
+      text(ctx, `CYCLE ${cycle} - ENEMY HP x${fmtMul(tuning.enemyHpMul)}  BONUS x${fmtMul(tuning.bonusMul)}`, W / 2, panelY + 49, {
+        color: "#ffe27a",
+        size: 6,
+        align: "center",
+      });
+    }
+    if (Math.floor(animTime * 4) % 2 === 0) {
+      text(ctx, "GET READY", W / 2, panelY + (cycle > 1 ? 57 : 51), {
+        color: cfg.accent,
         size: 7,
         align: "center",
       });
-      if (Math.floor(animTime * 4) % 2 === 0) {
-        text(ctx, "GET READY", W / 2, panelY + 51, {
-          color: cfg.accent,
-          size: 7,
-          align: "center",
-        });
-      }
-    } else {
-      const info = clearBonusInfo || { base: 0, seedPts: 0, perfect: 0, victory: 0, gained: 0 };
-      drawPixelText(ctx, "BED CLEAR!", W / 2, panelY + 7, 2, "#fff3a0", "center", "#12241c");
-      text(ctx, cfg.name, W / 2, panelY + 25, {
-        color: cfg.accent,
-        size: 8,
-        align: "center",
-      });
-      let line = `CLEAR +${info.base}  SEEDS +${info.seedPts}`;
-      if (info.perfect) line += `  PERFECT +${info.perfect}`;
-      if (info.victory) line += `  VICTORY +${info.victory}`;
-      text(ctx, line, W / 2, panelY + 38, { color: "#f4efd0", size: 7, align: "center" });
-      if (level < LEVEL_COUNT) {
-        const next = LEVELS[level].name;
-        text(ctx, `NEXT: BED ${level + 1}/${LEVEL_COUNT} - ${next}`, W / 2, panelY + 51, {
-          color: cfg.accent,
-          size: 7,
-          align: "center",
-        });
-      } else if (info.victory) {
-        text(ctx, "GRUB QUEEN DEFEATED!", W / 2, panelY + 51, {
-          color: "#ffd166",
-          size: 7,
-          align: "center",
-        });
-      }
     }
   };
 
@@ -2484,59 +3299,353 @@ export function createGame({ seed = 1 } = {}) {
       align: "center",
     });
 
+    // Cycle chip on title when >1.
+    if (cycle > 1) {
+      rect(ctx, 34, 59, 252, 10, "rgba(8,18,24,0.88)");
+      rect(ctx, 34, 59, 252, 1, "#ffe27a");
+      text(
+        ctx,
+        `CYCLE ${cycle} - ENEMY HP x${fmtMul(tuning.enemyHpMul)}  BONUS x${fmtMul(tuning.bonusMul)}`,
+        W / 2,
+        61,
+        { color: "#ffe27a", size: 6, align: "center" },
+      );
+    }
+
     // Controls row with key caps.
     const keyW = (label) => label.length * 5.2 + 9;
-    const moveW = 28;
-    const fireW = 26;
-    const totalW = keyW("D-PAD") + 5 + moveW + 14 + keyW("A") + 5 + fireW;
+    const items = [
+      { key: "D-PAD", act: "MOVE", w: 30, col: "#173b2f", edge: "#63d6a0", ink: "#eafff2" },
+      { key: "A", act: "FIRE", w: 26, col: "#3a2c10", edge: "#ffd166", ink: "#fff6c2" },
+      { key: "B", act: "WARD", w: 28, col: "#14322e", edge: "#8ff0c4", ink: "#e8fff8" },
+    ];
+    let totalW = 0;
+    for (let i = 0; i < items.length; i++) {
+      totalW += Math.round(keyW(items[i].key)) + 5 + items[i].w;
+      if (i < items.length - 1) totalW += 10;
+    }
     let kx = Math.round((W - totalW) / 2);
-    const ky = 165;
-    rect(ctx, kx, ky, Math.round(keyW("D-PAD")), 14, "#173b2f");
-    rect(ctx, kx, ky, Math.round(keyW("D-PAD")), 1, "#63d6a0");
-    rect(ctx, kx, ky + 13, Math.round(keyW("D-PAD")), 1, "#0b1e17");
-    text(ctx, "D-PAD", kx + keyW("D-PAD") / 2, ky + 4, { color: "#eafff2", size: 7, align: "center" });
-    kx += Math.round(keyW("D-PAD")) + 5;
-    text(ctx, "MOVE", kx, ky + 4, { color: "#cfe3c8", size: 7, align: "left" });
-    kx += moveW + 14;
-    rect(ctx, kx, ky, Math.round(keyW("A")), 14, "#3a2c10");
-    rect(ctx, kx, ky, Math.round(keyW("A")), 1, "#ffd166");
-    rect(ctx, kx, ky + 13, Math.round(keyW("A")), 1, "#1e1608");
-    text(ctx, "A", kx + keyW("A") / 2, ky + 4, { color: "#fff6c2", size: 7, align: "center" });
-    kx += Math.round(keyW("A")) + 5;
-    text(ctx, "FIRE", kx, ky + 4, { color: "#cfe3c8", size: 7, align: "left" });
+    const ky = 163;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const kw = Math.round(keyW(it.key));
+      rect(ctx, kx, ky, kw, 14, it.col);
+      rect(ctx, kx, ky, kw, 1, it.edge);
+      rect(ctx, kx, ky + 13, kw, 1, "#0b1e17");
+      text(ctx, it.key, kx + kw / 2, ky + 4, { color: it.ink, size: 7, align: "center" });
+      kx += kw + 5;
+      text(ctx, it.act, kx, ky + 4, { color: "#cfe3c8", size: 7, align: "left" });
+      kx += it.w + 10;
+    }
 
-    text(ctx, "Shoot golden blooms for power-ups!", W / 2, 182, {
+    text(ctx, "Shoot golden blooms for power-ups!", W / 2, 180, {
       color: "#c7d68a",
       size: 7,
       align: "center",
     });
 
-    // Prompt plate.
     const blink = Math.floor(titleTime * 2.4) % 2 === 0;
-    const plateHalf = 94;
-    rect(ctx, W / 2 - plateHalf, 194, plateHalf * 2, 25, "#0b1b16");
-    rect(ctx, W / 2 - plateHalf, 194, plateHalf * 2, 2, blink ? "#9be564" : "#4f8f68");
-    rect(ctx, W / 2 - plateHalf, 217, plateHalf * 2, 2, blink ? "#9be564" : "#4f8f68");
-    rect(ctx, W / 2 - plateHalf, 194, 2, 25, blink ? "#9be564" : "#4f8f68");
-    rect(ctx, W / 2 + plateHalf - 2, 194, 2, 25, blink ? "#9be564" : "#4f8f68");
-    text(ctx, "PRESS A / START", W / 2, 201, {
-      color: blink ? "#fff3a0" : "#ffe08a",
-      size: 10,
-      align: "center",
-    });
+    if (restoredCheckpoint) {
+      const cp = restoredCheckpoint;
+      const cpDef = LEVELS[cp.level - 1] || LEVELS[0];
+      const selContinue = titleMenuSel === "continue";
+      rect(ctx, 40, 190, 240, 14, selContinue ? "#143a30" : "#0b1b16");
+      rect(ctx, 40, 190, 240, 1, selContinue ? "#9be564" : "#2f5a48");
+      text(
+        ctx,
+        `${selContinue ? ">" : " "} CONTINUE  C${cp.cycle}  W${cp.world}-${cp.stage} ${cpDef.name}`,
+        W / 2,
+        194,
+        { color: selContinue ? "#fff6c2" : "#7ea98b", size: 7, align: "center" },
+      );
+      rect(ctx, 40, 207, 240, 14, !selContinue ? "#143a30" : "#0b1b16");
+      rect(ctx, 40, 207, 240, 1, !selContinue ? "#9be564" : "#2f5a48");
+      text(
+        ctx,
+        `${!selContinue ? ">" : " "} NEW RUN  START FROM W1-1`,
+        W / 2,
+        211,
+        { color: !selContinue ? "#fff6c2" : "#7ea98b", size: 7, align: "center" },
+      );
+      text(ctx, "PRESS A / START  -  D-PAD SELECT", W / 2, 228, {
+        color: blink ? "#fff3a0" : "#ffe08a",
+        size: 7,
+        align: "center",
+      });
+    } else {
+      // Prompt plate.
+      const plateHalf = 94;
+      rect(ctx, W / 2 - plateHalf, 194, plateHalf * 2, 25, "#0b1b16");
+      rect(ctx, W / 2 - plateHalf, 194, plateHalf * 2, 2, blink ? "#9be564" : "#4f8f68");
+      rect(ctx, W / 2 - plateHalf, 217, plateHalf * 2, 2, blink ? "#9be564" : "#4f8f68");
+      rect(ctx, W / 2 - plateHalf, 194, 2, 25, blink ? "#9be564" : "#4f8f68");
+      rect(ctx, W / 2 + plateHalf - 2, 194, 2, 25, blink ? "#9be564" : "#4f8f68");
+      text(ctx, "PRESS A / START", W / 2, 201, {
+        color: blink ? "#fff3a0" : "#ffe08a",
+        size: 10,
+        align: "center",
+      });
+      text(ctx, "6 STAGES - 2 WORLDS - B WARD IN WORLD 2", W / 2, 225, {
+        color: "#6fae90",
+        size: 6,
+        align: "center",
+      });
+    }
+  };
 
-    text(ctx, "FERN vs. THE GLOOMBUG BROOD", W / 2, 225, {
-      color: "#6fae90",
-      size: 7,
+  const drawHitBeatFx = (ctx) => {
+    const b = hitBeat;
+    if (!b) return;
+    const age = Math.max(0, b.dur - b.timer);
+    const x = Math.round(b.x);
+    const y = Math.round(b.y);
+    // Burst rings and impact flash over the playfield.
+    for (let ring = 0; ring < 2; ring++) {
+      const rt = age - ring * 0.08;
+      if (rt < 0 || rt > 0.55) continue;
+      const rad = 6 + rt * 86;
+      const col = ring === 0 ? (b.final ? "#ffb09a" : "#ffe27a") : "#ffd166";
+      for (let i = 0; i < 18; i++) {
+        const a = (i / 18) * Math.PI * 2 + ring * 0.3 + rt * 0.8;
+        const sx = Math.round(x + Math.cos(a) * rad);
+        const sy = Math.round(y + Math.sin(a) * rad * 0.72);
+        if (sx > 2 && sx < W - 2 && sy > HUD_H + 2 && sy < TRAY_Y - 2) {
+          rect(ctx, sx - 1, sy - 1, 2, 2, col);
+        }
+      }
+    }
+    if (age < 0.28) {
+      const k = 1 - age / 0.28;
+      const r = Math.round(4 + k * (b.final ? 20 : 14));
+      rect(ctx, x - r, y - Math.round(r * 0.55), r * 2, Math.round(r * 1.1), k > 0.55 ? "#ffffff" : "#ffe9b0");
+      rect(ctx, x - Math.round(r * 0.55), y - r, Math.round(r * 1.1), r * 2, k > 0.55 ? "#fff6cf" : "#ffcf5c");
+    }
+    // Wrecked sprout marker stays visible at the loss site.
+    rect(ctx, x - 5, y + 2, 10, 3, b.final ? "#5a2a1a" : "#4a3324");
+    rect(ctx, x - 1, y - 2, 2, 6, "#7a5a36");
+    rect(ctx, x - 4 + (Math.floor(age * 10) % 3), y - 4, 2, 2, "#ff9a3c");
+    // Edge flash.
+    if (b.flash > 0) {
+      const k = Math.max(0, Math.min(1, b.flash / 0.3));
+      const col = b.final
+        ? `rgba(255,96,116,${(0.36 * k).toFixed(3)})`
+        : `rgba(255,210,120,${(0.3 * k).toFixed(3)})`;
+      rect(ctx, 0, 0, W, 6, col);
+      rect(ctx, 0, H - 6, W, 6, col);
+      rect(ctx, 0, 0, 6, H, col);
+      rect(ctx, W - 6, 0, 6, H, col);
+    }
+    // Callout panel (playfield stays visible around it).
+    const panelY = b.final ? 68 : 78;
+    const panelH = b.final ? 92 : 66;
+    const edge = b.final ? "#ff8a7a" : "#ffe27a";
+    rect(ctx, 26, panelY, 268, panelH, "rgba(8,14,14,0.90)");
+    rect(ctx, 26, panelY, 268, 1, edge);
+    rect(ctx, 26, panelY + panelH - 1, 268, 1, edge);
+    rect(ctx, 26, panelY, 1, panelH, edge);
+    rect(ctx, 293, panelY, 1, panelH, edge);
+    text(ctx, b.final ? "GARDEN OVERRUN" : "SEEDLING LOST!", W / 2, panelY + 8, {
+      color: b.final ? "#ffb09a" : "#ffe27a",
+      size: b.final ? 16 : 13,
       align: "center",
     });
+    text(ctx, `${b.cause} - ${b.stageName}`, W / 2, panelY + 30, {
+      color: "#e8f4e0",
+      size: 8,
+      align: "center",
+    });
+    if (b.final) {
+      const lines = wrapLines(ENDING_TEXT, 44);
+      void lines;
+      text(ctx, `The Gloombug brood overran ${b.stageName}.`, W / 2, panelY + 44, {
+        color: "#cfe6d8",
+        size: 8,
+        align: "center",
+      });
+      text(ctx, `Fern will replant at dawn. CYCLE ${cycle} stays open.`, W / 2, panelY + 57, {
+        color: "#cfe6d8",
+        size: 7,
+        align: "center",
+      });
+      text(ctx, `SCORE ${Math.floor(score)} - 0 SEEDLINGS LEFT`, W / 2, panelY + 73, {
+        color: "#ffd6a8",
+        size: 8,
+        align: "center",
+      });
+    } else {
+      text(ctx, `SEEDLINGS LEFT: ${b.lives}`, W / 2, panelY + 44, {
+        color: b.lives <= 1 ? "#ff9b7a" : "#9cf06b",
+        size: 10,
+        align: "center",
+      });
+      const blink = Math.floor(age * 6) % 2 === 0;
+      text(ctx, "REPLANTING - HOLD THE BED", W / 2, panelY + 56, {
+        color: blink ? "#bff4d8" : "#5f93a4",
+        size: 7,
+        align: "center",
+      });
+    }
+  };
+
+  const drawClearCard = (ctx) => {
+    const cfg = currentConfig();
+    const info = clearBonusInfo || {
+      base: 0, seedPts: 0, perfect: 0, victory: 0, gained: 0, alive: 0, total: 0,
+    };
+    const total = clearTier === "campaign" ? CAMPAIGN_CLEAR_TIME : clearTier === "world" ? WORLD_CLEAR_TIME : STAGE_CLEAR_TIME;
+    const skipDelay = clearTier === "campaign" ? CAMPAIGN_SKIP_DELAY : CLEAR_SKIP_DELAY;
+    const elapsedClear = total - clearTimer;
+    const isCampaign = clearTier === "campaign";
+    const isWorld = clearTier === "world";
+    // Translucent card keeps the playfield visible around the panel.
+    rect(ctx, 0, HUD_H, W, TRAY_Y - HUD_H, "rgba(5,10,14,0.52)");
+    const py = isCampaign ? 20 : 34;
+    const ph = isCampaign ? 186 : 150;
+    const accent = isCampaign ? "#ffd166" : isWorld ? "#8fe7ff" : cfg.accent;
+    rect(ctx, 20, py + 3, 280, ph, "rgba(0,0,0,0.35)");
+    rect(ctx, 22, py, 276, ph, isCampaign ? "#171026" : isWorld ? "#08202a" : cfg.bannerBg);
+    rect(ctx, 22, py, 276, 2, accent);
+    rect(ctx, 22, py + ph - 2, 276, 2, accent);
+    rect(ctx, 22, py, 2, ph, accent);
+    rect(ctx, 296, py, 2, ph, accent);
+    rect(ctx, 28, py + 6, 2, 2, "#fff6c2");
+    rect(ctx, 290, py + 6, 2, 2, "#fff6c2");
+    rect(ctx, 28, py + ph - 8, 2, 2, "#fff6c2");
+    rect(ctx, 290, py + ph - 8, 2, 2, "#fff6c2");
+
+    if (isCampaign) {
+      drawPixelText(ctx, "GARDEN REBORN", W / 2, py + 8, 2, "#fff3a0", "center", "#2a1b40");
+      text(ctx, "WORLD 2 CLEAR - BRAMBLE DEEP", W / 2, py + 29, {
+        color: "#d6a4ff", size: 8, align: "center",
+      });
+      const lines = wrapLines(ENDING_TEXT, 44);
+      for (let i = 0; i < Math.min(4, lines.length); i++) {
+        text(ctx, lines[i], W / 2, py + 43 + i * 11, {
+          color: i === lines.length - 1 ? "#ffe27a" : "#e8f4e0",
+          size: 8,
+          align: "center",
+        });
+      }
+      text(ctx, `STAGE BONUS +${info.gained}`, W / 2, py + 92, {
+        color: "#9fe3aa", size: 7, align: "center",
+      });
+      text(ctx, `SCORE ${Math.floor(score)}  -  SEEDLINGS ${info.alive}/${info.total}`, W / 2, py + 105, {
+        color: "#ffffff", size: 9, align: "center",
+      });
+      const next = nextCycle(cycle);
+      const nt = cycleTuning(next);
+      text(ctx, `CYCLE ${cycle} CLEAR - NEXT: CYCLE ${next}`, W / 2, py + 123, {
+        color: "#ffe27a", size: 10, align: "center",
+      });
+      text(ctx, `NEXT: ENEMY HP x${fmtMul(nt.enemyHpMul)} - BONUS x${fmtMul(nt.bonusMul)}`, W / 2, py + 138, {
+        color: "#d6a4ff", size: 7, align: "center",
+      });
+      if (elapsedClear >= skipDelay) {
+        const blink = Math.floor(animTime * 6) % 2 === 0;
+        text(ctx, `A / B SKIP - BEGIN CYCLE ${next}`, W / 2, py + 158, {
+          color: blink ? "#fff6c2" : "#8a7a4a", size: 8, align: "center",
+        });
+      } else {
+        text(ctx, "GOLDEN BLOOM SECURED - CYCLE COMPLETE", W / 2, py + 158, {
+          color: "#9c8bb8", size: 7, align: "center",
+        });
+      }
+    } else if (isWorld) {
+      drawPixelText(ctx, "DAWN BREAKS", W / 2, py + 8, 2, "#fff3a0", "center", "#123a34");
+      text(ctx, "WORLD 1 CLEAR - GLASSHOUSE GROUNDS", W / 2, py + 28, {
+        color: "#8fe7ff", size: 8, align: "center",
+      });
+      const lines = wrapLines(WORLD1_CLEAR_TEXT, 44);
+      for (let i = 0; i < Math.min(4, lines.length); i++) {
+        text(ctx, lines[i], W / 2, py + 42 + i * 11, {
+          color: i === lines.length - 1 ? "#ffd166" : "#e8f4e0",
+          size: 8,
+          align: "center",
+        });
+      }
+      text(ctx, `SCORE ${Math.floor(score)}  -  BONUS +${info.gained}`, W / 2, py + 91, {
+        color: "#ffe9a6", size: 9, align: "center",
+      });
+      text(ctx, "NEXT: WORLD 2-1 - EMBER TRELLIS", W / 2, py + 106, {
+        color: "#ffb347", size: 8, align: "center",
+      });
+      text(ctx, "NEW VERB: B BRAMBLE WARD (SAFE TUTORIAL)", W / 2, py + 119, {
+        color: "#8ff0c4", size: 7, align: "center",
+      });
+      if (elapsedClear >= skipDelay) {
+        const blink = Math.floor(animTime * 6) % 2 === 0;
+        text(ctx, "A / B SKIP - ENTER BRAMBLE DEEP", W / 2, py + 134, {
+          color: blink ? "#e8fdff" : "#4f8098", size: 8, align: "center",
+        });
+      } else {
+        text(ctx, "FERN CATCHES HER BREATH...", W / 2, py + 134, {
+          color: "#7f9cc4", size: 7, align: "center",
+        });
+      }
+    } else {
+      drawPixelText(ctx, "STAGE CLEAR!", W / 2, py + 8, 2, "#fff3a0", "center", "#12241c");
+      text(ctx, `WORLD ${cfg.world}-${cfg.stage} ${cfg.name}`, W / 2, py + 29, {
+        color: cfg.accent, size: 8, align: "center",
+      });
+      const clearLine = cfg.clearStory || "The bed is safe again.";
+      const lines = wrapLines(clearLine, 44);
+      for (let i = 0; i < Math.min(2, lines.length); i++) {
+        text(ctx, lines[i], W / 2, py + 45 + i * 12, {
+          color: "#e8f4e0", size: 8, align: "center",
+        });
+      }
+      let bonusLine = `CLEAR +${info.base}  SEEDS +${info.seedPts}`;
+      if (info.perfect) bonusLine += `  PERFECT +${info.perfect}`;
+      if (info.victory) bonusLine += `  VICTORY +${info.victory}`;
+      text(ctx, bonusLine, W / 2, py + 72, {
+        color: "#f4efd0", size: 7, align: "center",
+      });
+      text(ctx, `SCORE ${Math.floor(score)}  -  SEEDLINGS ${info.alive}/${info.total}  -  BONUS +${info.gained}`, W / 2, py + 86, {
+        color: "#ffe9a6", size: 7, align: "center",
+      });
+      const nextCfg = LEVELS[Math.min(LEVEL_COUNT - 1, level)];
+      text(ctx, `NEXT: WORLD ${nextCfg.world}-${nextCfg.stage} ${nextCfg.name}`, W / 2, py + 102, {
+        color: cfg.accent, size: 8, align: "center",
+      });
+      if (cycle > 1) {
+        text(ctx, `CYCLE ${cycle}`, W / 2, py + 115, {
+          color: "#ffe27a", size: 7, align: "center",
+        });
+      }
+      if (elapsedClear >= skipDelay) {
+        const blink = Math.floor(animTime * 6) % 2 === 0;
+        text(ctx, "A / B SKIP - NEXT STAGE", W / 2, py + 132, {
+          color: blink ? "#fff6c2" : "#8a7a4a", size: 8, align: "center",
+        });
+      } else {
+        text(ctx, "FERN TENDS THE BED...", W / 2, py + 132, {
+          color: "#8aa89a", size: 7, align: "center",
+        });
+      }
+    }
+  };
+
+  const drawWardFx = (ctx) => {
+    if (wardTimer <= 0) return;
+    const k = 1 - wardTimer / WARD_VISUAL;
+    const px = Math.round(player.x);
+    const py = Math.round(player.y - 4);
+    const rad = 10 + k * WARD_RADIUS;
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * Math.PI * 2 + k * 0.7;
+      const sx = Math.round(px + Math.cos(a) * rad);
+      const sy = Math.round(py + Math.sin(a) * rad * 0.78);
+      if (sx > 2 && sx < W - 2 && sy > HUD_H + 2 && sy < TRAY_Y - 2) {
+        rect(ctx, sx - 1, sy - 1, 2, 2, i % 2 === 0 ? "#8ff0c4" : "#ffffff");
+      }
+    }
   };
 
   const drawEndPanel = (ctx) => {
     const won = state === "won";
     rect(ctx, 0, 0, W, H, won ? "rgba(4,12,14,0.45)" : "rgba(12,4,8,0.55)");
-    const py = won ? 38 : 66;
-    const ph = won ? 166 : 106;
+    const py = won ? 34 : 62;
+    const ph = won ? 172 : 112;
     const accent = won ? "#8fe7ff" : "#ff8a7a";
     rect(ctx, 20, py + 3, 280, ph, "rgba(0,0,0,0.4)");
     rect(ctx, 22, py, 276, ph, won ? "#0a1e24" : "#1a0e14");
@@ -2546,68 +3655,50 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, 296, py, 2, ph, accent);
 
     if (won) {
-      // Sunrise motif.
-      for (let dy = 0; dy < 6; dy++) {
-        const half = 6 + dy * 3;
+      for (let dy = 0; dy < 5; dy++) {
+        const half = 5 + dy * 3;
         rect(ctx, W / 2 - half, py + 22 + dy, half * 2, 2, dy < 2 ? "#fff0a8" : "#ffb347");
       }
-      drawPixelText(ctx, "DAWN BREAKS", W / 2, py + 8, 2, "#fff3a0", "center", "#173a34");
-      text(ctx, "The Grub Queen retreats into the soil.", W / 2, py + 42, {
-        color: "#e8f4e0",
-        size: 8,
-        align: "center",
-      });
-      text(ctx, "Fern's lanterns glow over five safe seedlings,", W / 2, py + 56, {
-        color: "#e8f4e0",
-        size: 8,
-        align: "center",
-      });
-      text(ctx, "and the glasshouse wakes to a new morning.", W / 2, py + 70, {
-        color: "#e8f4e0",
-        size: 8,
-        align: "center",
-      });
-      rect(ctx, 54, py + 88, 212, 1, "#2f6a5a");
-      drawPixelText(ctx, "GARDEN SAVED", W / 2, py + 96, 1, "#8fe7ff", "center");
-      text(ctx, `FINAL SCORE ${Math.floor(score)}`, W / 2, py + 112, {
-        color: "#ffe9a6",
-        size: 10,
-        align: "center",
-      });
-      if (clearBonusInfo) {
-        text(ctx, `CLEAR BONUS +${clearBonusInfo.gained}`, W / 2, py + 128, {
-          color: "#9fe3aa",
-          size: 7,
-          align: "center",
+      drawPixelText(ctx, "GARDEN REBORN", W / 2, py + 8, 2, "#fff3a0", "center", "#173a34");
+      const lines = wrapLines(ENDING_TEXT, 44);
+      for (let i = 0; i < Math.min(4, lines.length); i++) {
+        text(ctx, lines[i], W / 2, py + 44 + i * 12, {
+          color: "#e8f4e0", size: 8, align: "center",
         });
       }
-      text(ctx, "Fern will keep watch. The beds are safe.", W / 2, py + 144, {
-        color: "#b9d8cf",
-        size: 7,
-        align: "center",
+      text(ctx, `FINAL SCORE ${Math.floor(score)}`, W / 2, py + 96, {
+        color: "#ffe9a6", size: 11, align: "center",
+      });
+      if (clearBonusInfo) {
+        text(ctx, `STAGE BONUS +${clearBonusInfo.gained}  -  CYCLE ${cycle} CLEAR`, W / 2, py + 113, {
+          color: "#9fe3aa", size: 7, align: "center",
+        });
+      }
+      const next = nextCycle(cycle);
+      const nt = cycleTuning(next);
+      text(ctx, `NEXT: CYCLE ${next} - ENEMY HP x${fmtMul(nt.enemyHpMul)} - BONUS x${fmtMul(nt.bonusMul)}`, W / 2, py + 131, {
+        color: "#8fe7ff", size: 7, align: "center",
+      });
+      text(ctx, "Fern will keep watch. The beds are safe.", W / 2, py + 150, {
+        color: "#b9d8cf", size: 7, align: "center",
       });
     } else {
       drawPixelText(ctx, "GARDEN OVERRUN", W / 2, py + 10, 2, "#ffb09a", "center", "#2c1010");
       text(ctx, `The Gloombug brood stripped ${currentConfig().name}.`, W / 2, py + 34, {
-        color: "#f4e1d8",
-        size: 8,
-        align: "center",
+        color: "#f4e1d8", size: 8, align: "center",
       });
       text(ctx, "Fern will replant at dawn and try again.", W / 2, py + 49, {
-        color: "#f4e1d8",
-        size: 8,
-        align: "center",
+        color: "#f4e1d8", size: 8, align: "center",
       });
       rect(ctx, 54, py + 66, 212, 1, "#5a2a2a");
-      text(ctx, `SCORE ${Math.floor(score)}   BED ${level}/${LEVEL_COUNT}`, W / 2, py + 77, {
-        color: "#ffd6a8",
-        size: 9,
-        align: "center",
+      text(ctx, `SCORE ${Math.floor(score)}   W${currentConfig().world}-${currentConfig().stage}${cycle > 1 ? `   CYCLE ${cycle}` : ""}`, W / 2, py + 79, {
+        color: "#ffd6a8", size: 8, align: "center",
       });
     }
   };
 
-  const render = (ctx) => {
+  const render = (ctx, alpha) => {
+    void alpha;
     if (!ctx) return;
     if (state === "title") {
       drawTitle(ctx);
@@ -2632,6 +3723,7 @@ export function createGame({ seed = 1 } = {}) {
     // Player and shots.
     drawPlayer(ctx);
     drawBullets(ctx);
+    drawWardFx(ctx);
     // Shield aura over the tray.
     drawShieldAura(ctx);
     // Particles and floating feedback.
@@ -2645,37 +3737,116 @@ export function createGame({ seed = 1 } = {}) {
 
     drawHUD(ctx, cfg);
 
-    if (state === "playing" && (levelPhase === "intro" || levelPhase === "clear")) {
+    // World 2 ward status + safe tutorial prompt in 2-1.
+    if (state === "playing" && levelPhase === "play" && cfg.world === 2) {
+      const ready = wardCooldown <= 0;
+      text(ctx, ready ? "B WARD READY" : `WARD ${Math.ceil(wardCooldown)}s`, W - 5, TRAY_Y - 9, {
+        color: ready ? "#8ff0c4" : "#6f9a8c",
+        size: 6,
+        align: "right",
+      });
+      if (verbPromptTimer > 0 && cfg.id === "trellis") {
+        const blink = Math.floor(animTime * 4) % 2 === 0;
+        rect(ctx, 34, 148, 252, 24, "rgba(8,20,18,0.86)");
+        rect(ctx, 34, 148, 252, 1, "#ffb347");
+        rect(ctx, 34, 171, 252, 1, "#ffb347");
+        text(ctx, "NEW: B BRAMBLE WARD", W / 2, 153, {
+          color: blink ? "#fff6c2" : "#ffb347", size: 8, align: "center",
+        });
+        text(ctx, "BURST NEARBY PESTS & SAP - A ALONE STILL CLEARS", W / 2, 164, {
+          color: "#cfe3d8", size: 6, align: "center",
+        });
+      }
+    }
+
+    if (state === "playing" && levelPhase === "intro") {
       drawBanner(ctx);
+    }
+    if (state === "playing" && (levelPhase === "hit" || levelPhase === "defeat")) {
+      drawHitBeatFx(ctx);
+    }
+    if (
+      state === "playing" &&
+      (levelPhase === "clear" || levelPhase === "worldclear" || levelPhase === "campaignclear")
+    ) {
+      drawClearCard(ctx);
     }
     if (state === "won" || state === "over") {
       drawEndPanel(ctx);
     }
   };
 
+  const buildCheckpoint = () => {
+    const cfg = currentConfig();
+    const alive = Math.max(1, aliveSeedlings());
+    return {
+      v: 1,
+      seed: runSeed,
+      level,
+      world: cfg.world,
+      stage: cfg.stage,
+      score: Math.floor(score),
+      lives: alive,
+      cycle,
+      seedMask: makeSeedMask() || 1,
+    };
+  };
+
+  const getCheckpoint = () => {
+    if (state === "title") {
+      return restoredCheckpoint ? { ...restoredCheckpoint } : null;
+    }
+    if (state === "won") {
+      return winCheckpoint ? { ...winCheckpoint } : null;
+    }
+    return buildCheckpoint();
+  };
+
   const getState = () => {
+    const cfg = currentConfig();
     const alive = seedlings.length ? aliveSeedlings() : LEVELS[0].seedX.length;
     const total = totalSeedlings();
     let label;
     if (state === "title") label = "GLOOMBUG BROOD";
-    else if (state === "won") label = "GARDEN SAVED";
+    else if (state === "won") label = "GARDEN REBORN";
     else if (state === "over") label = "SEEDLINGS LOST";
-    else if (levelPhase === "intro") label = `${currentConfig().short} READY`;
-    else if (levelPhase === "clear") label = `${currentConfig().short} CLEAR`;
-    else label = `SEEDLINGS ${alive}/${total}`;
+    else if (levelPhase === "hit") label = "SEEDLING LOST";
+    else if (levelPhase === "defeat") label = "GARDEN OVERRUN";
+    else if (levelPhase === "clear") label = `${cfg.short} CLEAR`;
+    else if (levelPhase === "worldclear") label = "WORLD 1 CLEAR";
+    else if (levelPhase === "campaignclear") label = `CYCLE ${cycle} CLEAR`;
+    else if (levelPhase === "intro") label = `W${cfg.world}-${cfg.stage} ${cfg.name}`;
+    else if (boss && !boss.dead) label = `${boss.kind === "rival" ? "RIVAL" : "BOSS"}: ${boss.name}`;
+    else label = `W${cfg.world}-${cfg.stage} SEEDLINGS ${alive}/${total}`;
     return {
       state,
       score: Math.floor(score),
       level,
       levels: LEVEL_COUNT,
+      world: cfg.world,
+      stage: cfg.stage,
+      worldName: cfg.worldName,
+      stageName: cfg.name,
+      cycle,
       lives: alive,
       time: Number(elapsed.toFixed(1)),
       label,
       message: message || "",
+      phase: levelPhase,
+      verbReady: cfg.world === 2 ? "ward" : null,
+      wardCooldown: Number(wardCooldown.toFixed(2)),
+      wardUses,
+      checkpointAvailable: Boolean(
+        state === "title"
+          ? restoredCheckpoint
+          : state === "won"
+          ? winCheckpoint
+          : true,
+      ),
     };
   };
 
-  reset(seed);
+  reset(seed, { checkpoint });
 
   return {
     reset(seedValue = 1, options = {}) {
@@ -2687,9 +3858,14 @@ export function createGame({ seed = 1 } = {}) {
     update(input, dt) {
       update(input, dt);
     },
-    render,
+    render(ctx, alpha) {
+      render(ctx, alpha);
+    },
     getState() {
       return getState();
+    },
+    getCheckpoint() {
+      return getCheckpoint();
     },
   };
 }

@@ -1961,8 +1961,8 @@ test("arcade game chrome: launch tip fades ~5s, overlay bar auto-hides ~4s, reap
   });
   assert.equal(initialTip.metaContainsPrompts, true);
   assert.equal(initialTip.metaHint, GAMES["ldl-013"].controller.hint);
-  assert.deepEqual(initialTip.promptKeys, ["D-PAD", "START"]);
-  assert.deepEqual(initialTip.promptLabels, ["Move", "Pause"]);
+  assert.deepEqual(initialTip.promptKeys, ["D-PAD", "B", "START"]);
+  assert.deepEqual(initialTip.promptLabels, ["Move", "Pin", "Pause"]);
   assert.equal(initialTip.barContainsMeta, false, "launch tip is not part of the overlay bar");
   assert.equal(initialTip.barAria, "false");
   assert.equal(initialTip.barHidden, false);
@@ -4425,57 +4425,6 @@ test("arcade native mobile library and profiles: touch tabs/stars/tiles, pad hid
     assert.equal(startControl.labelText, startLabel, `${id} START label`);
     assert.equal(startControl.keyText, "START", `${id} START key`);
     assert.equal(startControl.ariaLabel, `START — ${startLabel}`, `${id} START aria`);
-
-    if (id === "ldl-013") {
-      assert.deepEqual(
-        info.state.buttons,
-        ["UP", "DOWN", "LEFT", "RIGHT", "START"],
-        `${id} D-pad + START only`,
-      );
-      assert.deepEqual(info.state.labels, { START: "Pause" }, `${id} labels`);
-      assert.equal(allowedA, false);
-      assert.equal(allowedB, false);
-      assert.equal(info.actionRowHidden, true);
-      assert.equal(info.controls.A.width, 0, `${id} A no hit target`);
-      assert.equal(info.controls.B.width, 0, `${id} B no hit target`);
-      const ignored = await page.evaluate(() => {
-        for (const name of ["A", "B"]) {
-          const el = document.querySelector(`#mobile-gamepad [data-button="${name}"]`);
-          el.dispatchEvent(
-            new PointerEvent("pointerdown", {
-              bubbles: true,
-              cancelable: true,
-              pointerId: 77,
-              pointerType: "touch",
-              button: 0,
-              clientX: 0,
-              clientY: 0,
-            }),
-          );
-        }
-        const during = window.__ARCADE_TEST__.getState();
-        for (const name of ["A", "B"]) {
-          const el = document.querySelector(`#mobile-gamepad [data-button="${name}"]`);
-          el.dispatchEvent(
-            new PointerEvent("pointerup", {
-              bubbles: true,
-              cancelable: true,
-              pointerId: 77,
-              pointerType: "touch",
-              button: 0,
-              clientX: 0,
-              clientY: 0,
-            }),
-          );
-        }
-        return {
-          touchHeld: during.touchHeld,
-          inputHeld: during.inputHeld,
-          pressed: during.nativeGamepad.pressedMask,
-        };
-      });
-      assert.deepEqual(ignored, { touchHeld: 0, inputHeld: 0, pressed: 0 });
-    }
   }
 
   await page.evaluate(() => window.__ARCADE_TEST__.home());

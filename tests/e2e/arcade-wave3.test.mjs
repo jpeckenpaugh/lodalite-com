@@ -3,17 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUTTON_BITS } from "../../shared/protocol.js";
-import { ARCADE_GAMES } from "../../shared/arcade-games.js";
+import { ARCADE_GAMES, ARCADE_GAME_IDS } from "../../shared/arcade-games.js";
 
-const CAMPAIGN_SLICE_IDS = [
-  "ldl-001",
-  "ldl-003",
-  "ldl-006",
-  "ldl-007",
-  "ldl-008",
-  "ldl-009",
-  "ldl-019",
-];
+const CAMPAIGN_SLICE_IDS = [...ARCADE_GAME_IDS];
 const HELD = [
   BUTTON_BITS.UP,
   BUTTON_BITS.RIGHT,
@@ -109,7 +101,7 @@ test("wave 3 profiles declare campaign buttons and 30 Hz presentation metadata",
   for (const id of CAMPAIGN_SLICE_IDS) {
     const profile = ARCADE_GAMES[id];
     assert.ok(profile, `${id} profile exists`);
-    if (id !== "ldl-006") {
+    if (id !== "ldl-006" && id !== "ldl-013") {
       assert.ok(profile.controller.buttons.includes("A"), `${id} profile A`);
     }
     assert.ok(profile.controller.buttons.includes("B"), `${id} profile B`);
