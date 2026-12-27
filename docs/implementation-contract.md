@@ -54,6 +54,38 @@ Creates a waiting session. Response `200` JSON:
 - Retry generation on the rare active-code collision (409 from the Durable
   Object).
 
+### `GET/POST /api/leaderboard` (ephemeral cross-player leaderboard)
+
+All leaderboard traffic is handled by one `LeaderboardRoom` Durable Object
+(binding `LEADERBOARD`, instance name `"global"`). Entries are kept in memory
+only (no D1/KV/DO storage persistence), so the table resets on eviction/deploy.
+
+`GET /api/leaderboard?game=<gameId>&tier=<easy|medium|pro|ascend>&limit=<1..50>`
+returns `200` JSON:
+
+```json
+{ "entries": [{ "name": "ACE", "gameId": "ldl-001", "tier": "easy", "cycle": 1, "score": 1200, "time": 42.5, "at": 1790000000000 }] }
+```
+
+- `game` and `tier` are optional filters (valid slug / tier when present).
+- `limit` defaults to 20 and is capped at 50; invalid values return `400`.
+- Sort order: `score` descending, then numeric `time` ascending (timed before
+  untimed), then `at` ascending. `time` is non-negative seconds or `null`; `at`
+  is server epoch milliseconds.
+
+`POST /api/leaderboard` accepts JSON
+`{ "name", "gameId", "tier", "cycle", "score", "time"? }` and returns
+`{ "ok": true, "entry": { ... }, "entries": [ ...global top 20... ] }`.
+Validation: `name` trimmed 1–16 chars of `[A-Za-z0-9 ._-]` (uppercased);
+`gameId` valid slug (`^[a-z0-9-]{1,32}$`); `tier` one of `easy|medium|pro|ascend`;
+`cycle` integer 1–99 with `easy=1`, `medium=2`, `pro=3`, `ascend>=4`; `score`
+integer `0..999999999`; `time` optional `null` or finite `>= 0`; `at` is set by
+the server. Invalid submissions return `400`.
+The object keeps at most 200 entries globally and 200 per `gameId+tier` bucket
+(at most 512 buckets), dropping lower-ranked entries. CORS/preflight follows
+the existing `https://lodalite.com` + localhost allowlist; responses are
+`Cache-Control: no-store`.
+
 ### `GET /ws/display?code=CODE&token=DISPLAY_TOKEN`
 
 WebSocket upgrade for the laptop display. Only one display socket is kept per

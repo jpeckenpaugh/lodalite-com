@@ -19,6 +19,16 @@ import {
   normalizeCycle,
   nextCycle,
   mixCycleSeed,
+  TIERS,
+  TIER_KEYS,
+  normalizeTierKey,
+  tierKeyForCycle,
+  tierLabelForCycle,
+  standardTierCycle,
+  emptyProgress,
+  normalizeProgress,
+  isTierUnlocked,
+  ascendStartCycle,
 } from "../engine/progression.js";
 
 const W = VIRTUAL_WIDTH;
@@ -1035,10 +1045,12 @@ function bossBarColors(theme) {
   return { bg: "#241a32", fill: "#ff6b8a", text: "#ffe8f0" };
 }
 
-export function createGame({ seed = 1, checkpoint = null } = {}) {
+export function createGame({ seed = 1, checkpoint = null, progress = null } = {}) {
   const s = {
     rng: createRng(seed),
     seed,
+    progress: normalizeProgress(progress ?? emptyProgress()),
+    selectedTier: "easy",
     cycle: 1,
     tuning: cycleTuning(1),
     mode: "title",
@@ -1098,6 +1110,26 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     pendingNextCheckpoint: null,
     titleMenuSel: "new",
   };
+
+  const checkpointTierNow = () =>
+    s.restoredCheckpoint ? tierKeyForCycle(s.restoredCheckpoint.cycle) : null;
+
+  const continueMatchesSelected = () =>
+    Boolean(s.restoredCheckpoint) && s.selectedTier === checkpointTierNow();
+
+  const titleContinuesNow = () =>
+    continueMatchesSelected() && s.titleMenuSel === "continue";
+
+  const cycleForTier = (tierKey) => {
+    const key = normalizeTierKey(tierKey) || "easy";
+    if (key === "ascend") return ascendStartCycle(s.progress);
+    return standardTierCycle(key) || 1;
+  };
+
+  const titleCycleNow = () =>
+    titleContinuesNow()
+      ? normalizeCycle(s.restoredCheckpoint.cycle)
+      : cycleForTier(s.selectedTier);
 
   function createShip() {
     return {
@@ -1373,6 +1405,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.seed = cp.seed;
     s.cycle = normalizeCycle(cp.cycle);
     s.tuning = cycleTuning(s.cycle);
+    s.selectedTier = tierKeyForCycle(s.cycle);
     resetRunBasics();
     s.score = cp.score;
     s.lives = cp.lives;
@@ -1382,9 +1415,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     setupLevel(cp.level, true);
   }
 
-  function beginNewRun() {
-    s.cycle = 1;
-    s.tuning = cycleTuning(1);
+  function beginNewRun(startCycle = cycleForTier(s.selectedTier)) {
+    s.cycle = normalizeCycle(startCycle);
+    s.tuning = cycleTuning(s.cycle);
+    s.selectedTier = tierKeyForCycle(s.cycle);
     s.restoredCheckpoint = null;
     s.titleMenuSel = "new";
     resetRunBasics();
@@ -1392,9 +1426,31 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     setupLevel(1, true);
   }
 
+  function stepTitleTier(delta) {
+    if (!delta) return false;
+    const currentIndex = Math.max(0, TIER_KEYS.indexOf(s.selectedTier));
+    const nextKey = TIER_KEYS[(currentIndex + delta + TIER_KEYS.length) % TIER_KEYS.length];
+    if (!nextKey || !isTierUnlocked(nextKey, s.progress)) return false;
+    s.selectedTier = nextKey;
+    if (s.restoredCheckpoint && s.selectedTier !== checkpointTierNow()) {
+      s.titleMenuSel = "new";
+    }
+    return true;
+  }
+
+  function toggleTitleChoice() {
+    if (!s.restoredCheckpoint || !continueMatchesSelected()) return false;
+    s.titleMenuSel = s.titleMenuSel === "continue" ? "new" : "continue";
+    return true;
+  }
+
   function reset(newSeed = 1, options = {}) {
     const opts = options || {};
     const cp = validateCheckpoint(opts.checkpoint);
+    const rawProgress = Object.prototype.hasOwnProperty.call(opts, "progress")
+      ? opts.progress
+      : emptyProgress();
+    s.progress = normalizeProgress(rawProgress);
     s.seed = newSeed;
     s.cycle = cp ? cp.cycle : 1;
     s.tuning = cycleTuning(s.cycle);
@@ -1406,19 +1462,26 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     s.level = cp ? cp.level : 1;
     s.restoredCheckpoint = cp;
     s.titleMenuSel = cp ? "continue" : "new";
+    s.selectedTier = cp ? tierKeyForCycle(cp.cycle) : "easy";
     s.rng = createRng(mixCycleSeed(mix32((Number(newSeed) || 0) ^ 0x5bd1e995) || 1, s.cycle));
     if (opts.skipTitle === true) {
       if (cp) applyCheckpoint(cp);
-      else beginNewRun();
+      else beginNewRun(cycleForTier(s.selectedTier));
     }
   }
 
   function startRun() {
-    if (s.restoredCheckpoint && s.titleMenuSel === "continue") {
-      applyCheckpoint({ ...s.restoredCheckpoint });
-      return;
+    const cp = s.restoredCheckpoint;
+    const canContinue = Boolean(cp) && s.selectedTier === checkpointTierNow() && s.titleMenuSel === "continue";
+    if (canContinue) {
+      applyCheckpoint({ ...cp });
+    } else {
+      if (!isTierUnlocked(s.selectedTier, s.progress)) return false;
+      beginNewRun(cycleForTier(s.selectedTier));
     }
-    beginNewRun();
+    s.restoredCheckpoint = null;
+    s.titleMenuSel = "new";
+    return true;
   }
 
   function startBeat(kind, total, extra = {}) {
@@ -2530,17 +2593,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (s.mode === "title") {
       s.titleTime += d;
       s.time += d;
-      if (s.restoredCheckpoint && input && typeof input.hit === "function") {
-        if (input.hit(BUTTON_BITS.X)) {
-          s.titleMenuSel = "continue";
-        } else if (
-          input.hit(BUTTON_BITS.UP) ||
-          input.hit(BUTTON_BITS.DOWN) ||
-          input.hit(BUTTON_BITS.LEFT) ||
-          input.hit(BUTTON_BITS.RIGHT)
-        ) {
-          s.titleMenuSel = s.titleMenuSel === "continue" ? "new" : "continue";
+      if (input && typeof input.hit === "function") {
+        const hitLeft = input.hit(BUTTON_BITS.LEFT);
+        const hitRight = input.hit(BUTTON_BITS.RIGHT);
+        const hitUp = input.hit(BUTTON_BITS.UP);
+        const hitDown = input.hit(BUTTON_BITS.DOWN);
+        if (hitLeft) stepTitleTier(-1);
+        else if (hitRight) stepTitleTier(1);
+        if (hitUp || hitDown) {
+          if (s.restoredCheckpoint) toggleTitleChoice();
+          else stepTitleTier(hitUp ? -1 : 1);
         }
+        if (input.hit(BUTTON_BITS.X) || input.hit(BUTTON_BITS.Y)) toggleTitleChoice();
       }
       return;
     }
@@ -2949,63 +3013,158 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     // Badges and logo.
     drawPixelArt(ctx, TITLE_BADGE, TITLE_BADGE_PALETTE, 18, 16, 2);
     drawPixelArt(ctx, TITLE_BADGE, TITLE_BADGE_PALETTE, 270, 16, 2);
-    if (s.cycle > 1) {
-      const tt = cycleTuning(s.cycle);
+    const tcTop = titleCycleNow();
+    if (tcTop > 1) {
+      const tt = cycleTuning(tcTop);
       drawText(
         ctx,
-        `CYCLE ${s.cycle} // ENEMY x${fmtMul(tt.enemyHpMul)} BONUS x${fmtMul(tt.bonusMul)} SCORE x${fmtMul(tt.scoreMul)}`,
+        `CYCLE ${tcTop} ${tierLabelForCycle(tcTop)} // ENEMY x${fmtMul(tt.enemyHpMul)} BONUS x${fmtMul(tt.bonusMul)} SCORE x${fmtMul(tt.scoreMul)}`,
         160,
         5,
         "#ffcf5a",
-        7,
+        6,
         "center",
       );
     } else {
-      drawText(ctx, "CINDER FRONTIER BEACON SERVICE", 160, 5, "#ffcf5a", 7, "center");
+      drawText(ctx, "CINDER FRONTIER BEACON SERVICE // EASY C1", 160, 5, "#ffcf5a", 7, "center");
     }
     drawText(ctx, "FRONTIER", 162, 15, "#6b2638", 23, "center");
     drawText(ctx, "FRONTIER", 160, 13, "#fff3d6", 23, "center");
     drawText(ctx, "PATROL", 162, 39, "#8a2f2a", 25, "center");
     drawText(ctx, "PATROL", 160, 37, "#ffcf5a", 25, "center");
     drawText(ctx, "RANGER VEGA  //  FOUR-FRONTIER CAMPAIGN", 160, 70, "#ffe6b0", 8, "center");
+    drawText(ctx, "SELECT TIER  < LEFT / RIGHT >", 160, 91, "#8fc9d8", 7, "center");
 
-    // Story.
-    drawText(ctx, "Four frontiers call: Cinder dust, Aurora ice, Voltaic storm,", 160, 161, "#dbe8f5", 8, "center");
-    drawText(ctx, "and the Obsidian Citadel. Fly with Ranger Vega, recover", 160, 172, "#dbe8f5", 8, "center");
-    drawText(ctx, "stranded crews, and break the Regent before fuel runs dry.", 160, 183, "#dbe8f5", 8, "center");
-    box(ctx, 40, 194, 240, 1, "#2d465c");
+    // Four tier cards: Easy, Medium, Pro+, Ascend.
+    const cardY = 160;
+    const cardW = 74;
+    const cardH = 36;
+    for (let i = 0; i < TIERS.length; i++) {
+      const tier = TIERS[i];
+      const key = tier.key;
+      const unlocked = isTierUnlocked(key, s.progress);
+      const cleared = s.progress.cleared.includes(key);
+      const isSelected = key === s.selectedTier;
+      const cx = 6 + i * 77;
+      const bg = isSelected ? "#143044" : unlocked ? "#0a1a24" : "#080f16";
+      const border = isSelected
+        ? "#ffe27a"
+        : unlocked
+          ? cleared
+            ? "#ffd166"
+            : "#2f6b5a"
+          : "#26313a";
+      box(ctx, cx, cardY, cardW, cardH, bg);
+      box(ctx, cx, cardY, cardW, 2, border);
+      box(ctx, cx, cardY + cardH - 2, cardW, 2, border);
+      box(ctx, cx, cardY, 2, cardH, border);
+      box(ctx, cx + cardW - 2, cardY, 2, cardH, border);
+      const nameColor = isSelected ? "#fff3b0" : unlocked ? "#c8f5ff" : "#5f7080";
+      drawText(ctx, tier.name, cx + cardW / 2, cardY + 2, nameColor, 7, "center");
+      if (key === "ascend") {
+        drawText(
+          ctx,
+          unlocked ? "∞" : "×",
+          cx + cardW / 2,
+          cardY + 11,
+          unlocked ? (isSelected ? "#ffe27a" : "#c8f5ff") : "#44515e",
+          unlocked ? 10 : 9,
+          "center",
+        );
+      } else {
+        drawText(
+          ctx,
+          cleared ? "★" : "☆",
+          cx + cardW / 2,
+          cardY + 11,
+          cleared ? "#ffd166" : unlocked ? "#7f96aa" : "#44515e",
+          10,
+          "center",
+        );
+      }
+      let status = "LOCKED";
+      let statusColor = "#5f7080";
+      if (unlocked) {
+        if (key === "ascend") {
+          status = `BEST ${s.progress.highestAscend > 0 ? s.progress.highestAscend : "-"}`;
+        } else {
+          status = cleared ? "CLEARED" : "READY";
+        }
+        statusColor = isSelected ? "#ffe27a" : "#8fe3ff";
+      }
+      drawText(ctx, status, cx + cardW / 2, cardY + 21, statusColor, 6, "center");
+      const tierCycle =
+        key === "ascend" ? ascendStartCycle(s.progress) : standardTierCycle(key) || 1;
+      drawText(
+        ctx,
+        `CYCLE ${tierCycle}`,
+        cx + cardW / 2,
+        cardY + 29,
+        unlocked ? "#9fdfe8" : "#44515e",
+        6,
+        "center",
+      );
+    }
+
+    const tc = titleCycleNow();
+    const selLocked = !titleContinuesNow() && !isTierUnlocked(s.selectedTier, s.progress);
+    drawText(
+      ctx,
+      `SELECTED ${tierLabelForCycle(tc)}  //  CYCLE ${tc}`,
+      160,
+      199,
+      selLocked ? "#ff8a7a" : "#ffd166",
+      7,
+      "center",
+    );
+
     const blink = Math.floor(t * 2.5) % 2 === 0;
     if (s.restoredCheckpoint) {
       const cp = s.restoredCheckpoint;
       const cpDef = LEVELS[cp.level - 1] || LEVELS[0];
-      const selContinue = s.titleMenuSel === "continue";
-      box(ctx, 42, 197, 236, 12, selContinue ? "#14304a" : "#081226");
-      box(ctx, 42, 197, 236, 1, selContinue ? "#8fe8ff" : "#1d3a57");
+      const cpCycle = normalizeCycle(cp.cycle);
+      const contFeasible = continueMatchesSelected();
+      const contSel = titleContinuesNow();
+      box(ctx, 12, 210, 146, 13, contSel ? "#382a12" : "#101820");
+      box(ctx, 12, 210, 146, 1, contSel ? "#ffe27a" : contFeasible ? "#2f4254" : "#1b242c");
+      box(ctx, 162, 210, 146, 13, !contSel ? "#382a12" : "#101820");
+      box(ctx, 162, 210, 146, 1, !contSel ? "#ffe27a" : "#2f4254");
       drawText(
         ctx,
-        `${selContinue ? ">" : " "} CONTINUE  C${cp.cycle} W${cp.world}-${cp.stage} ${cpDef.name}`,
-        160,
-        200,
-        selContinue ? "#fff3b0" : "#7f9cc4",
-        8,
-        "center",
-      );
-      box(ctx, 42, 210, 236, 12, !selContinue ? "#14304a" : "#081226");
-      box(ctx, 42, 210, 236, 1, !selContinue ? "#8fe8ff" : "#1d3a57");
-      drawText(
-        ctx,
-        `${!selContinue ? ">" : " "} NEW RUN  C1 FROM DUST BASIN`,
-        160,
+        `CONTINUE C${cpCycle} W${cp.world}-${cp.stage}`,
+        85,
         213,
-        !selContinue ? "#fff3b0" : "#7f9cc4",
-        8,
+        contSel ? "#ffe27a" : contFeasible ? "#9fb4c8" : "#44515e",
+        7,
         "center",
       );
-      drawText(ctx, "D-PAD SELECT  X CONTINUE  A/START GO", 160, 226, blink ? "#ffe27a" : "#c9a85a", 7, "center");
+      const newCycle = cycleForTier(s.selectedTier);
+      const newLocked = !isTierUnlocked(s.selectedTier, s.progress);
+      const newLabel = newLocked
+        ? `NEW RUN ${tierLabelForCycle(newCycle)} LOCKED`
+        : `NEW RUN ${tierLabelForCycle(newCycle)} C${newCycle}`;
+      drawText(
+        ctx,
+        newLabel,
+        235,
+        213,
+        newLocked ? "#ff8a7a" : !contSel ? "#ffe27a" : "#9fb4c8",
+        7,
+        "center",
+      );
+      drawText(
+        ctx,
+        `A / START GO   < > TIER   U/D RUN   ${cpDef.name}`,
+        160,
+        226,
+        blink ? "#ffe27a" : "#c9a85a",
+        6,
+        "center",
+      );
     } else {
-      drawText(ctx, "D-PAD fly/aim  A fire  B flip  X boost (W2)  Y pulse (W3)", 160, 198, "#9fd4ff", 7, "center");
-      drawText(ctx, "Crates: R Rapid  F Fuel  S Shield  + Repair  2 Double", 160, 210, "#ffcf5a", 7, "center");
-      drawText(ctx, "PRESS A / START", 160, 222, blink ? "#ffe27a" : "#c9a85a", 11, "center");
+      drawText(ctx, "D-PAD fly/aim  A fire  B flip  X boost (W2)  Y pulse (W3)", 160, 210, "#9fd4ff", 6, "center");
+      drawText(ctx, "Crates: R Rapid  F Fuel  S Shield  + Repair  2 Double", 160, 220, "#ffcf5a", 6, "center");
+      drawText(ctx, "PRESS A / START  |  < > TIER", 160, 227, blink ? "#ffe27a" : "#c9a85a", 8, "center");
     }
   }
 
@@ -3861,10 +4020,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       }
     }
 
-    // Cycle chip (only when >1) and score.
-    if (s.cycle > 1) {
-      drawText(ctx, `CYCLE ${s.cycle}`, cfg.world >= 3 ? 237 : 220, 8, "#ffcf5a", 7, "left");
-    }
+    // Tier / cycle chip and score.
+    const tierChip = `CYCLE ${s.cycle} ${tierLabelForCycle(s.cycle)}`;
+    drawText(ctx, tierChip, 236, 9, "#ffcf5a", 5, "left");
     drawText(ctx, String(Math.floor(s.score)).padStart(6, "0"), W - 4, 7, "#ffdd55", 9, "right");
 
     // Boss / rival health bar.
@@ -3965,7 +4123,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       drawText(ctx, line, 160, 133 + i * 11, "#dbe8f5", 8, "center");
     });
     const blink = Math.floor(s.time * 5) % 2 === 0;
-    const footer = s.cycle > 1 ? `CYCLE ${s.cycle}  //  GET READY` : "GET READY";
+    const footer = `CYCLE ${s.cycle} ${tierLabelForCycle(s.cycle)}  //  GET READY`;
     drawText(ctx, footer, 160, 153, blink ? cfg.banner : "#8a744a", 7, "center");
   }
 
@@ -4314,6 +4472,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function getState() {
     const cfg = LEVELS[Math.max(0, Math.min(TOTAL_LEVELS - 1, s.level - 1))];
+    const displayCycle = normalizeCycle(s.mode === "title" ? titleCycleNow() : s.cycle);
+    const displayTierKey = tierKeyForCycle(displayCycle);
     let label = "";
     if (s.mode === "title") {
       label = "RANGER VEGA // FOUR-FRONTIER PATROL";
@@ -4348,7 +4508,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       levels: TOTAL_LEVELS,
       world: cfg.world,
       stage: cfg.stage,
-      cycle: s.cycle,
+      cycle: displayCycle,
+      tier: displayTierKey,
+      tierKey: displayTierKey,
+      tierLabel: tierLabelForCycle(displayCycle),
       worldName: cfg.worldName,
       stageName: cfg.name,
       name: cfg.name,
@@ -4463,6 +4626,6 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     };
   }
 
-  reset(seed, { checkpoint });
+  reset(seed, { checkpoint, progress });
   return { reset, startRun, update, render, getState, getCheckpoint };
 }

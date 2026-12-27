@@ -269,9 +269,12 @@ test("wave 2 cartridge contract: all 20 modules are pure, start on title, draw o
     const titleHash = JSON.stringify(titleCtx.trace);
 
     // Gameplay input is ignored while on the title screen (update may animate).
+    // Left/Right are excluded because they legitimately change the selected
+    // tier on Wave 3.5 title screens.
+    const titleSafeBits = [BUTTON_BITS.UP, BUTTON_BITS.DOWN, BUTTON_BITS.A, BUTTON_BITS.B];
     for (let frame = 0; frame < 120; frame += 1) {
-      const held = frame % 19 < 6 ? B[Math.floor(frame / 19) % B.length] : 0;
-      const pressed = frame % 13 === 0 ? B[Math.floor(frame / 13) % B.length] : 0;
+      const held = frame % 19 < 6 ? titleSafeBits[Math.floor(frame / 19) % titleSafeBits.length] : 0;
+      const pressed = frame % 13 === 0 ? titleSafeBits[Math.floor(frame / 13) % titleSafeBits.length] : 0;
       game.update(makeInputFrame(held, pressed, 0), 1 / 60);
       if (frame % 15 === 0) game.render(makeCtx());
     }

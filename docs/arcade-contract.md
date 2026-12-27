@@ -463,3 +463,147 @@ and story-bearing:
 - Beats must be deterministic, Canvas-drawn, readable at couch distance, never
   blank the playfield, and keep cartridge purity/render purity. A/B (and
   existing actions) may skip only after the beat's delay.
+
+## Wave 3.5: Tiers (Easy / Medium / Pro+ / Ascend), stars, and leaderboards
+
+Cycles map to four named **tiers**. The shell owns tier unlock progress,
+per-tier bests, local stars, and local/online leaderboards; cartridges stay
+pure and receive a read-only progress snapshot on launch/reset.
+
+### Tier model (`arcade/engine/progression.js`)
+
+| id | key | name | base cycle | stars |
+| --- | --- | --- | --- | --- |
+| 1 | `easy` | `EASY` | 1 | yes |
+| 2 | `medium` | `MEDIUM` | 2 | yes |
+| 3 | `pro` | `PRO+` | 3 | yes |
+| 4 | `ascend` | `ASCEND` | 4 | no (endless counter) |
+
+- Cycle 1 is Easy, cycle 2 is Medium, cycle 3 is Pro+, and cycles `4..99` are
+  Ascend (`ASCEND 4`, `ASCEND 5`, ...; there is no cap beyond `MAX_CYCLE = 99`).
+- Unlock rules: Easy is always unlocked; clearing Easy (winning cycle 1) unlocks
+  Medium; clearing Medium unlocks Pro+; clearing Pro+ unlocks Ascend. Clearing
+  Ascend cycle `n >= 4` advances `highestAscend` to `max(highestAscend, n)`.
+- Additional pure exports: `TIERS`, `TIER_KEYS`, `ASCEND_TIER`, `MAX_STARS`,
+  `normalizeTierKey(value)`, `tierForKey(value)`, `tierForCycle(cycle)`,
+  `tierKeyForCycle(cycle)`, `tierLabelForCycle(cycle)`,
+  `standardTierCycle(tierOrKey)`, `emptyProgress()`, `normalizeProgress(raw)`,
+  `isTierUnlocked(tierOrKey, progress)`, `unlockedTierKeys(progress)`,
+  `ascendStartCycle(progress)` (`max(4, highestAscend + 1)`, capped at 99),
+  `recordTierClear(progress, cycle)`, and
+  `recordTierBest(progress, tierOrKey, { score, time })`. Clear/best helpers
+  return new frozen progress objects and never mutate their input. Existing
+  cycle helpers (`normalizeCycle`, `isValidCycle`, `nextCycle`,
+  `mixCycleSeed`, `cycleTuning`) are unchanged.
+
+Canonical progress shape (JSON-safe, frozen, no redundant `unlocked` stored):
+
+```js
+{
+  cleared: ["easy", "medium", "pro"], // canonical lowercase tier keys
+  highestAscend: 0,                   // 0 or highest cleared Ascend cycle (4..99)
+  bestByTier: {                       // best winning score (and that run's time)
+    easy: { score: 1200, time: 45.2 },
+    medium: { score: 800, time: null },
+    ascend: { score: 300, time: 12 },
+  },
+}
+```
+
+`normalizeProgress(raw)` accepts tier ids/keys/names in `cleared`, fills lower
+tier prerequisites, clamps `highestAscend` to `0` or `4..99`, and strips
+unknown/prototype keys. `unlockedTierKeys(progress)` derives the unlocked tier
+keys.
+
+### Cartridge contract (all 20 cartridges)
+
+`createGame({ seed, checkpoint, progress })` and
+`reset(seed, { skipTitle, checkpoint, progress })` must accept an optional
+`progress` object (the canonical shape above or a normalized copy). Cartridges
+must not mutate `progress`; use pure helpers such as `isTierUnlocked`,
+`unlockedTierKeys`, `ascendStartCycle`, `standardTierCycle`,
+`tierKeyForCycle`, and `tierLabelForCycle`.
+
+- **Title screen tier selector:** draw the four tiers on the title screen using
+  `progress` (e.g. `EASY`, `MEDIUM`, `PRO+`, `ASCEND`, with the next Ascend
+  cycle from `ascendStartCycle(progress)`). Show cleared/unlocked/locked state
+  (e.g. stars for Easy/Medium/Pro+, best Ascend cycle). Left/Right (and/or
+  Up/Down) on the title screen move the selection; the shell does not swallow
+  directional input on title. Keep A/START as "start selected tier" via
+  `startRun()` (optional Continue/New Run can still coexist where present).
+  Locked tiers cannot start.
+- The selected title tier chooses the starting cycle: Easy -> `1`, Medium -> `2`,
+  Pro+ -> `3`, Ascend -> `ascendStartCycle(progress)`. The cartridge's
+  `startRun()` (or state immediately after it) must start at the chosen cycle
+  with `mixCycleSeed`-derived seeds. If `progress` is absent, treat Easy as
+  selected/unlocked and cycle 1 (backward compatible with old callers/tests).
+- **State fields:** `getState()` must include `cycle` (integer 1..99) and may
+  also include `tier` / `tierKey` matching `tierKeyForCycle(cycle)` (the shell
+  derives `tier`, `tierKey`, `tierLabel` from `cycle` when absent). Checkpoints
+  continue to carry `cycle`; restored checkpoints keep their saved cycle.
+- **Winning:** after the final campaign win at the selected cycle, the existing
+  next-cycle checkpoint behavior applies (`cycle: n + 1`), which naturally maps
+  to the next tier or the next Ascend cycle. The shell records the clear for
+  the final winning cycle, updates per-tier best score/time, persists progress,
+  then shows the result overlay; Retry/Continue receives the updated progress
+  and next-cycle checkpoint.
+- Cartridges remain storage/DOM/network/timer-free; no leaderboard calls inside
+  game modules.
+
+### Shell persistence and storage (`arcade/storage.js`, `arcade/console.js`)
+
+- `lodalite.arcade.v1.progress`: JSON map `gameId -> progress`. APIs:
+  `loadProgress(gameId)`, `saveProgress(gameId, progress)`,
+  `updateProgress(gameId, updater)`, `loadAllProgress()`,
+  `inferProgressFromCheckpoint(checkpoint)`. Only `ARCADE_GAME_IDS` are kept;
+  values are normalized and the map is size-guarded (64 KB). Loading also
+  migrates legacy `lodalite.arcade.v1.campaign` checkpoints when progress is
+  missing: checkpoint cycle 2 implies Easy cleared (cycle 3 => Easy+Medium;
+  cycle >= 4 => all standard tiers cleared and `highestAscend = cycle - 1`).
+  Existing campaign checkpoints remain in place.
+- Shell passes progress to `createGame`/`reset` (including retry). On a `"won"`
+  result it derives the final cycle (`state.cycle`, default 1), calls
+  `recordTierClear` + `recordTierBest`, saves progress, refreshes library stars,
+  and best-effort POSTs the online leaderboard. It never posts on `"over"`.
+- Game snapshots/public state expose `cycle`, `tier`/`tierKey`, `tierLabel`,
+  and current-game `progress` (including derived `unlocked`). Library state
+  exposes `starsByGame`, `ascendByGame`, `totalStars`, `maxStars` (60),
+  `leaderboardOpen`, and `playerName`. Test hook adds
+  `__ARCADE_TEST__.getProgress(gameId)`, `openLeaderboard()`,
+  `closeLeaderboard()`, `getPlayerName()`, `setPlayerName(name)`.
+- `lodalite.arcade.v1.playerName`: persisted player name, default `PLAYER`,
+  sanitized to 1..16 uppercase alphanumeric characters (`sanitizePlayerName`,
+  `loadPlayerName`, `savePlayerName`).
+
+### Library stars, favorite heart, and leaderboard UI
+
+- Each library tile shows a **heart** favorite toggle (`♡`/`♥`, preserving the
+  `.tile-favorite` button, `aria-pressed`, and `Add/Remove <title> to favorites`
+  labels) plus a **progress row**: three stars for cleared Easy/Medium/Pro+
+  (filled gold vs dim outline, with an accessible label listing cleared/locked
+  tiers) and an Ascend badge (`∞ N`) when `highestAscend > 0`. Progress stars
+  are separate from favorites.
+- A visible **Leaderboard** button in the library opens a modal with:
+  - **Local Records**: total stars `X/60`, every cartridge alphabetically with
+    its three stars, Ascend badge, and best score/time per tier from
+    `progress.bestByTier` (`—` when none).
+  - **Online**: `GET /api/leaderboard?limit=20` (optional `game`/`tier` query
+    filters), showing name, cartridge title, tier label, cycle, score, and time,
+    with a Refresh button and a graceful offline/error message.
+  - **Player name** input persisted under the playerName key.
+- The leaderboard HTTP base derives from `resolveWireUrl(window.location)`
+  (`ws:` -> `http:`, `wss:` -> `https:`); `?wire=` overrides apply. The modal
+  only fetches when opened/refreshed, never on library load. All/Favorites/
+  Recently Played tabs and alphabetical ordering remain unchanged.
+
+### Worker leaderboard API (consumed by the shell)
+
+- `POST /api/leaderboard` with JSON body
+  `{ name, gameId, tier, cycle, score, time }` where `tier` is
+  `easy|medium|pro|ascend`, `cycle` is 1..99, `score` is a non-negative integer,
+  and `time` is a number or `null`. Best-effort; response shape is not required
+  for local play.
+- `GET /api/leaderboard?limit=20[&game=ldl-00x][&tier=easy]` returns either an
+  array or `{ entries: [...] }` (client also tolerates `leaderboard`/`scores`)
+  of entries with `{ name, gameId, tier, cycle, score, time }`. CORS/errors are
+  handled client-side by showing the offline message.

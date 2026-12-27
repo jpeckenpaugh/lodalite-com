@@ -36,6 +36,15 @@ import {
   normalizeCycle,
   nextCycle,
   mixCycleSeed,
+  TIERS,
+  TIER_KEYS,
+  emptyProgress,
+  normalizeProgress,
+  isTierUnlocked,
+  ascendStartCycle,
+  standardTierCycle,
+  tierKeyForCycle,
+  tierLabelForCycle,
 } from "../engine/progression.js";
 
 const UP = BUTTON_BITS.UP;
@@ -1998,13 +2007,15 @@ function rowCenterY(row) {
   return WATER_Y + (row - 1) * ROW_H + ROW_H / 2;
 }
 
-export function createGame({ seed = 1, checkpoint = null } = {}) {
+export function createGame({ seed = 1, checkpoint = null, progress: initialProgress = null } = {}) {
   let baseSeed = seed;
   let currentSeed = seed;
   let rng;
   let state = "title";
   let cycle = 1;
   let tuning = cycleTuning(1);
+  let progress = emptyProgress();
+  let selectedTierKey = "easy";
   let postWinCheckpoint = null;
   let level = 1;
   const levels = LEVELS_TOTAL;
@@ -2392,10 +2403,36 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     enterLevel(1, { showIntro });
   };
 
+  const tierStartCycle = (tierKey) => {
+    if (tierKey === "ascend") return ascendStartCycle(progress);
+    return normalizeCycle(standardTierCycle(tierKey) ?? 1, 1);
+  };
+
+  const checkpointTierKey = () => {
+    if (!titleCheckpoint) return null;
+    return tierKeyForCycle(parseCheckpointCycle(titleCheckpoint.cycle));
+  };
+
+  const canContinueCheckpoint = () =>
+    Boolean(titleCheckpoint) && selectedTierKey === checkpointTierKey();
+
+  const titleSelectionCycle = () => {
+    if (canContinueCheckpoint() && titleChoice === "continue") {
+      return parseCheckpointCycle(titleCheckpoint.cycle);
+    }
+    return tierStartCycle(selectedTierKey);
+  };
+
+  const syncTitleCycle = () => {
+    cycle = titleSelectionCycle();
+    tuning = cycleTuning(cycle);
+  };
+
   const reset = (newSeed = 1, options = {}) => {
     const opts = options && typeof options === "object" ? options : {};
     const parsedSeed = Number(newSeed);
     baseSeed = Number.isFinite(parsedSeed) ? Math.floor(parsedSeed) : 1;
+    progress = normalizeProgress(opts.progress);
     let cp = null;
     if (Object.prototype.hasOwnProperty.call(opts, "checkpoint")) {
       cp = sanitizeCheckpoint(opts.checkpoint);
@@ -2450,20 +2487,26 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     titleTime = 0;
     titleCheckpoint = cp;
     titleChoice = cp ? "continue" : "new";
+    selectedTierKey = cp ? tierKeyForCycle(parseCheckpointCycle(cp.cycle)) : "easy";
     stageCheckpoint = cp;
+    syncTitleCycle();
 
     if (opts.skipTitle === true) {
       if (cp) restoreCheckpoint(cp, false);
-      else beginRun(false, baseSeed, 1);
+      else beginRun(false, baseSeed, tierStartCycle(selectedTierKey));
     }
   };
 
   const startRun = () => {
-    if (titleCheckpoint && titleChoice === "continue") {
+    if (state !== "title") return;
+    if (canContinueCheckpoint() && titleChoice === "continue") {
       restoreCheckpoint(titleCheckpoint, true);
-    } else {
-      beginRun(true, baseSeed, 1);
+      titleCheckpoint = null;
+      return;
     }
+    if (!isTierUnlocked(selectedTierKey, progress)) return;
+    const startCycle = tierStartCycle(selectedTierKey);
+    beginRun(true, baseSeed, startCycle);
     titleCheckpoint = null;
   };
 
@@ -3386,16 +3429,29 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const dt = Math.min(Math.max(Number(dtRaw) || 1 / 60, 0), 0.05);
       titleTime += dt;
       elapsed += dt;
+      const tierIndex = Math.max(0, TIER_KEYS.indexOf(selectedTierKey));
+      if (isHit(input, LEFT)) {
+        selectedTierKey = TIER_KEYS[(tierIndex + TIER_KEYS.length - 1) % TIER_KEYS.length];
+        if (!canContinueCheckpoint()) titleChoice = "new";
+        syncTitleCycle();
+      } else if (isHit(input, RIGHT)) {
+        selectedTierKey = TIER_KEYS[(tierIndex + 1) % TIER_KEYS.length];
+        if (!canContinueCheckpoint()) titleChoice = "new";
+        syncTitleCycle();
+      }
       if (
         titleCheckpoint &&
-        (isHit(input, LEFT) ||
-          isHit(input, RIGHT) ||
-          isHit(input, UP) ||
+        (isHit(input, UP) ||
           isHit(input, DOWN) ||
           isHit(input, X) ||
           isHit(input, Y))
       ) {
-        titleChoice = titleChoice === "continue" ? "new" : "continue";
+        if (canContinueCheckpoint()) {
+          titleChoice = titleChoice === "continue" ? "new" : "continue";
+        } else {
+          titleChoice = "new";
+        }
+        syncTitleCycle();
       }
       return;
     }
@@ -4669,11 +4725,53 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       size: 6,
       align: "center",
     });
-    text(ctx, `CYCLE ${cycle}  |  A ECHO  |  B RIPPLE`, W / 2, 86, {
+    text(ctx, `${tierLabelForCycle(cycle)}  |  CYCLE ${cycle}  |  A ECHO  |  B RIPPLE`, W / 2, 86, {
       color: cycle > 1 ? "#ffe27a" : "#a8e6a0",
-      size: 7,
+      size: 6,
       align: "center",
     });
+
+    // Tier selector: EASY / MEDIUM / PRO+ / ASCEND with progress state.
+    const tierPanelY = 95;
+    const nextAscendCycle = ascendStartCycle(progress);
+    rect(ctx, 14, tierPanelY, W - 28, 38, "rgba(5,14,18,0.66)");
+    rect(ctx, 14, tierPanelY, W - 28, 1, "#2c5f66");
+    rect(ctx, 14, tierPanelY + 37, W - 28, 1, "#2c5f66");
+    for (let i = 0; i < TIERS.length; i++) {
+      const tier = TIERS[i];
+      const key = tier.key;
+      const unlocked = isTierUnlocked(key, progress);
+      const cleared = progress.cleared.includes(key);
+      const selected = key === selectedTierKey;
+      const tx = 17 + i * 72;
+      rect(ctx, tx, tierPanelY + 3, 70, 32, selected ? "#23443a" : "#0d252d");
+      rect(ctx, tx, tierPanelY + 3, 70, 1, selected ? "#ffe27a" : unlocked ? "#3f6f78" : "#22383f");
+      const tierTitle = key === "ascend" ? `ASCEND ${nextAscendCycle}` : tier.name;
+      text(ctx, tierTitle, tx + 35, tierPanelY + 7, {
+        color: selected ? "#ffe27a" : unlocked ? "#d8f0d0" : "#6c8188",
+        size: key === "ascend" ? 6 : 7,
+        align: "center",
+      });
+      let status = "LOCKED";
+      let statusColor = "#6c8188";
+      if (unlocked) {
+        if (key === "ascend") {
+          status = progress.highestAscend > 0 ? `∞ ${progress.highestAscend}` : "OPEN";
+          statusColor = "#9ff0ff";
+        } else if (cleared) {
+          status = "★ CLEARED";
+          statusColor = "#ffe27a";
+        } else {
+          status = "☆ OPEN";
+          statusColor = "#a8e6a0";
+        }
+      }
+      text(ctx, status, tx + 35, tierPanelY + 19, {
+        color: statusColor,
+        size: 6,
+        align: "center",
+      });
+    }
 
     // Story panel.
     rect(ctx, 14, 136, W - 28, 42, "rgba(5,14,18,0.58)");
@@ -4704,13 +4802,14 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const pulse = Math.floor(t * 2) % 2 === 0;
     if (titleCheckpoint) {
       const cpCfg = LEVELS[titleCheckpoint.level - 1];
-      const contSel = titleChoice === "continue";
+      const continueFeasible = canContinueCheckpoint();
+      const contSel = continueFeasible && titleChoice === "continue";
       rect(ctx, 24, 195, 134, 14, contSel ? "#2c3a24" : "#101820");
       rect(ctx, 24, 195, 134, 1, contSel ? "#ffe27a" : "#33566a");
       rect(ctx, 162, 195, 134, 14, !contSel ? "#2c3a24" : "#101820");
       rect(ctx, 162, 195, 134, 1, !contSel ? "#ffe27a" : "#33566a");
       text(ctx, `CONTINUE ${cpCfg.world}-${cpCfg.stage} ${cpCfg.name.toUpperCase()}`, 91, 199, {
-        color: contSel ? "#ffe27a" : "#7fa4b0",
+        color: contSel ? "#ffe27a" : continueFeasible ? "#7fa4b0" : "#4e6470",
         size: 6,
         align: "center",
       });
@@ -4719,9 +4818,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         size: 7,
         align: "center",
       });
-      text(ctx, "A / START CONFIRM  |  D-PAD / X / Y TOGGLE", W / 2, 216, {
+      text(ctx, "LEFT/RIGHT TIER  |  X / Y CONTINUE-NEW  |  A START", W / 2, 216, {
         color: pulse ? "#ffe27a" : "#a8e6a0",
-        size: 7,
+        size: 6,
         align: "center",
       });
     } else {
@@ -4733,6 +4832,11 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       text(ctx, "PRESS A / START", W / 2, 205, {
         color: pulse ? "#fff7c2" : "#ffe27a",
         size: 11,
+        align: "center",
+      });
+      text(ctx, "LEFT/RIGHT TIER", W / 2, 216, {
+        color: pulse ? "#ffe27a" : "#a8e6a0",
+        size: 6,
         align: "center",
       });
     }
@@ -4855,14 +4959,16 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   const getState = () => {
     let displayLevel = level;
     if (state === "title") {
-      displayLevel = titleCheckpoint && titleChoice === "continue" ? titleCheckpoint.level : 1;
+      displayLevel = titleCheckpoint && titleChoice === "continue" && canContinueCheckpoint()
+        ? titleCheckpoint.level
+        : 1;
     }
     const cfg =
       LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, displayLevel - 1))] || LEVELS[0];
     let label = "";
     if (state === "title") {
       label =
-        titleCheckpoint && titleChoice === "continue"
+        titleCheckpoint && titleChoice === "continue" && canContinueCheckpoint()
           ? `CONTINUE ${cfg.world}-${cfg.stage}`
           : `STAGE 1-1/${LEVELS_TOTAL}`;
     } else if (state === "won") {
@@ -4878,6 +4984,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         if (bossPhaseCount > 1) label += ` P${bossPhase}/${bossPhaseCount}`;
       }
     }
+    const tierKey = tierKeyForCycle(cycle);
     return {
       state,
       score,
@@ -4888,6 +4995,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       worldName: cfg.worldName,
       stageName: cfg.stageName,
       cycle,
+      tier: tierKey,
+      tierKey,
+      tierLabel: tierLabelForCycle(cycle),
       lives,
       time: Math.max(0, Math.round(timeLeft * 10) / 10),
       label,
@@ -4909,9 +5019,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   };
 
   if (checkpoint !== null && checkpoint !== undefined) {
-    reset(seed, { checkpoint });
+    reset(seed, { checkpoint, progress: initialProgress });
   } else {
-    reset(seed);
+    reset(seed, { progress: initialProgress });
   }
 
   return { reset, startRun, update, render, getState, getCheckpoint };

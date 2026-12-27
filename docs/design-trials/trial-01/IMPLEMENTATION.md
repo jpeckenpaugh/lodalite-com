@@ -150,6 +150,39 @@ progressive mastery verbs (B/X/Y where declared), 12-stage Cycles/checkpoints,
 and Wave 3.2 transition beats for every new stage/world. Profiles, docs, and
 tests updated to 12 stages / 4 worlds.
 
+### Wave 3.5 — Tiers, progress stars, hearts, and leaderboards
+
+- **Tier model** (`arcade/engine/progression.js`): `TIERS` metadata
+  (Easy/Medium/Pro+/Ascend), `tierForCycle`/tier key/label helpers,
+  `emptyProgress`/`normalizeProgress`, unlock helpers (`isTierUnlocked`,
+  `unlockedTierKeys`), `ascendStartCycle` (`max(4, highestAscend + 1)` capped
+  99), `recordTierClear` and `recordTierBest` (pure, frozen, JSON-safe).
+- **Progress persistence** (`arcade/storage.js`): `lodalite.arcade.v1.progress`
+  map gameId->progress with valid-id filtering, normalization, 64 KB guard,
+  and legacy campaign-checkpoint migration (checkpoint cycle N => cycles 1..N-1
+  cleared; cycles >=4 set `highestAscend = cycle - 1`). Added
+  `lodalite.arcade.v1.playerName` (default `PLAYER`, 1..16 uppercase alnum).
+  Campaign/favorites/recent/best APIs unchanged.
+- **Shell** (`arcade/console.js`): passes `progress` into
+  `createGame`/`reset`/retry; on `"won"` records the tier clear + per-tier best
+  score/time for the final cycle, persists progress, refreshes library stars,
+  and best-effort POSTs `/api/leaderboard` (never on `"over"`). Snapshots expose
+  `cycle`, `tier`/`tierKey`/`tierLabel`, `progress`; public state/hook expose
+  library star maps and `getProgress`/leaderboard/player-name helpers.
+- **Library** (`arcade/library.js`, `arcade/index.html`, `arcade/style.css`):
+  favorite button is now a heart (`♡`/`♥`) with unchanged behavior/aria labels;
+  tiles show 3 progress stars (Easy/Medium/Pro+) and an Ascend badge (`∞ N`).
+  Added a **Leaderboard** modal with local records (total stars X/60,
+  per-game stars/Ascend/best-by-tier) and online top 20
+  (`GET /api/leaderboard?limit=20`, optional game/tier filters) with offline
+  fallback, refresh, and persisted player-name input. Library state includes
+  `starsByGame`, `ascendByGame`, `totalStars`, `maxStars`. All/Favorites/Recent
+  tabs and alphabetical ordering unchanged.
+- **Contract/docs/tests**: Wave 3.5 section in `docs/arcade-contract.md`;
+  added `tests/e2e/arcade-tiers.test.mjs` (tier helpers, unlock/Ascend,
+  normalization, storage migration, player-name sanitize, legacy APIs). Updated
+  favorite-icon assertions in `tests/e2e/arcade.test.mjs`.
+
 ### Tests & verification
 
 - Updated Wave 2 node contract test to allow X/Y gameplay reads (still forbids

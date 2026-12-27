@@ -24,10 +24,19 @@ import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
 import { createRng } from "../engine/rng.js";
 import { clear, rect, text } from "../engine/draw.js";
 import {
+  TIERS,
+  TIER_KEYS,
+  ascendStartCycle,
   cycleTuning,
+  isTierUnlocked,
   mixCycleSeed,
   nextCycle,
   normalizeCycle,
+  normalizeProgress,
+  standardTierCycle,
+  tierForKey,
+  tierKeyForCycle,
+  tierLabelForCycle,
 } from "../engine/progression.js";
 
 const UP = BUTTON_BITS.UP;
@@ -1714,8 +1723,10 @@ function fmtMul(value) {
 // Game factory.
 // ---------------------------------------------------------------------------
 
-export function createGame({ seed = 1, checkpoint = null } = {}) {
+export function createGame({ seed = 1, checkpoint = null, progress = null } = {}) {
   let runSeed = seed;
+  let progressState = normalizeProgress(progress);
+  let selectedTierKey = "easy";
   let rng = createRng(runSeed);
   let state = "title";
   let level = 1;
@@ -1821,6 +1832,19 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   function setCycle(value) {
     cycle = normalizeCycle(value, 1);
     tuning = cycleTuning(cycle);
+  }
+
+  function targetCycleForTier(key) {
+    const tierKey = TIER_KEYS.includes(key) ? key : "easy";
+    if (tierKey === "ascend") return ascendStartCycle(progressState);
+    return standardTierCycle(tierKey) || 1;
+  }
+
+  function titleCycleForTier(key) {
+    if (restoredCheckpoint && tierKeyForCycle(restoredCheckpoint.cycle) === key) {
+      return restoredCheckpoint.cycle;
+    }
+    return targetCycleForTier(key);
   }
 
   // -- feedback helpers -----------------------------------------------------
@@ -2204,19 +2228,32 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
   }
 
   function startRun() {
-    if (restoredCheckpoint && titleMenuSel === "continue") {
+    const key = TIER_KEYS.includes(selectedTierKey) ? selectedTierKey : "easy";
+    if (
+      restoredCheckpoint &&
+      titleMenuSel === "continue" &&
+      tierKeyForCycle(restoredCheckpoint.cycle) === key
+    ) {
       const cp = restoredCheckpoint;
       applyCheckpoint(cp);
-      return;
+      return true;
+    }
+    if (!isTierUnlocked(key, progressState)) {
+      const tier = tierForKey(key) || TIERS[0];
+      message = `${tier.name} LOCKED — CLEAR THE PREVIOUS TIER`;
+      return false;
     }
     const keepSeed = runSeed;
     resetRunState(keepSeed);
+    setCycle(targetCycleForTier(key));
     state = "playing";
     loadLevel(0);
+    return true;
   }
 
   function reset(newSeed = 1, options = {}) {
     const opts = options || {};
+    progressState = normalizeProgress(opts.progress);
     resetRunState(newSeed);
     state = "title";
     levelIndex = 0;
@@ -2224,15 +2261,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     world = 1;
     stage = 1;
     restoredCheckpoint = validateCheckpoint(opts.checkpoint);
-    setCycle(restoredCheckpoint ? restoredCheckpoint.cycle : 1);
     if (restoredCheckpoint) {
       levelIndex = restoredCheckpoint.level - 1;
       cfg = LEVELS[levelIndex] || LEVELS[0];
       world = restoredCheckpoint.world;
       stage = restoredCheckpoint.stage;
+      selectedTierKey = tierKeyForCycle(restoredCheckpoint.cycle);
+      setCycle(restoredCheckpoint.cycle);
       titleMenuSel = "continue";
       message = "CONTINUE OR NEW RUN — PRESS A / START";
     } else {
+      selectedTierKey = "easy";
+      setCycle(targetCycleForTier(selectedTierKey));
       titleMenuSel = "new";
       message = "PRESS A / START";
     }
@@ -2241,6 +2281,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         applyCheckpoint(restoredCheckpoint);
       } else {
         state = "playing";
+        setCycle(targetCycleForTier(selectedTierKey));
         loadLevel(0);
       }
     }
@@ -3380,12 +3421,18 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     if (state === "title") {
       titleTime += dt;
       elapsed += dt;
-      if (restoredCheckpoint && input && typeof input.hit === "function") {
-        if (
-          input.hit(UP) || input.hit(DOWN) || input.hit(LEFT) || input.hit(RIGHT)
-        ) {
-          titleMenuSel = titleMenuSel === "continue" ? "new" : "continue";
+      const left = isHit(input, LEFT);
+      const right = isHit(input, RIGHT);
+      if (left || right) {
+        const delta = right && !left ? 1 : left && !right ? -1 : 0;
+        if (delta !== 0) {
+          const current = Math.max(0, TIER_KEYS.indexOf(selectedTierKey));
+          const nextIndex = (current + delta + TIER_KEYS.length) % TIER_KEYS.length;
+          selectedTierKey = TIER_KEYS[nextIndex];
+          setCycle(titleCycleForTier(selectedTierKey));
         }
+      } else if (restoredCheckpoint && (isHit(input, UP) || isHit(input, DOWN))) {
+        titleMenuSel = titleMenuSel === "continue" ? "new" : "continue";
       }
       return;
     }
@@ -4485,9 +4532,12 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     rect(ctx, 0, HUD_H - 1, W, 1, p.hudBright);
     text(ctx, `ORE ${ore}/${oreTotal}`, 6, 6, { color: p.accent, size: 8, align: "left" });
     text(ctx, `W${world}-${stage}`, 52, 6, { color: p.dim, size: 8, align: "left" });
-    if (cycle > 1) {
-      text(ctx, `CYCLE ${cycle}`, 84, 6, { color: p.accent, size: 7, align: "left" });
-    }
+    const hudTierLabel = tierLabelForCycle(cycle);
+    const hudTier =
+      tierKeyForCycle(cycle) === "ascend"
+        ? hudTierLabel
+        : `${hudTierLabel} C${cycle}`;
+    text(ctx, hudTier, 84, 7, { color: p.accent, size: 6, align: "left" });
 
     // Life pips.
     for (let i = 0; i < MAX_LIVES; i++) {
@@ -4776,86 +4826,141 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       align: "center",
     });
 
-    if (cycle > 1) {
-      rect(ctx, 22, 112, 276, 11, "rgba(8,14,24,0.86)");
-      rect(ctx, 22, 112, 276, 1, "#8fe3ff");
-      text(
-        ctx,
-        `CYCLE ${cycle} — ENEMY HP x${fmtMulSafe(tuning.enemyHpMul)} · PRESSURE x${fmtMulSafe(tuning.pressureMul)} · BONUS x${fmtMulSafe(tuning.bonusMul)}`,
-        W / 2,
-        114,
-        { color: "#ffe27a", size: 6, align: "center" },
-      );
+    // Tier selector (Wave 3.5): four tiers with lock/clear/star state.
+    const pInfo = progressState;
+    const selKey = TIER_KEYS.includes(selectedTierKey) ? selectedTierKey : "easy";
+    const ascendBest = pInfo.highestAscend || 0;
+    const ascendNext = ascendStartCycle(pInfo);
+    const selCycleLabel = tierLabelForCycle(cycle);
+    drawPanel(ctx, 8, 108, 304, 46, "#0a0c0f", "#1d1410", "#6b4a2a");
+    text(ctx, `TIER SELECT — LEFT/RIGHT · ${selCycleLabel}`, W / 2, 111, {
+      color: "#ffe27a",
+      size: 6,
+      align: "center",
+    });
+    for (let i = 0; i < TIER_KEYS.length; i++) {
+      const key = TIER_KEYS[i];
+      const tier = TIERS[i];
+      const unlocked = isTierUnlocked(key, pInfo);
+      const cleared = key !== "ascend" && pInfo.cleared.includes(key);
+      const selected = key === selKey;
+      const bx = 10 + i * 76;
+      const by = 120;
+      const bw = 72;
+      const bh = 30;
+      rect(ctx, bx, by, bw, bh, selected ? "#16324a" : "#0d1118");
+      const edge = selected ? "#8fe3ff" : "#2a3038";
+      rect(ctx, bx, by, bw, 1, edge);
+      rect(ctx, bx, by + bh - 1, bw, 1, edge);
+      rect(ctx, bx, by, 1, bh, edge);
+      rect(ctx, bx + bw - 1, by, 1, bh, edge);
+      const nameColor = selected
+        ? "#e8fdff"
+        : !unlocked
+          ? "#707884"
+          : cleared
+            ? "#ffe27a"
+            : "#c8d8e0";
+      text(ctx, tier.name, bx + bw / 2, by + 3, {
+        color: nameColor,
+        size: 7,
+        align: "center",
+      });
+      let status = "OPEN ☆";
+      if (!unlocked) status = "LOCKED";
+      else if (key === "ascend") status = ascendBest > 0 ? `BEST ${ascendBest}` : "OPEN";
+      else if (cleared) status = "CLEARED ★";
+      const statusColor = !unlocked
+        ? "#ff8a8a"
+        : cleared
+          ? "#ffd166"
+          : key === "ascend" && ascendBest > 0
+            ? "#8fe3ff"
+            : "#9fc8d8";
+      text(ctx, status, bx + bw / 2, by + 13, {
+        color: statusColor,
+        size: 6,
+        align: "center",
+      });
+      const detail =
+        key === "ascend"
+          ? unlocked
+            ? `NEXT C${ascendNext}`
+            : "NEED PRO+"
+          : `CYCLE ${standardTierCycle(key)}`;
+      text(ctx, detail, bx + bw / 2, by + 22, {
+        color: "#7f93a4",
+        size: 5,
+        align: "center",
+      });
     }
 
     // Controls reminder.
-    rect(ctx, W / 2 - 132, 124, 264, 22, "rgba(10,12,16,0.8)");
-    rect(ctx, W / 2 - 132, 124, 264, 1, "#2c3a44");
-    rect(ctx, W / 2 - 132, 145, 264, 1, "#2c3a44");
-    text(ctx, "D-PAD MOVE / DIG    A DIG / VALVE", W / 2, 127, {
+    rect(ctx, W / 2 - 132, 157, 264, 16, "rgba(10,12,16,0.8)");
+    rect(ctx, W / 2 - 132, 157, 264, 1, "#2c3a44");
+    rect(ctx, W / 2 - 132, 172, 264, 1, "#2c3a44");
+    text(ctx, "D-PAD MOVE / DIG    A DIG / VALVE", W / 2, 159, {
       color: "#dce9f2",
-      size: 8,
+      size: 7,
       align: "center",
     });
-    text(ctx, "B SLUICE PUMP · X SEISMIC CHARGE · 12 STAGES · 4 WORLDS", W / 2, 136, {
+    text(ctx, "B SLUICE PUMP · X SEISMIC CHARGE · 12 STAGES · 4 WORLDS", W / 2, 166, {
       color: "#9fc8d8",
-      size: 6,
+      size: 5,
       align: "center",
     });
 
     const promptBlink = Math.floor(elapsed * 2.5) % 2 === 0;
     if (restoredCheckpoint) {
-      text(ctx, "CHOOSE CONTINUE OR NEW RUN BELOW", W / 2, 149, {
+      text(ctx, "LEFT/RIGHT TIER · UP/DOWN MENU · A/START CONFIRM", W / 2, 177, {
         color: promptBlink ? "#fff3c4" : "#c9963f",
-        size: 8,
+        size: 6,
         align: "center",
       });
     } else {
-      text(ctx, "PRESS A / START", W / 2, 149, {
+      text(ctx, "PRESS A / START", W / 2, 175, {
         color: promptBlink ? "#fff3c4" : "#c9963f",
-        size: 11,
+        size: 9,
         align: "center",
       });
     }
 
-    // Underground strata cross-section scene, or Continue/New Run menu.
-    const px = 12;
-    const py = 166;
-    const pw = 296;
-    const ph = 62;
+    // Continue/New Run menu (with checkpoint), or compact strata motif.
+    const px = 10;
+    const py = 188;
+    const pw = 300;
+    const ph = 42;
     if (restoredCheckpoint) {
       const cp = restoredCheckpoint;
       const cpCfg = LEVELS[cp.level - 1] || LEVELS[0];
       const selContinue = titleMenuSel === "continue";
       drawPanel(ctx, px, py, pw, ph, "#0a0c0f", "#1d1410", "#6b4a2a");
-      text(ctx, "CAMPAIGN CHECKPOINT FOUND", W / 2, py + 5, {
+      text(ctx, "CAMPAIGN CHECKPOINT FOUND", W / 2, py + 2, {
         color: "#ffe27a",
-        size: 8,
-        align: "center",
-      });
-      rect(ctx, px + 14, py + 17, pw - 28, 13, selContinue ? "#16324a" : "#0d1118");
-      rect(ctx, px + 14, py + 17, 2, 13, selContinue ? "#8fe3ff" : "#33414f");
-      text(
-        ctx,
-        `${selContinue ? ">" : " "} CONTINUE  ·  CYCLE ${cp.cycle}  ·  W${cp.world}-${cp.stage} ${cpCfg.name}`,
-        W / 2,
-        py + 20,
-        { color: selContinue ? "#e8fdff" : "#8fa4b8", size: 7, align: "center" },
-      );
-      rect(ctx, px + 14, py + 32, pw - 28, 13, !selContinue ? "#16324a" : "#0d1118");
-      rect(ctx, px + 14, py + 32, 2, 13, !selContinue ? "#8fe3ff" : "#33414f");
-      text(
-        ctx,
-        `${!selContinue ? ">" : " "} NEW RUN  ·  CYCLE 1  ·  START AT W1-1 TOPSOIL TUNNELS`,
-        W / 2,
-        py + 35,
-        { color: !selContinue ? "#e8fdff" : "#8fa4b8", size: 7, align: "center" },
-      );
-      text(ctx, "PRESS A / START TO CONFIRM  ·  D-PAD SWITCH", W / 2, py + 50, {
-        color: promptBlink ? "#ffe27a" : "#8f7a3a",
         size: 7,
         align: "center",
       });
+      rect(ctx, px + 12, py + 12, pw - 24, 12, selContinue ? "#16324a" : "#0d1118");
+      rect(ctx, px + 12, py + 12, 2, 12, selContinue ? "#8fe3ff" : "#33414f");
+      text(
+        ctx,
+        `${selContinue ? ">" : " "} CONTINUE · ${tierLabelForCycle(cp.cycle)} · W${cp.world}-${cp.stage} ${cpCfg.name}`,
+        W / 2,
+        py + 14,
+        { color: selContinue ? "#e8fdff" : "#8fa4b8", size: 6, align: "center" },
+      );
+      const newCycle = targetCycleForTier(selKey);
+      const newTierLabel = tierLabelForCycle(newCycle);
+      const newLocked = !isTierUnlocked(selKey, pInfo);
+      rect(ctx, px + 12, py + 25, pw - 24, 12, !selContinue ? "#16324a" : "#0d1118");
+      rect(ctx, px + 12, py + 25, 2, 12, !selContinue ? "#8fe3ff" : "#33414f");
+      text(
+        ctx,
+        `${!selContinue ? ">" : " "} NEW RUN · ${newTierLabel} · ${newLocked ? "LOCKED" : `W1-1 ${LEVELS[0].name}`}`,
+        W / 2,
+        py + 27,
+        { color: !selContinue ? "#e8fdff" : "#8fa4b8", size: 6, align: "center" },
+      );
       text(ctx, "4 WORLDS · 12 STAGES · CYCLE 1-99", W / 2, 232, {
         color: "#6f6252",
         size: 5,
@@ -4867,82 +4972,45 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
     const ix = px + 2;
     const iw = pw - 4;
-    // Band 1: Topsoil Tunnels.
-    rect(ctx, ix, py + 2, iw, 20, "#3a2a1c");
-    rect(ctx, ix, py + 2, iw, 2, "#4f6b38");
-    rect(ctx, ix, py + 4, iw, 1, "#5b3d28");
-    // Band 2: Crystal Seam.
-    rect(ctx, ix, py + 22, iw, 20, "#16303a");
-    rect(ctx, ix, py + 22, iw, 2, "#2f6470");
-    // Band 3: Flooded Vault.
-    rect(ctx, ix, py + 42, iw, ph - 44, "#0d1c2c");
-    rect(ctx, ix, py + 42, iw, 2, "#27476b");
-    rect(ctx, ix, py + ph - 4, iw, 2, "#1b4f6e");
-
-    // Band labels.
-    text(ctx, "1  TOPSOIL TUNNELS", ix + iw - 6, py + 6, { color: "#ffe0a8", size: 6, align: "right" });
-    text(ctx, "2  CRYSTAL SEAM", ix + iw - 6, py + 26, { color: "#b5f0fa", size: 6, align: "right" });
-    text(ctx, "3  FLOODED VAULT", ix + iw - 6, py + 46, { color: "#ffe2a0", size: 6, align: "right" });
-
+    const bands = [
+      { label: "1  UPPER UNDERMINE", y: 191, col: "#3a2a1c", edge: "#4f6b38", ink: "#ffe0a8" },
+      { label: "2  THE DROWNED WORKS", y: 199, col: "#16303a", edge: "#2f6470", ink: "#b5f0fa" },
+      { label: "3  OBSIDIAN GALLERY", y: 207, col: "#241322", edge: "#6b3e4e", ink: "#ffb0c8" },
+      { label: "4  THE PRIMORDIAL VAULT", y: 215, col: "#0d1c2c", edge: "#27476b", ink: "#ffe2a0" },
+    ];
+    for (const band of bands) {
+      rect(ctx, ix, band.y, iw, 7, band.col);
+      rect(ctx, ix, band.y, iw, 1, band.edge);
+      text(ctx, band.label, ix + iw - 5, band.y + 1, {
+        color: band.ink,
+        size: 5,
+        align: "right",
+      });
+    }
     // Embedded ore and crystal glints in the strata.
     for (let i = 0; i < 9; i++) {
-      const gx = ix + 14 + ((i * 31) % (iw - 28));
-      const gy = py + 10 + ((i * 7) % 10);
+      const gx = ix + 40 + ((i * 37) % 176);
+      const gy = 193 + ((i * 5) % 26);
       rect(ctx, gx, gy, 2, 2, i % 3 === 0 && flick ? "#fff3c4" : "#ffd447");
     }
-    for (let i = 0; i < 9; i++) {
-      const gx = ix + 18 + ((i * 37 + 11) % (iw - 34));
-      const gy = py + 29 + ((i * 5) % 11);
-      rect(ctx, gx, gy, 2, 3, i % 2 ? "#8ff5ff" : "#a78bfa");
-      rect(ctx, gx, gy, 1, 1, "#ffffff");
-    }
-    for (let i = 0; i < 8; i++) {
-      const gx = ix + 16 + ((i * 41 + 23) % (iw - 32));
-      const gy = py + 49 + ((i * 5) % 10);
-      rect(ctx, gx, gy, 2, 2, i % 2 ? "#ffd166" : "#5ef2a0");
-    }
-
-    // Tunnel arch and Flint in the cutaway.
-    rect(ctx, 30, py + 20, 58, ph - 22, "#07090b");
-    rect(ctx, 34, py + 16, 50, 6, "#07090b");
-    rect(ctx, 40, py + 12, 38, 6, "#07090b");
+    // Flint and lantern in the compact cutaway on the left.
+    const flintBob = Math.round(Math.sin(elapsed * 2.2));
     const lanternPulse = Math.sin(elapsed * 4.5) * 0.5 + 0.5;
     const glowAlpha = 0.08 + lanternPulse * 0.1;
-    rect(ctx, 60, py + 18, 26, 22, `rgba(255,226,122,${glowAlpha.toFixed(2)})`);
-    rect(ctx, 64, py + 14, 18, 32, `rgba(255,226,122,${(glowAlpha * 0.7).toFixed(2)})`);
-    const flintBob = Math.round(Math.sin(elapsed * 2.2));
-    // Lantern hanging near Flint.
-    rect(ctx, 76, py + 29 + flintBob, 2, 5, "#6b4a1e");
-    rect(ctx, 74, py + 34 + flintBob, 6, 7, "#ffd447");
-    rect(ctx, 75, py + 35 + flintBob, 4, 5, "#fff6c2");
-    drawSpriteScaled(ctx, SPR_MINER, PAL_MINER, 42, py + 24 + flintBob, 2);
-
-    // Animated cave bats drifting through the seam.
-    for (let i = 0; i < 3; i++) {
-      const bx = 110 + ((i * 55 + elapsed * (13 + i * 3)) % 168);
-      const by = py + 8 + i * 15 + Math.round(Math.sin(elapsed * 5 + i * 2) * 2);
-      const col = i === 1 ? "#6fa3b5" : "#a58a5e";
-      rect(ctx, bx, by, 2, 2, col);
-      rect(ctx, bx - 3, by - 1, 3, 1, col);
-      rect(ctx, bx + 2, by - 1, 3, 1, col);
-      rect(ctx, bx - 5, by - 2, 2, 1, col);
-      rect(ctx, bx + 4, by - 2, 2, 1, col);
-    }
-
-    // Animated water in the vault band.
+    rect(ctx, 14, 193 + flintBob, 28, 26, `rgba(255,226,122,${glowAlpha.toFixed(2)})`);
+    drawSpriteScaled(ctx, SPR_MINER, PAL_MINER, 16, 198 + flintBob, 1);
+    rect(ctx, 33, 200 + flintBob, 2, 4, "#6b4a1e");
+    rect(ctx, 32, 204 + flintBob, 4, 5, "#ffd447");
+    rect(ctx, 33, 205 + flintBob, 2, 3, "#fff6c2");
+    // Animated water strip along the bottom of the panel.
     for (let i = 0; i < 16; i++) {
-      const wx = ix + 120 + i * 10;
+      const wx = 44 + i * 16;
       const wave = Math.floor(elapsed * 4 + i) % 3;
-      rect(ctx, wx, py + 53 + wave, 8, 2, "#2f8fe8");
-      if (i % 3 === 0) rect(ctx, wx + 2, py + 55 + wave, 4, 1, "#b0d8ff");
-    }
-    // Drips.
-    for (let i = 0; i < 3; i++) {
-      const drop = ((elapsed * 22 + i * 19) % 26);
-      rect(ctx, 92 + i * 88, py + 8 + drop, 1, 3, "#bfeaff");
+      rect(ctx, wx, 223 + wave, 11, 2, "#2f8fe8");
+      if (i % 3 === 0) rect(ctx, wx + 2, 225 + wave, 5, 1, "#b0d8ff");
     }
 
-    text(ctx, "4 WORLDS · 12 STAGES · PRESS A / START TO ENTER THE SHAFT", W / 2, 232, {
+    text(ctx, "LEFT/RIGHT CHOOSE TIER · A / START ENTER THE SHAFT", W / 2, 232, {
       color: "#6f6252",
       size: 5,
       align: "center",
@@ -4951,7 +5019,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   // -- public interface -----------------------------------------------------
 
-  reset(seed, { checkpoint });
+  reset(seed, { checkpoint, progress });
 
   const render = (ctx) => {
     if (!ctx) return;
@@ -4999,6 +5067,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
         lives: START_LIVES,
         time: LEVELS[0].time,
         cycle,
+        tier: tierKeyForCycle(cycle),
+        tierKey: tierKeyForCycle(cycle),
+        tierLabel: tierLabelForCycle(cycle),
+        selectedTier: selectedTierKey,
         label: cycle > 1 ? `CYCLE ${cycle}` : "DEEP EXCAVATION",
         message: message || "PRESS A / START",
         checkpointAvailable: Boolean(cp),
@@ -5041,6 +5113,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       lives,
       time: Math.max(0, Math.round(timeLeft * 10) / 10),
       cycle,
+      tier: tierKeyForCycle(cycle),
+      tierKey: tierKeyForCycle(cycle),
+      tierLabel: tierLabelForCycle(cycle),
       label,
       message: message || "",
       phase: beat ? beat.type : state === "playing" ? "play" : state,

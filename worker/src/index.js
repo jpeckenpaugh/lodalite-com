@@ -2,9 +2,12 @@
 // Routes:
 //   GET  /health
 //   POST /api/session
+//   GET  /api/leaderboard?game=...&tier=...&limit=...
+//   POST /api/leaderboard
 //   GET  /ws/display?code=...&token=...
 //   GET  /ws/controller?code=...[&token=...]
 // Each pairing code maps to its own SessionRoom Durable Object.
+// All leaderboard traffic goes to one ephemeral LeaderboardRoom Durable Object.
 
 import {
   DEFAULT_GAME_ID,
@@ -13,8 +16,15 @@ import {
   normalizeCode,
 } from "./util.js";
 import { SessionRoom } from "./session-room.js";
+import {
+  DEFAULT_LEADERBOARD_LIMIT,
+  LeaderboardRoom,
+  MAX_LEADERBOARD_LIMIT,
+  isLeaderboardTier,
+  validateLeaderboardEntry,
+} from "./leaderboard-room.js";
 
-export { SessionRoom };
+export { SessionRoom, LeaderboardRoom };
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const SESSION_CREATE_ATTEMPTS = 8;
@@ -162,6 +172,125 @@ async function handleCreateSession(request, env, origin) {
   return plainError(503, "could not allocate session code", origin);
 }
 
+function parseLeaderboardQuery(url) {
+  const gameRaw = url.searchParams.get("game");
+  let game = null;
+  if (gameRaw !== null) {
+    if (!isValidGameId(gameRaw)) return { error: "invalid game id" };
+    game = gameRaw;
+  }
+
+  const tierRaw = url.searchParams.get("tier");
+  let tier = null;
+  if (tierRaw !== null) {
+    if (!isLeaderboardTier(tierRaw)) return { error: "invalid tier" };
+    tier = tierRaw;
+  }
+
+  const limitRaw = url.searchParams.get("limit");
+  let limit = DEFAULT_LEADERBOARD_LIMIT;
+  if (limitRaw !== null) {
+    if (!/^\d+$/.test(limitRaw)) return { error: "invalid limit" };
+    const parsed = Number(limitRaw);
+    if (!Number.isSafeInteger(parsed) || parsed < 1) return { error: "invalid limit" };
+    limit = Math.min(parsed, MAX_LEADERBOARD_LIMIT);
+  }
+
+  return { game, tier, limit };
+}
+
+async function parseLeaderboardBody(request) {
+  let raw;
+  try {
+    raw = await request.text();
+  } catch {
+    return { error: "invalid request body" };
+  }
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return { error: "invalid request body" };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { error: "invalid JSON body" };
+  }
+  return validateLeaderboardEntry(parsed);
+}
+
+function leaderboardStub(env) {
+  const id = env.LEADERBOARD.idFromName("global");
+  return env.LEADERBOARD.get(id);
+}
+
+async function handleLeaderboard(request, env, url, origin, method) {
+  if (disallowedCorsOrigin(origin)) {
+    return plainError(403, "origin not allowed", null);
+  }
+  if (method !== "GET" && method !== "POST") {
+    return plainError(405, "method not allowed", origin, { Allow: "GET, POST" });
+  }
+
+  if (method === "GET") {
+    const query = parseLeaderboardQuery(url);
+    if (query.error) return plainError(400, query.error, origin);
+
+    const params = new URLSearchParams();
+    if (query.game !== null) params.set("game", query.game);
+    if (query.tier !== null) params.set("tier", query.tier);
+    params.set("limit", String(query.limit));
+
+    let response;
+    try {
+      response = await leaderboardStub(env).fetch(
+        `https://leaderboard.internal/list?${params.toString()}`,
+        { method: "GET" },
+      );
+    } catch {
+      return plainError(502, "leaderboard service unavailable", origin);
+    }
+    if (!response.ok) return plainError(502, "leaderboard service unavailable", origin);
+
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      return plainError(502, "invalid leaderboard response", origin);
+    }
+    if (!data || !Array.isArray(data.entries)) {
+      return plainError(502, "invalid leaderboard response", origin);
+    }
+    return json({ entries: data.entries }, 200, origin);
+  }
+
+  const { entry, error } = await parseLeaderboardBody(request);
+  if (error) return plainError(400, error, origin);
+
+  let response;
+  try {
+    response = await leaderboardStub(env).fetch("https://leaderboard.internal/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(entry),
+    });
+  } catch {
+    return plainError(502, "leaderboard service unavailable", origin);
+  }
+  if (!response.ok) return plainError(502, "leaderboard service unavailable", origin);
+
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    return plainError(502, "invalid leaderboard response", origin);
+  }
+  if (!data || !data.entry || !Array.isArray(data.entries)) {
+    return plainError(502, "invalid leaderboard response", origin);
+  }
+  return json({ ok: true, entry: data.entry, entries: data.entries }, 200, origin);
+}
+
 function handleWebSocket(request, env, url, origin) {
   if (request.method !== "GET") {
     return plainError(405, "method not allowed", origin, { Allow: "GET" });
@@ -203,7 +332,7 @@ export default {
         return plainError(405, "method not allowed", origin, { Allow: "GET" });
       }
       if (disallowedCorsOrigin(origin)) return plainError(403, "origin not allowed", null);
-      return json({ ok: true, service: "lodalite-wire" }, 200, origin);
+      return json({ ok: true, service: "lodalite-wire", leaderboard: true }, 200, origin);
     }
 
     if (url.pathname === "/api/session") {
@@ -212,6 +341,10 @@ export default {
         return plainError(405, "method not allowed", origin, { Allow: "POST" });
       }
       return handleCreateSession(request, env, origin);
+    }
+
+    if (url.pathname === "/api/leaderboard") {
+      return handleLeaderboard(request, env, url, origin, method);
     }
 
     if (url.pathname === "/ws/display" || url.pathname === "/ws/controller") {

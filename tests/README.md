@@ -322,6 +322,19 @@ Wave 3.1 Cycle progression (`e2e/arcade-progression.test.mjs`, Node only):
 - The shell exposes `cycle` in game snapshots/public state (`null` when absent)
   and shows a compact `CYCLE n` HUD chip only for cycle-aware cartridges.
 
+Wave 3.5 Tiers, progress, player name (`e2e/arcade-tiers.test.mjs`, Node only):
+
+- `TIERS` metadata (Easy/Medium/Pro+/Ascend), cycle-to-tier/label mapping
+  (endless Ascend 4..99), frozen `normalizeProgress`, unlock rules
+  (Easy -> Medium -> Pro+ -> Ascend), `ascendStartCycle`, immutable
+  `recordTierClear`/`recordTierBest`, and legacy cycle helper compatibility.
+- Storage progress map save/load/update, valid-id filtering, malformed-entry
+  filtering, legacy campaign checkpoint migration (cycles cleared from
+  checkpoint cycle), player-name sanitize/persist (1..16 uppercase alnum), and
+  unchanged favorites/recent/best/campaign APIs.
+- Platform Playwright tests updated for the favorite heart icon; the leaderboard
+  modal fetches only when opened so the library offline/external-request guard
+  remains green.
 
 Polish pass (`e2e/polish.test.mjs`):
 

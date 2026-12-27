@@ -17,10 +17,17 @@ import { openPairingOverlay, isPairingOverlayOpen } from "../shared/display/pair
 import { toggleFullscreen } from "../shared/display/fullscreen.js";
 import { showToast } from "../shared/display/hud.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT, FIXED_DT } from "./engine/constants.js";
-import { normalizeCycle } from "./engine/progression.js";
+import {
+  normalizeCycle,
+  tierKeyForCycle,
+  tierLabelForCycle,
+  unlockedTierKeys,
+  recordTierClear,
+  recordTierBest,
+} from "./engine/progression.js";
 import { createArcadeInput } from "./engine/input.js";
 import { beep, unlockAudio } from "./engine/audio.js";
-import { createLibrary, LIBRARY_VIEWS } from "./library.js";
+import { createLibrary, LIBRARY_VIEWS, resolveArcadeHttpBase } from "./library.js";
 import { createMobilePad, detectNativeTouchMode } from "./mobile-pad.js";
 import { renderPromptStrip } from "./prompts.js";
 import { getCoverPalette } from "./covers.js";
@@ -29,6 +36,10 @@ import {
   loadCampaignCheckpoint,
   saveCampaignCheckpoint,
   clearCampaignCheckpoint,
+  loadProgress,
+  saveProgress,
+  loadPlayerName,
+  savePlayerName,
 } from "./storage.js";
 
 const { UP, DOWN, LEFT, RIGHT, A, B, X, Y, START } = BUTTON_BITS;
@@ -1000,6 +1011,35 @@ function handleRuntimeError(error, phase = "update") {
   finishGame(fallback);
 }
 
+function submitLeaderboardScore({ gameId, cycle, score, time }) {
+  try {
+    const base = resolveArcadeHttpBase();
+    if (!base || typeof fetch !== "function") return;
+    const tier = tierKeyForCycle(cycle);
+    const cleanScore = Math.max(0, Math.floor(Number(score) || 0));
+    const timeNumber = time === null || time === undefined ? NaN : Number(time);
+    const payload = {
+      name: loadPlayerName(),
+      gameId,
+      tier,
+      cycle: normalizeCycle(cycle),
+      score: Math.min(999999999, cleanScore),
+      time: Number.isFinite(timeNumber) && timeNumber >= 0 ? timeNumber : null,
+    };
+    Promise.resolve(
+      fetch(`${base}/api/leaderboard`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(payload),
+      }),
+    ).catch(() => {
+      // Online leaderboard posting is best-effort/offline-safe.
+    });
+  } catch {
+    // Offline or unavailable worker must never break local progress.
+  }
+}
+
 function finishGame(state) {
   if (!currentGame || currentGame.ended) return;
   currentGame.ended = true;
@@ -1014,6 +1054,33 @@ function finishGame(state) {
   const result = library.setBestScore(currentGame.id, score);
   currentGame.best = result.best;
   currentGame.isNewBest = result.isNewBest;
+  const cycleRaw =
+    finiteNumberOrNull(state.cycle) ??
+    finiteNumberOrNull(currentGame.lastState?.cycle) ??
+    1;
+  const cycle = normalizeCycle(cycleRaw);
+  if (state.state === "won") {
+    const wonTime = finiteNumberOrNull(state.time) ?? finiteNumberOrNull(currentGame.lastState?.time);
+    try {
+      let progress = loadProgress(currentGame.id);
+      progress = recordTierClear(progress, cycle);
+      progress = recordTierBest(progress, tierKeyForCycle(cycle), {
+        score,
+        time: wonTime,
+      });
+      saveProgress(currentGame.id, progress);
+      currentGame.progress = progress;
+      library.refreshProgress();
+    } catch {
+      // Progress persistence is best-effort.
+    }
+    submitLeaderboardScore({
+      gameId: currentGame.id,
+      cycle,
+      score,
+      time: wonTime,
+    });
+  }
   updateResultOverlay();
   updateOverlays();
   updateGameHud(state);
@@ -1107,15 +1174,17 @@ function retryGame() {
   const previousSeed = currentGame.seed;
   const seed = freshSeed(previousSeed);
   const checkpoint = readCheckpointSafe(currentGame.instance) || loadCampaignCheckpoint(id);
+  const progress = loadProgress(id);
   try {
     if (typeof currentGame.instance.reset !== "function") throw new Error("Cartridge has no reset()");
-    currentGame.instance.reset(seed, { skipTitle: true, checkpoint });
+    currentGame.instance.reset(seed, { skipTitle: true, checkpoint, progress });
   } catch (error) {
     console.warn(`[arcade] retry failed for ${id}`, error);
     showToast("Could not restart the cartridge", 2200);
     return false;
   }
   currentGame.seed = seed;
+  currentGame.progress = progress;
   currentGame.inputLog = [];
   currentGame.tick = 0;
   currentGame.ended = false;
@@ -1165,7 +1234,7 @@ function goHome() {
   hideGameBar({ force: true });
   hideLaunchTip();
   releaseWakeLock();
-  if (library) library.renderAll();
+  if (library) library.refreshProgress();
   sendGameProfile(LIBRARY_GAME_ID);
   if (mobilePad) mobilePad.setProfile(ARCADE_LIBRARY.controller, LIBRARY_GAME_ID);
   updateNativeGamepad();
@@ -1201,9 +1270,10 @@ async function launchGame(id, options = {}) {
 
   const seed = pickLaunchSeed(options.seed);
   const checkpoint = loadCampaignCheckpoint(id);
+  const progress = loadProgress(id);
   let instance = null;
   try {
-    instance = mod.createGame({ seed, checkpoint });
+    instance = mod.createGame({ seed, checkpoint, progress });
   } catch (error) {
     setLoading(false);
     console.warn(`[arcade] cartridge ${id} failed to start`, error);
@@ -1230,6 +1300,7 @@ async function launchGame(id, options = {}) {
     mod,
     instance,
     seed,
+    progress,
     inputLog: [],
     tick: 0,
     ended: false,
@@ -1261,6 +1332,7 @@ async function launchGame(id, options = {}) {
   if (pauseOverlayEl) pauseOverlayEl.hidden = true;
   if (resultOverlayEl) resultOverlayEl.hidden = true;
   library.addRecent(id);
+  library.refreshProgress();
   if (ctx) ctx.imageSmoothingEnabled = false;
   const initialState = readGameStateSafe();
   if (initialState) {
@@ -1302,6 +1374,10 @@ function handleEdges(edge, source = "remote") {
   }
 
   if (view === "library") {
+    if (library?.isLeaderboardOpen?.()) {
+      if (edge & (B | START)) library.closeLeaderboard();
+      return;
+    }
     if (edge & LEFT) library.moveSelection(-1, 0);
     if (edge & RIGHT) library.moveSelection(1, 0);
     if (edge & UP) library.moveSelection(0, -1);
@@ -1339,6 +1415,7 @@ function triggerHome(source = "remote") {
   if (pairingOpen) return false;
   if (view === "game") return goHome();
   if (library) {
+    if (library.isLeaderboardOpen?.()) library.closeLeaderboard();
     library.homeTop();
     playUiSound("view");
   }
@@ -1347,6 +1424,10 @@ function triggerHome(source = "remote") {
 
 function handleEscapeKey() {
   if (pairingOpen || control.requireStart) return;
+  if (view === "library" && library?.isLeaderboardOpen?.()) {
+    library.closeLeaderboard();
+    return;
+  }
   if (view !== "game" || !currentGame || currentGame.ended) return;
   if (currentGamePhase() === "title") {
     goHome();
@@ -1511,7 +1592,12 @@ function onKeyDown(event) {
 
   if (pairingOpen) return;
 
-  if (view === "library" && !control.requireStart && (code === "Enter" || code === "NumpadEnter" || event.key === "Enter")) {
+  if (
+    view === "library" &&
+    !control.requireStart &&
+    !library?.isLeaderboardOpen?.() &&
+    (code === "Enter" || code === "NumpadEnter" || event.key === "Enter")
+  ) {
     event.preventDefault();
     if (!event.repeat) library?.launchSelected();
     return;
@@ -1782,6 +1868,10 @@ const adapter = {
         cycle: null,
         worldName: "",
         stageName: "",
+        tier: null,
+        tierKey: null,
+        tierLabel: null,
+        progress: null,
         phase: null,
         label: "",
         message: "",
@@ -1806,6 +1896,10 @@ const adapter = {
     st = st && typeof st === "object" ? st : {};
     const score = Number.isFinite(Number(st.score)) ? Math.max(0, Math.floor(Number(st.score))) : currentGame.lastScore || 0;
     const best = Math.max(library ? library.getBest(currentGame.id) : 0, currentGame.best ?? 0, currentGame.ended ? score : 0);
+    const cycleRaw = finiteNumberOrNull(st.cycle);
+    const cycle = cycleRaw !== null ? normalizeCycle(cycleRaw) : null;
+    const tierKey = cycle !== null ? tierKeyForCycle(cycle) : null;
+    const progress = currentGame.progress || loadProgress(currentGame.id);
     return {
       view: "game",
       gameId: currentGame.id,
@@ -1821,7 +1915,14 @@ const adapter = {
       levels: finiteNumberOrNull(st.levels),
       world: finiteNumberOrNull(st.world),
       stage: finiteNumberOrNull(st.stage),
-      cycle: finiteNumberOrNull(st.cycle) !== null ? normalizeCycle(st.cycle) : null,
+      cycle,
+      tier: tierKey,
+      tierKey,
+      tierLabel: cycle !== null ? tierLabelForCycle(cycle) : null,
+      progress: {
+        ...progress,
+        unlocked: unlockedTierKeys(progress),
+      },
       worldName: st.worldName ?? "",
       stageName: st.stageName ?? "",
       label: st.label ?? "",
@@ -1874,6 +1975,16 @@ function buildPublicState() {
     cycle: gameSnap.cycle,
     worldName: gameSnap.worldName,
     stageName: gameSnap.stageName,
+    tier: gameSnap.tier,
+    tierKey: gameSnap.tierKey,
+    tierLabel: gameSnap.tierLabel,
+    progress: gameSnap.progress,
+    starsByGame: lib?.starsByGame || {},
+    ascendByGame: lib?.ascendByGame || {},
+    totalStars: lib?.totalStars || 0,
+    maxStars: lib?.maxStars || 60,
+    playerName: lib?.playerName || loadPlayerName(),
+    leaderboardOpen: Boolean(lib?.leaderboardOpen),
     label: gameSnap.label,
     paused,
     requireStart: control.requireStart,
@@ -1938,6 +2049,12 @@ function exposeArcadeTestHook() {
     getRemoteState: () => adapter.getRemoteState(),
     getGame: () => adapter.getGameSnapshot(),
     getConnection: () => getDisplayConnection()?.getSnapshot?.() || null,
+    getProgress: (gameId) => loadProgress(gameId),
+    openLeaderboard: () => (library ? library.openLeaderboard() : false),
+    closeLeaderboard: () => (library ? library.closeLeaderboard() : false),
+    refreshLeaderboard: () => (library ? library.refreshLeaderboard() : null),
+    getPlayerName: () => loadPlayerName(),
+    setPlayerName: (name) => savePlayerName(name),
   };
 }
 

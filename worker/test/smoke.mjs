@@ -799,6 +799,342 @@ async function testPreUpgradeAndOrigins() {
   console.log("PASS pre-upgrade 401/404, WS origin validation, close 4004");
 }
 
+async function postLeaderboard(body, headers = {}) {
+  const merged = { "Content-Type": "application/json", ...headers };
+  return fetch(`${BASE}/api/leaderboard`, {
+    method: "POST",
+    headers: merged,
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+async function getLeaderboard(query = "", headers = {}) {
+  return fetch(`${BASE}/api/leaderboard${query}`, { headers });
+}
+
+function assertEntryShape(entry) {
+  assert.deepEqual(
+    Object.keys(entry).sort(),
+    ["at", "cycle", "gameId", "name", "score", "tier", "time"],
+    "leaderboard entry keys",
+  );
+  assert.equal(typeof entry.name, "string");
+  assert.equal(typeof entry.gameId, "string");
+  assert.equal(typeof entry.tier, "string");
+  assert.ok(Number.isInteger(entry.cycle));
+  assert.ok(Number.isInteger(entry.score));
+  assert.ok(entry.time === null || (typeof entry.time === "number" && Number.isFinite(entry.time)));
+  assert.ok(Number.isFinite(entry.at));
+}
+
+function assertSorted(entries) {
+  for (let i = 1; i < entries.length; i++) {
+    const a = entries[i - 1];
+    const b = entries[i];
+    if (a.score !== b.score) {
+      assert.ok(a.score > b.score, `score order at ${i}: ${a.score} vs ${b.score}`);
+      continue;
+    }
+    if (a.time !== null && b.time !== null && a.time !== b.time) {
+      assert.ok(a.time < b.time, `time order at ${i}: ${a.time} vs ${b.time}`);
+      continue;
+    }
+    if ((a.time === null) !== (b.time === null)) {
+      assert.ok(a.time !== null, `timed entries sort before untimed at ${i}`);
+      continue;
+    }
+    assert.ok(a.at <= b.at, `at order at ${i}: ${a.at} vs ${b.at}`);
+  }
+}
+
+async function testLeaderboard() {
+  const suffix = Date.now().toString(36);
+  const gameA = `lb-${suffix}-a`;
+  const gameB = `lb-${suffix}-b`;
+  const gameC = `lb-${suffix}-c`;
+
+  // Validation: malformed request bodies and fields are rejected with 400.
+  const invalidCases = [
+    ["invalid JSON", "{not json"],
+    ["empty body", ""],
+    ["array body", []],
+    ["null body", null],
+    ["string body", "hello"],
+    ["missing name", { gameId: gameA, tier: "easy", cycle: 1, score: 1 }],
+    ["non-string name", { name: 42, gameId: gameA, tier: "easy", cycle: 1, score: 1 }],
+    ["empty name", { name: "   ", gameId: gameA, tier: "easy", cycle: 1, score: 1 }],
+    [
+      "too long name",
+      { name: "A".repeat(17), gameId: gameA, tier: "easy", cycle: 1, score: 1 },
+    ],
+    [
+      "invalid name char",
+      { name: "bad!name", gameId: gameA, tier: "easy", cycle: 1, score: 1 },
+    ],
+    ["invalid game id", { name: "A", gameId: "Bad_Game", tier: "easy", cycle: 1, score: 1 }],
+    ["empty game id", { name: "A", gameId: "", tier: "easy", cycle: 1, score: 1 }],
+    ["invalid tier", { name: "A", gameId: gameA, tier: "hard", cycle: 1, score: 1 }],
+    ["uppercase tier", { name: "A", gameId: gameA, tier: "Easy", cycle: 1, score: 1 }],
+    ["cycle zero", { name: "A", gameId: gameA, tier: "easy", cycle: 0, score: 1 }],
+    ["cycle too high", { name: "A", gameId: gameA, tier: "easy", cycle: 100, score: 1 }],
+    ["cycle float", { name: "A", gameId: gameA, tier: "easy", cycle: 1.5, score: 1 }],
+    ["cycle string", { name: "A", gameId: gameA, tier: "easy", cycle: "1", score: 1 }],
+    ["easy cycle mismatch", { name: "A", gameId: gameA, tier: "easy", cycle: 2, score: 1 }],
+    ["medium cycle mismatch", { name: "A", gameId: gameA, tier: "medium", cycle: 1, score: 1 }],
+    ["pro cycle mismatch", { name: "A", gameId: gameA, tier: "pro", cycle: 4, score: 1 }],
+    ["ascend cycle mismatch", { name: "A", gameId: gameA, tier: "ascend", cycle: 3, score: 1 }],
+    ["negative score", { name: "A", gameId: gameA, tier: "easy", cycle: 1, score: -1 }],
+    ["float score", { name: "A", gameId: gameA, tier: "easy", cycle: 1, score: 1.5 }],
+    ["score too high", { name: "A", gameId: gameA, tier: "easy", cycle: 1, score: 1000000000 }],
+    ["string score", { name: "A", gameId: gameA, tier: "easy", cycle: 1, score: "10" }],
+    ["negative time", { name: "A", gameId: gameA, tier: "easy", cycle: 1, score: 1, time: -0.1 }],
+    ["string time", { name: "A", gameId: gameA, tier: "easy", cycle: 1, score: 1, time: "5" }],
+  ];
+  for (const [label, body] of invalidCases) {
+    const res = await postLeaderboard(body);
+    assert.equal(res.status, 400, `leaderboard validation ${label}: expected 400`);
+    const data = await res.json();
+    assert.ok(typeof data.error === "string" && data.error.length > 0, `${label}: error body`);
+  }
+
+  // Submit + ordering: score desc, numeric time asc, then at asc.
+  const first = await postLeaderboard({
+    name: "  alice ",
+    gameId: gameA,
+    tier: "easy",
+    cycle: 1,
+    score: 100,
+    time: 12.5,
+  });
+  assert.equal(first.status, 200, "first submission status");
+  const firstData = await first.json();
+  assert.deepEqual(Object.keys(firstData).sort(), ["entries", "entry", "ok"], "POST keys");
+  assert.equal(firstData.ok, true);
+  assert.equal(firstData.entry.name, "ALICE", "name trimmed and uppercased");
+  assert.equal(firstData.entry.time, 12.5);
+  assertEntryShape(firstData.entry);
+  assert.ok(Array.isArray(firstData.entries) && firstData.entries.length <= 20);
+  assertSorted(firstData.entries);
+  assert.ok(
+    firstData.entries.every((entry) => entry.gameId !== undefined),
+    "POST entries contain entries",
+  );
+
+  const second = await postLeaderboard({
+    name: "bob",
+    gameId: gameA,
+    tier: "easy",
+    cycle: 1,
+    score: 100,
+    time: 8,
+  });
+  assert.equal(second.status, 200);
+  const bob = (await second.json()).entry;
+  assert.equal(bob.name, "BOB");
+
+  await sleep(5);
+  const fourth = await postLeaderboard({
+    name: "dave",
+    gameId: gameA,
+    tier: "easy",
+    cycle: 1,
+    score: 100,
+    time: 8,
+  });
+  assert.equal(fourth.status, 200);
+  assert.ok(fourth && (await fourth.json()).entry);
+
+  const third = await postLeaderboard({
+    name: "carol",
+    gameId: gameA,
+    tier: "easy",
+    cycle: 1,
+    score: 100,
+    time: null,
+  });
+  assert.equal(third.status, 200);
+  assert.equal((await third.json()).entry.time, null);
+
+  const high = await postLeaderboard({
+    name: "high",
+    gameId: gameA,
+    tier: "easy",
+    cycle: 1,
+    score: 200,
+  });
+  assert.equal(high.status, 200);
+  assert.equal((await high.json()).entry.time, null, "omitted time becomes null");
+
+  const medium = await postLeaderboard({
+    name: "mid",
+    gameId: gameA,
+    tier: "medium",
+    cycle: 2,
+    score: 300,
+    time: 3,
+  });
+  assert.equal(medium.status, 200);
+  const ascend = await postLeaderboard({
+    name: "asc",
+    gameId: gameA,
+    tier: "ascend",
+    cycle: 4,
+    score: 50,
+    time: 1,
+  });
+  assert.equal(ascend.status, 200);
+
+  const filtered = await getLeaderboard(
+    `?game=${encodeURIComponent(gameA)}&tier=easy`,
+    { Origin: "https://lodalite.com" },
+  );
+  assert.equal(filtered.status, 200);
+  assert.equal(filtered.headers.get("access-control-allow-origin"), "https://lodalite.com");
+  assert.equal(filtered.headers.get("cache-control"), "no-store");
+  assert.match(filtered.headers.get("content-type") || "", /application\/json/);
+  const filteredData = await filtered.json();
+  assert.deepEqual(Object.keys(filteredData), ["entries"], "GET response shape");
+  assert.deepEqual(
+    filteredData.entries.map((e) => e.name),
+    ["HIGH", "BOB", "DAVE", "ALICE", "CAROL"],
+    "filtered ordering: score desc, time asc, at asc",
+  );
+  assertSorted(filteredData.entries);
+  for (const entry of filteredData.entries) assertEntryShape(entry);
+
+  const byGame = await (await getLeaderboard(`?game=${gameA}`)).json();
+  assert.deepEqual(
+    byGame.entries.map((e) => e.name),
+    ["MID", "HIGH", "BOB", "DAVE", "ALICE", "CAROL", "ASC"],
+    "game-only filter across tiers",
+  );
+  assertSorted(byGame.entries);
+
+  const byTier = await (await getLeaderboard("?tier=easy&limit=50")).json();
+  assert.ok(byTier.entries.every((e) => e.tier === "easy"), "tier-only filter");
+  assertSorted(byTier.entries);
+
+  const byBoth = await (
+    await getLeaderboard(`?game=${gameA}&tier=ascend&limit=5`)
+  ).json();
+  assert.equal(byBoth.entries.length, 1);
+  assert.equal(byBoth.entries[0].name, "ASC");
+  assert.equal(byBoth.entries[0].cycle, 4);
+
+  const limited = await (
+    await getLeaderboard(`?game=${gameA}&tier=easy&limit=2`)
+  ).json();
+  assert.deepEqual(
+    limited.entries.map((e) => e.name),
+    ["HIGH", "BOB"],
+    "limit query",
+  );
+
+  for (const badLimit of ["0", "-1", "abc", "1.5", ""]) {
+    const res = await getLeaderboard(`?limit=${badLimit}`);
+    assert.equal(res.status, 400, `bad limit ${JSON.stringify(badLimit)}`);
+  }
+  const badGameQuery = await getLeaderboard("?game=Bad_Game");
+  assert.equal(badGameQuery.status, 400, "GET invalid game");
+  const badTierQuery = await getLeaderboard("?tier=hard");
+  assert.equal(badTierQuery.status, 400, "GET invalid tier");
+
+  // Limit cap: 55 entries in one bucket, requesting 200 yields the top 50.
+  for (let i = 1; i <= 55; i++) {
+    const res = await postLeaderboard({
+      name: `P${i}`,
+      gameId: gameB,
+      tier: "pro",
+      cycle: 3,
+      score: i,
+      time: i,
+    });
+    assert.equal(res.status, 200, `cap submission ${i}`);
+  }
+  const capped = await (
+    await getLeaderboard(`?game=${gameB}&tier=pro&limit=200`)
+  ).json();
+  assert.equal(capped.entries.length, 50, "limit cap at 50");
+  assert.equal(capped.entries[0].score, 55, "highest score first");
+  assert.equal(capped.entries[49].score, 6, "50th highest score retained");
+  assertSorted(capped.entries);
+
+  const defaultLimit = await (await getLeaderboard("")).json();
+  assert.ok(Array.isArray(defaultLimit.entries));
+  assert.ok(defaultLimit.entries.length <= 20, "default limit 20");
+  assertSorted(defaultLimit.entries);
+  for (const entry of defaultLimit.entries) assertEntryShape(entry);
+
+  // Global top 20 is returned in POST responses.
+  const topRes = await postLeaderboard({
+    name: "TOP",
+    gameId: gameC,
+    tier: "ascend",
+    cycle: 99,
+    score: 999999999,
+    time: 0,
+  });
+  assert.equal(topRes.status, 200, "max score accepted");
+  const topData = await topRes.json();
+  assert.equal(topData.entry.score, 999999999);
+  assert.equal(topData.entry.cycle, 99);
+  assert.equal(topData.entries.length, 20, "POST global top 20");
+  assert.equal(topData.entries[0].name, "TOP", "new top entry ranked first");
+  assertSorted(topData.entries);
+
+  // CORS, preflight, and method handling.
+  const allowedPost = await postLeaderboard(
+    { name: "cors", gameId: gameA, tier: "easy", cycle: 1, score: 1 },
+    { Origin: "http://localhost:5173" },
+  );
+  assert.equal(allowedPost.status, 200);
+  assert.equal(
+    allowedPost.headers.get("access-control-allow-origin"),
+    "http://localhost:5173",
+  );
+  assert.equal(allowedPost.headers.get("cache-control"), "no-store");
+
+  for (const req of [
+    getLeaderboard("", { Origin: "https://evil.example" }),
+    postLeaderboard(
+      { name: "x", gameId: gameA, tier: "easy", cycle: 1, score: 1 },
+      { Origin: "https://evil.example" },
+    ),
+  ]) {
+    const res = await req;
+    assert.equal(res.status, 403, "disallowed origin");
+    assert.equal(res.headers.get("access-control-allow-origin"), null);
+  }
+
+  const preflight = await fetch(`${BASE}/api/leaderboard`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: "https://lodalite.com",
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "content-type",
+    },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), "https://lodalite.com");
+  assert.match(preflight.headers.get("access-control-allow-methods") || "", /GET/);
+  assert.match(preflight.headers.get("access-control-allow-methods") || "", /POST/);
+  assert.match(preflight.headers.get("access-control-allow-headers") || "", /Content-Type/i);
+
+  const preflightBad = await fetch(`${BASE}/api/leaderboard`, {
+    method: "OPTIONS",
+    headers: { Origin: "https://evil.example" },
+  });
+  assert.equal(preflightBad.status, 403);
+
+  const putRes = await fetch(`${BASE}/api/leaderboard`, { method: "PUT" });
+  assert.equal(putRes.status, 405);
+  assert.equal(putRes.headers.get("allow"), "GET, POST");
+
+  console.log(
+    "PASS leaderboard: validation, submit/list/filter, ordering, limit cap, CORS",
+  );
+}
+
 async function testTtl() {
   const s1 = await createSession();
   const ttl = s1.expiresAt - Date.now();
@@ -866,6 +1202,7 @@ async function main() {
     await testArcadeRelay();
     await testMainFlow();
     await testPreUpgradeAndOrigins();
+    await testLeaderboard();
   } else if (mode === "ttl") {
     await testTtl();
   } else {

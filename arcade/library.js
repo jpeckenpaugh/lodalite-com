@@ -5,6 +5,15 @@ import {
   ARCADE_GAME_IDS,
   ARCADE_GAMES,
 } from "../shared/arcade-games.js";
+import { resolveWireUrl } from "../shared/protocol.js";
+import {
+  TIERS,
+  emptyProgress,
+  normalizeTierKey,
+  tierForKey,
+  tierKeyForCycle,
+  tierLabelForCycle,
+} from "./engine/progression.js";
 import {
   loadFavorites,
   saveFavorites,
@@ -12,9 +21,34 @@ import {
   saveRecent,
   loadBestScores,
   saveBestScores,
+  loadAllProgress,
+  loadPlayerName,
+  savePlayerName,
+  sanitizePlayerName,
 } from "./storage.js";
 
 export const LIBRARY_VIEWS = Object.freeze(["all", "favorites", "recent"]);
+const STANDARD_TIERS = Object.freeze(TIERS.filter((tier) => tier.stars));
+const MAX_TOTAL_STARS = STANDARD_TIERS.length * ARCADE_GAME_IDS.length;
+
+function escapeAttr(value) {
+  return escapeHtml(value);
+}
+
+// Derive the Worker HTTP base from the same wire URL used by the display
+// session (ws -> http, wss -> https). Returns "" if resolution fails.
+export function resolveArcadeHttpBase(location = globalThis.window?.location) {
+  try {
+    const wire = resolveWireUrl(location);
+    const url = new URL(wire);
+    if (url.protocol === "ws:") url.protocol = "http:";
+    else if (url.protocol === "wss:") url.protocol = "https:";
+    else if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    return `${url.protocol}//${url.host}`;
+  } catch {
+    return "";
+  }
+}
 const VIEW_LABELS = Object.freeze({
   all: "All Games",
   favorites: "Favorites",
@@ -51,12 +85,31 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
   const empty = document.getElementById("library-empty");
   const tabsEl = document.getElementById("library-tabs");
   const gridWrap = document.getElementById("library-grid-wrap");
+  const leaderboardBtn = document.getElementById("library-leaderboard-btn");
+  const leaderboardOverlay = document.getElementById("leaderboard-overlay");
+  const leaderboardCloseBtn = document.getElementById("leaderboard-close-btn");
+  const leaderboardPlayerInput = document.getElementById("leaderboard-player-name");
+  const leaderboardTotalStarsEl = document.getElementById("leaderboard-total-stars");
+  const leaderboardLocalList = document.getElementById("leaderboard-local-list");
+  const leaderboardOnlineList = document.getElementById("leaderboard-online-list");
+  const leaderboardOnlineStatus = document.getElementById("leaderboard-online-status");
+  const leaderboardRefreshBtn = document.getElementById("leaderboard-refresh-btn");
+  const leaderboardGameFilter = document.getElementById("leaderboard-game-filter");
+  const leaderboardTierFilter = document.getElementById("leaderboard-tier-filter");
 
   let view = "all";
   let selectedId = ARCADE_GAME_IDS[0];
   let favorites = loadFavorites();
   let recent = loadRecent();
   let bestScores = loadBestScores();
+  let progressByGame = loadAllProgress();
+  let playerName = loadPlayerName();
+  let leaderboardOpen = false;
+  let onlineLoading = false;
+  let onlineError = null;
+  let onlineEntries = [];
+  let onlineRequestId = 0;
+  let leaderboardFilters = { game: "", tier: "" };
   const tileRefs = new Map();
 
   function sound(name) {
@@ -87,6 +140,62 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
 
   function isGameId(id) {
     return typeof id === "string" && Object.prototype.hasOwnProperty.call(ARCADE_GAMES, id);
+  }
+
+  function progressFor(id) {
+    return progressByGame?.[id] || emptyProgress();
+  }
+
+  function starsFor(id) {
+    return progressFor(id).cleared.length;
+  }
+
+  function ascendFor(id) {
+    return progressFor(id).highestAscend || 0;
+  }
+
+  function progressAriaLabel(progress) {
+    const standard = STANDARD_TIERS.map(
+      (tier) => `${tier.name} ${progress.cleared.includes(tier.key) ? "cleared" : "locked"}`,
+    );
+    const ascend =
+      progress.highestAscend > 0
+        ? `ASCEND best cycle ${progress.highestAscend}`
+        : "ASCEND locked";
+    return `Progress: ${standard.join(", ")}, ${ascend}`;
+  }
+
+  function starsMarkup(progress) {
+    return STANDARD_TIERS.map((tier) => {
+      const filled = progress.cleared.includes(tier.key);
+      return `<span class="tile-star ${filled ? "is-filled" : "is-empty"}" data-tier="${tier.key}" data-cleared="${filled ? "true" : "false"}">${filled ? "★" : "☆"}</span>`;
+    }).join("");
+  }
+
+  function progressRowMarkup(progress) {
+    const ascend = progress.highestAscend || 0;
+    const ascendBadge =
+      ascend > 0
+        ? `<span class="tile-ascend" aria-hidden="true">∞ ${ascend}</span>`
+        : "";
+    return `
+        <div class="tile-progress${ascend > 0 ? " has-ascend" : ""}" role="img" aria-label="${escapeAttr(progressAriaLabel(progress))}">
+          <span class="tile-stars" aria-hidden="true">${starsMarkup(progress)}</span>
+          ${ascendBadge}
+        </div>`;
+  }
+
+  function computeStarsMaps() {
+    const starsByGame = {};
+    const ascendByGame = {};
+    let totalStars = 0;
+    for (const id of ARCADE_GAME_IDS) {
+      const stars = starsFor(id);
+      starsByGame[id] = stars;
+      ascendByGame[id] = ascendFor(id);
+      totalStars += stars;
+    }
+    return { starsByGame, ascendByGame, totalStars, maxStars: MAX_TOTAL_STARS };
   }
 
   function sortAlpha(ids) {
@@ -172,7 +281,7 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
         star.setAttribute("aria-label", label);
         star.title = label;
         const icon = star.querySelector(".tile-favorite-icon");
-        if (icon) icon.textContent = favorite ? "★" : "☆";
+        if (icon) icon.textContent = favorite ? "♥" : "♡";
       }
     }
   }
@@ -189,9 +298,9 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
       empty.hidden = false;
       if (view === "favorites") {
         empty.innerHTML = `
-          <div class="empty-icon" aria-hidden="true">☆</div>
+          <div class="empty-icon" aria-hidden="true">♡</div>
           <h2>No favorites yet</h2>
-          <p>Tap the star on any cartridge or press <strong>X</strong> to keep it here.</p>
+          <p>Tap the heart on any cartridge or press <strong>X</strong> to keep it here.</p>
           <button type="button" class="btn btn-secondary" data-empty-action="all">Browse All Games</button>`;
       } else {
         empty.innerHTML = `
@@ -218,6 +327,7 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
       const game = ARCADE_GAMES[id];
       const favorite = favorites.includes(id);
       const title = escapeHtml(game.title);
+      const progress = progressFor(id);
       const tile = document.createElement("div");
       tile.className = "game-tile";
       tile.dataset.gameId = id;
@@ -233,8 +343,9 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
           <img class="tile-cover" src="./screenshots/${id}.png" width="640" height="480" alt="" aria-hidden="true" draggable="false">
         </div>
         <span class="tile-title">${title}</span>
+        ${progressRowMarkup(progress)}
         <button type="button" class="tile-favorite${favorite ? " active" : ""}" aria-pressed="${favorite ? "true" : "false"}" aria-label="${favorite ? `Remove ${title} from favorites` : `Add ${title} to favorites`}">
-          <span class="tile-favorite-icon" aria-hidden="true">${favorite ? "★" : "☆"}</span>
+          <span class="tile-favorite-icon" aria-hidden="true">${favorite ? "♥" : "♡"}</span>
         </button>`;
       tile.classList.toggle("selected", id === selectedId);
       tile.classList.toggle("is-favorite", favorite);
@@ -437,8 +548,221 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
     return bestScores[id] || 0;
   }
 
+  // -------------------------------------------------------------------------
+  // Leaderboard modal: local tier records + cross-player online scores
+  // -------------------------------------------------------------------------
+
+  function refreshProgress() {
+    progressByGame = loadAllProgress();
+    renderGrid();
+    if (leaderboardOpen) renderLocalRecords();
+    return progressByGame;
+  }
+
+  function formatBestValue(entry) {
+    if (!entry) return "—";
+    const score = Number.isFinite(Number(entry.score)) ? Math.floor(Number(entry.score)) : 0;
+    const time = Number.isFinite(Number(entry.time)) ? `${Number(entry.time)}s` : "";
+    return time ? `${score} · ${time}` : String(score);
+  }
+
+  function renderLocalRecords() {
+    const { totalStars } = computeStarsMaps();
+    if (leaderboardTotalStarsEl) {
+      leaderboardTotalStarsEl.textContent = `★ ${totalStars}/${MAX_TOTAL_STARS}`;
+    }
+    if (!leaderboardLocalList) return;
+    const rows = [];
+    for (const id of ALPHA_GAME_IDS) {
+      const game = ARCADE_GAMES[id];
+      const progress = progressFor(id);
+      const ascend = progress.highestAscend || 0;
+      const starsHtml = STANDARD_TIERS.map((tier) => {
+        const filled = progress.cleared.includes(tier.key);
+        return `<span class="lb-star ${filled ? "is-filled" : "is-empty"}">${filled ? "★" : "☆"}</span>`;
+      }).join("");
+      const bestHtml = TIERS.map((tier) => {
+        const best = progress.bestByTier?.[tier.key];
+        const has = Boolean(best);
+        return `<span class="lb-best-cell${has ? "" : " is-empty"}" data-tier="${tier.key}"><b>${tier.name}</b><span>${escapeHtml(formatBestValue(best))}</span></span>`;
+      }).join("");
+      rows.push(`
+        <div class="lb-local-row" data-game-id="${id}">
+          <div class="lb-local-main">
+            <span class="lb-game-title">${escapeHtml(game.title)}</span>
+            <span class="lb-stars" role="img" aria-label="${escapeAttr(progressAriaLabel(progress))}">${starsHtml}</span>
+            ${ascend > 0 ? `<span class="lb-ascend">∞ ${ascend}</span>` : ""}
+          </div>
+          <div class="lb-bests">${bestHtml}</div>
+        </div>`);
+    }
+    leaderboardLocalList.innerHTML = rows.join("");
+  }
+
+  function populateLeaderboardFilters() {
+    if (leaderboardGameFilter && leaderboardGameFilter.options.length <= 1) {
+      for (const id of ALPHA_GAME_IDS) {
+        const option = document.createElement("option");
+        option.value = id;
+        option.textContent = ARCADE_GAMES[id].title;
+        leaderboardGameFilter.appendChild(option);
+      }
+    }
+    if (leaderboardTierFilter && leaderboardTierFilter.options.length <= 1) {
+      for (const tier of TIERS) {
+        const option = document.createElement("option");
+        option.value = tier.key;
+        option.textContent = tier.name;
+        leaderboardTierFilter.appendChild(option);
+      }
+    }
+  }
+
+  function normalizeOnlineEntries(data) {
+    const list = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.entries)
+        ? data.entries
+        : Array.isArray(data?.leaderboard)
+          ? data.leaderboard
+          : Array.isArray(data?.scores)
+            ? data.scores
+            : [];
+    const out = [];
+    for (const raw of list) {
+      if (!raw || typeof raw !== "object") continue;
+      const gameId = typeof raw.gameId === "string" ? raw.gameId : typeof raw.game === "string" ? raw.game : "";
+      if (!isGameId(gameId)) continue;
+      const scoreRaw = Number(raw.score);
+      const score = Number.isFinite(scoreRaw) ? Math.max(0, Math.floor(scoreRaw)) : 0;
+      const cycleRaw = Number(raw.cycle);
+      const cycle = Number.isFinite(cycleRaw) && cycleRaw >= 1 ? Math.min(99, Math.trunc(cycleRaw)) : null;
+      const timeRaw = raw.time === null || raw.time === undefined || raw.time === "" ? NaN : Number(raw.time);
+      const time = Number.isFinite(timeRaw) && timeRaw >= 0 ? timeRaw : null;
+      const tierKey = normalizeTierKey(raw.tier) || (cycle !== null ? tierKeyForCycle(cycle) : null);
+      out.push({
+        name: sanitizePlayerName(raw.name ?? raw.player ?? "PLAYER"),
+        gameId,
+        gameTitle: ARCADE_GAMES[gameId].title,
+        tier: tierKey || "easy",
+        cycle: cycle ?? (tierKey ? tierForKey(tierKey)?.baseCycle ?? 1 : 1),
+        score,
+        time,
+      });
+    }
+    return out;
+  }
+
+  function renderOnlineLeaderboard() {
+    if (leaderboardOnlineStatus) {
+      let text = "";
+      if (onlineLoading) text = "Loading online scores…";
+      else if (onlineError) text = onlineError;
+      else if (onlineEntries.length === 0) text = "No online scores yet. Clear a tier to post one.";
+      else text = `Top ${onlineEntries.length} online score${onlineEntries.length === 1 ? "" : "s"}`;
+      leaderboardOnlineStatus.textContent = text;
+    }
+    if (!leaderboardOnlineList) return;
+    if (onlineLoading || onlineError || onlineEntries.length === 0) {
+      leaderboardOnlineList.innerHTML = "";
+      return;
+    }
+    leaderboardOnlineList.innerHTML = onlineEntries
+      .map((entry, index) => {
+        let tierLabel = entry.tier.toUpperCase();
+        if (entry.cycle) tierLabel = tierLabelForCycle(entry.cycle);
+        const timeText = Number.isFinite(entry.time) ? `${entry.time}s` : "—";
+        return `
+          <div class="lb-online-row" data-game-id="${entry.gameId}" data-tier="${entry.tier}">
+            <span class="lb-rank">#${index + 1}</span>
+            <span class="lb-name">${escapeHtml(entry.name)}</span>
+            <span class="lb-game">${escapeHtml(entry.gameTitle)}</span>
+            <span class="lb-tier">${escapeHtml(tierLabel)}</span>
+            <span class="lb-score">${entry.score}</span>
+            <span class="lb-time">${escapeHtml(timeText)}</span>
+          </div>`;
+      })
+      .join("");
+  }
+
+  async function loadOnlineLeaderboard() {
+    onlineRequestId += 1;
+    const requestId = onlineRequestId;
+    onlineLoading = true;
+    onlineError = null;
+    renderOnlineLeaderboard();
+    try {
+      const base = resolveArcadeHttpBase();
+      if (!base) throw new Error("No online base URL");
+      const params = new URLSearchParams({ limit: "20" });
+      if (leaderboardFilters.game) params.set("game", leaderboardFilters.game);
+      if (leaderboardFilters.tier) params.set("tier", leaderboardFilters.tier);
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+      let response;
+      try {
+        response = await fetch(`${base}/api/leaderboard?${params.toString()}`, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          signal: controller?.signal,
+        });
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      if (!response.ok) throw new Error(`Leaderboard HTTP ${response.status}`);
+      const data = await response.json();
+      if (requestId !== onlineRequestId) return;
+      let entries = normalizeOnlineEntries(data);
+      if (leaderboardFilters.game) {
+        entries = entries.filter((entry) => entry.gameId === leaderboardFilters.game);
+      }
+      if (leaderboardFilters.tier) {
+        entries = entries.filter((entry) => {
+          const key = normalizeTierKey(entry.tier) || tierKeyForCycle(entry.cycle);
+          return key === leaderboardFilters.tier;
+        });
+      }
+      onlineEntries = entries.slice(0, 20);
+      onlineError = null;
+    } catch (error) {
+      if (requestId !== onlineRequestId) return;
+      onlineEntries = [];
+      onlineError =
+        "Online leaderboard is unavailable right now. Local records and stars are still saved.";
+    } finally {
+      if (requestId === onlineRequestId) {
+        onlineLoading = false;
+        renderOnlineLeaderboard();
+      }
+    }
+  }
+
+  function openLeaderboard() {
+    if (rejectIfLocked()) return false;
+    leaderboardOpen = true;
+    progressByGame = loadAllProgress();
+    playerName = loadPlayerName();
+    if (leaderboardPlayerInput) leaderboardPlayerInput.value = playerName;
+    populateLeaderboardFilters();
+    if (leaderboardOverlay) leaderboardOverlay.hidden = false;
+    if (leaderboardGameFilter) leaderboardGameFilter.value = leaderboardFilters.game;
+    if (leaderboardTierFilter) leaderboardTierFilter.value = leaderboardFilters.tier;
+    renderLocalRecords();
+    renderOnlineLeaderboard();
+    void loadOnlineLeaderboard();
+    return true;
+  }
+
+  function closeLeaderboard() {
+    if (!leaderboardOpen) return false;
+    leaderboardOpen = false;
+    if (leaderboardOverlay) leaderboardOverlay.hidden = true;
+    return true;
+  }
+
   function getState() {
     const ids = visibleIds();
+    const stars = computeStarsMaps();
     return {
       view,
       libraryView: view,
@@ -451,6 +775,15 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
       favorites: [...favorites],
       recent: [...recent],
       bestScores: { ...bestScores },
+      starsByGame: stars.starsByGame,
+      ascendByGame: stars.ascendByGame,
+      totalStars: stars.totalStars,
+      maxStars: stars.maxStars,
+      leaderboardOpen,
+      leaderboardLoading: onlineLoading,
+      leaderboardError: onlineError,
+      leaderboardEntries: onlineEntries.map((entry) => ({ ...entry })),
+      playerName,
     };
   }
 
@@ -470,6 +803,57 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
     return true;
   }
 
+  leaderboardBtn?.addEventListener("click", (event) => {
+    event.preventDefault();
+    leaderboardBtn.blur?.();
+    if (rejectIfLocked()) return;
+    openLeaderboard();
+    sound("view");
+  });
+  leaderboardCloseBtn?.addEventListener("click", (event) => {
+    event.preventDefault();
+    leaderboardCloseBtn.blur?.();
+    closeLeaderboard();
+  });
+  leaderboardOverlay?.addEventListener("click", (event) => {
+    if (event.target === leaderboardOverlay) closeLeaderboard();
+  });
+  leaderboardRefreshBtn?.addEventListener("click", (event) => {
+    event.preventDefault();
+    leaderboardRefreshBtn.blur?.();
+    progressByGame = loadAllProgress();
+    renderLocalRecords();
+    void loadOnlineLeaderboard();
+  });
+  leaderboardGameFilter?.addEventListener("change", () => {
+    leaderboardFilters = {
+      ...leaderboardFilters,
+      game: leaderboardGameFilter.value || "",
+    };
+    void loadOnlineLeaderboard();
+  });
+  leaderboardTierFilter?.addEventListener("change", () => {
+    leaderboardFilters = {
+      ...leaderboardFilters,
+      tier: leaderboardTierFilter.value || "",
+    };
+    void loadOnlineLeaderboard();
+  });
+  leaderboardPlayerInput?.addEventListener("input", () => {
+    playerName = sanitizePlayerName(leaderboardPlayerInput.value);
+    savePlayerName(playerName);
+  });
+  leaderboardPlayerInput?.addEventListener("change", () => {
+    playerName = sanitizePlayerName(leaderboardPlayerInput.value);
+    savePlayerName(playerName);
+    leaderboardPlayerInput.value = playerName;
+  });
+  leaderboardPlayerInput?.addEventListener("blur", () => {
+    playerName = sanitizePlayerName(leaderboardPlayerInput.value);
+    savePlayerName(playerName);
+    leaderboardPlayerInput.value = playerName;
+  });
+
   renderTabs();
   renderGrid();
 
@@ -488,6 +872,11 @@ export function createLibrary({ onLaunch, onSound, isLocked, onLocked } = {}) {
     addRecent,
     setBestScore,
     launchSelected,
+    refreshProgress,
+    openLeaderboard,
+    closeLeaderboard,
+    isLeaderboardOpen: () => leaderboardOpen,
+    refreshLeaderboard: () => loadOnlineLeaderboard(),
     renderAll() {
       renderTabs();
       renderGrid();

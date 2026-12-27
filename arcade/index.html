@@ -35,6 +35,9 @@
         <section id="library-view" class="library-view" aria-label="Retro Arcade library">
           <div class="library-top">
             <div id="library-tabs" class="library-tabs" role="tablist" aria-label="Library views"></div>
+            <button id="library-leaderboard-btn" class="header-chip library-leaderboard-btn" type="button" title="Open local and online leaderboards">
+              <span class="btn-icon" aria-hidden="true">🏆</span><span>Leaderboard</span>
+            </button>
           </div>
 
           <section class="library-grid-panel" aria-label="Cartridges">
@@ -133,6 +136,48 @@
           </div>
         </section>
       </main>
+    </div>
+    <div id="leaderboard-overlay" class="leaderboard-overlay" hidden>
+      <div class="leaderboard-card" role="dialog" aria-modal="true" aria-labelledby="leaderboard-title">
+        <div class="leaderboard-head">
+          <div>
+            <span class="overlay-kicker">RETRO ARCADE</span>
+            <h2 id="leaderboard-title">Leaderboard</h2>
+          </div>
+          <button id="leaderboard-close-btn" class="btn btn-secondary" type="button">Close</button>
+        </div>
+
+        <div class="leaderboard-player">
+          <label for="leaderboard-player-name">Player name</label>
+          <input id="leaderboard-player-name" class="leaderboard-name-input" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="PLAYER">
+          <span class="leaderboard-player-hint">1–16 letters/numbers · saved on this device</span>
+        </div>
+
+        <section class="leaderboard-section" aria-labelledby="leaderboard-local-title">
+          <div class="leaderboard-section-head">
+            <h3 id="leaderboard-local-title">Local Records</h3>
+            <span id="leaderboard-total-stars" class="leaderboard-total-stars">★ 0/60</span>
+          </div>
+          <div id="leaderboard-local-list" class="leaderboard-local-list"></div>
+        </section>
+
+        <section class="leaderboard-section" aria-labelledby="leaderboard-online-title">
+          <div class="leaderboard-section-head">
+            <h3 id="leaderboard-online-title">Online</h3>
+            <div class="leaderboard-filters">
+              <select id="leaderboard-game-filter" aria-label="Filter online leaderboard by game">
+                <option value="">All games</option>
+              </select>
+              <select id="leaderboard-tier-filter" aria-label="Filter online leaderboard by tier">
+                <option value="">All tiers</option>
+              </select>
+              <button id="leaderboard-refresh-btn" class="btn btn-secondary" type="button">Refresh</button>
+            </div>
+          </div>
+          <div id="leaderboard-online-status" class="leaderboard-status" role="status" aria-live="polite"></div>
+          <div id="leaderboard-online-list" class="leaderboard-online-list"></div>
+        </section>
+      </div>
     </div>
     <script type="module" src="./console.js"></script>
   </body>

@@ -52,9 +52,20 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
   unlock the next Cycle from World 1-1 with enemy/objective strength ×3 and
   compounded bonus potency/score ×2 per cycle (×9/×4 on Cycle 3), with the HUD
   showing `CYCLE n` and checkpoints persisting the current/next cycle.
+- **Tiers, stars, and leaderboards (Wave 3.5):** Cycles map to **EASY** (1),
+  **MEDIUM** (2), **PRO+** (3), and endless **ASCEND** (4+). Clear Easy to unlock
+  Medium, Medium to unlock Pro+, Pro+ to unlock Ascend; each cleared standard
+  tier earns a star on the library tile (60 total) and Ascend shows its highest
+  cleared cycle (`∞ N`). Title screens offer a tier selector using saved
+  progress. Favorites use a heart (`♡`/`♥`), leaving stars for progress. A
+  **Leaderboard** button opens local records (stars, Ascend, best score/time per
+  tier) and the optional online top 20 from `GET /api/leaderboard`, plus a saved
+  player name (posted on wins to `POST /api/leaderboard`, best effort/offline
+  safe).
 - Browse **All Games** (alphabetical by title), **Favorites**, and **Recently
   Played** with the D-pad; A launches, B goes back, X favorites, Y/Start cycles
-  views. Each tile shows a gameplay screenshot from the beginning of level 1.
+  views. Each tile shows a gameplay screenshot from the beginning of level 1,
+  progress stars/Ascend badge, and favorite heart.
 - Updated campaign cartridges include **transition beats**: visible explosions/
   wreckage and cause callouts on life loss, held timing before respawn/over,
   story-bearing stage/world clear cards, and campaign-complete/next-cycle
@@ -67,9 +78,9 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
   an on-screen gamepad with the same profile-aware controls (D-pad, A/B when the
   game uses them, START), so games can also be played natively without a second
   device. Layouts adapt to portrait and landscape, with ≥44px touch targets.
-- Best scores, favorites, recent order, and last-run seeds/inputs are stored
-  locally. The full cartridge/engine contract is in
-  [`docs/arcade-contract.md`](docs/arcade-contract.md).
+- Best scores, tier progress/stars, player name, favorites, recent order, and
+  last-run seeds/inputs are stored locally. The full cartridge/engine contract
+  is in [`docs/arcade-contract.md`](docs/arcade-contract.md).
 
 ## How it works
 

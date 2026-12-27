@@ -18,6 +18,16 @@ import {
   nextCycle,
   mixCycleSeed,
   MAX_CYCLE,
+  TIERS,
+  TIER_KEYS,
+  normalizeTierKey,
+  tierKeyForCycle,
+  tierLabelForCycle,
+  standardTierCycle,
+  emptyProgress,
+  normalizeProgress,
+  isTierUnlocked,
+  ascendStartCycle,
 } from "../engine/progression.js";
 
 const W = 320;
@@ -1231,10 +1241,11 @@ function sanitizeCheckpoint(cp) {
   };
 }
 
-export function createGame({ seed = 1, checkpoint = null } = {}) {
+export function createGame({ seed = 1, checkpoint = null, progress = null } = {}) {
   let rng = createRng(seed);
   let baseSeed = seed;
   let currentSeed = seed;
+  let progressState = normalizeProgress(progress ?? emptyProgress());
 
   let state = "title";
   let phase = "play";
@@ -1249,6 +1260,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   let titleCheckpoint = null;
   let titleChoice = "new";
+  let selectedTier = "easy";
   let stageCheckpoint = null;
   let titleTime = 0;
 
@@ -1300,8 +1312,25 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     tuning = tuningFor(cycle);
   };
 
+  const cycleForTier = (tierKey) => {
+    const key = normalizeTierKey(tierKey) || "easy";
+    if (key === "ascend") return ascendStartCycle(progressState);
+    return standardTierCycle(key) || 1;
+  };
+
+  const checkpointTierNow = () =>
+    titleCheckpoint ? tierKeyForCycle(titleCheckpoint.cycle) : null;
+
+  const continueMatchesSelected = () =>
+    !!titleCheckpoint && selectedTier === checkpointTierNow();
+
+  const titleContinuesNow = () =>
+    continueMatchesSelected() && titleChoice === "continue";
+
   const titleCycleNow = () =>
-    titleCheckpoint && titleChoice === "continue" ? normalizeCycle(titleCheckpoint.cycle, 1) : 1;
+    titleContinuesNow()
+      ? normalizeCycle(titleCheckpoint.cycle, 1)
+      : cycleForTier(selectedTier);
 
   const quotaNow = () =>
     Math.min(MAX_QUOTA, Math.max(1, Math.ceil(config.quota * tuning.enemyHpMul)));
@@ -1712,8 +1741,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     stageCheckpoint = captureCheckpoint();
   }
 
-  function beginRun(showIntro, runSeed = baseSeed) {
-    setCycle(1);
+  function beginRun(showIntro, runSeed = baseSeed, startCycle = 1) {
+    setCycle(startCycle);
+    selectedTier = tierKeyForCycle(cycle);
     currentSeed = runSeed;
     score = 0;
     lives = START_LIVES;
@@ -1735,6 +1765,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function restoreCheckpoint(cp, showIntro) {
     setCycle(cp.cycle);
+    selectedTier = tierKeyForCycle(cycle);
     currentSeed = cp.seed;
     score = cp.score;
     lives = cp.lives;
@@ -1761,6 +1792,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     const opts = options && typeof options === "object" ? options : {};
     const parsedSeed = Number(seedValue);
     baseSeed = Number.isFinite(parsedSeed) ? Math.floor(parsedSeed) : 1;
+    const rawProgress = Object.prototype.hasOwnProperty.call(opts, "progress")
+      ? opts.progress
+      : emptyProgress();
+    progressState = normalizeProgress(rawProgress);
 
     let cp = null;
     if (Object.prototype.hasOwnProperty.call(opts, "checkpoint")) {
@@ -1820,23 +1855,28 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     completeBeat = null;
     titleCheckpoint = cp;
     titleChoice = cp ? "continue" : "new";
+    selectedTier = cp ? tierKeyForCycle(cp.cycle) : "easy";
     stageCheckpoint = cp;
 
     if (opts.skipTitle === true) {
       if (cp) restoreCheckpoint(cp, false);
-      else beginRun(false, baseSeed);
+      else beginRun(false, baseSeed, cycleForTier(selectedTier));
     }
   }
 
   function startRun() {
     const cp = titleCheckpoint;
-    if (cp && titleChoice === "continue") {
+    const cpTier = cp ? tierKeyForCycle(cp.cycle) : null;
+    const canContinue = !!cp && selectedTier === cpTier && titleChoice === "continue";
+    if (canContinue) {
       restoreCheckpoint(cp, true);
     } else {
-      beginRun(true, baseSeed);
+      if (!isTierUnlocked(selectedTier, progressState)) return false;
+      beginRun(true, baseSeed, cycleForTier(selectedTier));
     }
     titleCheckpoint = null;
     titleChoice = "new";
+    return true;
   }
 
   function queueDir(dx, dy) {
@@ -2496,21 +2536,40 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     updateRival(step);
   }
 
+  function stepTitleTier(delta) {
+    if (!delta) return false;
+    const currentIndex = Math.max(0, TIER_KEYS.indexOf(selectedTier));
+    const nextKey = TIER_KEYS[(currentIndex + delta + TIER_KEYS.length) % TIER_KEYS.length];
+    if (!nextKey || !isTierUnlocked(nextKey, progressState)) return false;
+    selectedTier = nextKey;
+    if (titleCheckpoint && selectedTier !== checkpointTierNow()) {
+      titleChoice = "new";
+    }
+    return true;
+  }
+
+  function toggleTitleChoice() {
+    if (!titleCheckpoint || !continueMatchesSelected()) return false;
+    titleChoice = titleChoice === "continue" ? "new" : "continue";
+    return true;
+  }
+
   function updateTitle(input, dt) {
     const step = clampStep(dt);
     if (step <= 0) return;
     titleTime += step;
     animTime += step;
-    if (
-      titleCheckpoint &&
-      (isHit(input, BUTTON_BITS.LEFT) ||
-        isHit(input, BUTTON_BITS.RIGHT) ||
-        isHit(input, BUTTON_BITS.UP) ||
-        isHit(input, BUTTON_BITS.DOWN) ||
-        isHit(input, BUTTON_BITS.X) ||
-        isHit(input, BUTTON_BITS.Y))
-    ) {
-      titleChoice = titleChoice === "continue" ? "new" : "continue";
+    if (isHit(input, BUTTON_BITS.LEFT)) {
+      stepTitleTier(-1);
+    } else if (isHit(input, BUTTON_BITS.RIGHT)) {
+      stepTitleTier(1);
+    }
+    if (isHit(input, BUTTON_BITS.UP) || isHit(input, BUTTON_BITS.DOWN)) {
+      if (titleCheckpoint) toggleTitleChoice();
+      else stepTitleTier(isHit(input, BUTTON_BITS.UP) ? -1 : 1);
+    }
+    if (isHit(input, BUTTON_BITS.X) || isHit(input, BUTTON_BITS.Y)) {
+      toggleTitleChoice();
     }
   }
 
@@ -2522,9 +2581,15 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     // Row 1: score, cycle chip, and spare sparks.
     txt(ctx, `SCORE ${String(score).padStart(6, "0")}`, OX, 4, pal.hudText, 11, "left");
     txt(ctx, `SPARK x${lives}`, W - OX, 5, pal.hudDim, 10, "right");
-    if (cycle > 1) {
-      txt(ctx, `CYCLE ${cycle}`, W / 2, 5, "#ffd166", 9, "center");
-    }
+    txt(
+      ctx,
+      `CYCLE ${cycle} ${tierLabelForCycle(cycle)}`,
+      W / 2,
+      5,
+      "#ffd166",
+      8,
+      "center"
+    );
 
     // Row 2: world-stage name, terminal quota, surge meter.
     txt(
@@ -3214,8 +3279,8 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       const x = 14 + col * 32;
       r(ctx, x, 0, 1, H, col % 2 === 0 ? "#0c2030" : "#091725");
     }
-    for (let i = 0; i < 6; i++) {
-      const y = 30 + i * 36;
+    for (let i = 0; i < 5; i++) {
+      const y = 22 + i * 42;
       const sx = Math.floor((t * (35 + i * 11) + i * 53) % (W + 40)) - 20;
       r(ctx, sx, y, 8, 2, i % 2 === 0 ? "#3cffb8" : "#ffd166");
       r(ctx, sx + 8, y, 2, 8, i % 2 === 0 ? "#1b5e4c" : "#6b4b12");
@@ -3223,82 +3288,175 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     }
 
     // Title logo, with chunky offset shadow.
-    txt(ctx, "CIRCUIT", W / 2 + 2, 18 + 2, "#7a2c10", 30, "center");
-    txt(ctx, "CIRCUIT", W / 2, 18, "#58d6ff", 30, "center");
-    txt(ctx, "CIRCUIT", W / 2, 16, "#c8f5ff", 30, "center");
-    txt(ctx, "CRAWLER", W / 2 + 2, 48 + 2, "#7a2c10", 27, "center");
-    txt(ctx, "CRAWLER", W / 2, 48, "#ffd166", 27, "center");
-    txt(ctx, "CRAWLER", W / 2, 46, "#fff3b0", 27, "center");
+    txt(ctx, "CIRCUIT", W / 2 + 2, 11, "#7a2c10", 24, "center");
+    txt(ctx, "CIRCUIT", W / 2, 10, "#58d6ff", 24, "center");
+    txt(ctx, "CIRCUIT", W / 2, 8, "#c8f5ff", 24, "center");
+    txt(ctx, "CRAWLER", W / 2 + 2, 33, "#7a2c10", 22, "center");
+    txt(ctx, "CRAWLER", W / 2, 32, "#ffd166", 22, "center");
+    txt(ctx, "CRAWLER", W / 2, 30, "#fff3b0", 22, "center");
 
     // Circuit trace into Amp and crawling spark body.
-    const ampX = W / 2 - 18;
-    const ampY = 86;
+    const ampX = W / 2 - 15;
+    const ampY = 57;
     const trailShift = Math.floor(t * 8) % 4;
     for (let i = 0; i < 4; i++) {
-      const tx = ampX - 14 - i * 10;
-      const ty = ampY + 16 + (i % 2 === 0 ? 0 : 4);
-      r(ctx, tx, ty, 8, 6, i % 2 === 0 ? "#23c78a" : "#2ee6a0");
-      r(ctx, tx + 2, ty + 2, 4, 2, "#9dffdc");
+      const tx = ampX - 13 - i * 9;
+      const ty = ampY + 11 + (i % 2 === 0 ? 0 : 3);
+      r(ctx, tx, ty, 7, 5, i % 2 === 0 ? "#23c78a" : "#2ee6a0");
+      r(ctx, tx + 2, ty + 2, 3, 2, "#9dffdc");
     }
-    r(ctx, 16, ampY + 22, ampX - 18, 2, "#1b5e4c");
-    r(ctx, 16, ampY + 22, 6 + trailShift * 3, 2, "#3cffb8");
-    drawSpr(ctx, AMP_ROWS, AMP_PALETTE, ampX, ampY, 3);
-    r(ctx, ampX - 2, ampY + 6, 2, 2, "#58d6ff");
-    r(ctx, ampX + 36, ampY + 6, 2, 2, "#58d6ff");
+    r(ctx, 16, ampY + 15, ampX - 18, 2, "#1b5e4c");
+    r(ctx, 16, ampY + 15, 6 + trailShift * 3, 2, "#3cffb8");
+    drawSpr(ctx, AMP_ROWS, AMP_PALETTE, ampX, ampY, 2);
+    r(ctx, ampX - 1, ampY + 4, 2, 2, "#58d6ff");
+    r(ctx, ampX + 25, ampY + 4, 2, 2, "#58d6ff");
 
-    txt(ctx, "DATA-SPARK AMP // MAINFRAME RUN", W / 2, 119, "#7dffcf", 9, "center");
-    txt(ctx, "Amp wakes in a corrupted mainframe; the Firewall Core falls,", W / 2, 132, "#d6fff5", 8, "center");
-    txt(ctx, "then the Dark Subnet, Mirror Backplane, and Root Vault.", W / 2, 143, "#d6fff5", 8, "center");
-    txt(ctx, "D-PAD STEER  A SURGE  B ANCHOR  X LINK (W3)", W / 2, 157, "#ffd166", 8, "center");
-    txt(ctx, "CHIPS: SHIELD / CLOCK / x2 / 1UP / OVERCLOCK", W / 2, 170, "#8fc9b7", 7, "center");
+    txt(ctx, "DATA-SPARK AMP // MAINFRAME RUN", W / 2, 75, "#7dffcf", 8, "center");
+    txt(ctx, "Amp wakes in a corrupted mainframe; clear 4 worlds, 12 stages,", W / 2, 86, "#d6fff5", 7, "center");
+    txt(ctx, "then reseed every network in a new cycle.", W / 2, 96, "#d6fff5", 7, "center");
+    txt(ctx, "D-PAD STEER  A SURGE  B ANCHOR  X LINK", W / 2, 106, "#ffd166", 7, "center");
+    txt(ctx, "SELECT TIER  < LEFT / RIGHT >", W / 2, 117, "#8fc9b7", 7, "center");
+
+    // Four tier cards: Easy, Medium, Pro+, Ascend.
+    const cardY = 126;
+    const cardW = 74;
+    const cardH = 48;
+    for (let i = 0; i < TIERS.length; i++) {
+      const tier = TIERS[i];
+      const key = tier.key;
+      const unlocked = isTierUnlocked(key, progressState);
+      const cleared = progressState.cleared.includes(key);
+      const isSelected = key === selectedTier;
+      const cx = 6 + i * 77;
+      const bg = isSelected ? "#143044" : unlocked ? "#0a1a24" : "#080f16";
+      const border = isSelected
+        ? "#ffe27a"
+        : unlocked
+          ? (cleared ? "#3cffb8" : "#2f6b5a")
+          : "#26313a";
+      r(ctx, cx, cardY, cardW, cardH, bg);
+      r(ctx, cx, cardY, cardW, 2, border);
+      r(ctx, cx, cardY + cardH - 2, cardW, 2, border);
+      r(ctx, cx, cardY, 2, cardH, border);
+      r(ctx, cx + cardW - 2, cardY, 2, cardH, border);
+      const nameColor = isSelected ? "#fff3b0" : unlocked ? "#c8f5ff" : "#5f7080";
+      txt(ctx, tier.name, cx + cardW / 2, cardY + 5, nameColor, 8, "center");
+      if (key === "ascend") {
+        txt(
+          ctx,
+          unlocked ? "∞" : "LOCK",
+          cx + cardW / 2,
+          cardY + 16,
+          unlocked ? (isSelected ? "#ffe27a" : "#c8f5ff") : "#5f7080",
+          unlocked ? 11 : 7,
+          "center"
+        );
+      } else {
+        txt(
+          ctx,
+          cleared ? "★" : "☆",
+          cx + cardW / 2,
+          cardY + 16,
+          cleared ? "#ffd166" : unlocked ? "#7f96aa" : "#44515e",
+          11,
+          "center"
+        );
+      }
+      let status = "LOCKED";
+      if (unlocked) {
+        if (key === "ascend") {
+          status = `BEST ${progressState.highestAscend > 0 ? progressState.highestAscend : "-"}`;
+        } else {
+          status = cleared ? "CLEARED" : "READY";
+        }
+      }
+      txt(
+        ctx,
+        status,
+        cx + cardW / 2,
+        cardY + 30,
+        unlocked ? (isSelected ? "#ffe27a" : "#8fe3ff") : "#5f7080",
+        6,
+        "center"
+      );
+      const tierCycle =
+        key === "ascend" ? ascendStartCycle(progressState) : standardTierCycle(key) || 1;
+      txt(
+        ctx,
+        `CYCLE ${tierCycle}`,
+        cx + cardW / 2,
+        cardY + 39,
+        unlocked ? "#9fdfe8" : "#44515e",
+        6,
+        "center"
+      );
+    }
 
     const tc = titleCycleNow();
     const tt = tuningFor(tc);
+    txt(
+      ctx,
+      `SELECTED ${tierLabelForCycle(tc)}  //  CYCLE ${tc}`,
+      W / 2,
+      178,
+      "#ffd166",
+      8,
+      "center"
+    );
     if (tc > 1) {
       txt(
         ctx,
-        `CYCLE ${tc}: TERM x${fmtMul(tt.enemyHpMul)} PRES x${fmtMul(tt.pressureMul)} SCORE x${fmtMul(tt.scoreMul)} BONUS x${fmtMul(tt.bonusMul)}`,
+        `TERM x${fmtMul(tt.enemyHpMul)} PRES x${fmtMul(tt.pressureMul)} SCORE x${fmtMul(tt.scoreMul)} BONUS x${fmtMul(tt.bonusMul)}`,
         W / 2,
-        182,
-        "#ffd166",
+        189,
+        "#ffd0dc",
         6,
         "center"
       );
     } else {
-      txt(ctx, "4 WORLDS // 12 STAGES - MAINFRAME TO ROOT VAULT", W / 2, 182, "#ffd166", 7, "center");
+      txt(ctx, "4 WORLDS // 12 STAGES - MAINFRAME TO ROOT VAULT", W / 2, 189, "#ffd166", 6, "center");
     }
 
     const blink = Math.floor(t * 2.5) % 2 === 0;
     if (titleCheckpoint) {
       const cpCfg = LEVELS[titleCheckpoint.level - 1] || LEVELS[0];
       const cpCycle = normalizeCycle(titleCheckpoint.cycle, 1);
-      const contSel = titleChoice === "continue";
-      r(ctx, 14, 193, 144, 15, contSel ? "#382a12" : "#101820");
-      r(ctx, 14, 193, 144, 1, contSel ? "#ffe27a" : "#2f4254");
-      r(ctx, 162, 193, 144, 15, !contSel ? "#382a12" : "#101820");
-      r(ctx, 162, 193, 144, 1, !contSel ? "#ffe27a" : "#2f4254");
+      const contFeasible = continueMatchesSelected();
+      const contSel = titleContinuesNow();
+      r(ctx, 14, 199, 144, 15, contSel ? "#382a12" : "#101820");
+      r(ctx, 14, 199, 144, 1, contSel ? "#ffe27a" : contFeasible ? "#2f4254" : "#1b242c");
+      r(ctx, 162, 199, 144, 15, !contSel ? "#382a12" : "#101820");
+      r(ctx, 162, 199, 144, 1, !contSel ? "#ffe27a" : "#2f4254");
       const contLabel =
         cpCycle > 1
           ? `CONTINUE ${cpCfg.world}-${cpCfg.stage} C${cpCycle}`
           : `CONTINUE ${cpCfg.world}-${cpCfg.stage}`;
-      txt(ctx, contLabel, 86, 197, contSel ? "#ffe27a" : "#7f96aa", 7, "center");
-      txt(ctx, "NEW RUN", 234, 197, !contSel ? "#ffe27a" : "#7f96aa", 7, "center");
       txt(
         ctx,
-        "PRESS A / START  |  D-PAD / X TOGGLE",
-        W / 2,
-        212,
-        blink ? "#ffe27a" : "#ffb066",
+        contLabel,
+        86,
+        203,
+        contSel ? "#ffe27a" : contFeasible ? "#7f96aa" : "#44515e",
         7,
         "center"
       );
+      txt(ctx, "NEW RUN", 234, 203, !contSel ? "#ffe27a" : "#7f96aa", 7, "center");
+      txt(
+        ctx,
+        "PRESS A / START  |  < > TIER  U/D RUN",
+        W / 2,
+        218,
+        blink ? "#ffe27a" : "#ffb066",
+        6,
+        "center"
+      );
     } else if (blink) {
-      r(ctx, 86, 194, 148, 20, "#0a2a22");
-      r(ctx, 86, 194, 148, 1, "#3cffb8");
-      r(ctx, 86, 213, 148, 1, "#3cffb8");
-      txt(ctx, "PRESS A / START", W / 2, 198, "#ffffff", 11, "center");
+      r(ctx, 86, 195, 148, 20, "#0a2a22");
+      r(ctx, 86, 195, 148, 1, "#3cffb8");
+      r(ctx, 86, 214, 148, 1, "#3cffb8");
+      txt(ctx, "PRESS A / START", W / 2, 199, "#ffffff", 11, "center");
     }
-    txt(ctx, "4 WORLDS // 12 STAGES // 3 SPARES", W / 2, 225, "#4f8a7a", 7, "center");
+    txt(ctx, "4 WORLDS // 12 STAGES // 3 SPARES", W / 2, 226, "#4f8a7a", 7, "center");
   }
 
   function renderEnding(ctx) {
@@ -3394,10 +3552,10 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
 
   function getState() {
     const isTitle = state === "title";
+    const titleContinuing = isTitle && titleContinuesNow();
     let displayLevel = levelIndex + 1;
     if (isTitle) {
-      displayLevel =
-        titleCheckpoint && titleChoice === "continue" ? titleCheckpoint.level : 1;
+      displayLevel = titleContinuing ? titleCheckpoint.level : 1;
     }
     const cfg =
       LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, displayLevel - 1))] || LEVELS[0];
@@ -3409,7 +3567,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     );
     let label = "";
     if (isTitle) {
-      if (titleCheckpoint && titleChoice === "continue") {
+      if (titleContinuing) {
         label = `CONTINUE ${cfg.world}-${cfg.stage}${displayCycle > 1 ? ` C${displayCycle}` : ""}`;
       } else {
         label = `STAGE 1-1/${LEVELS_TOTAL}`;
@@ -3443,6 +3601,9 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
       worldName: cfg.worldName,
       stageName: cfg.stageName,
       cycle: displayCycle,
+      tier: tierKeyForCycle(displayCycle),
+      tierKey: tierKeyForCycle(displayCycle),
+      tierLabel: tierLabelForCycle(displayCycle),
       lives: isTitle ? START_LIVES : lives,
       time: isTitle ? 0 : Math.round(elapsed * 10) / 10,
       label,
@@ -3471,7 +3632,7 @@ export function createGame({ seed = 1, checkpoint = null } = {}) {
     return { ...stageCheckpoint };
   }
 
-  reset(seed, { checkpoint });
+  reset(seed, { checkpoint, progress });
 
   const api = {
     reset(seedValue = 1, options = {}) {

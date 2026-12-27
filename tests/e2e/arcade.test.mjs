@@ -990,17 +990,17 @@ test("arcade library: root Retro Arcade entry, 20 distinct cartridge covers, tit
       false,
       `${cover.id} tile should show only artwork, title, and star: ${cover.tileText}`,
     );
-    assert.equal(cover.star.exists, true, `${cover.id} should have a favorite star`);
-    assert.equal(cover.star.pressed, "false", `${cover.id} star should start unpressed`);
-    assert.equal(cover.star.icon, "☆", `${cover.id} star icon`);
+    assert.equal(cover.star.exists, true, `${cover.id} should have a favorite heart`);
+    assert.equal(cover.star.pressed, "false", `${cover.id} heart should start unpressed`);
+    assert.equal(cover.star.icon, "♡", `${cover.id} favorite heart icon`);
     assert.match(cover.star.label, new RegExp(`Add ${meta.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} to favorites`));
     assert.ok(
       cover.star.width >= 32 && cover.star.width <= 36,
-      `${cover.id} star width ${cover.star.width} should be 32-36px`,
+      `${cover.id} heart width ${cover.star.width} should be 32-36px`,
     );
     assert.ok(
       cover.star.height >= 32 && cover.star.height <= 36,
-      `${cover.id} star height ${cover.star.height} should be 32-36px`,
+      `${cover.id} heart height ${cover.star.height} should be 32-36px`,
     );
   }
   assert.equal(
@@ -2200,7 +2200,7 @@ test("arcade library controller: D-pad/A/X/Y/START/B, favorites/recent filter an
     true,
   );
   assert.equal(await star001.getAttribute("aria-pressed"), "true");
-  assert.equal((await star001.textContent()).trim(), "★");
+  assert.equal((await star001.textContent()).trim(), "♥");
   assert.match((await star001.getAttribute("aria-label")) || "", /Remove Crystal|Remove Pulse/i);
   await quickTapButton(controller, cdp, "X");
   await waitArcade(page, () => window.__ARCADE_TEST__.getState().favorites.length === 0);
@@ -2313,6 +2313,138 @@ test("arcade library controller: D-pad/A/X/Y/START/B, favorites/recent filter an
   const tabCounts = await page.locator("#library-tabs .tab-count").allTextContents();
   assert.deepEqual(tabCounts.map((v) => v.trim()), ["20", "2", "2"]);
   assertNoErrors(arcade.errors);
+});
+
+// ---------------------------------------------------------------------------
+// Wave 3.5 tiers: tile progress stars/Ascend, favorite hearts, leaderboard modal
+// ---------------------------------------------------------------------------
+
+test("arcade tiers library: progress stars/Ascend badges, favorite hearts, leaderboard local/online modal, player name persistence", { timeout: 60_000 }, async (t) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const errors = watchPage(page, "arcade-tiers");
+  const leaderboardRequests = [];
+  await page.route("**/api/leaderboard*", async (route) => {
+    const request = route.request();
+    leaderboardRequests.push({
+      method: request.method(),
+      url: request.url(),
+      postData: request.postData(),
+    });
+    if (request.method() === "POST") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        entries: [
+          { name: "ACE", gameId: "ldl-001", tier: "pro", cycle: 3, score: 1234, time: 42 },
+          { name: "BEE", gameId: "ldl-004", tier: "ascend", cycle: 6, score: 777, time: null },
+        ],
+      }),
+    });
+  });
+  await page.goto(arcadeUrl({}), { waitUntil: "load" });
+  await waitArcadeLibrary(page);
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "lodalite.arcade.v1.progress",
+      JSON.stringify({
+        "ldl-001": {
+          cleared: ["easy", "medium", "pro"],
+          highestAscend: 5,
+          bestByTier: {
+            easy: { score: 100, time: 12 },
+            pro: { score: 321, time: null },
+          },
+        },
+        "ldl-002": { cleared: ["easy"], highestAscend: 0, bestByTier: {} },
+      }),
+    );
+  });
+  await page.reload({ waitUntil: "load" });
+  await waitArcadeLibrary(page);
+
+  const tile = await page.locator('.game-tile[data-game-id="ldl-001"]').evaluate((el) => ({
+    stars: Array.from(el.querySelectorAll(".tile-star")).map((s) => s.textContent.trim()),
+    filled: el.querySelectorAll(".tile-star.is-filled").length,
+    ascend: el.querySelector(".tile-ascend")?.textContent?.trim() || "",
+    progressLabel: el.querySelector(".tile-progress")?.getAttribute("aria-label") || "",
+    heart: el.querySelector(".tile-favorite-icon")?.textContent?.trim(),
+  }));
+  assert.deepEqual(tile.stars, ["★", "★", "★"]);
+  assert.equal(tile.filled, 3);
+  assert.equal(tile.ascend, "∞ 5");
+  assert.match(tile.progressLabel, /EASY cleared, MEDIUM cleared, PRO\+ cleared, ASCEND best cycle 5/);
+  assert.equal(tile.heart, "♡");
+  const tile2 = await page.locator('.game-tile[data-game-id="ldl-002"]').evaluate((el) => ({
+    filled: el.querySelectorAll(".tile-star.is-filled").length,
+    empty: el.querySelectorAll(".tile-star.is-empty").length,
+    ascend: el.querySelector(".tile-ascend"),
+  }));
+  assert.equal(tile2.filled, 1);
+  assert.equal(tile2.empty, 2);
+  assert.equal(tile2.ascend, null);
+
+  let state = await arcadeState(page);
+  assert.equal(state.starsByGame["ldl-001"], 3);
+  assert.equal(state.ascendByGame["ldl-001"], 5);
+  assert.equal(state.starsByGame["ldl-002"], 1);
+  assert.equal(state.totalStars, 4);
+  assert.equal(state.maxStars, 60);
+
+  // Leaderboard fetch happens only when the modal opens.
+  assert.equal(leaderboardRequests.length, 0);
+  await page.locator("#library-leaderboard-btn").click();
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().leaderboardOpen === true);
+  await waitArcade(
+    page,
+    () => window.__ARCADE_TEST__.getState().library.leaderboardEntries.length === 2,
+  );
+  assert.equal(leaderboardRequests.length, 1);
+  assert.match(leaderboardRequests[0].url, /\/api\/leaderboard\?limit=20/);
+  assert.match(await page.locator("#leaderboard-total-stars").textContent(), /4\/60/);
+  const localRow = await page.locator('.lb-local-row[data-game-id="ldl-001"]').innerText();
+  assert.match(localRow, /Pulse Court/);
+  assert.match(localRow, /100 · 12s/);
+  assert.match(localRow, /321/);
+  assert.match(localRow, /—/);
+  const onlineRows = await page.locator(".lb-online-row").allInnerTexts();
+  assert.equal(onlineRows.length, 2);
+  assert.match(onlineRows[0], /ACE/);
+  assert.match(onlineRows[0], /Pulse Court/);
+  assert.match(onlineRows[0], /PRO\+/);
+  assert.match(onlineRows[0], /1234/);
+  assert.match(onlineRows[0], /42s/);
+  assert.match(onlineRows[1], /ASCEND 6/);
+
+  // Player name sanitizes and persists locally.
+  await page.locator("#leaderboard-player-name").fill("zoe_99");
+  await page.locator("#leaderboard-player-name").blur();
+  assert.equal(
+    await page.evaluate(() => JSON.parse(localStorage.getItem("lodalite.arcade.v1.playerName"))),
+    "ZOE99",
+  );
+  state = await arcadeState(page);
+  assert.equal(state.playerName, "ZOE99");
+
+  // Filters trigger a fresh GET with query params.
+  await page.selectOption("#leaderboard-tier-filter", "ascend");
+  await waitArcade(
+    page,
+    () => window.__ARCADE_TEST__.getState().library.leaderboardEntries.length === 1,
+  );
+  assert.match(leaderboardRequests.at(-1).url, /tier=ascend/);
+  await page.locator("#leaderboard-close-btn").click();
+  await waitArcade(page, () => window.__ARCADE_TEST__.getState().leaderboardOpen === false);
+  assertNoErrors(errors);
 });
 
 // ---------------------------------------------------------------------------
