@@ -286,7 +286,7 @@ Wave 2 pure-module simulation (`e2e/arcade-wave2.test.mjs`, Node only):
 
 - Imports all 20 `arcade/games/ldl-*.js` ES modules directly with a Canvas-2D
   recording stub and asserts every module is pure (no DOM/window/timers/network/
-  storage/Math.random/wall-clock, no START/Home/X/Y/SELECT reads, uses
+  storage/Math.random/wall-clock, no START/SELECT/Home reads, uses
   `createRng`), starts in `state === "title"` with `level:1`, `levels >= 3`,
   renders an original non-blank title with story/controls/PRESS prompt, ignores
   gameplay input while on title, exposes `startRun()` and
@@ -299,6 +299,18 @@ Wave 2 pure-module simulation (`e2e/arcade-wave2.test.mjs`, Node only):
   constant `levels`, non-empty ending/over messages, no rendered `LDL-0xx`
   strings, and representative multi-level progression/win (including Skyshield
   clearing all three levels and winning)
+
+Wave 3 campaign-slice contract (`e2e/arcade-wave3.test.mjs`, Node only):
+
+- Rollout cartridges (`ldl-001`, `ldl-003`, `ldl-006`, `ldl-007`, `ldl-008`,
+  `ldl-009`, `ldl-019`) expose profile B/X buttons and 30 Hz presentation
+  metadata, 6-stage
+  `level`/`levels` plus `world`/`stage` metadata, optional `getCheckpoint()`,
+  checkpoint restore via `createGame({checkpoint})` / `reset(seed,{skipTitle,
+  checkpoint})`, invalid-checkpoint safety, deterministic seeded replay, and
+  render purity with interpolation alpha.
+- The Playwright arcade suite also covers `WORLD n-s` HUD chips, X/Y mobile-pad
+  parity, and campaign checkpoint persistence across page reload/Continue.
 
 
 Polish pass (`e2e/polish.test.mjs`):

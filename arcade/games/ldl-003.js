@@ -1,6 +1,7 @@
-// LDL-003 Orbital Defense — Helios Mining Outpost.
-// D-pad strafes/nudges the interceptor, A fires. Hold the outpost across three
-// Cinder Swarm sectors: Dock Ring, Relay Belt, and Core Reactor.
+// LDL-003 Orbital Defense — Helios Mandate.
+// D-pad strafes/nudges the interceptor, A fires, B wards (World 2).
+// Wave 3 campaign slice: World 1 Helios Perimeter (Dock Ring, Relay Belt,
+// Core Reactor) and World 2 Kestrel Corridor (Kestrel Drift, Tender Run, Lockjaw).
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 
@@ -8,7 +9,11 @@ const W = 320;
 const H = 240;
 const TOP_HUD = 24;
 const BASE_LINE = 196;
-const LEVEL_COUNT = 3;
+const LEVEL_COUNT = 6;
+const WORLD_NAMES = {
+  1: "HELIOS PERIMETER",
+  2: "KESTREL CORRIDOR",
+};
 
 const SHIP_MIN_X = 16;
 const SHIP_MAX_X = 304;
@@ -47,8 +52,12 @@ const DRONE_STYLES = [
   { main: "#8dff7a", dark: "#2f8f42", eye: "#f2ffcf" },
 ];
 
-const LEVELS = [
+const STAGE_DEFS = [
   {
+    id: "1-1",
+    world: 1,
+    stage: 1,
+    worldName: "HELIOS PERIMETER",
     name: "DOCK RING",
     tagline: "CLEAR THE DESCENDING DRONE FORMATION",
     clearBonus: 150,
@@ -93,6 +102,10 @@ const LEVELS = [
     supplyInterval: 13,
   },
   {
+    id: "1-2",
+    world: 1,
+    stage: 2,
+    worldName: "HELIOS PERIMETER",
     name: "RELAY BELT",
     tagline: "BREAK THE SHIELDED CRUISERS",
     clearBonus: 250,
@@ -146,6 +159,10 @@ const LEVELS = [
     supplyInterval: 11,
   },
   {
+    id: "1-3",
+    world: 1,
+    stage: 3,
+    worldName: "HELIOS PERIMETER",
     name: "CORE REACTOR",
     tagline: "DESTROY THE CINDER CARRIER",
     clearBonus: 400,
@@ -190,10 +207,128 @@ const LEVELS = [
     dropChance: 0.26,
     supplyInterval: 9.5,
   },
+  {
+    id: "2-1",
+    world: 2,
+    stage: 1,
+    worldName: "KESTREL CORRIDOR",
+    name: "KESTREL DRIFT",
+    tagline: "ESCORT THE EVACUATION TENDERS",
+    clearBonus: 250,
+    mode: "escort-sweep",
+    bg: "#041018",
+    bgMid: "#08202b",
+    bgLow: "#0d2c38",
+    starDim: "#164052",
+    starBright: "#7fe8d8",
+    accent: "#8fe8ff",
+    accent2: "#ffd166",
+    line: "#2a7a86",
+    ring: "#124958",
+    base: "#061018",
+    baseTop: "#1a4552",
+    tower: "#123640",
+    towerMid: "#205564",
+    towerLight: "#358292",
+    towerDark: "#0b222b",
+    window: "#ffd166",
+    windowDim: "#6b5a1c",
+    styles: [
+      { main: "#65e6ff", dark: "#257e99", eye: "#ffffff" },
+      { main: "#ffb84d", dark: "#99611b", eye: "#fff3b0" },
+      { main: "#f2f7ff", dark: "#6f8199", eye: "#8fe8ff" },
+      { main: "#a86bff", dark: "#5a2b99", eye: "#f2e6ff" },
+    ],
+    dropChance: 0.22,
+    supplyInterval: 11,
+    tenderCount: 2,
+    siphonSpeed: 56,
+  },
+  {
+    id: "2-2",
+    world: 2,
+    stage: 2,
+    worldName: "KESTREL CORRIDOR",
+    name: "TENDER RUN",
+    tagline: "THREE TENDERS AND ONE GATE",
+    clearBonus: 300,
+    mode: "escort-rival",
+    bg: "#050d16",
+    bgMid: "#0a1824",
+    bgLow: "#102634",
+    starDim: "#1a3546",
+    starBright: "#ffd166",
+    accent: "#ffd166",
+    accent2: "#8fe8ff",
+    line: "#2d6a76",
+    ring: "#14404f",
+    base: "#051018",
+    baseTop: "#173c49",
+    tower: "#113039",
+    towerMid: "#1e4e5c",
+    towerLight: "#317487",
+    towerDark: "#0a1e26",
+    window: "#ffd166",
+    windowDim: "#6b5a1c",
+    styles: [
+      { main: "#ffb84d", dark: "#99611b", eye: "#fff3b0" },
+      { main: "#65e6ff", dark: "#257e99", eye: "#ffffff" },
+      { main: "#f2f7ff", dark: "#6f8199", eye: "#ffd166" },
+      { main: "#a86bff", dark: "#5a2b99", eye: "#f2e6ff" },
+    ],
+    dropChance: 0.24,
+    supplyInterval: 10.5,
+    tenderCount: 3,
+    siphonSpeed: 60,
+  },
+  {
+    id: "2-3",
+    world: 2,
+    stage: 3,
+    worldName: "KESTREL CORRIDOR",
+    name: "LOCKJAW",
+    tagline: "KEEP THE GATE OPEN",
+    clearBonus: 400,
+    mode: "boss-escort",
+    bg: "#100b08",
+    bgMid: "#1c110b",
+    bgLow: "#28170c",
+    starDim: "#3a281c",
+    starBright: "#ffb347",
+    accent: "#ffd166",
+    accent2: "#8fe8ff",
+    line: "#7a4a22",
+    ring: "#3c2412",
+    base: "#0d0805",
+    baseTop: "#3a2412",
+    tower: "#2b1a0f",
+    towerMid: "#452a17",
+    towerLight: "#6b4021",
+    towerDark: "#1a0f08",
+    window: "#ffd166",
+    windowDim: "#6b4a1c",
+    styles: [
+      { main: "#ffb347", dark: "#995c1b", eye: "#fff3b0" },
+      { main: "#ff6b4a", dark: "#8f2a1c", eye: "#ffe0d0" },
+      { main: "#65e6ff", dark: "#257e99", eye: "#ffffff" },
+      { main: "#c9d4ff", dark: "#4f5d8f", eye: "#f2f5ff" },
+    ],
+    dropChance: 0.26,
+    supplyInterval: 10,
+    tenderCount: 2,
+    siphonSpeed: 60,
+  },
 ];
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function mix32(n) {
+  let x = (Number(n) || 0) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x7feb352d) >>> 0;
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b) >>> 0;
+  return (x ^ (x >>> 16)) >>> 0;
 }
 
 function makePlayer() {
@@ -206,22 +341,48 @@ function makePlayer() {
     twinTimer: 0,
     shieldTimer: 0,
     x2Timer: 0,
+    wardTimer: 0,
+    wardCooldown: 0,
+    wardBuffer: 0,
   };
 }
 
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   let currentSeed = seed;
   let rng = createRng(seed);
 
   let state = "title";
   let phase = "play";
-  let cfg = LEVELS[0];
+  let cfg = STAGE_DEFS[0];
   let level = 1;
+  let world = 1;
+  let stage = 1;
   let score = 0;
   let lives = START_LIVES;
   let runTime = 0;
+  let stageTime = 0;
   let animTime = 0;
   let message = "";
+
+  let stageCheckpoint = null;
+  let restoredCheckpoint = null;
+  let titleMenuSel = "new";
+  let evacueesSaved = 0;
+  let w2BonusGiven = false;
+  let w2Time = 0;
+  let w2SpawnTimer = 0;
+  let w2Events = [];
+  let tutorialWardDone = false;
+  let wardPromptTimer = 0;
+  let tenders = [];
+  let raiders = [];
+  let siphons = [];
+  let w2Lanes = [];
+  let shotQueue = [];
+  let assayer = null;
+  let breaker = null;
+  let w2ExitPending = false;
+  let w2ExitTimer = 0;
 
   let player = makePlayer();
   let formation = null;
@@ -299,12 +460,33 @@ export function createGame({ seed = 1 } = {}) {
     state = "title";
     phase = "play";
     level = 1;
-    cfg = LEVELS[0];
+    world = 1;
+    stage = 1;
+    cfg = STAGE_DEFS[0];
     score = 0;
     lives = START_LIVES;
     runTime = 0;
+    stageTime = 0;
     animTime = 0;
     message = "";
+    stageCheckpoint = null;
+    titleMenuSel = "new";
+    evacueesSaved = 0;
+    w2BonusGiven = false;
+    w2Time = 0;
+    w2SpawnTimer = 0;
+    w2Events = [];
+    tutorialWardDone = false;
+    wardPromptTimer = 0;
+    tenders = [];
+    raiders = [];
+    siphons = [];
+    w2Lanes = [];
+    shotQueue = [];
+    assayer = null;
+    breaker = null;
+    w2ExitPending = false;
+    w2ExitTimer = 0;
 
     player = makePlayer();
     formation = null;
@@ -337,6 +519,34 @@ export function createGame({ seed = 1 } = {}) {
     noticeTimer = 0;
   }
 
+  function validateCheckpoint(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.v !== 1) return null;
+    const levelN = Number(raw.level);
+    if (!Number.isInteger(levelN) || levelN < 1 || levelN > LEVEL_COUNT) return null;
+    const def = STAGE_DEFS[levelN - 1];
+    if (Number(raw.world) !== def.world || Number(raw.stage) !== def.stage) return null;
+    const seedN = Number(raw.seed);
+    if (!Number.isFinite(seedN)) return null;
+    const scoreN = Number(raw.score);
+    if (!Number.isFinite(scoreN) || scoreN < 0 || scoreN > 99999999) return null;
+    const livesN = Number(raw.lives);
+    if (!Number.isInteger(livesN) || livesN < 1 || livesN > MAX_LIVES) return null;
+    let evacN = Number(raw.evacueesSaved == null ? 0 : raw.evacueesSaved);
+    if (!Number.isFinite(evacN) || evacN < 0) evacN = 0;
+    evacN = Math.min(280, Math.floor(evacN));
+    return {
+      v: 1,
+      seed: seedN,
+      level: levelN,
+      world: def.world,
+      stage: def.stage,
+      score: Math.floor(scoreN),
+      lives: livesN,
+      evacueesSaved: evacN,
+    };
+  }
+
   function nextSupplyType() {
     if (supplyBag.length === 0) {
       supplyBag = POWER_ORDER.slice();
@@ -352,9 +562,13 @@ export function createGame({ seed = 1 } = {}) {
 
   function startLevel(n) {
     level = n;
-    cfg = LEVELS[level - 1];
+    cfg = STAGE_DEFS[level - 1];
+    world = cfg.world;
+    stage = cfg.stage;
+    stageTime = 0;
     phase = "play";
     phaseTimer = 0;
+    rng = createRng((mix32(currentSeed ^ Math.imul(world, 0x9e3779b9) ^ stage) || 1) >>> 0);
 
     bullets = [];
     enemyShots = [];
@@ -364,6 +578,21 @@ export function createGame({ seed = 1 } = {}) {
     divers = [];
     swarm = [];
     asteroids = [];
+    tenders = [];
+    raiders = [];
+    siphons = [];
+    w2Lanes = [];
+    shotQueue = [];
+    w2Events = [];
+    assayer = null;
+    breaker = null;
+    w2ExitPending = false;
+    w2ExitTimer = 0;
+    w2Time = 0;
+    w2SpawnTimer = 0;
+    tutorialWardDone = false;
+    wardPromptTimer = 0;
+    w2BonusGiven = false;
     boss = null;
     laser = null;
     formation = null;
@@ -377,6 +606,9 @@ export function createGame({ seed = 1 } = {}) {
     player.y = 194;
     player.invuln = 1.0;
     player.fireCooldown = 0;
+    player.wardTimer = 0;
+    player.wardCooldown = 0;
+    player.wardBuffer = 0;
 
     supplyTimer = Math.min(7, cfg.supplyInterval * 0.65);
 
@@ -412,7 +644,7 @@ export function createGame({ seed = 1 } = {}) {
         diversToSpawn = cfg.divers;
         diverSpawnTimer = cfg.diverDelay;
       }
-    } else {
+    } else if (cfg.mode === "boss") {
       boss = {
         x: W / 2,
         y: 64,
@@ -431,27 +663,76 @@ export function createGame({ seed = 1 } = {}) {
         timer: cfg.laserInterval * 0.7,
         hit: false,
       };
+    } else {
+      setupWorld2();
     }
 
     setBanner(
       cfg.name,
-      `SECTOR ${level}/${LEVEL_COUNT} - ${cfg.tagline}`,
+      `W${world}-${stage} - ${cfg.tagline}`,
       INTRO_BANNER_TIME,
       cfg.accent,
     );
+
+    stageCheckpoint = {
+      v: 1,
+      seed: currentSeed,
+      level,
+      world,
+      stage,
+      score,
+      lives,
+      evacueesSaved,
+    };
+  }
+
+  function applyCheckpoint(cp) {
+    currentSeed = cp.seed;
+    score = cp.score;
+    lives = cp.lives;
+    evacueesSaved = cp.evacueesSaved || 0;
+    state = "playing";
+    restoredCheckpoint = null;
+    titleMenuSel = "new";
+    startLevel(cp.level);
   }
 
   function reset(seedValue = 1, options = {}) {
+    const opts = options || {};
     currentSeed = seedValue;
     resetAll(seedValue);
-    if (options && options.skipTitle === true) {
-      state = "playing";
-      startLevel(1);
+    const cp = validateCheckpoint(opts.checkpoint);
+    restoredCheckpoint = cp;
+    if (cp) {
+      level = cp.level;
+      world = cp.world;
+      stage = cp.stage;
+      cfg = STAGE_DEFS[cp.level - 1];
+      titleMenuSel = "continue";
+    } else {
+      titleMenuSel = "new";
+    }
+    if (opts.skipTitle === true) {
+      if (cp) {
+        applyCheckpoint(cp);
+      } else {
+        state = "playing";
+        startLevel(1);
+      }
     }
   }
 
   function startRun() {
-    resetAll(currentSeed);
+    if (restoredCheckpoint && titleMenuSel === "continue") {
+      const cp = restoredCheckpoint;
+      resetAll(cp.seed);
+      applyCheckpoint(cp);
+      return;
+    }
+    const runSeed = currentSeed;
+    restoredCheckpoint = null;
+    resetAll(runSeed);
+    titleMenuSel = "new";
     state = "playing";
     startLevel(1);
   }
@@ -483,7 +764,9 @@ export function createGame({ seed = 1 } = {}) {
     } else if (p.type === "x2") {
       player.x2Timer = Math.max(player.x2Timer, X2_TIME);
     } else if (p.type === "repair") {
-      if (lives < MAX_LIVES) {
+      if (cfg.world === 2 && healDamagedTender()) {
+        extra = " TENDER +1";
+      } else if (lives < MAX_LIVES) {
         lives += 1;
         extra = " +1 HULL";
       } else {
@@ -512,7 +795,7 @@ export function createGame({ seed = 1 } = {}) {
     addFloater(player.x, player.y - 16, "HULL -1", "#ff9f9f");
     if (lives <= 0) {
       lives = 0;
-      triggerOver("OUTPOST LOST");
+      triggerOver(cfg.world === 2 ? "INTERCEPTOR LOST" : "OUTPOST LOST");
     }
     return true;
   }
@@ -529,26 +812,65 @@ export function createGame({ seed = 1 } = {}) {
   function clearLevel() {
     if (state !== "playing" || phase !== "play") return;
     phase = "clear";
-    phaseTimer = CLEAR_TIME;
-    const gained = award(cfg.clearBonus);
-    setBanner(`${cfg.name} CLEAR`, `SECTOR BONUS +${gained}`, CLEAR_TIME, cfg.accent2);
+    phaseTimer = cfg.mode === "boss-escort" ? 2.6 : CLEAR_TIME;
+    let gained = 0;
+    if (cfg.world === 2 && !w2BonusGiven) {
+      w2BonusGiven = true;
+      let hullSum = 0;
+      for (let i = 0; i < tenders.length; i += 1) {
+        if (tenders[i].hull > 0) hullSum += tenders[i].hull;
+      }
+      const evac = hullSum * 10;
+      evacueesSaved += evac;
+      const maxEvac = cfg.id === "2-2" ? 120 : 80;
+      gained = award(cfg.clearBonus + hullSum * 40);
+      setBanner(
+        `${cfg.name} CLEAR`,
+        `EVACUEES ${evac}/${maxEvac}  BONUS +${gained}`,
+        phaseTimer,
+        cfg.accent2,
+      );
+    } else {
+      gained = award(cfg.clearBonus);
+      setBanner(
+        `${cfg.name} CLEAR`,
+        `SECTOR BONUS +${gained}`,
+        phaseTimer,
+        cfg.accent2,
+      );
+    }
     enemyShots = [];
     pickups = [];
+    w2Lanes = [];
+    shotQueue = [];
     if (laser) laser.state = "idle";
+    if (cfg.world === 2) {
+      raiders = [];
+      siphons = [];
+      if (breaker) breaker.clamp = null;
+    }
   }
 
   function winGame() {
     state = "won";
     phase = "done";
     score += 500;
-    message = "HELIOS ENDURES - The Cinder Swarm is broken and the miners are safe.";
+    stageCheckpoint = null;
+    message = `KESTREL CORRIDOR OPEN - ${evacueesSaved} evacuees saved. The Cinder Breaker is scrap and the crews move on to Halcyon Yard.`;
     bannerTimer = 0;
     noticeTimer = 0;
   }
 
   function advanceLevel() {
     if (level < LEVEL_COUNT) {
-      startLevel(level + 1);
+      if (level === 3) {
+        phase = "worldclear";
+        phaseTimer = 4.0;
+        enemyShots = [];
+        pickups = [];
+      } else {
+        startLevel(level + 1);
+      }
     } else {
       winGame();
     }
@@ -882,6 +1204,883 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // World 2 — Kestrel Corridor (escort, Ward, Siphon, Assayer, Cinder Breaker)
+  // ---------------------------------------------------------------------------
+
+  function setupWorld2() {
+    let xs;
+    let drift;
+    if (cfg.id === "2-2") {
+      xs = [62, 160, 258];
+      drift = [10, 14, 10];
+    } else if (cfg.id === "2-3") {
+      xs = [62, 258];
+      drift = [0, 0];
+    } else {
+      xs = [70, 250];
+      drift = [18, 18];
+    }
+    tenders = xs.map((x, i) => ({
+      id: i + 1,
+      baseX: x,
+      x,
+      centerX: cfg.id === "2-1" ? (i === 0 ? 105 : 215) : x,
+      y: 182,
+      hull: 4,
+      maxHull: 4,
+      driftAmp: drift[i],
+      driftPhase: i * 1.7 + 0.4,
+      age: 0,
+      hitFlash: 0,
+      alive: true,
+    }));
+
+    if (cfg.id === "2-1") {
+      w2Events = [
+        { t: 5.2, type: "wardTutorial", done: false },
+        { t: 20, type: "siphon", tenderIndex: 0, done: false },
+        { t: 26, type: "siphon", tenderIndex: 1, done: false },
+        { t: 40, type: "raiderBurst", done: false },
+        { t: 44, type: "siphon", tenderIndex: 0, done: false },
+        { t: 47, type: "siphon", tenderIndex: 1, done: false },
+      ];
+      w2SpawnTimer = 1.8;
+    } else if (cfg.id === "2-2") {
+      w2Events = [
+        { t: 8, type: "raiderBurst", done: false },
+        { t: 11, type: "siphon", tenderIndex: 0, done: false },
+        { t: 15, type: "raiderBurst", done: false },
+        { t: 18, type: "siphon", tenderIndex: 2, done: false },
+        { t: 23, type: "crossfire", done: false },
+        { t: 25, type: "siphon", tenderIndex: 1, done: false },
+        { t: 32, type: "assayer", done: false },
+      ];
+      w2SpawnTimer = 1.6;
+    } else {
+      w2Events = [{ t: 1.6, type: "breaker", done: false }];
+      w2SpawnTimer = 99;
+    }
+  }
+
+  function findTenderById(id) {
+    for (let i = 0; i < tenders.length; i += 1) {
+      if (tenders[i].id === id && tenders[i].hull > 0) return tenders[i];
+    }
+    return null;
+  }
+
+  function healDamagedTender() {
+    let best = null;
+    for (let i = 0; i < tenders.length; i += 1) {
+      const t = tenders[i];
+      if (t.hull > 0 && t.hull < t.maxHull && (!best || t.hull < best.hull)) {
+        best = t;
+      }
+    }
+    if (!best) return false;
+    best.hull += 1;
+    addFlash(best.x, best.y, "#7dffcf", 8);
+    addFloater(best.x, best.y - 18, "+1 HULL", "#7dffcf");
+    return true;
+  }
+
+  function damageTender(t, amount, source) {
+    if (!t || t.hull <= 0) return;
+    t.hull = Math.max(0, t.hull - amount);
+    t.hitFlash = 0.32;
+    addFlash(t.x, t.y, "#ff6b4a", 8);
+    addFloater(t.x, t.y - 18, "TENDER -1", "#ff9f9f");
+    if (source === "siphon" || source === "beam" || source === "clamp") {
+      setNotice("EVAC HULL BREACHED", "#ff9f9f");
+    }
+    if (t.hull <= 0) {
+      t.alive = false;
+      addFlash(t.x, t.y, "#ffd166", 12);
+    }
+    let anyAlive = false;
+    for (let i = 0; i < tenders.length; i += 1) {
+      if (tenders[i].hull > 0) {
+        anyAlive = true;
+        break;
+      }
+    }
+    if (!anyAlive) triggerOver("CONVOY LOST");
+  }
+
+  function spawnRaider(kind, x, opts = {}) {
+    const hp = kind === "cruiser" ? 2 : 1;
+    const px = x == null ? rng.int(28, W - 28) : x;
+    raiders.push({
+      kind,
+      x: px,
+      baseX: px,
+      y: opts.y == null ? TOP_HUD - 6 : opts.y,
+      vx: opts.vx == null ? rng.next() * 28 - 14 : opts.vx,
+      vy: opts.vy == null ? (kind === "cruiser" ? 44 : 56) + rng.next() * 10 : opts.vy,
+      amp: opts.amp == null ? 10 + rng.next() * 14 : opts.amp,
+      phase: rng.next() * Math.PI * 2,
+      age: 0,
+      hp,
+      maxHp: hp,
+    });
+  }
+
+  function spawnSiphon(tenderIndex) {
+    let target = tenders[tenderIndex];
+    if (!target || target.hull <= 0) {
+      for (let i = 0; i < tenders.length; i += 1) {
+        if (tenders[i].hull > 0) {
+          target = tenders[i];
+          break;
+        }
+      }
+    }
+    if (!target) return;
+    const px = clamp(target.x + (rng.next() * 28 - 14), 24, W - 24);
+    siphons.push({
+      x: px,
+      baseX: px,
+      y: TOP_HUD - 4,
+      targetId: target.id,
+      state: "descend",
+      age: 0,
+      phase: rng.next() * Math.PI * 2,
+      hp: 2,
+      maxHp: 2,
+      drainTimer: 1.2,
+      swayAmp: 14,
+      speed: cfg.siphonSpeed || 58,
+    });
+  }
+
+  function spawnW2Lane(x, timer, vy, kind) {
+    w2Lanes.push({
+      x: clamp(x, 10, W - 10),
+      timer,
+      total: timer,
+      vy,
+      kind,
+    });
+  }
+
+  function queueAimedShot(delay, x, y, spread, spd, kind) {
+    shotQueue.push({ t: delay, x, y, aim: true, spread, spd, kind });
+  }
+
+  function updateTenders(step) {
+    for (let i = 0; i < tenders.length; i += 1) {
+      const t = tenders[i];
+      if (t.hull <= 0) continue;
+      t.age += step;
+      if (t.hitFlash > 0) t.hitFlash = Math.max(0, t.hitFlash - step);
+      let base = t.baseX;
+      if (cfg.id === "2-1" && w2Time > 42) {
+        const k = clamp((w2Time - 42) / 12, 0, 1);
+        base = t.baseX + (t.centerX - t.baseX) * k;
+      }
+      const lo = cfg.id === "2-2" ? 52 : 24;
+      t.x = clamp(
+        base + Math.sin(t.age * 0.55 + t.driftPhase) * t.driftAmp,
+        lo,
+        W - lo,
+      );
+    }
+  }
+
+  function updateW2Raiders(step) {
+    for (let i = raiders.length - 1; i >= 0; i -= 1) {
+      const r = raiders[i];
+      r.age += step;
+      r.baseX = clamp(r.baseX + r.vx * step, 18, W - 18);
+      r.y += r.vy * step;
+      r.x = clamp(r.baseX + Math.sin(r.age * 2.1 + r.phase) * r.amp, 14, W - 14);
+      if (r.y > H + 12) {
+        raiders.splice(i, 1);
+        continue;
+      }
+    }
+  }
+
+  function updateSiphons(step) {
+    for (let i = siphons.length - 1; i >= 0; i -= 1) {
+      const s = siphons[i];
+      s.age += step;
+      let target = findTenderById(s.targetId);
+      if (!target) {
+        for (let j = 0; j < tenders.length; j += 1) {
+          if (tenders[j].hull > 0) {
+            target = tenders[j];
+            break;
+          }
+        }
+        if (!target) return;
+        s.targetId = target.id;
+        if (s.state === "latched") {
+          s.state = "descend";
+          s.baseX = s.x;
+        }
+      }
+      if (s.state === "descend") {
+        s.y += s.speed * step;
+        s.x = clamp(
+          s.baseX + Math.sin(s.age * 2.4 + s.phase) * s.swayAmp,
+          14,
+          W - 14,
+        );
+        if (s.y >= target.y - 10) {
+          s.state = "latched";
+          s.y = target.y - 10;
+          s.x = target.x;
+          s.drainTimer = 1.0;
+          addFlash(s.x, s.y, "#ff6b4a", 5);
+          setNotice("SIPHON LATCHED - SHOOT IT", "#ff8fa3");
+        }
+      } else {
+        s.x = target.x;
+        s.y = target.y - 10;
+        s.drainTimer -= step;
+        if (s.drainTimer <= 0) {
+          s.drainTimer = 2.2;
+          damageTender(target, 1, "siphon");
+          if (state !== "playing") return;
+          if (target.hull <= 0) {
+            s.state = "descend";
+            s.baseX = s.x;
+            s.targetId = -1;
+          }
+        }
+      }
+    }
+  }
+
+  function updateW2Lanes(step) {
+    for (let i = w2Lanes.length - 1; i >= 0; i -= 1) {
+      const lane = w2Lanes[i];
+      lane.timer -= step;
+      if (lane.timer <= 0) {
+        enemyShots.push({
+          x: lane.x,
+          y: TOP_HUD + 2,
+          vx: 0,
+          vy: lane.vy,
+          kind: lane.kind,
+        });
+        w2Lanes.splice(i, 1);
+      }
+    }
+  }
+
+  function updateShotQueue(step) {
+    for (let i = shotQueue.length - 1; i >= 0; i -= 1) {
+      const q = shotQueue[i];
+      q.t -= step;
+      if (q.t > 0) continue;
+      shotQueue.splice(i, 1);
+      let angleBase = 0;
+      if (q.aim) {
+        const dx = player.x - q.x;
+        const dy = player.y - q.y;
+        angleBase = Math.atan2(dy, dx);
+      }
+      const ang = angleBase + (q.spread || 0);
+      enemyShots.push({
+        x: q.x,
+        y: q.y,
+        vx: Math.cos(ang) * q.spd,
+        vy: Math.sin(ang) * q.spd,
+        kind: q.kind || "boss",
+      });
+    }
+  }
+
+  function spawnAssayer() {
+    assayer = {
+      x: 160,
+      y: -20,
+      targetY: 64,
+      dir: 1,
+      hp: 20,
+      maxHp: 20,
+      flash: 0,
+      state: "enter",
+      timer: 1.2,
+      scanTimer: 1.0,
+      beamState: "idle",
+      beamTargetId: null,
+      beamTimer: 0,
+      beamDrainTimer: 0,
+      sweepTimer: 1.8,
+      staggerCount: 0,
+      scoopHits: 0,
+      combatTime: 0,
+      age: 0,
+    };
+    setBanner("CINDER ASSAYER", "BREAK THE SCOOP ARM", 1.5, "#ffb347");
+  }
+
+  function startAssayerWithdraw() {
+    if (!assayer || assayer.state === "leave") return;
+    assayer.state = "leave";
+    assayer.timer = 1.5;
+    assayer.beamState = "idle";
+    award(300);
+    addFloater(assayer.x, assayer.y - 20, "+300", "#ffd166");
+    spawnPickup(assayer.x, assayer.y, nextSupplyType());
+    enemyShots = [];
+    shotQueue = [];
+    w2Lanes = [];
+    setBanner("ASSAYER WITHDRAWS", "CINDER SCOUT BREAKS OFF", 1.5, "#ffd166");
+  }
+
+  function updateAssayer(step) {
+    const a = assayer;
+    if (!a) return;
+    a.age += step;
+    if (a.flash > 0) a.flash = Math.max(0, a.flash - step);
+
+    if (a.state === "enter") {
+      a.timer -= step;
+      const k = clamp(1 - a.timer / 1.2, 0, 1);
+      a.y = -20 + (a.targetY + 20) * k;
+      a.x = 160 + Math.sin(a.age * 1.5) * 18;
+      if (a.timer <= 0) {
+        a.state = "combat";
+        a.y = a.targetY;
+        a.scanTimer = 0.8;
+        a.sweepTimer = 1.5;
+      }
+      return;
+    }
+    if (a.state === "stagger") {
+      a.timer -= step;
+      a.y = a.targetY;
+      if (a.timer <= 0) {
+        a.state = "combat";
+        a.scanTimer = 1.2;
+        a.sweepTimer = 1.6;
+      }
+      return;
+    }
+    if (a.state === "leave") {
+      a.timer -= step;
+      a.y -= 70 * step;
+      a.x = clamp(a.x + Math.sin(a.age * 3) * 20 * step, 54, W - 54);
+      if (a.timer <= 0) {
+        assayer = null;
+        if (!w2ExitPending) {
+          w2ExitPending = true;
+          w2ExitTimer = 2.0;
+          setBanner("TENDERS CLEARED", "GATE OPEN - EVACUEES MOVING", 2.0, "#ffd166");
+        }
+      }
+      return;
+    }
+
+    a.combatTime += step;
+    a.x += a.dir * (34 + (1 - a.hp / a.maxHp) * 18) * step;
+    if (a.x < 66) {
+      a.x = 66;
+      a.dir = 1;
+    } else if (a.x > W - 66) {
+      a.x = W - 66;
+      a.dir = -1;
+    }
+    a.y = a.targetY + Math.sin(a.age * 2.0) * 4;
+
+    a.sweepTimer -= step;
+    if (a.sweepTimer <= 0 && a.beamState !== "beam") {
+      a.sweepTimer = 3.4;
+      const sx = a.x;
+      const sy = a.y + 14;
+      queueAimedShot(0, sx, sy, 0, 98, "boss");
+      queueAimedShot(0.16, sx, sy, 0.12, 98, "boss");
+      queueAimedShot(0.32, sx, sy, -0.12, 98, "boss");
+      addFlash(sx, sy, "#ffb347", 3);
+    }
+
+    if (a.beamState === "idle") {
+      a.scanTimer -= step;
+      if (a.scanTimer <= 0) {
+        let target = null;
+        for (let i = 0; i < tenders.length; i += 1) {
+          const t = tenders[i];
+          if (t.hull <= 0) continue;
+          if (!target || t.hull < target.hull) target = t;
+        }
+        if (target) {
+          a.beamState = "scan";
+          a.beamTimer = 1.5;
+          a.beamTargetId = target.id;
+          setNotice("HARVEST BEAM LOCK", "#ffd166");
+        } else {
+          a.scanTimer = 1.4;
+        }
+      }
+    } else if (a.beamState === "scan") {
+      const target = findTenderById(a.beamTargetId);
+      if (!target) {
+        a.beamState = "idle";
+        a.scanTimer = 1.4;
+      } else {
+        a.beamTimer -= step;
+        if (a.beamTimer <= 0) {
+          a.beamState = "beam";
+          a.beamTimer = 2.2;
+          a.beamDrainTimer = 0.35;
+        }
+      }
+    } else if (a.beamState === "beam") {
+      const target = findTenderById(a.beamTargetId);
+      if (!target) {
+        a.beamState = "idle";
+        a.scanTimer = 1.8;
+      } else {
+        a.beamTimer -= step;
+        a.beamDrainTimer -= step;
+        if (a.beamDrainTimer <= 0) {
+          a.beamDrainTimer = 1.5;
+          damageTender(target, 1, "beam");
+          if (state !== "playing") return;
+          if (target.hull <= 0) {
+            a.beamState = "idle";
+            a.scanTimer = 1.8;
+          }
+        }
+        if (a.beamState === "beam" && a.beamTimer <= 0) {
+          a.beamState = "idle";
+          a.scanTimer = 2.0;
+        }
+      }
+    }
+
+    if (a.state === "combat" && (a.staggerCount >= 2 || a.combatTime >= 20 || a.hp <= 0)) {
+      startAssayerWithdraw();
+    }
+  }
+
+  function damageAssayerBody(x, y) {
+    if (!assayer || assayer.state === "enter" || assayer.state === "leave") return;
+    assayer.hp = Math.max(0, assayer.hp - 1);
+    assayer.flash = 0.12;
+    addFlash(x, y, "#ffd166", 4);
+    if (assayer.hp <= 0) startAssayerWithdraw();
+  }
+
+  function damageAssayerScoop(x, y) {
+    if (!assayer || assayer.state !== "combat") return;
+    assayer.hp = Math.max(0, assayer.hp - 1);
+    assayer.scoopHits += 1;
+    assayer.flash = 0.12;
+    addFlash(x, y, "#8fe8ff", 4);
+    if (assayer.hp <= 0) {
+      startAssayerWithdraw();
+      return;
+    }
+    if (assayer.scoopHits >= 5) {
+      assayer.scoopHits = 0;
+      assayer.staggerCount += 1;
+      award(150);
+      addFloater(assayer.x, assayer.y - 18, "STAGGER", "#8fe8ff");
+      addFlash(assayer.x, assayer.y, "#8fe8ff", 10);
+      if (assayer.staggerCount >= 2) {
+        startAssayerWithdraw();
+      } else {
+        assayer.state = "stagger";
+        assayer.timer = 2.2;
+        assayer.beamState = "idle";
+        assayer.scanTimer = 1.4;
+        setNotice("ASSAYER STAGGERED", "#8fe8ff");
+      }
+    }
+  }
+
+  function spawnBreaker() {
+    breaker = {
+      x: 160,
+      y: TOP_HUD - 34,
+      targetY: 66,
+      hp: 42,
+      maxHp: 42,
+      flash: 0,
+      phase: 1,
+      phasePause: 0.9,
+      age: 0,
+      dir: 1,
+      burstTimer: 1.8,
+      clampTimer: 1.8,
+      clamp: null,
+      ventTimer: 0,
+      fanTimer: 2.2,
+      spiralTimer: 1.0,
+      spiralStep: 0,
+      addTimer: 0.2,
+      entering: true,
+      enterTimer: 1.0,
+    };
+    setBanner("CINDER BREAKER", "BREAK CLAMPS - HIT EXPOSED VENTS", 1.6, "#ffb347");
+  }
+
+  function startClamp() {
+    if (!breaker) return;
+    const alive = [];
+    for (let i = 0; i < tenders.length; i += 1) {
+      if (tenders[i].hull > 0) alive.push(tenders[i]);
+    }
+    if (alive.length === 0) return;
+    const t = alive[rng.int(0, alive.length - 1)];
+    const dropDur = breaker.phase === 1 ? 1.2 : 1.5;
+    breaker.clamp = {
+      x: t.x,
+      y: TOP_HUD + 4,
+      startY: TOP_HUD + 4,
+      targetY: t.y - 8,
+      targetId: t.id,
+      state: "warn",
+      timer: 1.0,
+      dropDur,
+      hp: 4,
+      maxHp: 4,
+      age: 0,
+    };
+    setNotice("CLAMP INBOUND - SHOOT IT", "#ffd166");
+  }
+
+  function updateClamp(step) {
+    if (!breaker || !breaker.clamp) return;
+    const c = breaker.clamp;
+    c.age += step;
+    const target = findTenderById(c.targetId);
+    if (target) c.x = target.x;
+    if (c.state === "warn") {
+      c.timer -= step;
+      if (c.timer <= 0) {
+        c.state = "drop";
+        c.timer = c.dropDur;
+        c.startY = c.y;
+      }
+      return;
+    }
+    const prog = clamp(1 - c.timer / c.dropDur, 0, 1);
+    c.y = c.startY + (c.targetY - c.startY) * prog;
+    c.timer -= step;
+    if (c.timer <= 0) {
+      c.y = c.targetY;
+      if (target) {
+        damageTender(target, 1, "clamp");
+        if (state !== "playing") return;
+      }
+      addFlash(c.x, c.y, "#ff6b4a", 9);
+      breaker.clamp = null;
+      breaker.clampTimer = breaker.phase === 1 ? 3.3 : 4.0;
+    }
+  }
+
+  function damageClamp(x, y) {
+    if (!breaker || !breaker.clamp) return;
+    const c = breaker.clamp;
+    c.hp -= 1;
+    addFlash(x, y, c.hp > 0 ? "#ffd166" : "#8fe8ff", 4);
+    if (c.hp > 0) return;
+    breaker.clamp = null;
+    breaker.ventTimer = 2.5;
+    breaker.clampTimer = breaker.phase === 1 ? 3.0 : 3.6;
+    award(100);
+    addFloater(c.x, c.y - 8, "+100", "#8fe8ff");
+    addFlash(c.x, c.y, "#8fe8ff", 10);
+    setNotice("COOLING VENT OPEN", "#8fe8ff");
+  }
+
+  function startFan() {
+    if (!breaker) return;
+    const lanes = [40, 96, 160, 224, 280];
+    let nearest = 0;
+    let best = 999;
+    for (let i = 0; i < lanes.length; i += 1) {
+      const d = Math.abs(player.x - lanes[i]);
+      if (d < best) {
+        best = d;
+        nearest = i;
+      }
+    }
+    const gapStart = rng.next() < 0.5 ? nearest : (nearest + 4) % 5;
+    const safeB = (gapStart + 1) % 5;
+    for (let i = 0; i < lanes.length; i += 1) {
+      if (i === gapStart || i === safeB) continue;
+      spawnW2Lane(lanes[i], 1.25, 84, "fan");
+    }
+  }
+
+  function fireSpiral() {
+    const b = breaker;
+    if (!b) return;
+    const angles = [-58, -35, -12, 11, 34, 57];
+    const gapA = b.spiralStep % 6;
+    const gapB = (gapA + 3) % 6;
+    for (let i = 0; i < 6; i += 1) {
+      if (i === gapA || i === gapB) continue;
+      const ang = (angles[i] * Math.PI) / 180;
+      enemyShots.push({
+        x: b.x,
+        y: b.y + 16,
+        vx: Math.sin(ang) * 60,
+        vy: Math.cos(ang) * 60,
+        kind: "spiral",
+      });
+    }
+    b.spiralStep = (b.spiralStep + 1) % 6;
+    addFlash(b.x, b.y + 16, "#ff9f6b", 3);
+  }
+
+  function damageBreaker(amount, x, y) {
+    if (!breaker || breaker.entering) return;
+    breaker.hp = Math.max(0, breaker.hp - amount);
+    breaker.flash = 0.12;
+    addFlash(x, y, breaker.phase === 3 ? "#fff3b0" : "#ffd166", 4);
+    if (breaker.hp <= 0) defeatBreaker();
+  }
+
+  function defeatBreaker() {
+    if (!breaker) return;
+    const b = breaker;
+    award(600);
+    addFloater(b.x, b.y - 24, "+600", "#ffd166");
+    for (let i = 0; i < 10; i += 1) {
+      const a = (i / 10) * Math.PI * 2;
+      addFlash(
+        b.x + Math.cos(a) * 30,
+        b.y + Math.sin(a) * 18,
+        i % 2 === 0 ? "#ffd166" : "#ff6b4a",
+        6,
+      );
+    }
+    breaker = null;
+    enemyShots = [];
+    shotQueue = [];
+    w2Lanes = [];
+    raiders = [];
+    siphons = [];
+    clearLevel();
+  }
+
+  function updateBreaker(step) {
+    const b = breaker;
+    if (!b) return;
+    b.age += step;
+    if (b.flash > 0) b.flash = Math.max(0, b.flash - step);
+
+    if (b.entering) {
+      b.enterTimer -= step;
+      const k = clamp(1 - b.enterTimer / 1.0, 0, 1);
+      b.y = TOP_HUD - 34 + (b.targetY - (TOP_HUD - 34)) * k;
+      if (b.enterTimer <= 0) {
+        b.entering = false;
+        b.y = b.targetY;
+      }
+      return;
+    }
+
+    const frac = b.hp / b.maxHp;
+    const np = frac > 2 / 3 ? 1 : frac > 1 / 3 ? 2 : 3;
+    if (np !== b.phase) {
+      b.phase = np;
+      b.phasePause = 0.8;
+      b.burstTimer = 1.3;
+      if (np === 2) {
+        b.clamp = null;
+        b.fanTimer = 0.5;
+        b.addTimer = 0.15;
+        setBanner("BREAKER PHASE 2", "FAN ARRAY - WATCH THE LANES", 1.2, "#8fe8ff");
+      } else if (np === 3) {
+        b.clamp = null;
+        b.spiralTimer = 0.8;
+        setBanner("BREAKER OVERHEAT", "VENTS EXPOSED - KEEP FIRING", 1.2, "#fff3b0");
+      } else {
+        setBanner("BREAKER PHASE 1", "CLAMP ARRAY", 1.2, "#ffb347");
+      }
+    }
+
+    if (b.ventTimer > 0) b.ventTimer = Math.max(0, b.ventTimer - step);
+
+    if (b.phase === 1) {
+      b.x += 30 * b.dir * step;
+      if (b.x < 94) {
+        b.x = 94;
+        b.dir = 1;
+      } else if (b.x > W - 94) {
+        b.x = W - 94;
+        b.dir = -1;
+      }
+      b.y = b.targetY + Math.sin(b.age * 1.7) * 3;
+    } else if (b.phase === 2) {
+      b.x += 40 * b.dir * step;
+      if (b.x < 80) {
+        b.x = 80;
+        b.dir = 1;
+      } else if (b.x > W - 80) {
+        b.x = W - 80;
+        b.dir = -1;
+      }
+      b.y = b.targetY + Math.sin(b.age * 2.2) * 3;
+    } else {
+      b.x += (160 - b.x) * Math.min(1, 3 * step);
+      b.y = b.targetY + Math.sin(b.age * 2.5) * 2;
+    }
+
+    if (b.phasePause > 0) {
+      b.phasePause = Math.max(0, b.phasePause - step);
+      return;
+    }
+
+    if (b.phase !== 3) {
+      b.burstTimer -= step;
+      if (b.burstTimer <= 0) {
+        b.burstTimer = b.phase === 1 ? 2.5 : 2.3;
+        const side = Math.floor(b.age * 2) % 2 === 0 ? -1 : 1;
+        const tx = b.x + side * 26;
+        const ty = b.y + 14;
+        const spd = b.phase === 1 ? 96 : 102;
+        queueAimedShot(0, tx, ty, 0, spd, "boss");
+        if (b.phase === 2) {
+          queueAimedShot(0, tx, ty, 0.15, spd, "boss");
+          queueAimedShot(0, tx, ty, -0.15, spd, "boss");
+        }
+        addFlash(tx, ty, "#ffb347", 3);
+      }
+    }
+
+    if (b.phase !== 3) {
+      if (!b.clamp) {
+        b.clampTimer -= step;
+        if (b.clampTimer <= 0) startClamp();
+      } else {
+        updateClamp(step);
+        if (state !== "playing") return;
+      }
+    } else if (b.clamp) {
+      b.clamp = null;
+    }
+
+    if (b.phase === 2) {
+      b.fanTimer -= step;
+      if (b.fanTimer <= 0) {
+        b.fanTimer = 3.2;
+        startFan();
+      }
+      b.addTimer -= step;
+      if (b.addTimer <= 0) {
+        b.addTimer = 8.0;
+        if (raiders.length < 3) {
+          spawnRaider("drone");
+          if (raiders.length < 2) spawnRaider("drone");
+        }
+      }
+    }
+
+    if (b.phase === 3) {
+      b.spiralTimer -= step;
+      if (b.spiralTimer <= 0) {
+        b.spiralTimer = 1.0;
+        fireSpiral();
+      }
+    }
+  }
+
+  function handleW2Event(e) {
+    if (e.type === "wardTutorial") {
+      tutorialWardDone = true;
+      spawnRaider("drone", 160, { y: 46, vy: 24, amp: 0, vx: 0 });
+      queueAimedShot(0.8, 160, 48, 0, 60, "drone");
+      wardPromptTimer = 4.2;
+      setNotice("TAP B WARD - DEFLECTS SHOTS", "#8fe8ff");
+    } else if (e.type === "siphon") {
+      spawnSiphon(e.tenderIndex || 0);
+    } else if (e.type === "raiderBurst") {
+      spawnRaider(rng.next() < 0.4 ? "cruiser" : "drone");
+      spawnRaider("drone");
+    } else if (e.type === "crossfire") {
+      const xs = [62, 100, 138, 176, 214, 252];
+      for (let i = 0; i < xs.length; i += 1) {
+        spawnW2Lane(xs[i], 1.0 + i * 0.26, 64, "crossfire");
+      }
+      setNotice("CROSSFIRE SWEEP - WEAVE THE GATE", "#ffd166");
+    } else if (e.type === "assayer") {
+      spawnAssayer();
+    } else if (e.type === "breaker") {
+      spawnBreaker();
+    }
+  }
+
+  function updateWorld2(step) {
+    w2Time += step;
+    stageTime += step;
+    if (wardPromptTimer > 0) wardPromptTimer = Math.max(0, wardPromptTimer - step);
+
+    for (let i = 0; i < w2Events.length; i += 1) {
+      const e = w2Events[i];
+      if (!e.done && w2Time >= e.t) {
+        e.done = true;
+        handleW2Event(e);
+        if (state !== "playing") return;
+      }
+    }
+
+    if (cfg.id === "2-1") {
+      if (w2Time < 40) {
+        w2SpawnTimer -= step;
+        if (w2SpawnTimer <= 0) {
+          w2SpawnTimer = w2Time < 18 ? 3.0 : 3.4;
+          spawnRaider(rng.next() < 0.3 ? "cruiser" : "drone");
+          if (w2Time > 10 && rng.next() < 0.35) spawnRaider("drone");
+        }
+      }
+    } else if (cfg.id === "2-2") {
+      if (w2Time < 31 && !w2ExitPending) {
+        w2SpawnTimer -= step;
+        if (w2SpawnTimer <= 0) {
+          w2SpawnTimer = 3.5;
+          spawnRaider(rng.next() < 0.35 ? "cruiser" : "drone");
+          if (w2Time > 9 && rng.next() < 0.3) spawnRaider("drone");
+        }
+      }
+    }
+
+    updateTenders(step);
+    updateW2Raiders(step);
+    if (state !== "playing") return;
+    updateSiphons(step);
+    if (state !== "playing") return;
+    updateW2Lanes(step);
+    updateShotQueue(step);
+
+    if (assayer) {
+      updateAssayer(step);
+      if (state !== "playing") return;
+    }
+    if (breaker) {
+      updateBreaker(step);
+      if (state !== "playing") return;
+    }
+
+    if (cfg.id === "2-1" && phase === "play" && w2Time >= 56 && siphons.length === 0) {
+      clearLevel();
+      return;
+    }
+    if (cfg.id === "2-2" && w2ExitPending) {
+      w2ExitTimer -= step;
+      if (w2ExitTimer <= 0) {
+        clearLevel();
+        return;
+      }
+    }
+  }
+
+  function unlockWard() {
+    player.wardTimer = 0.22;
+    player.wardCooldown = 1.4;
+    addFlash(player.x, player.y, "#8fe8ff", 4);
+  }
+
   function damageFormation(e, box) {
     e.hp -= 1;
     const style = cfg.styles[e.row % cfg.styles.length];
@@ -1044,6 +2243,103 @@ export function createGame({ seed = 1 } = {}) {
         }
       }
 
+      if (!hit && cfg.world === 2) {
+        for (let j = raiders.length - 1; j >= 0; j -= 1) {
+          const r = raiders[j];
+          const hw = r.kind === "cruiser" ? 12 : 9;
+          const hh = r.kind === "cruiser" ? 8 : 6;
+          if (Math.abs(b.x - r.x) <= hw && Math.abs(b.y - r.y) <= hh) {
+            r.hp -= 1;
+            const style = cfg.styles[r.kind === "cruiser" ? 1 : 0];
+            if (r.hp > 0) {
+              addFlash(b.x, b.y, "#ffd166", 4);
+            } else {
+              raiders.splice(j, 1);
+              const gained = award(r.kind === "cruiser" ? 45 : 20);
+              addFlash(r.x, r.y, style.main, 7);
+              addFloater(r.x, r.y - 8, `+${gained}`, cfg.accent2);
+              maybeDrop(r.x, r.y);
+            }
+            hit = true;
+            break;
+          }
+        }
+      }
+
+      if (!hit && cfg.world === 2) {
+        for (let j = siphons.length - 1; j >= 0; j -= 1) {
+          const s = siphons[j];
+          if (Math.abs(b.x - s.x) <= 10 && Math.abs(b.y - s.y) <= 11) {
+            s.hp -= 1;
+            if (s.hp > 0) {
+              addFlash(b.x, b.y, "#ffd166", 4);
+            } else {
+              siphons.splice(j, 1);
+              const gained = award(35);
+              addFlash(s.x, s.y, "#ff8fa3", 8);
+              addFloater(s.x, s.y - 8, `+${gained}`, cfg.accent2);
+              maybeDrop(s.x, s.y, 0.7);
+            }
+            hit = true;
+            break;
+          }
+        }
+      }
+
+      if (!hit && breaker && breaker.clamp) {
+        const c = breaker.clamp;
+        if (Math.abs(b.x - c.x) <= 11 && Math.abs(b.y - c.y) <= 9) {
+          damageClamp(b.x, b.y);
+          hit = true;
+        }
+      }
+
+      if (
+        !hit &&
+        assayer &&
+        assayer.state !== "enter" &&
+        assayer.state !== "leave"
+      ) {
+        if (
+          assayer.state === "combat" &&
+          Math.abs(b.x - (assayer.x - 12)) <= 9 &&
+          Math.abs(b.y - (assayer.y + 14)) <= 8
+        ) {
+          damageAssayerScoop(b.x, b.y);
+          hit = true;
+        } else if (
+          Math.abs(b.x - assayer.x) <= 28 &&
+          Math.abs(b.y - assayer.y) <= 14
+        ) {
+          damageAssayerBody(b.x, b.y);
+          hit = true;
+        }
+      }
+
+      if (!hit && breaker && !breaker.entering) {
+        const ventOpen = breaker.phase === 3 || breaker.ventTimer > 0;
+        if (ventOpen) {
+          for (let side = -1; side <= 1; side += 2) {
+            const vx = breaker.x + side * 18;
+            const vy = breaker.y + 10;
+            if (Math.abs(b.x - vx) <= 8 && Math.abs(b.y - vy) <= 8) {
+              damageBreaker(2, b.x, b.y);
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (
+          !hit &&
+          breaker &&
+          Math.abs(b.x - breaker.x) <= 44 &&
+          Math.abs(b.y - breaker.y) <= 20
+        ) {
+          damageBreaker(1, b.x, b.y);
+          hit = true;
+        }
+      }
+
       if (hit) {
         bullets.splice(i, 1);
         if (state !== "playing" || phase !== "play") return;
@@ -1059,6 +2355,16 @@ export function createGame({ seed = 1 } = {}) {
       if (s.y > H + 10 || s.y < TOP_HUD - 12 || s.x < -10 || s.x > W + 10) {
         enemyShots.splice(i, 1);
         continue;
+      }
+      if (player.wardTimer > 0 && s.deflect !== false) {
+        const dx = s.x - player.x;
+        const dy = s.y - player.y;
+        if (dx * dx + dy * dy <= 26 * 26) {
+          enemyShots.splice(i, 1);
+          award(10);
+          addFlash(s.x, s.y, "#8fe8ff", 5);
+          continue;
+        }
       }
       if (
         Math.abs(s.x - player.x) <= 6 &&
@@ -1129,6 +2435,16 @@ export function createGame({ seed = 1 } = {}) {
     const step = clamp(Number(dt) || 0, 0, 0.05);
     if (state === "title") {
       animTime += step;
+      if (restoredCheckpoint && input && typeof input.hit === "function") {
+        const toggle =
+          input.hit(BUTTON_BITS.UP) ||
+          input.hit(BUTTON_BITS.DOWN) ||
+          input.hit(BUTTON_BITS.LEFT) ||
+          input.hit(BUTTON_BITS.RIGHT);
+        if (toggle) {
+          titleMenuSel = titleMenuSel === "continue" ? "new" : "continue";
+        }
+      }
       return;
     }
     if (state === "won" || state === "over") {
@@ -1140,6 +2456,18 @@ export function createGame({ seed = 1 } = {}) {
     if (bannerTimer > 0) bannerTimer = Math.max(0, bannerTimer - step);
     if (noticeTimer > 0) noticeTimer = Math.max(0, noticeTimer - step);
     updateVisuals(step);
+
+    if (phase === "worldclear") {
+      phaseTimer -= step;
+      const skip =
+        input &&
+        typeof input.hit === "function" &&
+        (input.hit(BUTTON_BITS.A) || input.hit(BUTTON_BITS.B));
+      if (phaseTimer <= 0 || skip) {
+        startLevel(level + 1);
+      }
+      return;
+    }
 
     if (phase === "clear") {
       phaseTimer -= step;
@@ -1157,10 +2485,34 @@ export function createGame({ seed = 1 } = {}) {
     player.invuln = Math.max(0, player.invuln - step);
     player.fireCooldown = Math.max(0, player.fireCooldown - step);
 
+    if (cfg.world === 2) {
+      player.wardCooldown = Math.max(0, player.wardCooldown - step);
+      player.wardTimer = Math.max(0, player.wardTimer - step);
+      if (player.wardBuffer > 0) {
+        player.wardBuffer = Math.max(0, player.wardBuffer - step);
+        if (player.wardCooldown <= 0) {
+          unlockWard();
+          player.wardBuffer = 0;
+        }
+      }
+      const wardHit =
+        input &&
+        typeof input.hit === "function" &&
+        input.hit(BUTTON_BITS.B);
+      if (wardHit) {
+        if (player.wardCooldown <= 0) {
+          unlockWard();
+        } else if (player.wardCooldown <= 0.1) {
+          player.wardBuffer = 0.12;
+        }
+      }
+    }
+
     const ax = input && typeof input.axisX === "function" ? input.axisX() : 0;
     const ay = input && typeof input.axisY === "function" ? input.axisY() : 0;
     player.x = clamp(player.x + ax * SHIP_SPEED_X * step, SHIP_MIN_X, SHIP_MAX_X);
     player.y = clamp(player.y + ay * SHIP_SPEED_Y * step, SHIP_MIN_Y, SHIP_MAX_Y);
+    if (cfg.id === "2-2") player.x = clamp(player.x, 48, W - 48);
 
     const firing =
       input &&
@@ -1187,6 +2539,11 @@ export function createGame({ seed = 1 } = {}) {
       if (state !== "playing") return;
       updateLaser(step);
       if (state !== "playing") return;
+    }
+
+    if (cfg.world === 2) {
+      updateWorld2(step);
+      if (state !== "playing" || phase !== "play") return;
     }
 
     supplyTimer -= step;
@@ -1467,6 +2824,31 @@ export function createGame({ seed = 1 } = {}) {
       r(ctx, x - 16, y - 1, 2, 2, col);
       r(ctx, x + 14, y - 1, 2, 2, col);
     }
+
+    if (cfg.world === 2) {
+      if (player.wardTimer > 0) {
+        const col = Math.floor(animTime * 30) % 2 === 0 ? "#ffffff" : "#8fe8ff";
+        for (let i = 0; i < 20; i += 1) {
+          const a = (i / 20) * Math.PI * 2 + animTime * 1.5;
+          const bx = x + Math.cos(a) * 24;
+          const by = y - 1 + Math.sin(a) * 24;
+          r(ctx, bx - 1, by - 1, 2, 2, col);
+        }
+        r(ctx, x - 24, y - 2, 2, 2, col);
+        r(ctx, x + 22, y - 2, 2, 2, col);
+        r(ctx, x - 2, y - 26, 2, 2, col);
+        r(ctx, x - 2, y + 22, 2, 2, col);
+      } else {
+        const ready = player.wardCooldown <= 0;
+        const dots = ready ? 8 : 4;
+        for (let i = 0; i < dots; i += 1) {
+          const a = (i / dots) * Math.PI * 2 + animTime * 0.6;
+          const bx = x + Math.cos(a) * 14;
+          const by = y - 1 + Math.sin(a) * 14;
+          r(ctx, bx - 1, by - 1, 2, 2, ready ? "#3d8fb0" : "#203a4a");
+        }
+      }
+    }
   }
 
   function drawLaser(ctx) {
@@ -1493,6 +2875,221 @@ export function createGame({ seed = 1 } = {}) {
         r(ctx, x - 12 + off * 3, y, 4, 3, "#ffb347");
       }
     }
+  }
+
+  function drawBeamLine(ctx, x1, y1, x2, y2, color, width, dashed) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.max(1, Math.round(Math.max(Math.abs(dx), Math.abs(dy))));
+    const steps = Math.min(len, 100);
+    for (let i = 0; i <= steps; i += 1) {
+      if (dashed && i % 5 > 2) continue;
+      const t = i / steps;
+      r(
+        ctx,
+        x1 + dx * t - width / 2,
+        y1 + dy * t - width / 2,
+        width,
+        width,
+        color,
+      );
+    }
+  }
+
+  function drawRaider(ctx, r0) {
+    const style = cfg.styles[r0.kind === "cruiser" ? 1 : 0];
+    if (r0.kind === "cruiser") {
+      drawCruiser(ctx, r0.x, r0.y, style, r0.hp, r0.maxHp, cfg.accent);
+    } else {
+      drawDrone(ctx, r0.x, r0.y, style);
+    }
+  }
+
+  function drawTender(ctx, t) {
+    const x = Math.round(t.x);
+    const y = Math.round(t.y);
+    if (t.hull <= 0) {
+      r(ctx, x - 14, y + 3, 28, 5, "#17242c");
+      r(ctx, x - 8, y - 1, 16, 4, "#25333b");
+      r(ctx, x + 2, y - 5, 4, 4, "#3a1414");
+      return;
+    }
+    const flash = t.hitFlash > 0 && Math.floor(animTime * 30) % 2 === 0;
+    r(ctx, x - 20, y - 5, 40, 10, flash ? "#ffffff" : "#27434f");
+    r(ctx, x - 18, y - 8, 36, 8, flash ? "#ffffff" : "#dbe7ef");
+    r(ctx, x - 16, y - 5, 32, 4, "#ffd166");
+    r(ctx, x - 20, y - 2, 40, 4, "#eef4fa");
+    r(ctx, x - 14, y - 10, 12, 3, "#ffffff");
+    r(ctx, x + 6, y - 10, 8, 3, "#8fe8ff");
+    r(ctx, x + 15, y - 13, 3, 4, Math.floor(animTime * 4 + t.id) % 2 === 0 ? "#ffd166" : "#6b5a1c");
+    r(ctx, x - 16, y + 5, 8, 3, "#1a2c35");
+    r(ctx, x + 8, y + 5, 8, 3, "#1a2c35");
+    txt(ctx, `E${t.id}`, x - 2, y - 4, "#12303a", 7, "center");
+    for (let i = 0; i < t.maxHull; i += 1) {
+      r(ctx, x - 15 + i * 8, y - 17, 6, 2, i < t.hull ? "#ffd166" : "#24404a");
+    }
+  }
+
+  function drawSiphon(ctx, s, target) {
+    const x = Math.round(s.x);
+    const y = Math.round(s.y);
+    if (s.state === "latched" && target) {
+      const tx = Math.round(target.x);
+      const ty = Math.round(target.y - 10);
+      const flick = Math.floor(animTime * 16 + s.phase) % 2 === 0;
+      drawBeamLine(ctx, x, y + 5, tx, ty, flick ? "#ff6b4a" : "#ffd166", 2, true);
+      r(ctx, tx - 2, ty - 2, 4, 4, flick ? "#ff6b4a" : "#fff3b0");
+    }
+    r(ctx, x - 5, y - 6, 10, 10, "#3a1424");
+    r(ctx, x - 4, y - 5, 8, 7, s.hp < s.maxHp ? "#b03050" : "#8f2b4a");
+    r(ctx, x - 2, y - 3, 4, 4, "#ffd166");
+    r(ctx, x - 1, y - 2, 2, 2, "#2a0b14");
+    r(ctx, x - 7, y - 2, 2, 5, "#5a1b30");
+    r(ctx, x + 5, y - 2, 2, 5, "#5a1b30");
+    r(ctx, x - 5, y + 4, 2, 4, "#5a1b30");
+    r(ctx, x + 3, y + 4, 2, 4, "#5a1b30");
+  }
+
+  function drawAssayer(ctx) {
+    if (!assayer) return;
+    const a = assayer;
+    const x = Math.round(a.x);
+    const y = Math.round(a.y);
+    const flash = a.flash > 0 && Math.floor(animTime * 30) % 2 === 0;
+    r(ctx, x - 30, y - 10, 60, 12, "#2a1014");
+    r(ctx, x - 28, y - 14, 56, 8, "#5a1818");
+    r(ctx, x - 24, y - 6, 48, 14, flash ? "#ffe0d0" : "#8f2b25");
+    r(ctx, x - 20, y - 11, 40, 5, "#c0503a");
+    r(ctx, x - 8, y - 8, 16, 8, "#1c0a0c");
+    r(ctx, x - 4, y - 6, 8, 5, Math.floor(animTime * 6) % 2 === 0 ? "#ffd166" : "#ff7a3d");
+    r(ctx, x - 22, y + 7, 18, 4, "#2a1014");
+    r(ctx, x - 20, y + 10, 16, 9, "#5a1818");
+    const scoopPulse = Math.floor(animTime * 10) % 2 === 0;
+    r(ctx, x - 18, y + 10, 12, 8, scoopPulse ? "#ffd166" : "#ffb347");
+    r(ctx, x - 16, y + 12, 8, 4, "#8f2a1c");
+    if (a.state === "stagger") {
+      r(ctx, x - 26, y - 20, 4, 4, "#8fe8ff");
+      r(ctx, x + 20, y - 18, 4, 4, "#8fe8ff");
+      r(ctx, x + 4, y - 22, 3, 3, "#fff3b0");
+    }
+    if (a.beamState !== "idle" && a.beamTargetId != null) {
+      let target = null;
+      for (let i = 0; i < tenders.length; i += 1) {
+        if (tenders[i].id === a.beamTargetId && tenders[i].hull > 0) target = tenders[i];
+      }
+      if (target) {
+        const bx = x - 12;
+        const by = y + 14;
+        if (a.beamState === "scan") {
+          const blink = Math.floor(animTime * 16) % 2 === 0;
+          drawBeamLine(ctx, bx, by, target.x, target.y - 10, blink ? "#ffd166" : "#ff6b4a", 2, true);
+          r(ctx, target.x - 5, target.y - 24, 10, 2, "#ffd166");
+        } else {
+          const flick = Math.floor(animTime * 24) % 2 === 0;
+          drawBeamLine(ctx, bx, by, target.x, target.y - 10, flick ? "#ff3b30" : "#ffd166", 5, false);
+          drawBeamLine(ctx, bx, by, target.x, target.y - 10, "#fff3b0", 1, false);
+        }
+      }
+    }
+  }
+
+  function drawClamp(ctx, b) {
+    if (!b.clamp) return;
+    const c = b.clamp;
+    const x = Math.round(c.x);
+    const y = Math.round(c.y);
+    const blink = Math.floor(animTime * 14) % 2 === 0;
+    const warnCol = blink ? "#ffd166" : "#ff6b4a";
+    for (let ly = TOP_HUD + 2; ly < BASE_LINE - 8; ly += 11) {
+      r(ctx, x - 1, ly, 2, 6, warnCol);
+    }
+    r(ctx, x - 12, TOP_HUD + 2, 2, c.targetY - TOP_HUD, "#7a3126");
+    r(ctx, x + 10, TOP_HUD + 2, 2, c.targetY - TOP_HUD, "#7a3126");
+    const pct = clamp(c.timer / (c.state === "warn" ? 1.0 : c.dropDur), 0, 1);
+    r(ctx, x - 12, BASE_LINE - 8, 24, 4, "#040713");
+    r(ctx, x - 11, BASE_LINE - 7, Math.max(1, Math.round(22 * pct)), 2, warnCol);
+
+    r(ctx, x - 10, y - 8, 20, 11, "#2a1014");
+    r(ctx, x - 8, y - 11, 16, 7, "#7a2420");
+    r(ctx, x - 12, y + 1, 7, 6, "#ffb347");
+    r(ctx, x + 5, y + 1, 7, 6, "#ffb347");
+    r(ctx, x - 3, y - 6, 6, 6, c.state === "drop" ? "#fff3b0" : "#ffd166");
+    for (let i = 0; i < c.maxHp; i += 1) {
+      r(ctx, x - 8 + i * 4, y - 17, 3, 2, i < c.hp ? "#ffd166" : "#3a1410");
+    }
+  }
+
+  function drawBreaker(ctx) {
+    if (!breaker || breaker.entering) return;
+    const b = breaker;
+    const x = Math.round(b.x);
+    const y = Math.round(b.y);
+    const flash = b.flash > 0 && Math.floor(animTime * 30) % 2 === 0;
+    const eng = Math.floor(animTime * 18) % 2 === 0 ? 8 : 5;
+    r(ctx, x - 54, y - 2, eng, 7, "#ff7a3d");
+    r(ctx, x + 46, y - 2, eng, 7, "#ff7a3d");
+    r(ctx, x - 52, y - 8, 10, 16, "#5a3820");
+    r(ctx, x + 42, y - 8, 10, 16, "#5a3820");
+    r(ctx, x - 46, y - 8, 92, 16, "#1c1410");
+    r(ctx, x - 42, y - 14, 84, 10, "#3a2416");
+    r(ctx, x - 34, y - 18, 68, 6, "#5a3820");
+    r(ctx, x - 30, y - 12, 60, 22, flash ? "#fff3b0" : "#7a4a22");
+    r(ctx, x - 26, y - 4, 52, 14, "#4a2c18");
+    r(ctx, x - 11, y - 9, 22, 13, "#1a120e");
+    const corePulse = Math.floor(animTime * 6) % 2 === 0;
+    r(ctx, x - 7, y - 6, 14, 8, b.phase === 3 ? "#ff7a3d" : corePulse ? "#ffd166" : "#ffb347");
+    r(ctx, x - 3, y - 4, 6, 4, "#fff3b0");
+    r(ctx, x - 42, y - 16, 8, 4, b.phase === 1 ? "#ffd166" : "#5a3820");
+    r(ctx, x + 34, y - 16, 8, 4, b.phase === 1 ? "#ffd166" : "#5a3820");
+
+    const ventOpen = b.phase === 3 || b.ventTimer > 0;
+    const ventBlink = Math.floor(animTime * 8) % 2 === 0;
+    for (let side = -1; side <= 1; side += 2) {
+      const vx = x + side * 18;
+      const vy = y + 10;
+      r(ctx, vx - 7, vy - 5, 14, 10, "#1a120e");
+      r(ctx, vx - 5, vy - 3, 10, 6, ventOpen ? (ventBlink ? "#8fe8ff" : "#ffffff") : "#2a1a12");
+      if (ventOpen) {
+        r(ctx, vx - 7, vy - 5, 14, 1, "#8fe8ff");
+        r(ctx, vx - 7, vy + 4, 14, 1, "#8fe8ff");
+      }
+    }
+    if (b.phase === 2) {
+      r(ctx, x - 2, y - 22, 4, 4, ventBlink ? "#8fe8ff" : "#2d5a70");
+      r(ctx, x - 12, y - 21, 3, 3, ventBlink ? "#2d5a70" : "#8fe8ff");
+      r(ctx, x + 9, y - 21, 3, 3, ventBlink ? "#2d5a70" : "#8fe8ff");
+    }
+    if (b.phase === 3) {
+      const puff = Math.floor(animTime * 8) % 3;
+      r(ctx, x - 20 + puff * 2, y - 24 - puff * 2, 4, 4, "#6e2b25");
+      r(ctx, x + 12 - puff * 2, y - 22 - puff, 3, 3, "#5a1818");
+    }
+    drawClamp(ctx, b);
+  }
+
+  function drawW2Lanes(ctx) {
+    for (let i = 0; i < w2Lanes.length; i += 1) {
+      const lane = w2Lanes[i];
+      const x = Math.round(lane.x);
+      const blink = Math.floor(animTime * 14) % 2 === 0;
+      const col = lane.kind === "fan" ? (blink ? "#8fe8ff" : "#3d8fb0") : blink ? "#ffd166" : "#b86b22";
+      for (let ly = TOP_HUD + 2; ly < BASE_LINE - 8; ly += 12) {
+        r(ctx, x - 1, ly, 2, 6, col);
+      }
+      const pct = clamp(lane.timer / lane.total, 0, 1);
+      r(ctx, x - 11, BASE_LINE - 6, 22, 3, "#040713");
+      r(ctx, x - 10, BASE_LINE - 5, Math.max(1, Math.round(20 * pct)), 1, col);
+    }
+  }
+
+  function drawWardPrompt(ctx) {
+    if (wardPromptTimer <= 0) return;
+    const pulse = Math.floor(animTime * 8) % 2 === 0;
+    const col = pulse ? "#8fe8ff" : "#d8f8ff";
+    r(ctx, 78, 130, 164, 16, "#041018");
+    r(ctx, 78, 130, 164, 1, col);
+    r(ctx, 78, 145, 164, 1, col);
+    txt(ctx, "B - WARD DEFLECT", W / 2, 133, col, 9, "center");
   }
 
   function drawDockRingBg(ctx) {
@@ -1567,6 +3164,99 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
+  function drawKestrelBg(ctx) {
+    const th = cfg;
+    if (cfg.id === "2-2") {
+      // Gate pillars narrowing the lower corridor.
+      for (let side = 0; side < 2; side += 1) {
+        const px = side === 0 ? 0 : W - 38;
+        r(ctx, px, 98, 38, 98, "#1c2a31");
+        r(ctx, px + (side === 0 ? 6 : 0), 104, 32, 92, "#2a3f48");
+        r(ctx, px + (side === 0 ? 0 : 14), 112, 24, 78, "#3b5560");
+        r(ctx, px, 100, 38, 3, th.line);
+        r(ctx, px, 160, 38, 4, "#7a4a22");
+        const blink = Math.floor(animTime * 3 + side) % 2 === 0;
+        r(ctx, px + (side === 0 ? 2 : 32), 124, 4, 4, blink ? "#ffd166" : "#6b5a1c");
+        r(ctx, px + (side === 0 ? 28 : 6), 180, 4, 4, blink ? "#6b5a1c" : "#ffd166");
+        for (let k = 0; k < 6; k += 1) {
+          r(ctx, px + 8 + ((k * 7 + side * 5) % 20), 116 + k * 12, 5, 3, "#16222a");
+        }
+      }
+    } else if (cfg.id === "2-1") {
+      // Drifting ore slabs and evac beacon buoys.
+      for (let k = 0; k < 4; k += 1) {
+        const y = 106 + k * 24;
+        for (let s = 0; s < 4; s += 1) {
+          const x = ((s * 116 + animTime * (8 + k * 3) + k * 53) % (W + 100)) - 60;
+          r(ctx, x, y, 34 - k * 3, 6, k % 2 ? th.ring : th.line);
+          r(ctx, x + 6, y - 2, 12, 2, th.towerMid);
+        }
+      }
+      for (let i = 0; i < 3; i += 1) {
+        const bx = 54 + i * 106;
+        r(ctx, bx - 1, 114, 2, 58, th.line);
+        const pulse = (animTime * 1.6 + i * 0.3) % 1;
+        r(ctx, bx - 2, 112, 4, 5, th.accent2);
+        if (pulse < 0.65) {
+          const rr = 4 + pulse * 16;
+          r(ctx, bx - rr, 113, 2, 2, th.accent);
+          r(ctx, bx + rr, 113, 2, 2, th.accent);
+        }
+      }
+    } else {
+      // Lockjaw clamp bay.
+      r(ctx, 30, TOP_HUD, 12, H - TOP_HUD, "#22160e");
+      r(ctx, W - 42, TOP_HUD, 12, H - TOP_HUD, "#22160e");
+      for (let y = 34; y < 190; y += 32) {
+        r(ctx, 24, y, 24, 5, th.towerMid);
+        r(ctx, W - 48, y, 24, 5, th.towerMid);
+        r(ctx, 32, y + 2, 4, 2, th.window);
+        r(ctx, W - 36, y + 2, 4, 2, th.windowDim);
+      }
+      for (let i = 0; i < 14; i += 1) {
+        const ex = (i * 73 + 31) % W;
+        const ey = TOP_HUD + ((i * 41 + animTime * (10 + (i % 4) * 3)) % 164);
+        r(ctx, ex, ey, 2, 2, i % 3 === 0 ? "#ffb347" : "#5a3820");
+      }
+    }
+  }
+
+  function drawKestrelBaseDetail(ctx) {
+    const th = cfg;
+    if (cfg.id === "2-3") {
+      for (let side = 0; side < 2; side += 1) {
+        const bx = side === 0 ? 34 : W - 82;
+        r(ctx, bx, 200, 48, 14, th.tower);
+        r(ctx, bx + 6, 194, 36, 6, th.towerMid);
+        r(ctx, bx + 10, 190, 8, 4, th.towerLight);
+        r(ctx, bx + 30, 190, 8, 4, th.towerLight);
+        r(ctx, bx + 4, 207, 8, 3, Math.floor(animTime * 3 + side) % 2 ? th.window : th.windowDim);
+        r(ctx, bx + 36, 207, 8, 3, th.window);
+      }
+      r(ctx, 132, 204, 56, 10, th.tower);
+      r(ctx, 146, 196, 28, 8, th.towerMid);
+      r(ctx, 154, 190, 12, 6, Math.floor(animTime * 5) % 2 ? "#ffd166" : "#ff7a3d");
+    } else {
+      for (let i = 0; i < 4; i += 1) {
+        const bx = 22 + i * 84;
+        r(ctx, bx, 202, 18, 10, th.tower);
+        r(ctx, bx + 6, 194, 6, 10, th.towerMid);
+        r(ctx, bx + 2, 190, 14, 4, th.towerLight);
+        r(ctx, bx + 6, 188, 4, 4, th.accent);
+        const lit = (Math.floor(animTime * 2) + i) % 3 !== 0;
+        r(ctx, bx + 4, 205, 3, 3, lit ? th.window : th.windowDim);
+        r(ctx, bx + 11, 205, 3, 3, lit ? th.windowDim : th.window);
+      }
+      r(ctx, 144, 204, 32, 8, th.tower);
+      r(ctx, 158, 196, 4, 10, th.towerMid);
+      r(ctx, 150, 228, 20, 4, th.towerMid);
+      if (cfg.id === "2-1") {
+        r(ctx, 58, 206, 8, 4, th.accent2);
+        r(ctx, 254, 206, 8, 4, th.accent2);
+      }
+    }
+  }
+
   function drawBackground(ctx) {
     const th = cfg;
     r(ctx, 0, 0, W, H, th.bg);
@@ -1585,8 +3275,10 @@ export function createGame({ seed = 1 } = {}) {
         bright ? th.starBright : th.starDim,
       );
     }
-    if (level === 1) drawDockRingBg(ctx);
-    else if (level === 2) drawRelayBeltBg(ctx);
+    if (cfg.world === 2) {
+      drawKestrelBg(ctx);
+    } else if (stage === 1) drawDockRingBg(ctx);
+    else if (stage === 2) drawRelayBeltBg(ctx);
     else drawReactorBg(ctx);
   }
 
@@ -1601,7 +3293,9 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, 0, 212, W, 28, th.base);
     r(ctx, 0, 212, W, 2, th.baseTop);
 
-    if (level === 1) {
+    if (cfg.world === 2) {
+      drawKestrelBaseDetail(ctx);
+    } else if (stage === 1) {
       for (let i = 0; i < 5; i += 1) {
         const bx = 22 + i * 62;
         r(ctx, bx, 204, 20, 8, th.tower);
@@ -1616,7 +3310,7 @@ export function createGame({ seed = 1 } = {}) {
       r(ctx, 156, 199, 8, 6, th.towerMid);
       r(ctx, 159, 222, 4, 12, th.towerMid);
       r(ctx, 154, 226, 12, 4, th.towerLight);
-    } else if (level === 2) {
+    } else if (stage === 2) {
       for (let i = 0; i < 4; i += 1) {
         const bx = 30 + i * 82;
         r(ctx, bx, 202, 16, 10, th.tower);
@@ -1655,7 +3349,7 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, 0, 0, W, TOP_HUD, "#050912");
     r(ctx, 0, TOP_HUD - 2, W, 2, th.line);
     txt(ctx, `SCORE ${String(score).padStart(6, "0")}`, 6, 3, "#8fe8ff", 9, "left");
-    txt(ctx, `S${level} ${th.name}`, W / 2, 3, th.accent, 9, "center");
+    txt(ctx, `W${world}-${stage} ${th.name}`, W / 2, 4, th.accent, 8, "center");
     txt(ctx, `HULL ${lives}`, W - 6, 3, "#ff9f9f", 9, "right");
 
     const effects = [
@@ -1676,7 +3370,8 @@ export function createGame({ seed = 1 } = {}) {
       any = true;
     }
     if (!any) {
-      txt(ctx, "D-PAD MOVE   A FIRE", 6, 14, "#40558f", 8, "left");
+      const hint = cfg.world === 2 ? "D-PAD MOVE  A FIRE  B WARD" : "D-PAD MOVE   A FIRE";
+      txt(ctx, hint, 6, 14, "#40558f", 8, "left");
     }
     for (let i = 0; i < Math.min(lives, MAX_LIVES); i += 1) {
       r(ctx, W - 12 - i * 9, 16, 6, 3, "#8fe8ff");
@@ -1692,6 +3387,28 @@ export function createGame({ seed = 1 } = {}) {
       r(ctx, bx, by, bw, 5, "#2b0d0d");
       r(ctx, bx, by, fill, 5, fill > bw * 0.5 ? "#ff5548" : "#ffb347");
       txt(ctx, "CARRIER", bx - 6, by - 1, "#ff9f6b", 8, "right");
+    }
+    if (breaker && state === "playing") {
+      const bw = 180;
+      const bx = W / 2 - bw / 2;
+      const by = 29;
+      const fill = Math.round((bw * Math.max(0, breaker.hp)) / breaker.maxHp);
+      r(ctx, bx - 2, by - 2, bw + 4, 9, "#050912");
+      r(ctx, bx, by, bw, 5, "#2b1a10");
+      r(ctx, bx, by, fill, 5, breaker.phase === 3 ? "#fff3b0" : breaker.phase === 2 ? "#8fe8ff" : "#ffb347");
+      txt(ctx, "BREAKER", bx - 6, by - 1, "#ffd166", 8, "right");
+      const pname = breaker.phase === 1 ? "CLAMP" : breaker.phase === 2 ? "FAN" : "OVERHEAT";
+      txt(ctx, pname, W / 2, by + 7, "#ffd6a0", 7, "center");
+    }
+    if (assayer && state === "playing") {
+      const bw = 150;
+      const bx = W / 2 - bw / 2;
+      const by = 29;
+      const fill = Math.round((bw * Math.max(0, assayer.hp)) / assayer.maxHp);
+      r(ctx, bx - 2, by - 2, bw + 4, 9, "#050912");
+      r(ctx, bx, by, bw, 5, "#2b1a10");
+      r(ctx, bx, by, fill, 5, "#ff8a5c");
+      txt(ctx, "ASSAYER", bx - 6, by - 1, "#ffb347", 8, "right");
     }
   }
 
@@ -1709,6 +3426,7 @@ export function createGame({ seed = 1 } = {}) {
     drawBackground(ctx);
     drawBase(ctx);
 
+    if (cfg.world === 2) drawW2Lanes(ctx);
     if (laser) drawLaser(ctx);
 
     for (let i = 0; i < pickups.length; i += 1) drawPickup(ctx, pickups[i]);
@@ -1739,6 +3457,20 @@ export function createGame({ seed = 1 } = {}) {
 
     drawBoss(ctx);
 
+    if (cfg.world === 2) {
+      for (let i = 0; i < raiders.length; i += 1) drawRaider(ctx, raiders[i]);
+      for (let i = 0; i < tenders.length; i += 1) drawTender(ctx, tenders[i]);
+      for (let i = 0; i < siphons.length; i += 1) {
+        let target = null;
+        for (let j = 0; j < tenders.length; j += 1) {
+          if (tenders[j].id === siphons[i].targetId && tenders[j].hull > 0) target = tenders[j];
+        }
+        drawSiphon(ctx, siphons[i], target);
+      }
+      drawAssayer(ctx);
+      drawBreaker(ctx);
+    }
+
     for (let i = 0; i < bullets.length; i += 1) {
       const b = bullets[i];
       r(ctx, b.x - 2, b.y - 2, 4, 8, b.rapid ? "#ffb347" : "#ff9f1c");
@@ -1750,6 +3482,15 @@ export function createGame({ seed = 1 } = {}) {
       if (s.kind === "boss") {
         r(ctx, s.x - 3, s.y - 4, 6, 8, "#ff4d6d");
         r(ctx, s.x - 1, s.y - 2, 2, 4, "#fff3b0");
+      } else if (s.kind === "spiral") {
+        r(ctx, s.x - 3, s.y - 3, 6, 6, "#ffb347");
+        r(ctx, s.x - 1, s.y - 1, 2, 2, "#fff3b0");
+      } else if (s.kind === "fan") {
+        r(ctx, s.x - 2, s.y - 4, 4, 8, "#8fe8ff");
+        r(ctx, s.x - 1, s.y - 2, 2, 4, "#ffffff");
+      } else if (s.kind === "crossfire") {
+        r(ctx, s.x - 2, s.y - 4, 4, 8, "#ffd166");
+        r(ctx, s.x - 1, s.y - 2, 2, 4, "#ff6b4a");
       } else {
         r(ctx, s.x - 2, s.y - 3, 4, 7, "#ff5548");
         r(ctx, s.x - 1, s.y - 1, 2, 4, "#ffd166");
@@ -1779,6 +3520,8 @@ export function createGame({ seed = 1 } = {}) {
       r(ctx, W / 2 - w / 2, 161, w, 1, noticeColor);
       txt(ctx, noticeText, W / 2, 151, noticeColor, 9, "center");
     }
+
+    if (cfg.world === 2) drawWardPrompt(ctx);
 
     drawHud(ctx);
   }
@@ -1853,18 +3596,47 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, 34, 162, 252, 32, "#081226");
     r(ctx, 34, 162, 252, 1, "#1d3a57");
     r(ctx, 34, 193, 252, 1, "#1d3a57");
-    txt(ctx, "D-PAD  MOVE     A  FIRE", W / 2, 167, "#cfe8ff", 9, "center");
+    txt(ctx, "D-PAD  MOVE    A  FIRE    B  WARD", W / 2, 167, "#cfe8ff", 9, "center");
     txt(ctx, "DROPS  R RAPID  T TWIN  S SHIELD  + REPAIR  2 x2", W / 2, 180, "#7dffcf", 8, "center");
 
-    // Title prompt.
+    // Title prompt and optional continue menu.
     const promptCol = Math.floor(animTime * 2.5) % 2 === 0 ? "#fff3b0" : "#ffb347";
-    txt(ctx, "PRESS A / START", W / 2 + 2, 205, "#2b0d08", 13, "center");
-    txt(ctx, "PRESS A / START", W / 2, 203, promptCol, 13, "center");
-
-    txt(ctx, "HELIOS DEFENSE GRID", W / 2, 227, "#40558f", 8, "center");
+    if (restoredCheckpoint) {
+      const cp = restoredCheckpoint;
+      const cpDef = STAGE_DEFS[cp.level - 1];
+      const selContinue = titleMenuSel === "continue";
+      r(ctx, 52, 194, 216, 12, selContinue ? "#14304a" : "#081226");
+      r(ctx, 52, 194, 216, 1, selContinue ? "#8fe8ff" : "#1d3a57");
+      txt(
+        ctx,
+        `${selContinue ? ">" : " "} CONTINUE  W${cp.world}-${cp.stage} ${cpDef.name}`,
+        W / 2,
+        197,
+        selContinue ? "#fff3b0" : "#7f9cc4",
+        8,
+        "center",
+      );
+      r(ctx, 52, 207, 216, 12, !selContinue ? "#14304a" : "#081226");
+      r(ctx, 52, 207, 216, 1, !selContinue ? "#8fe8ff" : "#1d3a57");
+      txt(
+        ctx,
+        `${!selContinue ? ">" : " "} NEW RUN  START FROM DOCK RING`,
+        W / 2,
+        210,
+        !selContinue ? "#fff3b0" : "#7f9cc4",
+        8,
+        "center",
+      );
+      txt(ctx, "PRESS A / START   UP / DOWN SELECT", W / 2, 222, promptCol, 8, "center");
+      txt(ctx, "HELIOS DEFENSE GRID", W / 2, 233, "#40558f", 7, "center");
+    } else {
+      txt(ctx, "PRESS A / START", W / 2 + 2, 205, "#2b0d08", 13, "center");
+      txt(ctx, "PRESS A / START", W / 2, 203, promptCol, 13, "center");
+      txt(ctx, "HELIOS DEFENSE GRID", W / 2, 227, "#40558f", 8, "center");
+    }
   }
 
-  function renderWon(ctx) {
+  function drawEndArt(ctx) {
     r(ctx, 0, 0, W, H, "#07101f");
     r(ctx, 0, 108, W, 48, "#101a30");
     r(ctx, 0, 156, W, 34, "#1c1a2c");
@@ -1883,19 +3655,6 @@ export function createGame({ seed = 1 } = {}) {
     disc(ctx, 160, 250, 44, "#b84523");
     disc(ctx, 160, 250, 30, "#ffb347");
     disc(ctx, 160, 250, 16, "#fff3b0");
-
-    txt(ctx, "HELIOS ENDURES", W / 2 + 2, 20, "#3a120c", 22, "center");
-    txt(ctx, "HELIOS ENDURES", W / 2, 18, "#ffd166", 22, "center");
-    txt(ctx, "CINDER CARRIER DESTROYED", W / 2, 46, "#8fe8ff", 10, "center");
-    r(ctx, 72, 58, 176, 1, "#ff9f6b");
-
-    txt(ctx, "The Cinder Swarm is broken above the Core Reactor.", W / 2, 67, "#dcecff", 9, "center");
-    txt(ctx, "Mining crews return to the Dock Ring and Relay Belt.", W / 2, 81, "#dcecff", 9, "center");
-    txt(ctx, "Helios Outpost burns bright once more.", W / 2, 95, "#dcecff", 9, "center");
-
-    txt(ctx, `FINAL SCORE ${score}`, W / 2, 120, "#ffb347", 13, "center");
-    txt(ctx, "SECTORS HELD 3/3", W / 2, 139, "#7dffcf", 9, "center");
-    txt(ctx, "RUN COMPLETE  //  A / START RETRY", W / 2, 156, "#8fa9d6", 8, "center");
 
     // Outpost silhouette against the sunrise.
     r(ctx, 0, 218, W, 22, "#080e1d");
@@ -1916,7 +3675,7 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, 159, 194, 2, 6, "#2d486d");
     r(ctx, 158, 192, 4, 3, blink ? "#ffd166" : "#7a3b20");
 
-    // Victors fly home.
+    // Victors fly on.
     const shipX = 238 + Math.sin(animTime * 1.4) * 12;
     const shipY = 176 + Math.sin(animTime * 2.2) * 4;
     r(ctx, shipX - 7, shipY + 2, 5, 3, "#2aa8d8");
@@ -1926,13 +3685,54 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, shipX - 1, shipY + 5, 2, 4, "#ffb347");
   }
 
-  function render(ctx) {
+  function renderWorld1Clear(ctx) {
+    drawEndArt(ctx);
+
+    txt(ctx, "HELIOS ENDURES", W / 2 + 2, 20, "#3a120c", 22, "center");
+    txt(ctx, "HELIOS ENDURES", W / 2, 18, "#ffd166", 22, "center");
+    txt(ctx, "CINDER CARRIER DESTROYED", W / 2, 46, "#8fe8ff", 10, "center");
+    r(ctx, 72, 58, 176, 1, "#ff9f6b");
+
+    txt(ctx, "The Cinder Swarm is broken above the Core Reactor.", W / 2, 67, "#dcecff", 9, "center");
+    txt(ctx, "Mining crews return to the Dock Ring and Relay Belt.", W / 2, 81, "#dcecff", 9, "center");
+    txt(ctx, "Helios Outpost burns bright once more.", W / 2, 95, "#dcecff", 9, "center");
+
+    txt(ctx, `SCORE ${score}`, W / 2, 116, "#ffb347", 12, "center");
+    txt(ctx, "WORLD 1 CLEAR - HELIOS PERIMETER HELD", W / 2, 133, "#7dffcf", 8, "center");
+    txt(ctx, "EVACUATION ORDER: KESTREL CORRIDOR", W / 2, 148, "#dcecff", 8, "center");
+    const pulse = Math.floor(animTime * 2.5) % 2 === 0;
+    txt(ctx, "A / START  DEPLOY TO W2-1", W / 2, 164, pulse ? "#fff3b0" : "#ffb347", 9, "center");
+  }
+
+  function renderWon(ctx) {
+    drawEndArt(ctx);
+
+    txt(ctx, "KESTREL CORRIDOR OPEN", W / 2 + 2, 20, "#3a120c", 19, "center");
+    txt(ctx, "KESTREL CORRIDOR OPEN", W / 2, 18, "#ffd166", 19, "center");
+    txt(ctx, "CINDER BREAKER DESTROYED - EVACUATION COMPLETE", W / 2, 44, "#8fe8ff", 8, "center");
+    r(ctx, 56, 56, 208, 1, "#ff9f6b");
+
+    txt(ctx, "Cinder Breaker collapses and the tenders clear Lockjaw.", W / 2, 66, "#dcecff", 8, "center");
+    txt(ctx, "Helios crews are safe; the road to Halcyon Yard is open.", W / 2, 79, "#dcecff", 8, "center");
+    txt(ctx, "World 2 cleared - the campaign continues in RECLAIM.", W / 2, 92, "#ffd6a0", 8, "center");
+
+    txt(ctx, `FINAL SCORE ${score}`, W / 2, 113, "#ffb347", 12, "center");
+    txt(ctx, `EVACUEES SAVED ${evacueesSaved}/280`, W / 2, 130, "#7dffcf", 9, "center");
+    txt(ctx, "WORLD 2 CLEAR  //  CAMPAIGN SLICE COMPLETE", W / 2, 146, "#8fa9d6", 8, "center");
+  }
+
+  function render(ctx, alpha) {
+    void alpha;
     if (state === "title") {
       renderTitle(ctx);
       return;
     }
     if (state === "won") {
       renderWon(ctx);
+      return;
+    }
+    if (phase === "worldclear") {
+      renderWorld1Clear(ctx);
       return;
     }
     renderPlayfield(ctx);
@@ -1942,8 +3742,22 @@ export function createGame({ seed = 1 } = {}) {
       r(ctx, 0, 134, W, 2, "#ff5548");
       txt(ctx, message || "OUTPOST LOST", W / 2 + 2, 94, "#000000", 18, "center");
       txt(ctx, message || "OUTPOST LOST", W / 2, 92, "#ff8a7a", 18, "center");
-      txt(ctx, "THE CINDER SWARM BREAKS THROUGH", W / 2, 118, "#ffd6c2", 9, "center");
+      const sub =
+        message === "CONVOY LOST"
+          ? "THE EVACUATION CONVOY IS LOST"
+          : cfg.world === 2
+            ? "THE INTERCEPTOR IS LOST"
+            : "THE CINDER SWARM BREAKS THROUGH";
+      txt(ctx, sub, W / 2, 118, "#ffd6c2", 9, "center");
     }
+  }
+
+  function getCheckpoint() {
+    if (state === "title") {
+      return restoredCheckpoint ? { ...restoredCheckpoint } : null;
+    }
+    if (state === "won") return null;
+    return stageCheckpoint ? { ...stageCheckpoint } : null;
   }
 
   function getState() {
@@ -1952,11 +3766,23 @@ export function createGame({ seed = 1 } = {}) {
       score,
       level,
       levels: LEVEL_COUNT,
+      world,
+      stage,
+      worldName: WORLD_NAMES[world] || WORLD_NAMES[1],
+      stageName: cfg ? cfg.name : STAGE_DEFS[0].name,
       lives,
       time: Math.floor(runTime),
-      label: state === "title" ? "HELIOS OUTPOST" : `${cfg.name} ${level}/${LEVEL_COUNT}`,
+      label:
+        state === "title"
+          ? "HELIOS OUTPOST"
+          : phase === "worldclear"
+            ? "WORLD 1 CLEAR"
+            : `W${world}-${stage} ${cfg.name}`,
       message: state === "won" || state === "over" ? message : "",
       phase,
+      evacueesSaved,
+      verbReady: cfg.world === 2 ? "ward" : null,
+      checkpointAvailable: Boolean(state === "title" ? restoredCheckpoint : stageCheckpoint),
       effects: {
         rapid: Math.round(player.rapidTimer * 100) / 100,
         twin: Math.round(player.twinTimer * 100) / 100,
@@ -1966,7 +3792,7 @@ export function createGame({ seed = 1 } = {}) {
     };
   }
 
-  reset(seed);
+  reset(seed, { checkpoint });
 
   return {
     reset(seedValue = 1, options = {}) {
@@ -1980,5 +3806,6 @@ export function createGame({ seed = 1 } = {}) {
     },
     render,
     getState,
+    getCheckpoint,
   };
 }

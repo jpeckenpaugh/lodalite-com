@@ -23,7 +23,12 @@ import { createLibrary, LIBRARY_VIEWS } from "./library.js";
 import { createMobilePad, detectNativeTouchMode } from "./mobile-pad.js";
 import { renderPromptStrip } from "./prompts.js";
 import { getCoverPalette } from "./covers.js";
-import { saveLastRun } from "./storage.js";
+import {
+  saveLastRun,
+  loadCampaignCheckpoint,
+  saveCampaignCheckpoint,
+  clearCampaignCheckpoint,
+} from "./storage.js";
 
 const { UP, DOWN, LEFT, RIGHT, A, B, X, Y, START } = BUTTON_BITS;
 const MAX_CATCHUP_STEPS = 5;
@@ -678,10 +683,13 @@ function updateGameHud(state) {
   const label = st.label;
   const level = finiteNumberOrNull(st.level);
   const levels = finiteNumberOrNull(st.levels);
+  const world = finiteNumberOrNull(st.world);
+  const stage = finiteNumberOrNull(st.stage);
   const hasLives = lives !== undefined && lives !== null && Number.isFinite(Number(lives));
   const hasTime = time !== undefined && time !== null && Number.isFinite(Number(time));
   const hasLevel = level !== null;
   const hasLevels = hasLevel && levels !== null && levels > 0;
+  const hasWorldStage = world !== null && stage !== null;
   const levelValue = hasLevel ? String(Math.trunc(level)) : "";
   const levelTotal = hasLevels ? String(Math.trunc(levels)) : "";
   const values = {
@@ -689,7 +697,13 @@ function updateGameHud(state) {
     best: formatScore(liveBest),
     lives: hasLives ? formatScore(lives) : "",
     time: hasTime ? String(Math.max(0, Math.ceil(Number(time)))) : "",
-    level: hasLevel ? (hasLevels ? `${levelValue}/${levelTotal}` : levelValue) : "",
+    level: hasLevel
+      ? hasWorldStage
+        ? `${Math.trunc(world)}-${Math.trunc(stage)}`
+        : hasLevels
+          ? `${levelValue}/${levelTotal}`
+          : levelValue
+      : "",
     label: label !== undefined && label !== null && String(label).trim() !== "" ? String(label) : "",
   };
   if (hudCache.score !== values.score) setText(hudScoreEl, values.score);
@@ -702,6 +716,10 @@ function updateGameHud(state) {
   }
   if (hudCache.level !== values.level || hudCache.hasLevel !== hasLevel) {
     setText(hudLevelEl, values.level);
+  }
+  if (hudCache.hasWorldStage !== hasWorldStage) {
+    const levelLabel = hudLevelEl?.closest(".stat-chip")?.querySelector(".stat-label");
+    if (levelLabel) levelLabel.textContent = hasWorldStage ? "WORLD" : "LEVEL";
   }
   if (hudCache.label !== values.label) setText(hudLabelEl, values.label);
   const showStats = !isTitle;
@@ -716,7 +734,7 @@ function updateGameHud(state) {
   if (livesChip) livesChip.hidden = !showStats || !hasLives;
   if (timeChip) timeChip.hidden = !showStats || !hasTime;
   if (levelChip) levelChip.hidden = !showStats || !hasLevel;
-  hudCache = { ...values, hasLives, hasTime, hasLevel };
+  hudCache = { ...values, hasLives, hasTime, hasLevel, hasWorldStage };
   if (phaseChanged) {
     if (phase === "title") {
       hideLaunchTip({ instant: true });
@@ -875,8 +893,46 @@ function releaseWakeLock() {
 // Game lifecycle
 // ---------------------------------------------------------------------------
 
+function readCheckpointSafe(instance) {
+  if (!instance || typeof instance.getCheckpoint !== "function") return null;
+  try {
+    const cp = instance.getCheckpoint();
+    return cp && typeof cp === "object" && !Array.isArray(cp) ? cp : null;
+  } catch (error) {
+    console.warn("[arcade] getCheckpoint failed", error);
+    return null;
+  }
+}
+
+function persistCheckpoint() {
+  if (!currentGame || !currentGame.instance) return null;
+  const cp = readCheckpointSafe(currentGame.instance);
+  if (!cp) return null;
+  try {
+    const encoded = JSON.stringify(cp);
+    if (encoded.length > 8192) return null;
+    if (currentGame.lastCheckpointJson !== encoded) {
+      saveCampaignCheckpoint(currentGame.id, cp);
+      currentGame.lastCheckpointJson = encoded;
+    }
+  } catch {
+    return null;
+  }
+  return cp;
+}
+
+function clearPersistedCheckpoint(id) {
+  if (!id) return;
+  try {
+    clearCampaignCheckpoint(id);
+  } catch {
+    // Storage is optional.
+  }
+}
+
 function stopCurrentGame() {
   const game = currentGame;
+  persistCheckpoint();
   currentGame = null;
   accumulator = 0;
   paused = false;
@@ -953,6 +1009,9 @@ function finishGame(state) {
   setLoading(false);
   releaseWakeLock();
   playUiSound(state.state === "won" ? "won" : "over");
+  const cp = readCheckpointSafe(currentGame.instance);
+  if (cp) persistCheckpoint();
+  else if (state.state === "won") clearPersistedCheckpoint(currentGame.id);
   try {
     saveLastRun({
       gameId: currentGame.id,
@@ -1023,6 +1082,7 @@ function startRunFromTitle() {
   const next = readGameStateSafe();
   if (next) {
     updateGameHud(next);
+    persistCheckpoint();
     if (isEndedState(next)) finishGame(next);
   }
   updateOverlays();
@@ -1035,9 +1095,10 @@ function retryGame() {
   const id = currentGame.id;
   const previousSeed = currentGame.seed;
   const seed = freshSeed(previousSeed);
+  const checkpoint = readCheckpointSafe(currentGame.instance) || loadCampaignCheckpoint(id);
   try {
     if (typeof currentGame.instance.reset !== "function") throw new Error("Cartridge has no reset()");
-    currentGame.instance.reset(seed, { skipTitle: true });
+    currentGame.instance.reset(seed, { skipTitle: true, checkpoint });
   } catch (error) {
     console.warn(`[arcade] retry failed for ${id}`, error);
     showToast("Could not restart the cartridge", 2200);
@@ -1055,6 +1116,7 @@ function retryGame() {
   currentGame.isNewBest = false;
   currentGame.error = null;
   currentGame.chromeState = null;
+  currentGame.lastCheckpointJson = null;
   paused = false;
   accumulator = 0;
   lastFrameTime = performance.now();
@@ -1127,9 +1189,10 @@ async function launchGame(id, options = {}) {
   }
 
   const seed = pickLaunchSeed(options.seed);
+  const checkpoint = loadCampaignCheckpoint(id);
   let instance = null;
   try {
-    instance = mod.createGame({ seed });
+    instance = mod.createGame({ seed, checkpoint });
   } catch (error) {
     setLoading(false);
     console.warn(`[arcade] cartridge ${id} failed to start`, error);
@@ -1167,6 +1230,11 @@ async function launchGame(id, options = {}) {
     isNewBest: false,
     error: null,
     chromeState: null,
+    renderHz: Number(ARCADE_GAMES[id]?.presentation?.renderHz) || 0,
+    lastRenderAt: 0,
+    lastSavedLevel: null,
+    lastSavedPhase: null,
+    lastCheckpointJson: null,
   };
   view = "game";
   paused = false;
@@ -1698,6 +1766,10 @@ const adapter = {
         time: null,
         level: null,
         levels: null,
+        world: null,
+        stage: null,
+        worldName: "",
+        stageName: "",
         phase: null,
         label: "",
         message: "",
@@ -1735,6 +1807,10 @@ const adapter = {
       time: st.time ?? null,
       level: finiteNumberOrNull(st.level),
       levels: finiteNumberOrNull(st.levels),
+      world: finiteNumberOrNull(st.world),
+      stage: finiteNumberOrNull(st.stage),
+      worldName: st.worldName ?? "",
+      stageName: st.stageName ?? "",
       label: st.label ?? "",
       message: st.message ?? "",
       paused,
@@ -1780,6 +1856,10 @@ function buildPublicState() {
     time: gameSnap.time,
     level: gameSnap.level,
     levels: gameSnap.levels,
+    world: gameSnap.world,
+    stage: gameSnap.stage,
+    worldName: gameSnap.worldName,
+    stageName: gameSnap.stageName,
     label: gameSnap.label,
     paused,
     requireStart: control.requireStart,
@@ -1903,6 +1983,11 @@ function frameLoop(now) {
           if (!currentGame || currentGame.ended || currentGame.failed) break;
           if (st) {
             updateGameHud(st);
+            const stageKey = `${st.state || ""}:${st.world ?? ""}:${st.stage ?? ""}:${st.level ?? ""}`;
+            if (stageKey !== currentGame.lastSavedLevel) {
+              currentGame.lastSavedLevel = stageKey;
+              persistCheckpoint();
+            }
             if (isEndedState(st)) {
               finishGame(st);
               break;
@@ -1916,14 +2001,24 @@ function frameLoop(now) {
       accumulator = 0;
     }
     if (currentGame && !currentGame.failed) {
-      try {
-        if (ctx) {
-          ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
-          ctx.imageSmoothingEnabled = false;
+      const renderHz = Number(currentGame.renderHz) || 0;
+      const renderInterval = renderHz > 0 ? 1000 / renderHz : 0;
+      const shouldRender =
+        !renderInterval ||
+        !currentGame.lastRenderAt ||
+        t - currentGame.lastRenderAt >= renderInterval - 1;
+      if (shouldRender) {
+        const alpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
+        try {
+          if (ctx) {
+            ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+            ctx.imageSmoothingEnabled = false;
+          }
+          currentGame.instance.render(ctx, alpha);
+          currentGame.lastRenderAt = t;
+        } catch (error) {
+          handleRuntimeError(error, "render");
         }
-        currentGame.instance.render(ctx);
-      } catch (error) {
-        handleRuntimeError(error, "render");
       }
     }
   }
@@ -2075,11 +2170,15 @@ function bindUi() {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
+      persistCheckpoint();
       clearTouchInputs();
       releaseWakeLock();
     } else if (document.visibilityState === "visible") {
       requestWakeLock();
     }
+  });
+  window.addEventListener("pagehide", () => {
+    persistCheckpoint();
   });
 
   // Re-evaluate native touch mode on orientation/pointer/viewport changes.

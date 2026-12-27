@@ -1,6 +1,8 @@
 // LDL-001 Pulse Court — zero-gravity energy rally.
-// D-pad Up/Down moves the paddle, A triggers a Pulse, B shifts the nearest gate.
-// Three circuits, drifting energy-cell bonuses, bumpers, drones, and champion ACE.
+// D-pad Up/Down moves the paddle, A triggers a Pulse, B shifts the nearest gate,
+// X builds a Charge shot. Two worlds: Orbital Pulse League (1-1..1-3) and the
+// Prism Circuit (2-1..2-3), with drifting energy-cell bonuses, bumpers, drones,
+// rival phases, and a stage-start campaign checkpoint.
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { createRng } from "../engine/rng.js";
 
@@ -22,10 +24,16 @@ const SHIELD_X = 313;
 const PLAYER_SPEED = 212;
 const GATE_W = 4;
 const GATE_LANES = [56, 99, 142, 185];
-const LEVELS_COUNT = 3;
+const LEVELS_COUNT = 6;
+const CHARGE_FILL_TIME = 1.1;
+const CHARGE_MIN = 0.35;
+const CROWN_BONUS = 2000;
+
+const WORLD1_CLEAR_MESSAGE =
+  "World 1 clear! ACE yields the Solar Crown. The Prism Circuit opens in World 2.";
 
 const ENDING_MESSAGE =
-  "Orbital Pulse League champion! ACE powers down and yields the Solar Crown to the new rally ace.";
+  "Prism Crown claimed! AURORA yields the crown and the Prism Circuit salutes its new champion. A strange signal calls from beyond the Glass Meridian...";
 
 const PICKUP_STYLES = {
   WIDE: { color: "#3df2c8", dark: "#0c5a4f", label: "WIDE" },
@@ -34,10 +42,15 @@ const PICKUP_STYLES = {
   SHIELD: { color: "#ffd166", dark: "#7a5b12", label: "SHLD" },
   SURGE: { color: "#ff5d8f", dark: "#7a1e3f", label: "x2" },
   CORE: { color: "#ffe66d", dark: "#7a6112", label: "CORE" },
+  PRISM: { color: "#e879f9", dark: "#5b1a6e", label: "PRISM" },
 };
 
 const LEVELS = [
   {
+    world: 1,
+    stage: 1,
+    worldName: "ORBITAL PULSE LEAGUE",
+    stageName: "ROOKIE CIRCUIT",
     name: "ROOKIE CIRCUIT",
     short: "ROOKIE",
     cpuName: "KITE",
@@ -98,6 +111,10 @@ const LEVELS = [
     },
   },
   {
+    world: 1,
+    stage: 2,
+    worldName: "ORBITAL PULSE LEAGUE",
+    stageName: "ION LEAGUE",
     name: "ION LEAGUE",
     short: "ION",
     cpuName: "VOLT",
@@ -164,6 +181,10 @@ const LEVELS = [
     },
   },
   {
+    world: 1,
+    stage: 3,
+    worldName: "ORBITAL PULSE LEAGUE",
+    stageName: "SOLAR FINALS",
     name: "SOLAR FINALS",
     short: "SOLAR",
     cpuName: "ACE",
@@ -234,6 +255,254 @@ const LEVELS = [
       accent: "#ffcf5c",
       hudBg: "#10050a",
       hudLine: "#431b25",
+    },
+  },
+  {
+    world: 2,
+    stage: 1,
+    worldName: "PRISM CIRCUIT",
+    stageName: "PRISM GATE",
+    name: "PRISM GATE",
+    short: "PRISM",
+    cpuName: "HALO",
+    cpuShort: "HALO",
+    introStory: "The Prism Circuit opens. Halo tests your rhythm.",
+    target: 6,
+    clearBonus: 1000,
+    cpuSpeed: 152,
+    cpuAngle: 0.86,
+    cpuPredict: 0.45,
+    cpuReact: 0.19,
+    cpuError: 12,
+    cpuInc: 1.04,
+    cpuAdd: 5,
+    cpuMaxBall: 345,
+    ballSpeed: 198,
+    maxBallSpeed: 345,
+    playerInc: 1.045,
+    playerAdd: 6,
+    pulseBoost: 24,
+    smash: false,
+    tutorial: true,
+    firstPickup: "PRISM",
+    gates: [{ x: 168, gapHalf: 32, speed: 28, lanes: GATE_LANES }],
+    bumpers: [
+      { x: 148, y: 78, r: 8 },
+      { x: 172, y: 184, r: 8 },
+    ],
+    drones: [],
+    pickupDelay: 2.2,
+    pickupInterval: 7.5,
+    pickupMax: 2,
+    pickupPool: ["WIDE", "TWIN", "STASIS", "SHIELD", "SURGE", "CORE", "PRISM"],
+    palette: {
+      bg: "#070818",
+      bgBand: "#10102e",
+      star: "#3a3f8c",
+      grid: "#15173d",
+      wall: "#3d2a8a",
+      wallEdge: "#9d7bff",
+      mark: "#1e1a4f",
+      markBright: "#4d3bb5",
+      gate: "#c084fc",
+      gateDark: "#5b2b8a",
+      gateCap: "#f5e8ff",
+      player: "#5ffbe0",
+      playerDark: "#168a7c",
+      playerLight: "#eafffb",
+      cpu: "#ff7ad9",
+      cpuDark: "#8a2674",
+      cpuLight: "#ffd6f5",
+      ball: "#ffcb6b",
+      ballDark: "#a06b15",
+      ballCore: "#fff0b8",
+      ballWhite: "#ffffff",
+      bumper: "#7bdcff",
+      bumperDark: "#1b5b78",
+      drone: "#ff6f91",
+      droneDark: "#6e1c34",
+      accent: "#9ee7ff",
+      hudBg: "#05061a",
+      hudLine: "#1d1a55",
+    },
+  },
+  {
+    world: 2,
+    stage: 2,
+    worldName: "PRISM CIRCUIT",
+    stageName: "PRISM RIVAL",
+    name: "PRISM RIVAL",
+    short: "RIVAL",
+    cpuName: "VESPER",
+    cpuShort: "VESPER",
+    introStory: "Rival VESPER mirrors every shot. Outlast the duel.",
+    target: 8,
+    clearBonus: 1600,
+    cpuSpeed: 166,
+    cpuAngle: 0.9,
+    cpuPredict: 0.78,
+    cpuReact: 0.14,
+    cpuError: 8,
+    cpuInc: 1.05,
+    cpuAdd: 6,
+    cpuMaxBall: 365,
+    ballSpeed: 206,
+    maxBallSpeed: 365,
+    playerInc: 1.047,
+    playerAdd: 6,
+    pulseBoost: 26,
+    smash: true,
+    smashChance: 0.28,
+    smashCooldown: 1.8,
+    smashSpeedBonus: 42,
+    gates: [
+      { x: 96, gapHalf: 27, speed: 46, lanes: GATE_LANES },
+      { x: 160, gapHalf: 25, speed: 54, lanes: GATE_LANES },
+      { x: 226, gapHalf: 27, speed: 48, lanes: GATE_LANES },
+    ],
+    bumpers: [
+      { x: 140, y: 72, r: 8 },
+      { x: 182, y: 188, r: 8 },
+    ],
+    drones: [{ x: 246, y: 84, w: 8, h: 24, speed: 52 }],
+    pickupDelay: 2.6,
+    pickupInterval: 6.8,
+    pickupMax: 2,
+    pickupPool: ["WIDE", "TWIN", "STASIS", "SHIELD", "SURGE", "CORE", "PRISM"],
+    phases: [
+      {
+        at: 5,
+        toast: "VESPER PHASE 2 - MIRROR EDGE!",
+        cpuSpeedMul: 1.14,
+        gateSpeedMul: 1.28,
+        smashChanceMul: 1.5,
+        spawnDrone: { x: 68, y: 96, w: 8, h: 24, speed: 60 },
+      },
+    ],
+    palette: {
+      bg: "#0b0619",
+      bgBand: "#1a0d33",
+      star: "#5b3a8c",
+      grid: "#1d1038",
+      wall: "#5a2a92",
+      wallEdge: "#ce7dff",
+      mark: "#2a174f",
+      markBright: "#6b3bb5",
+      gate: "#ff7ae0",
+      gateDark: "#8a2b7a",
+      gateCap: "#ffe0fa",
+      player: "#64ffe0",
+      playerDark: "#178a7c",
+      playerLight: "#e8fffb",
+      cpu: "#ff5fa2",
+      cpuDark: "#8e1f58",
+      cpuLight: "#ffd0e4",
+      ball: "#7cf7ff",
+      ballDark: "#1b7a8a",
+      ballCore: "#d9ffff",
+      ballWhite: "#ffffff",
+      bumper: "#ffb347",
+      bumperDark: "#7a4a10",
+      drone: "#ff6b6b",
+      droneDark: "#6e1c1c",
+      accent: "#f0a6ff",
+      hudBg: "#070312",
+      hudLine: "#35174f",
+    },
+  },
+  {
+    world: 2,
+    stage: 3,
+    worldName: "PRISM CIRCUIT",
+    stageName: "PRISM CROWN",
+    name: "PRISM CROWN",
+    short: "CROWN",
+    cpuName: "AURORA",
+    cpuShort: "AURORA",
+    introStory: "Champion AURORA guards the Prism Crown.",
+    target: 9,
+    clearBonus: 2500,
+    cpuSpeed: 180,
+    cpuAngle: 0.92,
+    cpuPredict: 1,
+    cpuReact: 0.09,
+    cpuError: 4.5,
+    cpuInc: 1.055,
+    cpuAdd: 7,
+    cpuMaxBall: 390,
+    ballSpeed: 220,
+    maxBallSpeed: 388,
+    playerInc: 1.05,
+    playerAdd: 7,
+    pulseBoost: 28,
+    smash: true,
+    smashChance: 0.4,
+    smashCooldown: 1.35,
+    smashSpeedBonus: 56,
+    gates: [
+      { x: 88, gapHalf: 24, speed: 54, lanes: GATE_LANES },
+      { x: 160, gapHalf: 23, speed: 62, lanes: GATE_LANES },
+      { x: 232, gapHalf: 24, speed: 56, lanes: GATE_LANES },
+    ],
+    bumpers: [
+      { x: 130, y: 64, r: 8 },
+      { x: 190, y: 194, r: 8 },
+      { x: 160, y: 128, r: 7 },
+    ],
+    drones: [
+      { x: 252, y: 72, w: 8, h: 24, speed: 56 },
+      { x: 68, y: 168, w: 8, h: 24, speed: 60 },
+    ],
+    pickupDelay: 2.5,
+    pickupInterval: 6,
+    pickupMax: 2,
+    pickupPool: ["WIDE", "TWIN", "STASIS", "SHIELD", "SURGE", "CORE", "PRISM"],
+    phases: [
+      {
+        at: 4,
+        toast: "AURORA SHIELD I",
+        cpuSpeedMul: 1.08,
+        gateSpeedMul: 1.2,
+        smashChanceMul: 1.15,
+        spawnDrone: { x: 196, y: 100, w: 8, h: 24, speed: 64 },
+      },
+      {
+        at: 7,
+        toast: "AURORA OVERDRIVE!",
+        cpuSpeedMul: 1.12,
+        gateSpeedMul: 1.3,
+        smashChanceMul: 1.35,
+      },
+    ],
+    palette: {
+      bg: "#12071c",
+      bgBand: "#220f33",
+      star: "#7a4a9e",
+      grid: "#2c1542",
+      wall: "#7a2ea8",
+      wallEdge: "#ffcf5c",
+      mark: "#3a1b52",
+      markBright: "#7b3bb5",
+      gate: "#ffd166",
+      gateDark: "#8a5a10",
+      gateCap: "#fff4c9",
+      player: "#62fff0",
+      playerDark: "#158a80",
+      playerLight: "#e8fffd",
+      cpu: "#ff4fa3",
+      cpuDark: "#8a1650",
+      cpuLight: "#ffd0e8",
+      ball: "#ffe066",
+      ballDark: "#a06b12",
+      ballCore: "#fff7c2",
+      ballWhite: "#ffffff",
+      bumper: "#c084fc",
+      bumperDark: "#5b2b8a",
+      drone: "#ff6f91",
+      droneDark: "#6e1c34",
+      accent: "#ffd166",
+      hudBg: "#0b0413",
+      hudLine: "#421d5c",
     },
   },
 ];
@@ -354,7 +623,88 @@ function hitBit(input, bit) {
   return false;
 }
 
-export function createGame({ seed = 1 } = {}) {
+function downBit(input, bit) {
+  if (!input) return false;
+  if (typeof input.down === "function") return Boolean(input.down(bit));
+  if (typeof input.held === "number") return (input.held & bit) !== 0;
+  return false;
+}
+
+function clampInt(v, lo, hi) {
+  const n = Number.isFinite(v) ? Math.floor(v) : lo;
+  return Math.max(lo, Math.min(hi, n));
+}
+
+function normalizeCheckpoint(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (raw.v !== 1) return null;
+  if (typeof raw.level !== "number" || !Number.isInteger(raw.level)) return null;
+  if (raw.level < 1 || raw.level > LEVELS.length) return null;
+  const level = raw.level;
+  const world = Math.floor((level - 1) / 3) + 1;
+  const stage = ((level - 1) % 3) + 1;
+  if (raw.world !== undefined && raw.world !== world) return null;
+  if (raw.stage !== undefined && raw.stage !== stage) return null;
+  const seed = raw.seed;
+  const seedOk =
+    (typeof seed === "number" && Number.isFinite(seed)) ||
+    (typeof seed === "string" && seed.length > 0 && seed.length <= 64);
+  if (!seedOk) return null;
+  if (typeof raw.score !== "number" || !Number.isFinite(raw.score) || raw.score < 0) {
+    return null;
+  }
+  const lives = raw.lives === undefined ? 3 : raw.lives;
+  if (typeof lives !== "number" || !Number.isInteger(lives) || lives < 1 || lives > 3) {
+    return null;
+  }
+  const c = raw.circuit && typeof raw.circuit === "object" && !Array.isArray(raw.circuit) ? raw.circuit : {};
+  const stat = (v, max = 1e9) => {
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return 0;
+    return Math.min(max, Math.floor(v));
+  };
+  return {
+    v: 1,
+    world,
+    stage,
+    level,
+    seed,
+    score: Math.min(1e9, Math.floor(raw.score)),
+    lives,
+    circuit: {
+      stagesCleared: stat(c.stagesCleared, LEVELS.length),
+      returns: stat(c.returns),
+      bonusPoints: stat(c.bonusPoints),
+      pickupsCollected: stat(c.pickupsCollected),
+      crown: Boolean(c.crown),
+    },
+  };
+}
+
+function cloneCheckpoint(cp) {
+  if (!cp) return null;
+  return {
+    v: 1,
+    world: cp.world,
+    stage: cp.stage,
+    level: cp.level,
+    seed: cp.seed,
+    score: cp.score,
+    lives: cp.lives,
+    circuit: {
+      stagesCleared: cp.circuit.stagesCleared,
+      returns: cp.circuit.returns,
+      bonusPoints: cp.circuit.bonusPoints,
+      pickupsCollected: cp.circuit.pickupsCollected,
+      crown: Boolean(cp.circuit.crown),
+    },
+  };
+}
+
+function stageSeed(runSeedValue, stageLevel) {
+  return `${runSeedValue}|${stageLevel}`;
+}
+
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   let rng = createRng(seed);
   let runSeed = seed;
 
@@ -371,6 +721,23 @@ export function createGame({ seed = 1 } = {}) {
   let returns = 0;
   let bonusPoints = 0;
   let pickupsCollected = 0;
+  let stagesCleared = 0;
+  let runReturns = 0;
+  let crownEarned = false;
+  let hasRun = false;
+  let pendingCheckpoint = null;
+  let stageSnapshot = null;
+  let titleChoice = "new";
+
+  let charge = 0;
+  let chargeFlash = 0;
+  let phaseIndex = 0;
+  let cpuSpeedMul = 1;
+  let gateSpeedMul = 1;
+  let smashChanceMul = 1;
+  let safeServe = false;
+  let firstPickupPending = false;
+  let clearKind = "stage";
 
   let animTime = 0;
   let playerY = H / 2;
@@ -403,7 +770,9 @@ export function createGame({ seed = 1 } = {}) {
   const ball = { x: W / 2, y: H / 2, vx: 0, vy: 0, speed: 180 };
 
   let introTimer = 0;
+  let introTotal = 0;
   let clearTimer = 0;
+  let clearTotal = 0;
 
   let bannerKicker = "";
   let bannerTitle = "";
@@ -417,6 +786,26 @@ export function createGame({ seed = 1 } = {}) {
 
   function currentConfig() {
     return LEVELS[clamp(level, 1, levels) - 1] || LEVELS[0];
+  }
+
+  function writeStageSnapshot() {
+    const cf = currentConfig();
+    stageSnapshot = {
+      v: 1,
+      world: cf.world,
+      stage: cf.stage,
+      level,
+      seed: runSeed,
+      score: Math.floor(score),
+      lives,
+      circuit: {
+        stagesCleared,
+        returns: runReturns,
+        bonusPoints,
+        pickupsCollected,
+        crown: crownEarned,
+      },
+    };
   }
 
   function showToast(text, color, dur = 1.3) {
@@ -448,7 +837,7 @@ export function createGame({ seed = 1 } = {}) {
     const cf = currentConfig();
     serveDir = side;
     serveTimer = 0.85;
-    ball.speed = cf.ballSpeed;
+    ball.speed = safeServe ? cf.ballSpeed * 0.72 : cf.ballSpeed;
     ball.vx = 0;
     ball.vy = 0;
     const edgeGate = side > 0 ? gates[gates.length - 1] : gates[0];
@@ -465,14 +854,19 @@ export function createGame({ seed = 1 } = {}) {
     const angle = (rng.next() * 2 - 1) * 0.32;
     ball.vx = Math.cos(angle) * ball.speed * serveDir;
     ball.vy = Math.sin(angle) * ball.speed;
+    safeServe = false;
   }
 
   function startLevel(nextLevel, opts = {}) {
-    const cf = LEVELS[nextLevel - 1];
-    level = nextLevel;
+    const cf = LEVELS[nextLevel - 1] || LEVELS[0];
+    level = clamp(nextLevel, 1, levels);
+    rng = createRng(stageSeed(runSeed, level));
     phase = "intro";
-    introTimer = opts.retry ? 1.6 : 1.15;
+    introTotal = opts.retry ? 1.6 : 1.15;
+    introTimer = introTotal;
     clearTimer = 0;
+    clearTotal = 0;
+    clearKind = "stage";
     playerScore = 0;
     cpuScore = 0;
     returns = 0;
@@ -493,6 +887,14 @@ export function createGame({ seed = 1 } = {}) {
     shieldTimer = 0;
     shieldCharges = 0;
     shieldFlash = 0;
+    charge = 0;
+    chargeFlash = 0;
+    phaseIndex = 0;
+    cpuSpeedMul = 1;
+    gateSpeedMul = 1;
+    smashChanceMul = 1;
+    safeServe = Boolean(cf.tutorial);
+    firstPickupPending = Boolean(cf.firstPickup);
     serveTimer = 0;
     serveDir = 1;
     ball.x = W / 2;
@@ -534,15 +936,50 @@ export function createGame({ seed = 1 } = {}) {
       bannerTitle = cf.name;
       bannerSub = `RETRYING - ${lives} ${lives === 1 ? "CORE" : "CORES"} LEFT`;
       bannerSub2 = cf.introStory;
-    } else {
-      bannerKicker = `CIRCUIT ${nextLevel} / ${levels}`;
+    } else if (opts.resume) {
+      bannerKicker = `WORLD ${cf.world} - STAGE ${cf.stage}`;
       bannerTitle = cf.name;
       bannerSub = cf.introStory;
-      bannerSub2 = `FIRST TO ${cf.target} - 3 RETRY CORES`;
+      bannerSub2 = `RESUME - FIRST TO ${cf.target}`;
+    } else {
+      bannerKicker = `WORLD ${cf.world} - STAGE ${cf.stage}  (${cf.worldName})`;
+      bannerTitle = cf.name;
+      bannerSub = cf.introStory;
+      bannerSub2 = cf.tutorial
+        ? "OPTIONAL: HOLD X TO CHARGE A SHOT"
+        : `FIRST TO ${cf.target} - 3 RETRY CORES`;
     }
+    writeStageSnapshot();
+  }
+
+  function restoreFromCheckpoint(cp) {
+    runSeed = cp.seed;
+    rng = createRng(stageSeed(runSeed, cp.level));
+    state = "playing";
+    score = cp.score;
+    lives = cp.lives;
+    level = cp.level;
+    runTime = 0;
+    message = "";
+    playerScore = 0;
+    cpuScore = 0;
+    returns = 0;
+    bonusPoints = cp.circuit.bonusPoints;
+    pickupsCollected = cp.circuit.pickupsCollected;
+    stagesCleared = cp.circuit.stagesCleared;
+    runReturns = cp.circuit.returns;
+    crownEarned = cp.circuit.crown;
+    animTime = 0;
+    hasRun = true;
+    pendingCheckpoint = null;
+    startLevel(cp.level, { resume: true });
   }
 
   function startRun() {
+    if (titleChoice === "continue" && pendingCheckpoint) {
+      restoreFromCheckpoint(pendingCheckpoint);
+      return;
+    }
     rng = createRng(runSeed);
     state = "playing";
     score = 0;
@@ -555,16 +992,24 @@ export function createGame({ seed = 1 } = {}) {
     returns = 0;
     bonusPoints = 0;
     pickupsCollected = 0;
+    stagesCleared = 0;
+    runReturns = 0;
+    crownEarned = false;
     animTime = 0;
+    hasRun = true;
+    pendingCheckpoint = null;
+    titleChoice = "new";
     startLevel(1);
   }
 
   function reset(seedValue = 1, options = {}) {
+    const opts = options && typeof options === "object" ? options : {};
+    const cp = normalizeCheckpoint(opts.checkpoint);
     runSeed = seedValue;
     rng = createRng(seedValue);
     score = 0;
     lives = 3;
-    level = 1;
+    level = cp ? cp.level : 1;
     runTime = 0;
     message = "";
     playerScore = 0;
@@ -572,6 +1017,13 @@ export function createGame({ seed = 1 } = {}) {
     returns = 0;
     bonusPoints = 0;
     pickupsCollected = 0;
+    stagesCleared = 0;
+    runReturns = 0;
+    crownEarned = false;
+    hasRun = false;
+    pendingCheckpoint = cp ? cloneCheckpoint(cp) : null;
+    stageSnapshot = null;
+    titleChoice = cp ? "continue" : "new";
     animTime = 0;
     toastText = "";
     toastTimer = 0;
@@ -582,8 +1034,14 @@ export function createGame({ seed = 1 } = {}) {
     shieldTimer = 0;
     shieldCharges = 0;
     shieldFlash = 0;
-    if (options && options.skipTitle === true) {
-      startRun();
+    charge = 0;
+    chargeFlash = 0;
+    if (opts.skipTitle === true) {
+      if (cp) {
+        restoreFromCheckpoint(cp);
+      } else {
+        startRun();
+      }
     } else {
       state = "title";
       phase = "title";
@@ -605,22 +1063,47 @@ export function createGame({ seed = 1 } = {}) {
     }
   }
 
+  function getCheckpoint() {
+    if (state === "title") {
+      return pendingCheckpoint ? cloneCheckpoint(pendingCheckpoint) : null;
+    }
+    if (!hasRun || !stageSnapshot) return null;
+    return cloneCheckpoint(stageSnapshot);
+  }
+
   function handleLevelWin() {
     const cf = currentConfig();
     const bonus = cf.clearBonus;
     score += bonus;
     bonusPoints += bonus;
+    stagesCleared += 1;
     if (level >= levels) {
+      crownEarned = true;
+      score += CROWN_BONUS;
       state = "won";
       message = ENDING_MESSAGE;
       return;
     }
     phase = "clear";
-    clearTimer = 1.7;
-    bannerKicker = "CIRCUIT CLEAR";
+    if (level === 3) {
+      clearKind = "world";
+      clearTotal = 3.2;
+      clearTimer = clearTotal;
+      bannerKicker = "WORLD 1 CLEAR";
+      bannerTitle = "SOLAR CROWN";
+      bannerSub = `+${bonus} CLEAR BONUS - ACE YIELDS`;
+      bannerSub2 = "WORLD 2: PRISM CIRCUIT AWAITS";
+      bannerColor = "#ffd166";
+      message = WORLD1_CLEAR_MESSAGE;
+      return;
+    }
+    clearKind = "stage";
+    clearTotal = 1.7;
+    clearTimer = clearTotal;
+    bannerKicker = `WORLD ${cf.world} - STAGE ${cf.stage} CLEAR`;
     bannerTitle = cf.name;
     bannerSub = `+${bonus} CLEAR BONUS`;
-    bannerSub2 = `NEXT - ${LEVELS[level].name}`;
+    bannerSub2 = `NEXT - ${LEVELS[level].short} ${LEVELS[level].stageName}`;
     bannerColor = cf.palette.accent;
   }
 
@@ -636,11 +1119,41 @@ export function createGame({ seed = 1 } = {}) {
     startLevel(level, { retry: true });
   }
 
+  function applyPhase(phaseDef, cf) {
+    if (phaseDef.cpuSpeedMul) cpuSpeedMul *= phaseDef.cpuSpeedMul;
+    if (phaseDef.gateSpeedMul) gateSpeedMul *= phaseDef.gateSpeedMul;
+    if (phaseDef.smashChanceMul) smashChanceMul *= phaseDef.smashChanceMul;
+    if (phaseDef.spawnDrone) {
+      const d = phaseDef.spawnDrone;
+      drones.push({
+        x: d.x,
+        y: d.y,
+        w: d.w,
+        h: d.h,
+        speed: d.speed,
+        dir: rng.chance(0.5) ? 1 : -1,
+        flash: 0,
+        cool: 0,
+      });
+    }
+    showToast(phaseDef.toast, cf.palette.cpu, 1.6);
+  }
+
+  function checkPhases() {
+    const cf = currentConfig();
+    if (!cf.phases || phaseIndex >= cf.phases.length) return;
+    while (phaseIndex < cf.phases.length && playerScore >= cf.phases[phaseIndex].at) {
+      applyPhase(cf.phases[phaseIndex], cf);
+      phaseIndex += 1;
+    }
+  }
+
   function awardPoint(who) {
     const cf = currentConfig();
     if (who === "player") {
       playerScore += 1;
       score += 100 * level * (surgeTimer > 0 ? 2 : 1);
+      checkPhases();
     } else {
       cpuScore += 1;
     }
@@ -661,20 +1174,62 @@ export function createGame({ seed = 1 } = {}) {
     const half = (viaTwin ? TWIN_H : playerPaddleHeight()) / 2;
     const offset = clamp((ball.y - centerY) / half, -1, 1);
     const angleLimit = boosted ? 1.04 : 0.92;
-    const angle = offset * angleLimit;
+    let angle = offset * angleLimit;
+    let spentCharge = 0;
+    if (!viaTwin && charge >= CHARGE_MIN) {
+      spentCharge = charge;
+      charge = 0;
+      chargeFlash = 0.5;
+    }
+    const chargeSpeed = spentCharge > 0 ? Math.round(28 * spentCharge) : 0;
+    const speedCap = cf.maxBallSpeed + (spentCharge > 0 ? 18 : 0);
     ball.speed = Math.min(
-      cf.maxBallSpeed,
-      ball.speed * cf.playerInc + cf.playerAdd + (boosted ? cf.pulseBoost : 0) + (viaTwin ? 4 : 0)
+      speedCap,
+      ball.speed * cf.playerInc +
+        cf.playerAdd +
+        (boosted ? cf.pulseBoost : 0) +
+        (viaTwin ? 4 : 0) +
+        chargeSpeed
     );
+    if (spentCharge > 0 && gates.length > 0) {
+      // Charge shot threads the rightmost (nearest) gate gap.
+      let target = gates[0];
+      for (const g of gates) {
+        if (g.x > target.x) target = g;
+      }
+      const dx = Math.abs(target.x - PLAYER_X);
+      const t = dx / Math.max(1, ball.speed);
+      if (t > 0.02) {
+        const desiredVy = (target.y - ball.y) / t;
+        angle = clamp(
+          Math.atan2(clamp(desiredVy, -ball.speed * 0.95, ball.speed * 0.95), ball.speed),
+          -0.98,
+          0.98
+        );
+      }
+    }
     ball.x = (viaTwin ? GHOST_X : PLAYER_X) - BALL_R;
     ball.vx = -Math.cos(angle) * ball.speed;
     ball.vy = Math.sin(angle) * ball.speed;
     returns += 1;
+    runReturns += 1;
     score += Math.round(5 * level * (surgeTimer > 0 ? 2 : 1));
+    if (spentCharge > 0) {
+      const bonus = Math.round(45 * level * spentCharge * (surgeTimer > 0 ? 2 : 1));
+      score += bonus;
+      bonusPoints += bonus;
+      showToast(`CHARGE SHOT +${bonus}`, "#ffe66d", 1.1);
+    }
   }
 
   function spawnPickup(cf) {
-    const type = rng.pick(cf.pickupPool);
+    let type;
+    if (firstPickupPending && cf.firstPickup) {
+      type = cf.firstPickup;
+      firstPickupPending = false;
+    } else {
+      type = rng.pick(cf.pickupPool);
+    }
     const x = 96 + rng.next() * 180;
     const y = TOP + 30 + rng.next() * (BOTTOM - TOP - 60);
     const angle = rng.next() * Math.PI * 2;
@@ -726,6 +1281,13 @@ export function createGame({ seed = 1 } = {}) {
         award = 140 * level * mult;
         msg = "CORE CELL";
         col = "#ffe66d";
+        break;
+      case "PRISM":
+        award = 160 * level * mult;
+        charge = 1;
+        chargeFlash = 0.4;
+        msg = "PRISM CHARGE";
+        col = "#e879f9";
         break;
       default:
         break;
@@ -805,6 +1367,7 @@ export function createGame({ seed = 1 } = {}) {
     shieldTimer = Math.max(0, shieldTimer - step);
     if (shieldTimer <= 0) shieldCharges = 0;
     shieldFlash = Math.max(0, shieldFlash - step);
+    chargeFlash = Math.max(0, chargeFlash - step);
     toastTimer = Math.max(0, toastTimer - step);
     for (const b of bumpers) {
       b.flash = Math.max(0, b.flash - step);
@@ -819,6 +1382,11 @@ export function createGame({ seed = 1 } = {}) {
     const ay = readAxisY(input);
     let half = playerPaddleHeight() / 2;
     playerY = clamp(playerY + ay * PLAYER_SPEED * step, TOP + half, BOTTOM - half);
+
+    // X builds a Charge shot (optional mastery/economy verb).
+    if (downBit(input, BUTTON_BITS.X) && charge < 1) {
+      charge = Math.min(1, charge + step / CHARGE_FILL_TIME);
+    }
 
     // B cycles the nearest gate's gap to the next lane.
     if (hitBit(input, BUTTON_BITS.B) && gateCooldown <= 0 && gates.length > 0) {
@@ -861,7 +1429,7 @@ export function createGame({ seed = 1 } = {}) {
 
     // Moving gates ping-pong between their lane bounds.
     for (const g of gates) {
-      g.y += g.dir * g.speed * step;
+      g.y += g.dir * g.speed * gateSpeedMul * step;
       const minY = g.lanes[0];
       const maxY = g.lanes[g.lanes.length - 1];
       if (g.y <= minY) {
@@ -908,8 +1476,9 @@ export function createGame({ seed = 1 } = {}) {
     }
     cpuAimY += (cpuTarget - cpuAimY) * Math.min(1, step / Math.max(0.02, cf.cpuReact));
     const cpuDiff = cpuAimY - cpuY;
+    const cpuSpeedNow = cf.cpuSpeed * cpuSpeedMul;
     if (Math.abs(cpuDiff) > 2.5) {
-      cpuY += clamp(cpuDiff, -cf.cpuSpeed * step, cf.cpuSpeed * step);
+      cpuY += clamp(cpuDiff, -cpuSpeedNow * step, cpuSpeedNow * step);
     }
     cpuY = clamp(cpuY, TOP + PADDLE_H / 2, BOTTOM - PADDLE_H / 2);
 
@@ -1055,12 +1624,16 @@ export function createGame({ seed = 1 } = {}) {
       if (ball.y + BALL_R >= cpuY - PADDLE_H / 2 && ball.y - BALL_R <= cpuY + PADDLE_H / 2) {
         const offset = clamp((ball.y - cpuY) / (PADDLE_H / 2), -1, 1);
         let smash = false;
-        if (cf.smash && cpuSmashCooldown <= 0 && rng.chance(cf.smashChance)) {
+        if (
+          cf.smash &&
+          cpuSmashCooldown <= 0 &&
+          rng.chance(Math.min(0.92, cf.smashChance * smashChanceMul))
+        ) {
           smash = true;
           cpuSmashTimer = 0.35;
           cpuSmashCooldown = cf.smashCooldown;
           smashShotTimer = 0.85;
-          showToast("ACE SMASH!", cf.palette.cpu, 1.0);
+          showToast(`${cf.cpuShort} SMASH!`, cf.palette.cpu, 1.0);
         }
         const angle = offset * (smash ? cf.cpuAngle + 0.12 : cf.cpuAngle);
         if (smash) {
@@ -1103,8 +1676,19 @@ export function createGame({ seed = 1 } = {}) {
     const step = Math.min(Math.max(Number(dt) || 0, 0), 0.05);
     if (step <= 0) return;
     if (state === "title") {
-      // Title animates only; gameplay input is ignored.
+      // Title animates; only the optional Continue/New Run toggle reads input.
       animTime += step;
+      if (pendingCheckpoint) {
+        const toggle =
+          hitBit(input, BUTTON_BITS.X) ||
+          hitBit(input, BUTTON_BITS.UP) ||
+          hitBit(input, BUTTON_BITS.DOWN) ||
+          hitBit(input, BUTTON_BITS.LEFT) ||
+          hitBit(input, BUTTON_BITS.RIGHT);
+        if (toggle) {
+          titleChoice = titleChoice === "continue" ? "new" : "continue";
+        }
+      }
       return;
     }
     if (state !== "playing") return;
@@ -1112,10 +1696,18 @@ export function createGame({ seed = 1 } = {}) {
       animTime += step;
       runTime += step;
       introTimer -= step;
-      if (introTimer <= 0) {
+      const skip =
+        introTimer < introTotal - 0.12 &&
+        (hitBit(input, BUTTON_BITS.A) ||
+          hitBit(input, BUTTON_BITS.B) ||
+          hitBit(input, BUTTON_BITS.X));
+      if (introTimer <= 0 || skip) {
         introTimer = 0;
         phase = "play";
         prepareServe(1);
+        if (currentConfig().tutorial) {
+          showToast("HOLD X TO CHARGE - OPTIONAL", "#ffe66d", 2.4);
+        }
       }
       return;
     }
@@ -1123,8 +1715,14 @@ export function createGame({ seed = 1 } = {}) {
       animTime += step;
       runTime += step;
       clearTimer -= step;
-      if (clearTimer <= 0) {
+      const skip =
+        clearTimer < clearTotal - 0.25 &&
+        (hitBit(input, BUTTON_BITS.A) ||
+          hitBit(input, BUTTON_BITS.B) ||
+          hitBit(input, BUTTON_BITS.X));
+      if (clearTimer <= 0 || skip) {
         clearTimer = 0;
+        message = "";
         startLevel(level + 1);
       }
       return;
@@ -1223,28 +1821,68 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, 24, 183, 272, 1, "#22426e");
     r(ctx, 24, 134, 1, 50, "#22426e");
     r(ctx, 295, 134, 1, 50, "#22426e");
-    txt(ctx, "UP/DOWN move paddle     A Pulse", W / 2, 139, "#d7e3ff", 8, "center");
-    txt(ctx, "B shifts the nearest gate", W / 2, 149, "#d7e3ff", 8, "center");
-    txt(ctx, "Cells: WIDE  TWIN  STASIS  SHLD  x2", W / 2, 159, "#ffd166", 8, "center");
-    txt(ctx, "3 circuits - first to 5/6/7 - 3 retry cores", W / 2, 169, "#7ce9ff", 8, "center");
+    txt(ctx, "UP/DOWN move paddle   A Pulse", W / 2, 139, "#d7e3ff", 8, "center");
+    txt(ctx, "B Gate shift   X Charge shot", W / 2, 149, "#d7e3ff", 8, "center");
+    txt(ctx, "Cells: WIDE TWIN SLOW SHLD x2 PRISM", W / 2, 159, "#ffd166", 8, "center");
+    txt(ctx, "6 stages: Orbital League + Prism Circuit", W / 2, 169, "#7ce9ff", 8, "center");
 
-    // Blinking start prompt.
+    // Blinking start prompt (with optional Continue / New Run choice).
     const blink = Math.floor(animTime * 2.2) % 2 === 0;
-    r(ctx, 78, 190, 164, 24, "#07141f");
-    const bcol = blink ? "#3df2c8" : "#1d4a5a";
-    r(ctx, 78, 190, 164, 2, bcol);
-    r(ctx, 78, 212, 164, 2, bcol);
-    r(ctx, 78, 190, 2, 24, bcol);
-    r(ctx, 240, 190, 2, 24, bcol);
-    txt(ctx, "PRESS A / START", W / 2, 196, blink ? "#ffe66d" : "#9ff3e4", 12, "center");
+    if (pendingCheckpoint) {
+      const cp = pendingCheckpoint;
+      const cont = titleChoice === "continue";
+      txt(
+        ctx,
+        `SAVE FOUND: W${cp.world}-${cp.stage}  SCORE ${cp.score}`,
+        W / 2,
+        186,
+        "#7ce9ff",
+        7,
+        "center"
+      );
+      r(ctx, 34, 194, 252, 24, "#07141f");
+      const bcol = blink ? "#3df2c8" : "#1d4a5a";
+      r(ctx, 34, 194, 252, 2, bcol);
+      r(ctx, 34, 216, 252, 2, bcol);
+      r(ctx, 34, 194, 2, 24, bcol);
+      r(ctx, 284, 194, 2, 24, bcol);
+      txt(
+        ctx,
+        `PRESS A / START: ${cont ? "CONTINUE" : "NEW RUN"}`,
+        W / 2,
+        197,
+        blink ? "#ffe66d" : "#9ff3e4",
+        8,
+        "center"
+      );
+      txt(
+        ctx,
+        `D-PAD / X: ${cont ? "SWITCH TO NEW RUN" : "SWITCH TO CONTINUE"}`,
+        W / 2,
+        207,
+        cont ? "#7ce9ff" : "#ffd166",
+        7,
+        "center"
+      );
+    } else {
+      r(ctx, 78, 190, 164, 24, "#07141f");
+      const bcol = blink ? "#3df2c8" : "#1d4a5a";
+      r(ctx, 78, 190, 164, 2, bcol);
+      r(ctx, 78, 212, 164, 2, bcol);
+      r(ctx, 78, 190, 2, 24, bcol);
+      r(ctx, 240, 190, 2, 24, bcol);
+      txt(ctx, "PRESS A / START", W / 2, 196, blink ? "#ffe66d" : "#9ff3e4", 12, "center");
+    }
 
     // Circuit chips + footer.
-    txt(ctx, "ROOKIE", 74, 219, "#3df2c8", 8, "center");
-    txt(ctx, "ION", 160, 219, "#63f7a6", 8, "center");
-    txt(ctx, "SOLAR", 246, 219, "#ffb703", 8, "center");
-    r(ctx, 104, 222, 12, 1, "#1e3a5c");
-    r(ctx, 204, 222, 12, 1, "#1e3a5c");
-    txt(ctx, "ORBITAL PULSE LEAGUE FINALS", W / 2, 228, "#4e6a94", 7, "center");
+    txt(ctx, "ROOKIE", 48, 219, "#3df2c8", 8, "center");
+    txt(ctx, "ION", 118, 219, "#63f7a6", 8, "center");
+    txt(ctx, "SOLAR", 188, 219, "#ffb703", 8, "center");
+    txt(ctx, "PRISM", 258, 219, "#e879f9", 8, "center");
+    r(ctx, 80, 222, 8, 1, "#1e3a5c");
+    r(ctx, 150, 222, 8, 1, "#1e3a5c");
+    r(ctx, 220, 222, 8, 1, "#1e3a5c");
+    txt(ctx, "ORBITAL PULSE LEAGUE + PRISM CIRCUIT", W / 2, 228, "#4e6a94", 7, "center");
   }
 
   function renderBackground(ctx, cf) {
@@ -1280,7 +1918,7 @@ export function createGame({ seed = 1 } = {}) {
         r(ctx, 276, gy, 10, 2, p.markBright);
         r(ctx, 276, gy - 4, 2, 10, p.markBright);
       }
-    } else {
+    } else if (level === 3) {
       // Solar Finals: solar bands, sun rings, flare corners.
       for (let y = TOP; y < BOTTOM; y += 14) {
         r(ctx, 10, y, W - 20, 2, p.bgBand);
@@ -1304,6 +1942,76 @@ export function createGame({ seed = 1 } = {}) {
         r(ctx, W - 30 - i * 4, TOP + 6 + i * 4, 18 - i * 3, 2, p.markBright);
         r(ctx, 12 + i * 4, BOTTOM - 8 - i * 4, 18 - i * 3, 2, p.markBright);
         r(ctx, W - 30 - i * 4, BOTTOM - 8 - i * 4, 18 - i * 3, 2, p.markBright);
+      }
+    } else if (level === 4) {
+      // Prism Gate: angled prism light columns + floating shards.
+      for (let i = 0; i < 18; i += 1) {
+        const x = ((i * 22 + Math.floor(animTime * 6)) % (W + 40)) - 20;
+        for (let y = TOP; y < BOTTOM; y += 12) {
+          r(ctx, x + Math.floor((y - TOP) * 0.35), y, 2, 7, p.bgBand);
+        }
+      }
+      for (let i = 0; i < 22; i += 1) {
+        const x = (i * 71 + 23) % W;
+        const y = TOP + 6 + ((i * 47 + 11) % (BOTTOM - TOP - 16));
+        const tw = (Math.sin(animTime * 2 + i * 1.3) + 1) / 2;
+        if (tw > 0.5) {
+          r(ctx, x, y, 2, 2, p.star);
+          r(ctx, x + 1, y - 1, 1, 4, p.grid);
+        }
+      }
+    } else if (level === 5) {
+      // Prism Rival: mirrored spectrum grid + sweeping reflection bars.
+      for (let y = TOP; y < BOTTOM; y += 6) {
+        r(ctx, 10, y, W - 20, 1, p.bgBand);
+      }
+      const sweep = Math.floor((animTime * 22) % 28);
+      for (let gy = TOP + sweep; gy < BOTTOM; gy += 28) {
+        r(ctx, 10, gy, W - 20, 1, p.grid);
+      }
+      for (let gx = 16; gx < W; gx += 36) {
+        r(ctx, gx, TOP, 1, BOTTOM - TOP, p.grid);
+      }
+      for (let i = 0; i < 24; i += 1) {
+        const y = TOP + 4 + ((i * 43 + 17) % (BOTTOM - TOP - 8));
+        const off = Math.floor(Math.sin(animTime * 1.4 + i) * 8) + ((i * 13) % 140);
+        r(ctx, 160 + off, y, 2, 2, p.star);
+        r(ctx, 160 - off, y, 2, 2, p.star);
+      }
+    } else {
+      // Prism Crown: royal coronal rays and crown rings.
+      for (let y = TOP; y < BOTTOM; y += 18) {
+        r(ctx, 10, y, W - 20, 1, p.bgBand);
+      }
+      for (let i = 0; i < 40; i += 1) {
+        const a = (i / 40) * Math.PI * 2 + animTime * 0.15;
+        const rad = 60 + (i % 3) * 18;
+        r(
+          ctx,
+          Math.round(160 + Math.cos(a) * rad),
+          Math.round(129 + Math.sin(a) * rad * 0.85),
+          2,
+          2,
+          p.star
+        );
+      }
+      for (const rad of [44, 70, 96]) {
+        for (let i = 0; i < 48; i += 1) {
+          const a = (i / 48) * Math.PI * 2;
+          r(
+            ctx,
+            Math.round(160 + Math.cos(a) * rad),
+            Math.round(129 + Math.sin(a) * rad * 0.7),
+            1,
+            1,
+            p.grid
+          );
+        }
+      }
+      for (let i = 0; i < 8; i += 1) {
+        const x = 22 + i * 38;
+        r(ctx, x, TOP + 3, 2, 16, p.markBright);
+        r(ctx, x - 2, TOP + 3, 6, 2, p.markBright);
       }
     }
 
@@ -1333,7 +2041,7 @@ export function createGame({ seed = 1 } = {}) {
       r(ctx, W / 2 - 1, BOTTOM - 13, 2, 5, p.mark);
       r(ctx, 20, 54, 4, 4, p.markBright);
       r(ctx, W - 24, BOTTOM - 16, 4, 4, p.markBright);
-    } else {
+    } else if (level === 3) {
       for (let y = TOP + 14; y < BOTTOM - 10; y += 28) {
         r(ctx, 26, y, 6, 2, p.markBright);
         r(ctx, W - 32, y, 6, 2, p.markBright);
@@ -1346,6 +2054,39 @@ export function createGame({ seed = 1 } = {}) {
       }
       r(ctx, 158, 110, 4, 4, p.gateCap);
       r(ctx, 154, 114, 12, 2, p.markBright);
+    } else if (level === 4) {
+      for (let i = 0; i < 12; i += 1) {
+        const y = TOP + 10 + ((i * 37 + 9) % (BOTTOM - TOP - 20));
+        const x = 34 + ((i * 53 + 17) % (W - 68));
+        r(ctx, x, y, 6, 2, p.markBright);
+        r(ctx, x + 2, y - 2, 2, 6, p.markBright);
+      }
+      for (const cy of [52, 206]) {
+        r(ctx, 30, cy, 10, 2, p.mark);
+        r(ctx, W - 40, cy, 10, 2, p.mark);
+      }
+    } else if (level === 5) {
+      for (let y = TOP + 10; y < BOTTOM - 8; y += 22) {
+        r(ctx, 34, y, 14, 2, p.markBright);
+        r(ctx, W - 48, y, 14, 2, p.markBright);
+      }
+      r(ctx, 158, TOP + 12, 4, 4, p.gateCap);
+      r(ctx, 158, BOTTOM - 16, 4, 4, p.gateCap);
+      r(ctx, 152, 54, 16, 2, p.mark);
+      r(ctx, 152, 184, 16, 2, p.mark);
+    } else {
+      for (const cx of [26, 266]) {
+        r(ctx, cx, TOP + 10, 28, 2, p.markBright);
+        r(ctx, cx, TOP + 10, 2, 26, p.markBright);
+        r(ctx, cx, BOTTOM - 12, 28, 2, p.markBright);
+        r(ctx, cx, BOTTOM - 36, 2, 26, p.markBright);
+      }
+      for (const cy of [64, 194]) {
+        r(ctx, 150, cy, 20, 2, p.mark);
+        r(ctx, 158, cy - 4, 4, 10, p.mark);
+      }
+      r(ctx, 158, 112, 4, 4, p.gateCap);
+      r(ctx, 152, 120, 16, 2, p.markBright);
     }
   }
 
@@ -1419,6 +2160,12 @@ export function createGame({ seed = 1 } = {}) {
         r(ctx, cx - 1, cy - 1, 2, 2, st.color);
         r(ctx, cx - 3, cy + 1, 2, 2, st.color);
         r(ctx, cx + 1, cy + 1, 2, 2, st.color);
+      } else if (pk.type === "PRISM") {
+        r(ctx, cx - 1, cy - 4, 2, 8, st.color);
+        r(ctx, cx - 2, cy - 3, 4, 6, st.color);
+        r(ctx, cx - 3, cy - 2, 6, 4, st.color);
+        r(ctx, cx - 4, cy - 1, 8, 2, st.color);
+        r(ctx, cx - 1, cy - 1, 2, 2, "#ffffff");
       } else {
         r(ctx, cx - 1, cy - 3, 2, 6, st.color);
         r(ctx, cx - 3, cy - 1, 6, 2, st.color);
@@ -1475,6 +2222,11 @@ export function createGame({ seed = 1 } = {}) {
     const pPulse = pulseTimer > 0;
     const pHeight = playerPaddleHeight();
     const pTop = playerY - pHeight / 2;
+    if (charge >= CHARGE_MIN || chargeFlash > 0) {
+      const glow = chargeFlash > 0 ? "#ffe66d" : "#e879f9";
+      r(ctx, PLAYER_X - 2, pTop + 2, 2, pHeight - 4, glow);
+      r(ctx, PLAYER_X + PADDLE_W, pTop + 2, 2, pHeight - 4, glow);
+    }
     if (wideTimer > 0) {
       r(ctx, PLAYER_X - 2, pTop - 2, PADDLE_W + 4, pHeight + 4, p.playerDark);
       r(ctx, PLAYER_X - 1, pTop - 2, PADDLE_W + 2, 2, "#ffd166");
@@ -1552,7 +2304,7 @@ export function createGame({ seed = 1 } = {}) {
     r(ctx, 0, 0, W, 26, p.hudBg);
     r(ctx, 0, 25, W, 1, p.hudLine);
     txt(ctx, `YOU ${playerScore}`, 10, 4, p.player, 10, "left");
-    txt(ctx, `LV${level} ${cf.short}`, W / 2, 5, p.accent, 8, "center");
+    txt(ctx, `W${cf.world}-${cf.stage} ${cf.short}`, W / 2, 5, p.accent, 8, "center");
     txt(ctx, `${cf.cpuShort} ${cpuScore}`, W - 10, 4, p.cpu, 10, "right");
 
     // Retry core pips.
@@ -1566,11 +2318,20 @@ export function createGame({ seed = 1 } = {}) {
     let bx = 40;
     for (const badge of activeEffectBadges()) {
       const bw = Math.max(24, badge.text.length * 5 + 6);
-      if (bx + bw > 250) break;
+      if (bx + bw > 182) break;
       r(ctx, bx, 15, bw, 8, "#0b1a24");
       r(ctx, bx, 15, 1, 8, badge.color);
       txt(ctx, badge.text, bx + 4, 16, badge.color, 7, "left");
       bx += bw + 3;
+    }
+
+    // Charge meter (X).
+    const chargeReady = charge >= CHARGE_MIN;
+    txt(ctx, "CHG", 198, 16, chargeReady ? "#ffe66d" : p.wallEdge, 7, "right");
+    r(ctx, 201, 14, 34, 8, p.hudLine);
+    if (charge > 0) {
+      const cw = Math.max(1, Math.round(32 * charge));
+      r(ctx, 202, 15, cw, 6, charge >= 1 ? "#ffe66d" : "#e879f9");
     }
 
     // Pulse meter.
@@ -1607,8 +2368,40 @@ export function createGame({ seed = 1 } = {}) {
     pixelText(ctx, bannerTitle, W / 2, y + 24, 2, [bannerColor], "#02050a");
     txt(ctx, bannerSub, W / 2, y + 45, "#d7e3ff", 8, "center");
     txt(ctx, bannerSub2, W / 2, y + 58, bannerColor, 8, "center");
-    const prompt = phase === "intro" ? "GET READY" : "NEXT CIRCUIT LOADING";
+    const prompt = phase === "intro" ? "GET READY - A SKIPS" : "NEXT STAGE LOADING";
     txt(ctx, prompt, W / 2, y + 73, p.accent, 8, "center");
+  }
+
+  function renderWorldClearCard(ctx) {
+    const next = LEVELS[3] || LEVELS[0];
+    r(ctx, 0, 0, W, H, "#04070f");
+    r(ctx, 0, 0, W, 2, "#5a3a10");
+    r(ctx, 0, H - 2, W, 2, "#5a3a10");
+    r(ctx, 0, 0, 2, H, "#5a3a10");
+    r(ctx, W - 2, 0, 2, H, "#5a3a10");
+    r(ctx, 20, 32, 280, 176, "#060a14");
+    r(ctx, 20, 32, 280, 2, "#ffd166");
+    r(ctx, 20, 206, 280, 2, "#ffd166");
+    r(ctx, 20, 32, 2, 176, "#ffd166");
+    r(ctx, 298, 32, 2, 176, "#ffd166");
+    txt(ctx, "WORLD 1 CLEAR - ORBITAL PULSE LEAGUE", W / 2, 42, "#7ce9ff", 8, "center");
+    pixelText(ctx, "SOLAR CROWN", W / 2, 58, 2, ["#ffd166"], "#02050a");
+    txt(ctx, "ACE powers down and yields the Solar Crown.", W / 2, 88, "#d7e3ff", 8, "center");
+    txt(ctx, "The Orbital Pulse League has a new champion!", W / 2, 100, "#7ce9ff", 8, "center");
+    txt(ctx, bannerSub, W / 2, 118, "#ffe66d", 8, "center");
+    txt(ctx, `WORLD 2: PRISM CIRCUIT - NEXT: ${next.stageName} (VS ${next.cpuName})`, W / 2, 136, "#e879f9", 8, "center");
+    txt(ctx, "A new league waits beyond the solar gate...", W / 2, 152, "#9fb7d9", 8, "center");
+    const blink = Math.floor(animTime * 2.4) % 2 === 0;
+    txt(
+      ctx,
+      "PRESS A / START TO CONTINUE",
+      W / 2,
+      176,
+      blink ? "#ffe66d" : "#9ff3e4",
+      8,
+      "center"
+    );
+    txt(ctx, "PULSE COURT", W / 2, 194, "#4e6a94", 8, "center");
   }
 
   function renderEndPanel(ctx) {
@@ -1630,7 +2423,7 @@ export function createGame({ seed = 1 } = {}) {
 
     txt(
       ctx,
-      won ? "ORBITAL PULSE LEAGUE CHAMPION" : "RUN OVER",
+      won ? "PRISM CIRCUIT CHAMPION" : "RUN OVER",
       W / 2,
       48,
       won ? "#ffd166" : "#ff8a9a",
@@ -1639,7 +2432,7 @@ export function createGame({ seed = 1 } = {}) {
     );
     pixelText(
       ctx,
-      won ? "SOLAR CROWN" : "CORES OUT",
+      won ? "PRISM CROWN" : "CORES OUT",
       W / 2,
       64,
       2,
@@ -1647,17 +2440,17 @@ export function createGame({ seed = 1 } = {}) {
       "#02050a"
     );
     if (won) {
-      txt(ctx, "ACE powers down and yields the Solar Crown.", W / 2, 96, "#d7e3ff", 8, "center");
-      txt(ctx, "The Orbital Pulse League has a new champion!", W / 2, 108, "#7ce9ff", 8, "center");
+      txt(ctx, "AURORA yields the Prism Crown. A new champion rises!", W / 2, 96, "#d7e3ff", 8, "center");
+      txt(ctx, `CROWN REWARD +${CROWN_BONUS} - GOLD SEAL EARNED`, W / 2, 108, "#e879f9", 8, "center");
       txt(ctx, `FINAL SCORE ${Math.floor(score)}`, W / 2, 126, "#ffe66d", 12, "center");
-      txt(ctx, `3 CIRCUITS CLEARED - ${bonusPoints} BONUS PTS`, W / 2, 146, "#9fb7d9", 8, "center");
-      txt(ctx, "PULSE COURT WILL REMEMBER THIS RALLY.", W / 2, 166, "#3df2c8", 8, "center");
+      txt(ctx, `${stagesCleared} STAGES CLEARED - ${bonusPoints} BONUS PTS`, W / 2, 146, "#9fb7d9", 8, "center");
+      txt(ctx, "NEXT SIGNAL: THE GLASS MERIDIAN...", W / 2, 166, "#3df2c8", 8, "center");
     } else {
       txt(ctx, `${cf.cpuName} claims the ${cf.name}.`, W / 2, 96, "#d7e3ff", 8, "center");
       txt(ctx, "The league crown slips into the dark...", W / 2, 108, "#9fb7d9", 8, "center");
       txt(ctx, `FINAL SCORE ${Math.floor(score)}`, W / 2, 126, "#ffe66d", 12, "center");
       txt(ctx, "Recharge your retry cores and rally again.", W / 2, 146, "#9fb7d9", 8, "center");
-      txt(ctx, `REACHED ${cf.name} - LEVEL ${level}/${levels}`, W / 2, 166, p.accent, 8, "center");
+      txt(ctx, `REACHED W${cf.world}-${cf.stage} ${cf.name} - STAGE ${level}/${levels}`, W / 2, 166, p.accent, 8, "center");
     }
     txt(ctx, "PULSE COURT", W / 2, 190, "#4e6a94", 8, "center");
   }
@@ -1671,8 +2464,10 @@ export function createGame({ seed = 1 } = {}) {
     txt(ctx, toastText, W / 2, 207, toastColor, 8, "center");
   }
 
-  function render(ctx) {
+  function render(ctx, alpha) {
     if (!ctx) return;
+    // alpha is accepted for the Wave 3 render(ctx, alpha) contract; no state changes.
+    void alpha;
     if (state === "title") {
       renderTitle(ctx);
       return;
@@ -1683,7 +2478,9 @@ export function createGame({ seed = 1 } = {}) {
       renderEndPanel(ctx);
       return;
     }
-    if (phase === "intro" || phase === "clear") {
+    if (phase === "clear" && clearKind === "world") {
+      renderWorldClearCard(ctx);
+    } else if (phase === "intro" || phase === "clear") {
       renderBanner(ctx);
     }
     renderToast(ctx);
@@ -1691,15 +2488,15 @@ export function createGame({ seed = 1 } = {}) {
 
   function buildLabel() {
     if (state === "title") return "ORBITAL PULSE LEAGUE";
-    if (state === "won") return "SOLAR CROWN";
+    if (state === "won") return "PRISM CROWN";
     if (state === "over") return "CORES DEPLETED";
     const cf = currentConfig();
-    if (phase === "intro") return `${cf.short} READY`;
-    if (phase === "clear") return `${cf.short} CLEAR`;
-    return `${cf.short} ${playerScore}-${cpuScore}`;
+    if (phase === "intro") return `W${cf.world}-${cf.stage} ${cf.short} READY`;
+    if (phase === "clear") return `W${cf.world}-${cf.stage} ${cf.short} CLEAR`;
+    return `W${cf.world}-${cf.stage} ${cf.short} ${playerScore}-${cpuScore}`;
   }
 
-  reset(seed);
+  reset(seed, checkpoint ? { checkpoint } : {});
 
   return {
     reset(seedValue = 1, options = {}) {
@@ -1712,12 +2509,20 @@ export function createGame({ seed = 1 } = {}) {
       update(input, dt);
     },
     render,
+    getCheckpoint() {
+      return getCheckpoint();
+    },
     getState() {
+      const cf = currentConfig();
       return {
         state,
         score: Math.floor(score),
         level,
         levels,
+        world: cf.world,
+        stage: cf.stage,
+        worldName: cf.worldName,
+        stageName: cf.stageName,
         lives,
         time: Number(runTime.toFixed(1)),
         label: buildLabel(),

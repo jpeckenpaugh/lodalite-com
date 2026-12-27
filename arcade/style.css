@@ -1859,7 +1859,16 @@ body.arcade-playing .stage-area {
 }
 
 .mobile-gamepad[data-layout="landscape-overlay"] .mobile-actions {
-  gap: 8px;
+  gap: 4px;
+}
+
+.mobile-gamepad[data-layout="landscape-overlay"] .mobile-action-row-extra {
+  gap: 6px;
+}
+
+.mobile-gamepad[data-layout="landscape-overlay"] .mobile-action-row-extra .mobile-action-btn {
+  width: 48px;
+  height: 48px;
 }
 
 .mobile-gamepad[data-layout="landscape-overlay"] .mobile-pad-side-left {

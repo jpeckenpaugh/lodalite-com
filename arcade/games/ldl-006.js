@@ -1,15 +1,20 @@
 // LDL-006 Marsh Crossing
-// Marsh Crossing - Pip's journey across Sunmarsh to Moonlit Grove.
-// Controls: D-pad hops one grid cell. No A/B actions.
+// Marsh Crossing - Pip's journey across Sunmarsh and into storm-lashed Thundermarsh.
+// Controls: D-pad hops one grid cell. B triggers Ripple (optional mastery verb).
 //
-// Three stretches:
-//   1. Lily Run       - classic drifting leaves and logs, 2 crossings.
-//   2. Driftwood Bend - faster currents, turtles, surge lanes and heron shadows, 3 crossings.
-//   3. Moonlit Marsh  - night palette, fast logs, thorned driftwood, pikes and herons, 3 crossings.
+// World 1 (Sunmarsh) - existing three stretches preserved as 1-1/1-2/1-3:
+//   1-1 Lily Run        - classic drifting leaves and logs, 2 crossings.
+//   1-2 Driftwood Bend  - faster currents, turtles, surge lanes and herons, 3 crossings.
+//   1-3 Moonlit Marsh   - night palette, fast logs, thorned driftwood, pikes and herons, 3 crossings.
+// World 2 (Thundermarsh) - storm chapter:
+//   2-1 Tidebreak Landing - storm tide, surge lanes, safe beat teaching B Ripple.
+//   2-2 Blackwing Toll    - rival Old Blackwing (heron mini-boss), bolts + crossing duel.
+//   2-3 Stormcrown Deep   - boss Tidewarden Mireclaw, lightning storm, escape + Storm Lotus reward.
 //
 // Bonuses: lotus (score + multiplier), firefly (timed shield), feather (time),
-// egg (extra life). Hazards: heron swoops, pike strikes, surge currents and
-// thorned logs.
+// egg (extra life). Hazards: heron/rival swoops, pike strikes, surge currents,
+// thorned logs and storm bolts. B = Ripple scares nearby hazards and parries them
+// for bonus score; every stage remains clearable with D-pad alone.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
@@ -20,9 +25,17 @@ const UP = BUTTON_BITS.UP;
 const DOWN = BUTTON_BITS.DOWN;
 const LEFT = BUTTON_BITS.LEFT;
 const RIGHT = BUTTON_BITS.RIGHT;
+const A = BUTTON_BITS.A;
+const B = BUTTON_BITS.B;
+const X = BUTTON_BITS.X;
+const Y = BUTTON_BITS.Y;
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
+
+const LEVELS_TOTAL = 6;
+const CHECKPOINT_VERSION = 1;
+const STAGE_SEED_MIX = 0x9e3779b9;
 
 const HUD_H = 22;
 const ROW_H = 24;
@@ -45,6 +58,43 @@ const SHIELD_DURATION = 14;
 const MULT_DURATION = 10;
 const FEATHER_TIME = 8;
 const MAX_TIME = 99;
+const RIPPLE_COOLDOWN = 1.15;
+const RIPPLE_PULSE_DURATION = 0.55;
+
+function stageSeed(runSeed, lvl) {
+  let s = Number(runSeed);
+  if (!Number.isFinite(s)) s = 1;
+  let h = (Math.floor(s) >>> 0) ^ Math.imul(lvl | 0, STAGE_SEED_MIX);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 0) || 1;
+}
+
+function sanitizeCheckpoint(cp) {
+  if (!cp || typeof cp !== "object" || Array.isArray(cp)) return null;
+  if (cp.v !== CHECKPOINT_VERSION) return null;
+  const lvl = cp.level;
+  if (!Number.isInteger(lvl) || lvl < 1 || lvl > LEVELS_TOTAL) return null;
+  const seedNum = Number(cp.seed);
+  if (!Number.isFinite(seedNum)) return null;
+  const scoreNum = Number(cp.score);
+  if (!Number.isFinite(scoreNum) || scoreNum < 0) return null;
+  const livesNum = Number(cp.lives);
+  if (!Number.isFinite(livesNum) || livesNum < 1) return null;
+  const elapsedNum = Number(cp.elapsed);
+  const cfg = LEVELS[lvl - 1];
+  return {
+    v: CHECKPOINT_VERSION,
+    seed: Math.floor(seedNum) >>> 0,
+    level: lvl,
+    world: cfg.world,
+    stage: cfg.stage,
+    score: Math.floor(scoreNum),
+    lives: Math.max(1, Math.min(MAX_LIVES, Math.floor(livesNum))),
+    elapsed: Number.isFinite(elapsedNum) ? Math.max(0, Math.round(elapsedNum * 100) / 100) : 0,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Palettes & level definitions
@@ -219,11 +269,171 @@ const NIGHT_PALETTE = {
   heart: "#ff7a9a",
 };
 
+const STORM_DUSK_PALETTE = {
+  hudBg: "#10202a",
+  hudLine: "#33566a",
+  hudAccent: "#ffd27a",
+  hudText: "#f2f6f0",
+  hudWarn: "#ff8a6b",
+  hudDim: "#8aa8b4",
+  bankBase: "#2b4a44",
+  bankTop: "#3d655b",
+  bankShade: "#1a3330",
+  bankLight: "#a8cdb8",
+  bankMark: "#e8d49a",
+  waterA: "#164a5a",
+  waterB: "#123e4f",
+  waterHazard: "#1a3446",
+  waterDeep: "#0c2a36",
+  streak: "#3a8a98",
+  surgeStreak: "#ffe9a8",
+  farBase: "#2b4a44",
+  farTop: "#3d655b",
+  farEdge: "#d8c88a",
+  farDetail: "#1c3532",
+  farLight: "#6a9a84",
+  leafDark: "#1f5548",
+  leafMid: "#2f7864",
+  leafLight: "#3f9480",
+  leafHighlight: "#7fd4b4",
+  leafVein: "#b8f0d8",
+  logDark: "#3d2c24",
+  logMid: "#664a38",
+  logLight: "#82604a",
+  logHighlight: "#c09068",
+  logEnd: "#e0b888",
+  logBark: "#4c3528",
+  turtleShell: "#3a6a70",
+  turtleDark: "#224650",
+  turtleLight: "#7ab0b4",
+  turtleSkin: "#8a9a68",
+  heronShadow: "#0a1a22",
+  heronBody: "#9aacb4",
+  heronWing: "#5a6e7a",
+  heronBeak: "#ffd27a",
+  pikeBody: "#3f8a88",
+  pikeLight: "#c0f0e0",
+  pikeFin: "#d06a4a",
+  pikeEye: "#ffe27a",
+  thorn: "#e07a4a",
+  thornLight: "#ffb888",
+  ambient: "#ffe9a8",
+  heart: "#ff8a7a",
+};
+
+const BLACKWING_PALETTE = {
+  hudBg: "#0c1022",
+  hudLine: "#2c3460",
+  hudAccent: "#ffd66b",
+  hudText: "#e8eeff",
+  hudWarn: "#ff7a94",
+  hudDim: "#7e88b8",
+  bankBase: "#1d2444",
+  bankTop: "#2b3560",
+  bankShade: "#121730",
+  bankLight: "#8a94cc",
+  bankMark: "#c8b8f0",
+  waterA: "#101b46",
+  waterB: "#0d163a",
+  waterHazard: "#1a224e",
+  waterDeep: "#080f28",
+  streak: "#34488e",
+  surgeStreak: "#ffe27a",
+  farBase: "#1d2444",
+  farTop: "#2b3560",
+  farEdge: "#a8b0e8",
+  farDetail: "#10152c",
+  farLight: "#5660a4",
+  leafDark: "#1e3c58",
+  leafMid: "#2a567c",
+  leafLight: "#3a72a4",
+  leafHighlight: "#7cc0e8",
+  leafVein: "#b8e8ff",
+  logDark: "#2a2238",
+  logMid: "#46365e",
+  logLight: "#5e4a80",
+  logHighlight: "#9e86c8",
+  logEnd: "#c8b0ec",
+  logBark: "#362a48",
+  turtleShell: "#384478",
+  turtleDark: "#202a52",
+  turtleLight: "#8496e0",
+  turtleSkin: "#5a7a8a",
+  heronShadow: "#050914",
+  heronBody: "#b6c0ea",
+  heronWing: "#58628e",
+  heronBeak: "#ffe27a",
+  pikeBody: "#3f7a9e",
+  pikeLight: "#b8ecff",
+  pikeFin: "#c05a9a",
+  pikeEye: "#fff38a",
+  thorn: "#d86a9a",
+  thornLight: "#ffb4d4",
+  ambient: "#fff38a",
+  heart: "#ff7a94",
+};
+
+const STORMCROWN_PALETTE = {
+  hudBg: "#130f2b",
+  hudLine: "#3e3570",
+  hudAccent: "#9ff0ff",
+  hudText: "#f2f0ff",
+  hudWarn: "#ff9a6b",
+  hudDim: "#938ac4",
+  bankBase: "#2a2352",
+  bankTop: "#3d3474",
+  bankShade: "#1a1538",
+  bankLight: "#a8a0e8",
+  bankMark: "#ffe27a",
+  waterA: "#161c54",
+  waterB: "#111646",
+  waterHazard: "#22205e",
+  waterDeep: "#0b0d2e",
+  streak: "#4654b0",
+  surgeStreak: "#9ff0ff",
+  farBase: "#2a2352",
+  farTop: "#3d3474",
+  farEdge: "#d8ccff",
+  farDetail: "#171238",
+  farLight: "#6a5ec0",
+  leafDark: "#23385e",
+  leafMid: "#314e82",
+  leafLight: "#4468a8",
+  leafHighlight: "#8cc8f8",
+  leafVein: "#d0f0ff",
+  logDark: "#35264a",
+  logMid: "#523c70",
+  logLight: "#6c4e94",
+  logHighlight: "#b68ee8",
+  logEnd: "#e0c0ff",
+  logBark: "#402c58",
+  turtleShell: "#3e4888",
+  turtleDark: "#242c5e",
+  turtleLight: "#8c9cf0",
+  turtleSkin: "#6a8a9a",
+  heronShadow: "#060818",
+  heronBody: "#c2c6f4",
+  heronWing: "#6268a4",
+  heronBeak: "#ffe27a",
+  pikeBody: "#467eb4",
+  pikeLight: "#c8f4ff",
+  pikeFin: "#d068b8",
+  pikeEye: "#fff38a",
+  thorn: "#ff7ab0",
+  thornLight: "#ffc0e0",
+  ambient: "#ffe27a",
+  heart: "#ff8aa0",
+};
+
 // Lane order is top (row 1, next to far bank) to bottom (row 7, next to start bank).
 const LEVELS = [
   {
     id: "lily-run",
     name: "Lily Run",
+    world: 1,
+    stage: 1,
+    worldName: "Sunmarsh",
+    stageName: "Lily Run",
     tagline: "Sunmarsh shallows - gentle leaves and logs",
     timeLimit: 60,
     quota: 2,
@@ -247,6 +457,10 @@ const LEVELS = [
   {
     id: "driftwood-bend",
     name: "Driftwood Bend",
+    world: 1,
+    stage: 2,
+    worldName: "Sunmarsh",
+    stageName: "Driftwood Bend",
     tagline: "Turtles, logs and heron shadows",
     timeLimit: 75,
     quota: 3,
@@ -317,6 +531,10 @@ const LEVELS = [
   {
     id: "moonlit-marsh",
     name: "Moonlit Marsh",
+    world: 1,
+    stage: 3,
+    worldName: "Sunmarsh",
+    stageName: "Moonlit Marsh",
     tagline: "Night currents, pikes and herons",
     timeLimit: 90,
     quota: 3,
@@ -409,9 +627,318 @@ const LEVELS = [
       { type: "egg", lane: 0 },
     ],
   },
+  {
+    id: "tidebreak-landing",
+    name: "Tidebreak Landing",
+    world: 2,
+    stage: 1,
+    worldName: "Thundermarsh",
+    stageName: "Tidebreak Landing",
+    tagline: "Storm tide shallows - B Ripple taught safely",
+    timeLimit: 80,
+    quota: 3,
+    palette: STORM_DUSK_PALETTE,
+    weather: "storm",
+    lanes: [
+      {
+        dir: 1,
+        speed: 34,
+        count: 4,
+        wMin: 44,
+        wMax: 54,
+        type: "leaf",
+        hazard: "surge",
+        period: 7.8,
+        warnDuration: 0.85,
+        surgeDuration: 1.7,
+        surgeMult: 1.6,
+      },
+      {
+        dir: -1,
+        speed: 30,
+        count: 4,
+        wMin: 40,
+        wMax: 50,
+        type: "turtle",
+        hazard: "heron",
+        period: 7.2,
+        warnDuration: 1.0,
+        strikeDuration: 0.5,
+      },
+      { dir: 1, speed: 42, count: 5, wMin: 36, wMax: 46, type: "log" },
+      {
+        dir: -1,
+        speed: 36,
+        count: 5,
+        wMin: 36,
+        wMax: 46,
+        type: "leaf",
+        hazard: "pike",
+        period: 6.8,
+        warnDuration: 0.9,
+        strikeDuration: 0.36,
+      },
+      { dir: 1, speed: 50, count: 5, wMin: 34, wMax: 44, type: "log" },
+      {
+        dir: -1,
+        speed: 32,
+        count: 4,
+        wMin: 40,
+        wMax: 50,
+        type: "turtle",
+        hazard: "heron",
+        period: 7.6,
+        warnDuration: 1.0,
+        strikeDuration: 0.5,
+      },
+      {
+        dir: 1,
+        speed: 46,
+        count: 4,
+        wMin: 40,
+        wMax: 52,
+        type: "log",
+        hazard: "surge",
+        period: 8.0,
+        warnDuration: 0.8,
+        surgeDuration: 1.6,
+        surgeMult: 1.65,
+      },
+    ],
+    pickups: [
+      { type: "lotus", lane: 6 },
+      { type: "firefly", lane: 5 },
+      { type: "lotus", lane: 3 },
+      { type: "feather", lane: 2 },
+      { type: "egg", lane: 0 },
+    ],
+  },
+  {
+    id: "blackwing-toll",
+    name: "Blackwing Toll",
+    world: 2,
+    stage: 2,
+    worldName: "Thundermarsh",
+    stageName: "Blackwing Toll",
+    tagline: "Rival Old Blackwing guards the stormgate",
+    timeLimit: 90,
+    quota: 3,
+    palette: BLACKWING_PALETTE,
+    weather: "storm",
+    rivalName: "Old Blackwing",
+    rivalQuota: 3,
+    lanes: [
+      {
+        dir: -1,
+        speed: 36,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "log",
+        hazard: "heron",
+        period: 6.8,
+        warnDuration: 0.95,
+        strikeDuration: 0.5,
+      },
+      {
+        dir: 1,
+        speed: 34,
+        count: 4,
+        wMin: 36,
+        wMax: 46,
+        type: "turtle",
+        hazard: "surge",
+        period: 7.4,
+        warnDuration: 0.8,
+        surgeDuration: 1.7,
+        surgeMult: 1.7,
+      },
+      {
+        dir: -1,
+        speed: 42,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "leaf",
+        hazard: "bolt",
+        period: 7.0,
+        warnDuration: 0.95,
+        strikeDuration: 0.28,
+      },
+      {
+        dir: 1,
+        speed: 52,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "log",
+        thorns: 1,
+        hazard: "heron",
+        period: 7.2,
+        warnDuration: 0.9,
+        strikeDuration: 0.5,
+      },
+      {
+        dir: -1,
+        speed: 38,
+        count: 4,
+        wMin: 36,
+        wMax: 46,
+        type: "turtle",
+        hazard: "pike",
+        period: 6.4,
+        warnDuration: 0.85,
+        strikeDuration: 0.36,
+      },
+      {
+        dir: 1,
+        speed: 48,
+        count: 5,
+        wMin: 32,
+        wMax: 42,
+        type: "log",
+        hazard: "surge",
+        period: 7.2,
+        warnDuration: 0.8,
+        surgeDuration: 1.7,
+        surgeMult: 1.75,
+      },
+      {
+        dir: -1,
+        speed: 40,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "leaf",
+        hazard: "heron",
+        period: 7.6,
+        warnDuration: 0.95,
+        strikeDuration: 0.5,
+      },
+    ],
+    pickups: [
+      { type: "lotus", lane: 6 },
+      { type: "lotus", lane: 4 },
+      { type: "lotus", lane: 3 },
+      { type: "feather", lane: 2 },
+      { type: "firefly", lane: 1 },
+      { type: "egg", lane: 0 },
+    ],
+  },
+  {
+    id: "stormcrown-deep",
+    name: "Stormcrown Deep",
+    world: 2,
+    stage: 3,
+    worldName: "Thundermarsh",
+    stageName: "Stormcrown Deep",
+    tagline: "Boss Tidewarden Mireclaw whips the tempest",
+    timeLimit: 95,
+    quota: 3,
+    palette: STORMCROWN_PALETTE,
+    weather: "tempest",
+    bossName: "Tidewarden Mireclaw",
+    bossQuota: 3,
+    bossReward: "Storm Lotus",
+    lanes: [
+      {
+        dir: 1,
+        speed: 40,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "log",
+        hazard: "heron",
+        period: 6.4,
+        warnDuration: 0.9,
+        strikeDuration: 0.5,
+      },
+      {
+        dir: -1,
+        speed: 34,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "turtle",
+        hazard: "bolt",
+        period: 6.6,
+        warnDuration: 0.9,
+        strikeDuration: 0.28,
+      },
+      {
+        dir: 1,
+        speed: 56,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "log",
+        thorns: 1,
+        hazard: "surge",
+        period: 7.0,
+        warnDuration: 0.75,
+        surgeDuration: 1.7,
+        surgeMult: 1.75,
+      },
+      {
+        dir: -1,
+        speed: 44,
+        count: 5,
+        wMin: 32,
+        wMax: 42,
+        type: "leaf",
+        hazard: "pike",
+        period: 6.0,
+        warnDuration: 0.8,
+        strikeDuration: 0.36,
+      },
+      {
+        dir: 1,
+        speed: 38,
+        count: 4,
+        wMin: 36,
+        wMax: 46,
+        type: "turtle",
+        hazard: "bolt",
+        period: 6.8,
+        warnDuration: 0.9,
+        strikeDuration: 0.28,
+      },
+      {
+        dir: -1,
+        speed: 52,
+        count: 5,
+        wMin: 34,
+        wMax: 44,
+        type: "log",
+        hazard: "surge",
+        period: 7.2,
+        warnDuration: 0.75,
+        surgeDuration: 1.7,
+        surgeMult: 1.75,
+      },
+      {
+        dir: 1,
+        speed: 42,
+        count: 4,
+        wMin: 38,
+        wMax: 48,
+        type: "leaf",
+        hazard: "heron",
+        period: 6.6,
+        warnDuration: 0.9,
+        strikeDuration: 0.5,
+      },
+    ],
+    pickups: [
+      { type: "lotus", lane: 6 },
+      { type: "firefly", lane: 4 },
+      { type: "lotus", lane: 5 },
+      { type: "lotus", lane: 2 },
+      { type: "feather", lane: 1 },
+      { type: "egg", lane: 0 },
+    ],
+  },
 ];
-
-const LEVEL_COUNT = LEVELS.length;
 
 // ---------------------------------------------------------------------------
 // Original title lettering / pixel art
@@ -495,12 +1022,13 @@ function rowCenterY(row) {
   return WATER_Y + (row - 1) * ROW_H + ROW_H / 2;
 }
 
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   let baseSeed = seed;
+  let currentSeed = seed;
   let rng;
   let state = "title";
   let level = 1;
-  const levels = LEVEL_COUNT;
+  const levels = LEVELS_TOTAL;
   let levelName = LEVELS[0].name;
   let quota = LEVELS[0].quota;
   let score = 0;
@@ -526,6 +1054,15 @@ export function createGame({ seed = 1 } = {}) {
   let flashText = "";
   let flashColor = "#ffffff";
   let flashTime = 0;
+  let pendingLevel = 0;
+  let rivalHp = 0;
+  let rivalEnraged = false;
+  let rippleCooldown = 0;
+  let ripplePulse = 0;
+  let titleTime = 0;
+  let titleCheckpoint = null;
+  let titleChoice = "new";
+  let stageCheckpoint = null;
 
   // -------------------------------------------------------------------------
   // Setup
@@ -621,9 +1158,61 @@ export function createGame({ seed = 1 } = {}) {
     return built;
   };
 
-  const setupLevel = (n, opts = {}) => {
-    const def = LEVELS[n - 1];
-    level = n;
+  const introLinesFor = (def) => {
+    if (def.id === "tidebreak-landing") {
+      return [
+        "NEW: B RIPPLE scares nearby hazards for bonus!",
+        "D-pad hops alone still clear every stretch.",
+      ];
+    }
+    if (def.rivalName) {
+      return [
+        `Rival ${def.rivalName} guards the toll. Cross ${def.quota} times.`,
+        "B Ripple staggers hazards - D-pad alone can clear.",
+      ];
+    }
+    if (def.bossName) {
+      return [
+        `Boss ${def.bossName} whips the tempest. Cross ${def.quota} times.`,
+        "Break the Stormcrown and claim the Storm Lotus.",
+      ];
+    }
+    if (def.id === "lily-run") {
+      return [
+        "Hop leaves, logs and turtles. Reach the far bank twice.",
+        "Grab lotus, fireflies, feathers and eggs on the way.",
+      ];
+    }
+    if (def.id === "driftwood-bend") {
+      return [
+        "Currents quicken. Ride turtles and logs across 3 times.",
+        "Watch surge lanes and heron shadows; B Ripple can help.",
+      ];
+    }
+    return [
+      "Night falls. Cross 3 times past pikes and thorned logs.",
+      "Moonlit Grove waits beyond the final far bank.",
+    ];
+  };
+
+  const captureCheckpoint = () => {
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, level - 1))];
+    return {
+      v: CHECKPOINT_VERSION,
+      seed: currentSeed,
+      level,
+      world: cfg.world,
+      stage: cfg.stage,
+      score,
+      lives,
+      elapsed: Math.round(elapsed * 100) / 100,
+    };
+  };
+
+  const enterLevel = (n, opts = {}) => {
+    const next = Math.max(1, Math.min(LEVELS_TOTAL, n));
+    const def = LEVELS[next - 1];
+    level = next;
     levelName = def.name;
     quota = def.quota;
     timeLeft = def.timeLimit;
@@ -641,32 +1230,55 @@ export function createGame({ seed = 1 } = {}) {
     flashText = "";
     flashTime = 0;
     overReason = "";
+    pendingLevel = 0;
+    rivalHp = def.rivalQuota || def.bossQuota || 0;
+    rivalEnraged = false;
+    rippleCooldown = 0;
+    ripplePulse = 0;
     player = { row: BOTTOM_ROW, x: W / 2 };
+    rng = createRng(stageSeed(currentSeed, level));
     lanes = buildLanes(def);
 
-    let kicker = `STRETCH ${n} / ${levels}`;
-    if (opts.clearedName) {
-      kicker = `${opts.clearedName.toUpperCase()} CLEAR!  +${opts.clearBonus}`;
+    if (opts.showIntro) {
+      const tutorial = def.id === "tidebreak-landing";
+      const duration = tutorial ? 2.9 : 2.4;
+      banner = {
+        kind: "intro",
+        kicker: `STAGE ${def.world}-${def.stage} / ${LEVELS_TOTAL}  ${def.worldName.toUpperCase()}`,
+        title: def.name.toUpperCase(),
+        subtitle: def.tagline,
+        lines: introLinesFor(def),
+        timer: duration,
+        duration,
+        skippable: true,
+        age: 0,
+      };
+    } else {
+      banner = null;
     }
-    banner = {
-      timer: opts.clearedName ? 2.2 : 1.9,
-      duration: opts.clearedName ? 2.2 : 1.9,
-      kicker,
-      title: def.name.toUpperCase(),
-      subtitle: def.tagline,
-      cleared: !!opts.clearedName,
-    };
-    message = `Stretch ${n} of ${levels}: ${def.name} - ${def.tagline}.`;
+    message = `Stage ${def.world}-${def.stage}: ${def.name} - ${def.tagline}.`;
+    stageCheckpoint = captureCheckpoint();
   };
 
-  const beginRun = () => {
-    rng = createRng(baseSeed);
+  const restoreCheckpoint = (cp, showIntro) => {
+    currentSeed = cp.seed;
+    score = cp.score;
+    lives = cp.lives;
+    elapsed = cp.elapsed;
+    overReason = "";
+    message = "";
+    state = "playing";
+    enterLevel(cp.level, { showIntro });
+  };
+
+  const beginRun = (showIntro, runSeed = baseSeed) => {
+    currentSeed = runSeed;
+    rng = createRng(currentSeed);
     score = 0;
     lives = START_LIVES;
-    level = 1;
+    elapsed = 0;
     crossings = 0;
     timeLeft = LEVELS[0].timeLimit;
-    elapsed = 0;
     message = "";
     overReason = "";
     floaters = [];
@@ -676,21 +1288,35 @@ export function createGame({ seed = 1 } = {}) {
     shieldTime = 0;
     mult = 1;
     multTime = 0;
+    pendingLevel = 0;
+    rivalHp = 0;
+    rivalEnraged = false;
+    rippleCooldown = 0;
+    ripplePulse = 0;
     state = "playing";
-    setupLevel(1, { initial: true });
+    enterLevel(1, { showIntro });
   };
 
   const reset = (newSeed = 1, options = {}) => {
-    baseSeed = newSeed;
-    rng = createRng(newSeed);
+    const opts = options && typeof options === "object" ? options : {};
+    const parsedSeed = Number(newSeed);
+    baseSeed = Number.isFinite(parsedSeed) ? Math.floor(parsedSeed) : 1;
+    let cp = null;
+    if (Object.prototype.hasOwnProperty.call(opts, "checkpoint")) {
+      cp = sanitizeCheckpoint(opts.checkpoint);
+    } else if (opts.skipTitle === true) {
+      cp = sanitizeCheckpoint(stageCheckpoint);
+    }
+    currentSeed = cp ? cp.seed : baseSeed;
+    rng = createRng(currentSeed);
     state = "title";
-    level = 1;
-    levelName = LEVELS[0].name;
-    quota = LEVELS[0].quota;
+    level = cp ? cp.level : 1;
+    levelName = LEVELS[level - 1].name;
+    quota = LEVELS[level - 1].quota;
     score = 0;
     lives = START_LIVES;
     crossings = 0;
-    timeLeft = LEVELS[0].timeLimit;
+    timeLeft = LEVELS[level - 1].timeLimit;
     lanes = [];
     player = { row: BOTTOM_ROW, x: W / 2 };
     cooldown = 0;
@@ -709,14 +1335,29 @@ export function createGame({ seed = 1 } = {}) {
     banner = null;
     flashText = "";
     flashTime = 0;
+    pendingLevel = 0;
+    rivalHp = 0;
+    rivalEnraged = false;
+    rippleCooldown = 0;
+    ripplePulse = 0;
+    titleTime = 0;
+    titleCheckpoint = cp;
+    titleChoice = cp ? "continue" : "new";
+    stageCheckpoint = cp;
 
-    if (options && options.skipTitle === true) {
-      beginRun();
+    if (opts.skipTitle === true) {
+      if (cp) restoreCheckpoint(cp, false);
+      else beginRun(false, baseSeed);
     }
   };
 
   const startRun = () => {
-    beginRun();
+    if (titleCheckpoint && titleChoice === "continue") {
+      restoreCheckpoint(titleCheckpoint, true);
+    } else {
+      beginRun(true, baseSeed);
+    }
+    titleCheckpoint = null;
   };
 
   // -------------------------------------------------------------------------
@@ -833,7 +1474,23 @@ export function createGame({ seed = 1 } = {}) {
 
   const completeCrossing = () => {
     crossings += 1;
-    const pal = LEVELS[level - 1].palette;
+    const def = LEVELS[level - 1];
+    const pal = def.palette;
+    const rivalName = def.rivalName || def.bossName || "";
+    if (rivalHp > 0 && rivalName) {
+      rivalHp = Math.max(0, rivalHp - 1);
+      rivalEnraged = rivalHp === 1;
+      const bonus = 120 * mult;
+      score += bonus;
+      addFloater(W / 2, FAR_Y + 24, `${rivalName.toUpperCase()} HIT! +${bonus}`, pal.hudAccent, 1.2);
+      showFlash(
+        rivalHp > 0
+          ? `${rivalName.toUpperCase()} ${rivalHp}/${def.rivalQuota || def.bossQuota}`
+          : `${rivalName.toUpperCase()} BROKEN!`,
+        pal.hudAccent
+      );
+    }
+
     const pts = 100 * mult;
     score += pts;
     addFloater(W / 2, FAR_Y + 12, `+${pts}`, pal.hudAccent);
@@ -850,20 +1507,55 @@ export function createGame({ seed = 1 } = {}) {
       const clearBonus = 200 * clearedLevel;
       score += clearBonus * mult;
 
-      if (clearedLevel >= levels) {
-        const finalBonus = 500 * mult;
+      if (clearedLevel >= LEVELS_TOTAL) {
+        const finalBonus = 2000 + 500 * mult;
         score += finalBonus;
+        lives = Math.min(MAX_LIVES, lives + 1);
         state = "won";
+        stageCheckpoint = null;
         message =
-          "Pip reaches Moonlit Grove! The fireflies crown Pip Warden of Sunmarsh. Journey complete!";
-        addFloater(W / 2, BANK_Y + 10, `+${clearBonus * mult} CLEAR`, "#ffe27a", 1.4);
+          `Pip breaks ${clearedDef.bossName || "the Stormcrown"} as the tide falls! ` +
+          "The Storm Lotus grants +1 life and +2000. Far beyond Thundermarsh, " +
+          "the glasswater horizon glows... World 3 awaits!";
+        addFloater(W / 2, BANK_Y + 10, `+${finalBonus} STORM LOTUS`, "#ffe27a", 1.5);
         return;
       }
 
-      setupLevel(clearedLevel + 1, {
-        clearedName: clearedDef.name,
-        clearBonus,
-      });
+      pendingLevel = clearedLevel + 1;
+      const nextDef = LEVELS[clearedLevel];
+      if (clearedLevel === 3) {
+        // The original Moonlit Grove ending becomes the World 1 clear beat.
+        banner = {
+          kind: "clear",
+          kicker: `WORLD 1 CLEAR  +${clearBonus * mult} BONUS`,
+          title: "MOONLIT GROVE REACHED",
+          subtitle: "The fireflies crown Pip Warden of Sunmarsh.",
+          lines: [
+            "A new lantern glows beside the grove.",
+            "But storm clouds gather over Thundermarsh...",
+            "World 2: THUNDERMARSH - 2-1 Tidebreak Landing next!",
+          ],
+          timer: 3.6,
+          duration: 3.6,
+          skippable: true,
+          age: 0,
+          nextIntro: true,
+        };
+      } else {
+        const duration = 2.7;
+        banner = {
+          kind: "clear",
+          kicker: `STAGE ${clearedDef.world}-${clearedDef.stage} CLEAR  +${clearBonus * mult}`,
+          title: `NEXT: ${nextDef.world}-${nextDef.stage} ${nextDef.name.toUpperCase()}`,
+          subtitle: nextDef.tagline,
+          lines: introLinesFor(nextDef),
+          timer: duration,
+          duration,
+          skippable: true,
+          age: 0,
+          nextIntro: false,
+        };
+      }
       return;
     }
 
@@ -976,7 +1668,7 @@ export function createGame({ seed = 1 } = {}) {
             h.timer = h.period;
           }
         }
-      } else if (h.type === "pike") {
+      } else if (h.type === "pike" || h.type === "bolt") {
         if (h.phase === "idle") {
           h.timer -= dt;
           if (h.timer <= 0) {
@@ -1042,7 +1734,39 @@ export function createGame({ seed = 1 } = {}) {
     }
   };
 
+  const triggerRipple = () => {
+    if (state !== "playing" || rippleCooldown > 0) return false;
+    rippleCooldown = RIPPLE_COOLDOWN;
+    ripplePulse = RIPPLE_PULSE_DURATION;
+    const pal = LEVELS[level - 1].palette;
+    const centerRow = player.row;
+    let parried = 0;
+    for (const lane of lanes) {
+      const h = lane.hazardState;
+      if (!h) continue;
+      const laneRow = lane.index + 1;
+      if (Math.abs(laneRow - centerRow) > 2) continue;
+      const threatening = h.phase === "warn" || h.phase === "strike" || h.phase === "surge";
+      if (!threatening) continue;
+      parried++;
+      h.phase = "idle";
+      h.hitDone = true;
+      h.timer = Math.max(1.8, (h.period || 6.8) * 0.62);
+      lane.curSpeed = lane.speed;
+    }
+    if (parried > 0) {
+      const bonus = parried * 25 * mult;
+      score += bonus;
+      addFloater(player.x, rowCenterY(player.row) - 26, `RIPPLE PARRY +${bonus}`, pal.hudAccent, 1.0);
+      showFlash(`RIPPLE PARRY! +${bonus}`, "#9ff0ff");
+    } else {
+      addFloater(player.x, rowCenterY(player.row) - 24, "RIPPLE!", "#9ff0ff", 0.7);
+    }
+    return true;
+  };
+
   const processInput = (input) => {
+    if (isHit(input, B)) triggerRipple();
     const dir = readDir(input);
     if (dir) {
       if (cooldown <= 0) {
@@ -1066,6 +1790,7 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const checkHazardHits = () => {
+    const def = LEVELS[level - 1];
     for (const lane of lanes) {
       const h = lane.hazardState;
       if (!h || h.phase !== "strike" || h.hitDone) continue;
@@ -1073,12 +1798,23 @@ export function createGame({ seed = 1 } = {}) {
       if (player.row !== row) continue;
       if (h.type === "heron") {
         h.hitDone = true;
-        takeHit("Heron swoop!", "hazard");
+        const msg = def.rivalName
+          ? `${def.rivalName} swoop!`
+          : def.bossName
+            ? `${def.bossName} storm sweep!`
+            : "Heron swoop!";
+        takeHit(msg, "hazard");
         if (state !== "playing") return;
       } else if (h.type === "pike") {
         if (Math.abs(player.x - h.targetX) <= 14) {
           h.hitDone = true;
           takeHit("Pike strike!", "hazard");
+          if (state !== "playing") return;
+        }
+      } else if (h.type === "bolt") {
+        if (Math.abs(player.x - h.targetX) <= 17) {
+          h.hitDone = true;
+          takeHit("Storm bolt!", "hazard");
           if (state !== "playing") return;
         }
       }
@@ -1090,8 +1826,35 @@ export function createGame({ seed = 1 } = {}) {
     elapsed += dt;
 
     if (banner && banner.timer > 0) {
-      banner.timer -= dt;
-      if (banner.timer <= 0) banner = null;
+      banner.age = (banner.age || 0) + dt;
+      const skip =
+        isHit(input, A) ||
+        isHit(input, B) ||
+        isHit(input, X) ||
+        isHit(input, Y) ||
+        isHit(input, UP) ||
+        isHit(input, DOWN) ||
+        isHit(input, LEFT) ||
+        isHit(input, RIGHT);
+      if (banner.skippable && banner.age > 0.35 && skip) {
+        banner.timer = 0;
+      } else {
+        banner.timer -= dt;
+      }
+      if (banner.timer <= 0) {
+        const ended = banner;
+        banner = null;
+        if (ended.kind === "clear" && pendingLevel) {
+          const next = pendingLevel;
+          pendingLevel = 0;
+          if (next > LEVELS_TOTAL) {
+            state = "won";
+            stageCheckpoint = null;
+          } else {
+            enterLevel(next, { showIntro: ended.nextIntro === true });
+          }
+        }
+      }
       return;
     }
 
@@ -1099,6 +1862,8 @@ export function createGame({ seed = 1 } = {}) {
     if (bufferTimer > 0) bufferTimer = Math.max(0, bufferTimer - dt);
     if (invuln > 0) invuln = Math.max(0, invuln - dt);
     if (hopPulse > 0) hopPulse = Math.max(0, hopPulse - dt);
+    if (rippleCooldown > 0) rippleCooldown = Math.max(0, rippleCooldown - dt);
+    if (ripplePulse > 0) ripplePulse = Math.max(0, ripplePulse - dt);
     if (flashTime > 0) {
       flashTime -= dt;
       if (flashTime <= 0) {
@@ -1142,12 +1907,19 @@ export function createGame({ seed = 1 } = {}) {
     if (timeLeft <= 0) {
       timeLeft = 0;
       state = "over";
-      if (level === 1) {
+      const def = LEVELS[level - 1];
+      if (def.id === "lily-run") {
         message = "Daylight faded over Sunmarsh.";
-      } else if (level === 2) {
+      } else if (def.id === "driftwood-bend") {
         message = "Dusk turned to dark over Driftwood Bend.";
-      } else {
+      } else if (def.id === "moonlit-marsh") {
         message = "The moon slipped behind the clouds.";
+      } else if (def.rivalName) {
+        message = `${def.rivalName} kept the toll gate through the storm.`;
+      } else if (def.bossName) {
+        message = `${def.bossName}'s tempest swallowed the marsh.`;
+      } else {
+        message = "The storm tide swept the landing clean.";
       }
       overReason = message;
     }
@@ -1156,7 +1928,19 @@ export function createGame({ seed = 1 } = {}) {
   const update = (input, dtRaw) => {
     if (state === "title") {
       const dt = Math.min(Math.max(Number(dtRaw) || 1 / 60, 0), 0.05);
+      titleTime += dt;
       elapsed += dt;
+      if (
+        titleCheckpoint &&
+        (isHit(input, LEFT) ||
+          isHit(input, RIGHT) ||
+          isHit(input, UP) ||
+          isHit(input, DOWN) ||
+          isHit(input, X) ||
+          isHit(input, Y))
+      ) {
+        titleChoice = titleChoice === "continue" ? "new" : "continue";
+      }
       return;
     }
     if (state === "playing") {
@@ -1320,6 +2104,31 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, tx - 2, lane.y + 8, 4, 1, pal.pikeFin);
   };
 
+  const drawBoltStrike = (ctx, lane, pal) => {
+    const h = lane.hazardState;
+    if (!h || h.type !== "bolt" || h.phase !== "strike") return;
+    const tx = Math.round(h.targetX);
+    const p = clamp(1 - h.timer / Math.max(0.01, h.strikeDuration), 0, 1);
+    const fade = p > 0.7 ? Math.max(0, (1 - p) / 0.3) : 1;
+    const top = Math.round(lane.y - 20);
+    const bottom = Math.round(lane.y + 9);
+    rect(ctx, tx - 15, lane.y - 7, 30, 17, "rgba(255,240,150,0.20)");
+    // Jagged storm bolt.
+    let y = top;
+    let offset = 0;
+    while (y <= bottom) {
+      const w = y === top || y === bottom ? 6 : 4;
+      rect(ctx, tx + offset - Math.floor(w / 2), y, w, 4, fade > 0.5 ? "#fff8b8" : pal.hudAccent);
+      rect(ctx, tx + offset - 1, y + 4, 2, 3, "#ffffff");
+      offset = offset === 0 ? (y % 8 === 0 ? -4 : 4) : y % 8 === 0 ? 4 : -4;
+      y += 7;
+    }
+    rect(ctx, tx - 6, lane.y - 2, 12, 6, "#fffbe0");
+    rect(ctx, tx - 10, lane.y + 7, 20, 2, pal.surgeStreak);
+    rect(ctx, tx - 14, lane.y + 5, 5, 1, pal.surgeStreak);
+    rect(ctx, tx + 9, lane.y + 5, 5, 1, pal.surgeStreak);
+  };
+
   const drawHeronStrike = (ctx, lane, pal) => {
     const h = lane.hazardState;
     if (!h || h.type !== "heron" || h.phase !== "strike") return;
@@ -1425,12 +2234,65 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, 14, FAR_Y + 13, 34, 1, pal.logHighlight);
       rect(ctx, W - 52, FAR_Y + 15, 36, 3, pal.logMid);
       rect(ctx, W - 52, FAR_Y + 15, 36, 1, pal.logHighlight);
-    } else {
+    } else if (def.id === "moonlit-marsh") {
       // Moonlit Marsh: small moon and stars on the far bank band.
       rect(ctx, W - 42, FAR_Y + 5, 8, 8, "#d8e8ff");
       rect(ctx, W - 39, FAR_Y + 4, 6, 10, pal.farBase);
       for (let k = 0; k < 5; k++) {
         rect(ctx, 22 + k * 16, FAR_Y + 6 + (k % 2) * 4, 1, 1, "#e8ecff");
+      }
+    } else if (def.id === "tidebreak-landing") {
+      // Thundermarsh landing: storm clouds, rain and amber lightning.
+      for (let k = 0; k < 5; k++) {
+        const cx = 22 + k * 58;
+        rect(ctx, cx, FAR_Y + 4, 34, 6, pal.farLight);
+        rect(ctx, cx + 6, FAR_Y + 2, 22, 3, pal.farEdge);
+        rect(ctx, cx + 12, FAR_Y + 9, 14, 2, pal.farDetail);
+      }
+      for (let k = 0; k < 12; k++) {
+        const rx = 10 + ((k * 27 + 5) % 300);
+        const ry = FAR_Y + 10 + ((k * 7) % 11);
+        rect(ctx, rx, ry, 1, 4, pal.surgeStreak);
+      }
+      rect(ctx, 268, FAR_Y + 11, 2, 5, "#ffe27a");
+      rect(ctx, 270, FAR_Y + 15, 2, 4, "#ffe27a");
+      rect(ctx, 266, FAR_Y + 18, 4, 2, "#fff8c8");
+    } else if (def.id === "blackwing-toll") {
+      // Blackwing Toll: spread-wing heron silhouette + cold storm rain.
+      const bx = 66;
+      rect(ctx, bx + 12, FAR_Y + 6, 16, 6, pal.heronWing);
+      rect(ctx, bx, FAR_Y + 4, 14, 4, pal.heronWing);
+      rect(ctx, bx + 26, FAR_Y + 4, 14, 4, pal.heronWing);
+      rect(ctx, bx + 16, FAR_Y + 3, 8, 4, pal.heronBody);
+      rect(ctx, bx + 18, FAR_Y + 2, 3, 3, pal.heronBeak);
+      for (let k = 0; k < 10; k++) {
+        const rx = 20 + ((k * 31 + 9) % 280);
+        rect(ctx, rx, FAR_Y + 12 + (k % 4) * 2, 1, 3, pal.pikeLight);
+      }
+      for (let k = 0; k < 4; k++) {
+        const cx = 196 + k * 26;
+        rect(ctx, cx, FAR_Y + 5, 22, 5, pal.farLight);
+        rect(ctx, cx + 5, FAR_Y + 3, 12, 3, pal.farEdge);
+      }
+    } else {
+      // Stormcrown Deep: electric crown sigil and tempest rain.
+      const cx = W - 66;
+      rect(ctx, cx - 12, FAR_Y + 17, 24, 3, pal.hudAccent);
+      rect(ctx, cx - 8, FAR_Y + 11, 4, 6, pal.hudAccent);
+      rect(ctx, cx - 2, FAR_Y + 8, 4, 9, pal.hudAccent);
+      rect(ctx, cx + 4, FAR_Y + 11, 4, 6, pal.hudAccent);
+      rect(ctx, cx - 1, FAR_Y + 13, 2, 3, "#fff8c8");
+      rect(ctx, cx - 6, FAR_Y + 14, 2, 2, "#ffe27a");
+      rect(ctx, cx + 4, FAR_Y + 14, 2, 2, "#ffe27a");
+      for (let k = 0; k < 14; k++) {
+        const rx = 12 + ((k * 29 + 11) % 296);
+        const ry = FAR_Y + 9 + ((k * 5) % 12);
+        rect(ctx, rx, ry, 1, 4, k % 3 === 0 ? pal.hudAccent : pal.surgeStreak);
+      }
+      for (let k = 0; k < 5; k++) {
+        const clx = 18 + k * 48;
+        rect(ctx, clx, FAR_Y + 4, 28, 5, pal.farLight);
+        rect(ctx, clx + 6, FAR_Y + 2, 16, 3, pal.farEdge);
       }
     }
     // Goal marker.
@@ -1494,6 +2356,28 @@ export function createGame({ seed = 1 } = {}) {
         }
       }
 
+      if (h.type === "bolt" && (h.phase === "warn" || h.phase === "strike")) {
+        const tx = Math.round(h.targetX);
+        const blink = Math.floor(elapsed * 12) % 2 === 0;
+        if (h.phase === "warn") {
+          const p = clamp(1 - h.timer / Math.max(0.01, h.warnDuration), 0, 1);
+          const rad = 5 + Math.floor(p * 8);
+          const col = blink ? pal.hudAccent : pal.surgeStreak;
+          rect(ctx, tx - rad, laneY + 18, rad * 2, 2, col);
+          rect(ctx, tx - rad, laneY + 4, rad * 2, 2, col);
+          rect(ctx, tx - rad, laneY + 4, 2, 16, col);
+          rect(ctx, tx + rad - 2, laneY + 4, 2, 16, col);
+          rect(ctx, tx - 6, laneY - 6, 12, 2, col);
+          rect(ctx, tx - 1, laneY - 11, 2, 5, col);
+          if (blink) {
+            rect(ctx, tx - 2, lane.y, 4, 4, pal.hudAccent);
+            rect(ctx, tx, lane.y + 4, 2, 8, pal.hudAccent);
+          }
+        } else {
+          rect(ctx, tx - 12, laneY + 4, 24, 16, "rgba(255,226,122,0.18)");
+        }
+      }
+
       if (h.type === "surge" && (h.phase === "warn" || h.phase === "surge")) {
         const active = h.phase === "surge";
         const col = active
@@ -1538,6 +2422,13 @@ export function createGame({ seed = 1 } = {}) {
           rect(ctx, 0, ly, W, ROW_H, "rgba(0,0,0,0.38)");
         }
       }
+      if (h && h.type === "bolt") {
+        if (h.phase === "warn") {
+          rect(ctx, 0, ly, W, ROW_H, Math.floor(elapsed * 10) % 2 === 0 ? "rgba(255,226,122,0.10)" : "rgba(255,226,122,0.04)");
+        } else if (h.phase === "strike") {
+          rect(ctx, 0, ly, W, ROW_H, "rgba(255,248,184,0.28)");
+        }
+      }
       if (h && h.type === "surge" && h.phase === "surge") {
         rect(ctx, 0, ly, W, ROW_H, "rgba(154,215,255,0.10)");
       }
@@ -1579,6 +2470,44 @@ export function createGame({ seed = 1 } = {}) {
     }
   };
 
+  const drawWeather = (ctx, def, pal) => {
+    if (!def.weather) return;
+    const intense = def.weather === "tempest";
+    const count = intense ? 44 : 26;
+    for (let k = 0; k < count; k++) {
+      const speed = 105 + (k % 5) * 24;
+      const span = W + 48;
+      let sx = (k * 53 + 11 - elapsed * speed * 0.32) % span;
+      if (sx < 0) sx += span;
+      sx -= 24;
+      const sy = WATER_Y + ((k * 29 + elapsed * speed) % (WATER_ROWS * ROW_H + 4));
+      rect(ctx, Math.round(sx), Math.round(sy), 1, intense ? 5 : 4, k % 4 === 0 ? pal.surgeStreak : pal.pikeLight);
+    }
+    const cycle = intense ? 2.3 : 4.1;
+    if (elapsed % cycle < 0.09) {
+      rect(ctx, 0, FAR_Y, W, H - FAR_Y, "rgba(224,238,255,0.10)");
+    }
+  };
+
+  const drawRipplePulse = (ctx, pal) => {
+    if (ripplePulse <= 0) return;
+    const p = clamp(1 - ripplePulse / RIPPLE_PULSE_DURATION, 0, 1);
+    const rad = Math.round(7 + p * 30);
+    const cx = Math.round(player.x);
+    const cy = Math.round(rowCenterY(player.row));
+    const col = p < 0.55 ? "#bff8ff" : pal.hudAccent;
+    const seg = 5;
+    rect(ctx, cx - rad, cy - 1, seg, 2, col);
+    rect(ctx, cx + rad - seg, cy - 1, seg, 2, col);
+    rect(ctx, cx - 1, cy - rad, 2, seg, col);
+    rect(ctx, cx - 1, cy + rad - seg, 2, seg, col);
+    const r2 = Math.round(rad * 0.65);
+    rect(ctx, cx - r2, cy - 1, 3, 2, col);
+    rect(ctx, cx + r2 - 3, cy - 1, 3, 2, col);
+    rect(ctx, cx - 1, cy - r2, 2, 3, col);
+    rect(ctx, cx - 1, cy + r2 - 3, 2, 3, col);
+  };
+
   const drawPlayfield = (ctx) => {
     const def = LEVELS[level - 1];
     const pal = def.palette;
@@ -1606,7 +2535,10 @@ export function createGame({ seed = 1 } = {}) {
     drawHazardWarnings(ctx, pal);
     for (const lane of lanes) drawPikeStrike(ctx, lane, pal);
     drawPlayer(ctx, pal);
+    drawRipplePulse(ctx, pal);
+    for (const lane of lanes) drawBoltStrike(ctx, lane, pal);
     for (const lane of lanes) drawHeronStrike(ctx, lane, pal);
+    drawWeather(ctx, def, pal);
 
     // Level ambient motes.
     const moteCount = level === 3 ? 10 : 5;
@@ -1631,7 +2563,7 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, 0, HUD_H - 1, W, 1, pal.hudAccent);
 
     text(ctx, `SCORE ${score}`, 6, 4, { color: pal.hudText, size: 8, align: "left" });
-    text(ctx, `${level}/${levels} ${levelName.toUpperCase()}`, W / 2, 4, {
+    text(ctx, `${def.world}-${def.stage} ${levelName.toUpperCase()}`, W / 2, 4, {
       color: pal.hudAccent,
       size: 8,
       align: "center",
@@ -1642,8 +2574,14 @@ export function createGame({ seed = 1 } = {}) {
       size: 8,
       align: "right",
     });
-    text(ctx, `CROSSINGS ${crossings}/${quota}`, 6, 13, {
-      color: pal.hudAccent,
+    let crossLabel = `CROSS ${crossings}/${quota}`;
+    const rivalName = def.rivalName || def.bossName || "";
+    if (rivalName) {
+      const shortRival = rivalName.split(" ").pop().toUpperCase();
+      crossLabel += `  ${shortRival} ${rivalHp}/${def.rivalQuota || def.bossQuota}`;
+    }
+    text(ctx, crossLabel, 6, 13, {
+      color: rivalEnraged ? pal.hudWarn : pal.hudAccent,
       size: 7,
       align: "left",
     });
@@ -1667,24 +2605,49 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, 0, HUD_H, W, 2, pal.hudWarn);
     }
 
+    // B Ripple readiness marker on the start bank.
+    const rippleReady = rippleCooldown <= 0;
+    rect(ctx, 4, BANK_Y + 2, 76, 9, "rgba(0,0,0,0.42)");
+    text(
+      ctx,
+      rippleReady ? "B RIPPLE READY" : `B RIPPLE ${rippleCooldown.toFixed(1)}s`,
+      8,
+      BANK_Y + 4,
+      { color: rippleReady ? pal.hudAccent : pal.hudDim, size: 6, align: "left" }
+    );
+
     if (flashTime > 0 && state === "playing" && flashText) {
       const plateW = Math.min(W - 12, Math.max(80, flashText.length * 5 + 12));
-      rect(ctx, W / 2 - plateW / 2, BANK_Y + 8, plateW, 12, "rgba(0,0,0,0.45)");
-      text(ctx, flashText, W / 2, BANK_Y + 10, { color: flashColor, size: 7, align: "center" });
+      rect(ctx, W / 2 - plateW / 2, BANK_Y + 13, plateW, 11, "rgba(0,0,0,0.45)");
+      text(ctx, flashText, W / 2, BANK_Y + 15, { color: flashColor, size: 7, align: "center" });
     }
 
-    // Level intro / clear banner.
+    // Stage intro / clear / story card banner.
     if (banner && banner.timer > 0 && state === "playing") {
-      rect(ctx, 0, 88, W, 56, "rgba(5,12,18,0.84)");
-      rect(ctx, 0, 88, W, 2, pal.hudAccent);
-      rect(ctx, 0, 142, W, 2, pal.hudAccent);
-      rect(ctx, 14, 96, 20, 1, pal.hudAccent);
-      rect(ctx, W - 34, 96, 20, 1, pal.hudAccent);
-      rect(ctx, 14, 134, 20, 1, pal.hudAccent);
-      rect(ctx, W - 34, 134, 20, 1, pal.hudAccent);
-      text(ctx, banner.kicker, W / 2, 93, { color: pal.hudAccent, size: 7, align: "center" });
-      text(ctx, banner.title, W / 2, 105, { color: pal.hudText, size: 14, align: "center" });
-      text(ctx, banner.subtitle, W / 2, 125, { color: pal.hudDim, size: 7, align: "center" });
+      rect(ctx, 0, 0, W, H, "rgba(4,8,14,0.32)");
+      rect(ctx, 18, 60, W - 36, 112, "rgba(5,12,18,0.90)");
+      rect(ctx, 18, 60, W - 36, 2, pal.hudAccent);
+      rect(ctx, 18, 170, W - 36, 2, pal.hudAccent);
+      rect(ctx, 20, 62, 2, 106, pal.hudLine);
+      rect(ctx, W - 22, 62, 2, 106, pal.hudLine);
+      text(ctx, banner.kicker, W / 2, 66, { color: pal.hudAccent, size: 7, align: "center" });
+      text(ctx, banner.title, W / 2, 77, { color: pal.hudText, size: 13, align: "center" });
+      text(ctx, banner.subtitle, W / 2, 94, { color: pal.hudDim, size: 7, align: "center" });
+      rect(ctx, 70, 104, W - 140, 1, pal.hudLine);
+      const lines = banner.lines || [];
+      for (let i = 0; i < lines.length && i < 3; i++) {
+        text(ctx, lines[i], W / 2, 109 + i * 11, {
+          color: i === lines.length - 1 ? pal.hudAccent : "#e8e6c8",
+          size: 7,
+          align: "center",
+        });
+      }
+      const progress = clamp(banner.timer / Math.max(0.01, banner.duration), 0, 1);
+      rect(ctx, 66, 146, W - 132, 4, pal.hudLine);
+      rect(ctx, 66, 146, Math.round((W - 132) * progress), 4, pal.hudAccent);
+      if (banner.skippable) {
+        text(ctx, "A / B / X / D-PAD SKIP", W / 2, 154, { color: pal.hudDim, size: 6, align: "center" });
+      }
     }
 
     if (state === "over") {
@@ -1692,9 +2655,9 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, 0, 86, W, 62, "rgba(5,12,18,0.86)");
       rect(ctx, 0, 86, W, 2, pal.hudWarn);
       rect(ctx, 0, 146, W, 2, pal.hudWarn);
-      text(ctx, "JOURNEY'S END", W / 2, 94, { color: pal.hudWarn, size: 14, align: "center" });
-      text(ctx, overReason || message, W / 2, 114, { color: pal.hudText, size: 8, align: "center" });
-      text(ctx, `SCORE ${score}  -  STRETCH ${level}/${levels}`, W / 2, 130, {
+      text(ctx, "MARSH CLAIMS PIP", W / 2, 94, { color: pal.hudWarn, size: 14, align: "center" });
+      text(ctx, overReason || message, W / 2, 116, { color: pal.hudText, size: 7, align: "center" });
+      text(ctx, `SCORE ${score}  -  STAGE ${def.world}-${def.stage}`, W / 2, 132, {
         color: pal.hudDim,
         size: 7,
         align: "center",
@@ -1784,48 +2747,78 @@ export function createGame({ seed = 1 } = {}) {
       drawPixelArt(ctx, LOGO_CROSSING, { "#": "#b8f0c8" }, 89, 42, 3);
     }
 
-    text(ctx, "PIP'S JOURNEY ACROSS SUNMARSH TO MOONLIT GROVE", W / 2, 66, {
+    text(ctx, "PIP'S JOURNEY ACROSS SUNMARSH TO STORMCROWN DEEP", W / 2, 66, {
       color: "#d8e88c",
       size: 7,
       align: "center",
     });
+    text(ctx, "6 STAGES  |  SUNMARSH  -  THUNDERMARSH STORM CHAPTER", W / 2, 78, {
+      color: "#9ff0ff",
+      size: 7,
+      align: "center",
+    });
 
-    // Story and controls.
-    rect(ctx, 14, 154, W - 28, 38, "rgba(5,14,18,0.55)");
-    text(ctx, "Pip the frog must cross Sunmarsh to Moonlit Grove.", W / 2, 158, {
+    // Story panel.
+    rect(ctx, 14, 136, W - 28, 42, "rgba(5,14,18,0.58)");
+    rect(ctx, 14, 136, W - 28, 1, "#2c5f66");
+    rect(ctx, 14, 177, W - 28, 1, "#2c5f66");
+    text(ctx, "Pip the frog crosses Sunmarsh to Moonlit Grove, then", W / 2, 141, {
       color: "#f4f1d0",
       size: 7,
       align: "center",
     });
-    text(ctx, "Ride leaves, logs and turtles. Grab lotus, fireflies,", W / 2, 170, {
+    text(ctx, "storm tides rise over Thundermarsh. Hop leaves, logs and", W / 2, 152, {
       color: "#e8e6c8",
       size: 7,
       align: "center",
     });
-    text(ctx, "feathers and eggs. Beware herons, pikes and fast currents!", W / 2, 182, {
+    text(ctx, "turtles. B Ripple scares hazards; D-pad alone still clears!", W / 2, 163, {
       color: "#e8e6c8",
       size: 7,
       align: "center",
     });
 
-    text(ctx, "D-PAD: HOP     START: PAUSE", W / 2, 198, {
+    text(ctx, "D-PAD HOP   B RIPPLE   START PAUSE", W / 2, 183, {
       color: "#a8e6a0",
       size: 7,
       align: "center",
     });
 
-    // Press START prompt (start is the shell's title confirm for D-pad profiles).
     const pulse = Math.floor(t * 2) % 2 === 0;
-    rect(ctx, 95, 209, 130, 21, "rgba(5,14,18,0.8)");
-    rect(ctx, 95, 209, 130, 1, "#a8e6a0");
-    rect(ctx, 95, 229, 130, 1, "#a8e6a0");
-    rect(ctx, 95, 209, 1, 21, "#a8e6a0");
-    rect(ctx, 224, 209, 1, 21, "#a8e6a0");
-    text(ctx, "PRESS START", W / 2, 214, {
-      color: pulse ? "#fff7c2" : "#ffe27a",
-      size: 11,
-      align: "center",
-    });
+    if (titleCheckpoint) {
+      const cpCfg = LEVELS[titleCheckpoint.level - 1];
+      const contSel = titleChoice === "continue";
+      rect(ctx, 24, 195, 134, 14, contSel ? "#2c3a24" : "#101820");
+      rect(ctx, 24, 195, 134, 1, contSel ? "#ffe27a" : "#33566a");
+      rect(ctx, 162, 195, 134, 14, !contSel ? "#2c3a24" : "#101820");
+      rect(ctx, 162, 195, 134, 1, !contSel ? "#ffe27a" : "#33566a");
+      text(ctx, `CONTINUE ${cpCfg.world}-${cpCfg.stage} ${cpCfg.name.toUpperCase()}`, 91, 199, {
+        color: contSel ? "#ffe27a" : "#7fa4b0",
+        size: 6,
+        align: "center",
+      });
+      text(ctx, "NEW RUN", 229, 199, {
+        color: !contSel ? "#ffe27a" : "#7fa4b0",
+        size: 7,
+        align: "center",
+      });
+      text(ctx, "A / START CONFIRM  |  D-PAD / X / Y TOGGLE", W / 2, 216, {
+        color: pulse ? "#ffe27a" : "#a8e6a0",
+        size: 7,
+        align: "center",
+      });
+    } else {
+      rect(ctx, 88, 196, 144, 26, "rgba(5,14,18,0.82)");
+      rect(ctx, 88, 196, 144, 1, "#a8e6a0");
+      rect(ctx, 88, 221, 144, 1, "#a8e6a0");
+      rect(ctx, 88, 196, 1, 26, "#a8e6a0");
+      rect(ctx, 231, 196, 1, 26, "#a8e6a0");
+      text(ctx, "PRESS A / START", W / 2, 205, {
+        color: pulse ? "#fff7c2" : "#ffe27a",
+        size: 11,
+        align: "center",
+      });
+    }
   };
 
   // -------------------------------------------------------------------------
@@ -1877,26 +2870,31 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, Math.round(fx), Math.round(fy), 2, 2, glow ? "#fff38a" : "#c8ff7a");
     }
 
-    // Ending story panel.
-    rect(ctx, 20, 9, W - 40, 88, "rgba(6,10,24,0.82)");
-    rect(ctx, 20, 9, W - 40, 2, "#9ad7ff");
-    rect(ctx, 20, 95, W - 40, 2, "#9ad7ff");
-    rect(ctx, 20, 9, 2, 88, "#9ad7ff");
-    rect(ctx, W - 22, 9, 2, 88, "#9ad7ff");
-    text(ctx, "MOONLIT GROVE", W / 2, 17, { color: "#e8ecff", size: 14, align: "center" });
-    text(ctx, "JOURNEY COMPLETE", W / 2, 36, { color: "#9ad7ff", size: 8, align: "center" });
-    text(ctx, "Pip leaps ashore as the fireflies wake.", W / 2, 50, {
+    // Ending story panel (World 2 clear / reward / next-world hook).
+    rect(ctx, 20, 9, W - 40, 94, "rgba(6,10,24,0.84)");
+    rect(ctx, 20, 9, W - 40, 2, "#9ff0ff");
+    rect(ctx, 20, 101, W - 40, 2, "#9ff0ff");
+    rect(ctx, 20, 9, 2, 94, "#9ff0ff");
+    rect(ctx, W - 22, 9, 2, 94, "#9ff0ff");
+    text(ctx, "STORMCROWN CALMED", W / 2, 16, { color: "#e8ecff", size: 14, align: "center" });
+    text(ctx, "CHAPTER COMPLETE - WORLD 2 CLEAR", W / 2, 34, { color: "#9ff0ff", size: 8, align: "center" });
+    text(ctx, "Pip breaks Tidewarden Mireclaw's Stormcrown as the tide falls.", W / 2, 48, {
       color: "#f4f1d0",
       size: 7,
       align: "center",
     });
-    text(ctx, "The marsh spirits crown Pip Warden of Sunmarsh", W / 2, 62, {
+    text(ctx, "The Storm Lotus reward grants +1 life and +2000 bonus.", W / 2, 60, {
       color: "#f4f1d0",
       size: 7,
       align: "center",
     });
-    text(ctx, "and Moonlit Grove. A new lantern glows.", W / 2, 74, {
-      color: "#f4f1d0",
+    text(ctx, "Beyond Thundermarsh, the glasswater horizon glows... World 3!", W / 2, 72, {
+      color: "#e8e6c8",
+      size: 7,
+      align: "center",
+    });
+    text(ctx, `REWARD: STORM LOTUS  |  BONUS +2000  |  FINAL SCORE ${score}`, W / 2, 88, {
+      color: "#ffe27a",
       size: 7,
       align: "center",
     });
@@ -1908,7 +2906,7 @@ export function createGame({ seed = 1 } = {}) {
     });
   };
 
-  const render = (ctx) => {
+  const render = (ctx, alpha) => {
     if (!ctx) return;
     if (state === "title") {
       drawTitle(ctx);
@@ -1921,18 +2919,61 @@ export function createGame({ seed = 1 } = {}) {
     drawPlayfield(ctx);
   };
 
-  const getState = () => ({
-    state,
-    score,
-    level,
-    levels,
-    lives,
-    time: Math.max(0, Math.round(timeLeft * 10) / 10),
-    label: `CROSSINGS ${crossings}/${quota}`,
-    message: message || "",
-  });
+  const getState = () => {
+    let displayLevel = level;
+    if (state === "title") {
+      displayLevel = titleCheckpoint && titleChoice === "continue" ? titleCheckpoint.level : 1;
+    }
+    const cfg =
+      LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, displayLevel - 1))] || LEVELS[0];
+    let label = "";
+    if (state === "title") {
+      label =
+        titleCheckpoint && titleChoice === "continue"
+          ? `CONTINUE ${cfg.world}-${cfg.stage}`
+          : `STAGE 1-1/${LEVELS_TOTAL}`;
+    } else if (state === "won") {
+      label = "WORLD 2 CLEAR";
+    } else if (state === "over") {
+      label = `STAGE ${cfg.world}-${cfg.stage}`;
+    } else {
+      label = `CROSSINGS ${Math.min(crossings, quota)}/${quota}`;
+      const rivalName = cfg.rivalName || cfg.bossName || "";
+      if (rivalName) {
+        const shortRival = rivalName.split(" ").pop().toUpperCase();
+        label += ` ${shortRival} ${rivalHp}/${cfg.rivalQuota || cfg.bossQuota}`;
+      }
+    }
+    return {
+      state,
+      score,
+      level: displayLevel,
+      levels: LEVELS_TOTAL,
+      world: cfg.world,
+      stage: cfg.stage,
+      worldName: cfg.worldName,
+      stageName: cfg.stageName,
+      lives,
+      time: Math.max(0, Math.round(timeLeft * 10) / 10),
+      label,
+      message: message || "",
+    };
+  };
 
-  reset(seed);
+  const getCheckpoint = () => {
+    if (state === "title") {
+      return titleCheckpoint ? { ...titleCheckpoint } : null;
+    }
+    if (state === "won") return null;
+    if (!stageCheckpoint) return null;
+    return { ...stageCheckpoint };
+  };
 
-  return { reset, startRun, update, render, getState };
+  if (checkpoint !== null && checkpoint !== undefined) {
+    reset(seed, { checkpoint });
+  } else {
+    reset(seed);
+  }
+
+  return { reset, startRun, update, render, getState, getCheckpoint };
 }

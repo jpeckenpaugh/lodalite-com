@@ -37,12 +37,13 @@ import {
 } from "./game-helpers.mjs";
 
 const ALL_BUTTONS = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y", "START", "SELECT"];
-const MOBILE_PAD_SUPPORTED = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START"];
+const MOBILE_PAD_SUPPORTED = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y", "START"];
 const MOBILE_PAD_DIRECTIONS = ["UP", "DOWN", "LEFT", "RIGHT"];
 const STORAGE_KEYS = {
   favorites: "lodalite.arcade.v1.favorites",
   recent: "lodalite.arcade.v1.recent",
   best: "lodalite.arcade.v1.best",
+  campaign: "lodalite.arcade.v1.campaign",
 };
 
 let browser;
@@ -642,8 +643,9 @@ function openMobileArcade(t, browser, options = {}) {
 
 function expectedMobilePadButtons(profile) {
   const allowed = new Set(["UP", "DOWN", "LEFT", "RIGHT", "START"]);
-  if (profile.buttons.includes("A")) allowed.add("A");
-  if (profile.buttons.includes("B")) allowed.add("B");
+  for (const name of ["A", "B", "X", "Y"]) {
+    if (profile.buttons.includes(name)) allowed.add(name);
+  }
   return MOBILE_PAD_SUPPORTED.filter((name) => allowed.has(name));
 }
 
@@ -785,7 +787,8 @@ function mobilePadSnapshot(page) {
       padVisibleAttr: pad?.dataset.visible || "",
       padLayout: pad?.dataset.layout || "",
       padAriaHidden: pad?.getAttribute("aria-hidden") || "",
-      actionRowHidden: Boolean(pad?.querySelector(".mobile-action-row")?.hidden),
+      actionRowHidden: Boolean(pad?.querySelector(".mobile-action-main")?.hidden),
+      extraActionRowHidden: Boolean(pad?.querySelector(".mobile-action-row-extra")?.hidden),
       controls,
     };
   });
@@ -1557,8 +1560,8 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal((await page.locator("#game-hint").textContent()).trim(), GAMES["ldl-001"].controller.hint);
   const promptKeys = await page.locator("#game-prompts .prompt-key").allTextContents();
   const promptLabels = await page.locator("#game-prompts .prompt-label").allTextContents();
-  assert.deepEqual(promptKeys.map((v) => v.trim()), ["D-PAD", "A", "B", "START"]);
-  assert.deepEqual(promptLabels.map((v) => v.trim()), ["Move", "Pulse", "Gate", "Pause"]);
+  assert.deepEqual(promptKeys.map((v) => v.trim()), ["D-PAD", "A", "B", "X", "START"]);
+  assert.deepEqual(promptLabels.map((v) => v.trim()), ["Move", "Pulse", "Gate", "Charge", "Pause"]);
   const pulseCanvas = await canvasInfo(page);
   assertLogicalCanvas(pulseCanvas, "Pulse Court");
   assert.equal(pulseCanvas.visible, true);
@@ -1691,7 +1694,7 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal(shell.metaVisible, true, "launch tip visible after START confirms title");
   assert.match(shell.metaClass, /is-visible/);
   assert.equal(shell.metaAria, "false");
-  assert.equal(shell.metaPromptCount, 4);
+  assert.equal(shell.metaPromptCount, 5);
   assert.equal(shell.metaHint, GAMES["ldl-001"].controller.hint);
   assert.equal(shell.metaPosition, "absolute");
   assert.equal(shell.metaPointerEvents, "none");
@@ -1705,7 +1708,13 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   assert.equal(shell.pauseBtnVisible, true, "pause button shows once playing");
   assert.equal(shell.levelHidden, false, "level chip shows once playing");
   assert.equal(shell.levelVisible, true, "level chip visible once playing");
-  assert.equal(shell.levelText, `${shell.live.level}/${shell.live.levels}`, "level chip text");
+  assert.equal(
+    shell.levelText,
+    shell.live.world != null && shell.live.stage != null
+      ? `${shell.live.world}-${shell.live.stage}`
+      : `${shell.live.level}/${shell.live.levels}`,
+    "level chip text",
+  );
   assert.equal(shell.livesHidden, !liveHasLives, "lives chip hidden only when absent");
   assert.equal(shell.livesVisible, liveHasLives, "lives chip visible when present");
   assert.equal(
@@ -1720,9 +1729,13 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
     liveHasTime ? String(Math.max(0, Math.ceil(shell.live.time))) : "",
     "time chip text with no placeholder",
   );
+  const shellWorldStage =
+    shell.live.world != null && shell.live.stage != null
+      ? `WORLD ${shell.live.world}-${shell.live.stage}`
+      : `LEVEL ${shell.live.level}/${shell.live.levels}`;
   assert.ok(
-    shell.visibleStatText.some((text) => text.includes(`LEVEL ${shell.live.level}/${shell.live.levels}`)),
-    `visible stats should include LEVEL n/N: ${shell.visibleStatText.join(" | ")}`,
+    shell.visibleStatText.some((text) => text.includes(shellWorldStage)),
+    `visible stats should include stage chip: ${shell.visibleStatText.join(" | ")}`,
   );
   assert.equal(shell.visibleStatText.some((text) => /—|–/.test(text)), false);
   assert.equal(shell.score, String(shell.live.score));
@@ -1796,8 +1809,8 @@ test("arcade session: pairing is arcade-library, launch/switch/pause/retry/Home 
   });
   assert.equal(pauseChrome.controls, true);
   assert.equal(pauseChrome.prompts, true);
-  assert.deepEqual(pauseChrome.promptKeys, ["D-PAD", "A", "B", "START"]);
-  assert.deepEqual(pauseChrome.promptLabels, ["Move", "Pulse", "Gate", "Pause"]);
+  assert.deepEqual(pauseChrome.promptKeys, ["D-PAD", "A", "B", "X", "START"]);
+  assert.deepEqual(pauseChrome.promptLabels, ["Move", "Pulse", "Gate", "Charge", "Pause"]);
   assert.equal(pauseChrome.hint, true);
   assert.equal(pauseChrome.hintText, GAMES["ldl-001"].controller.hint);
   assert.equal(pauseChrome.keys, true);
@@ -2367,7 +2380,12 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   assert.equal(/LDL-\d+/.test(hud.visibleText), false, "game view should not show LDL IDs");
   assert.equal(hud.score, String(state.score));
   assert.equal(hud.best, String(state.best));
-  assert.equal(hud.level, `${state.level}/${state.levels}`);
+  assert.equal(
+    hud.level,
+    state.world != null && state.stage != null
+      ? `${state.world}-${state.stage}`
+      : `${state.level}/${state.levels}`,
+  );
   assert.equal(hud.levelChipVisible, true, "level chip should show when level/levels present");
   assert.equal(hud.lives, String(state.lives));
   assert.equal(hud.time, String(Math.max(0, Math.ceil(state.time))));
@@ -2384,6 +2402,7 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   assert.equal(hud.metaAria, "false");
   assert.deepEqual(hud.prompts, [
     { key: "D-PAD", label: "Move" },
+    { key: "B", label: "Ripple" },
     { key: "START", label: "Pause" },
   ]);
 
@@ -2441,8 +2460,8 @@ test("arcade stage lifecycle: Marsh Crossing HUD/canvas/320x240 matches profile,
   });
   assert.equal(pauseChrome.controls, true);
   assert.equal(pauseChrome.prompts, true);
-  assert.deepEqual(pauseChrome.promptKeys, ["D-PAD", "START"]);
-  assert.deepEqual(pauseChrome.promptLabels, ["Move", "Pause"]);
+  assert.deepEqual(pauseChrome.promptKeys, ["D-PAD", "B", "START"]);
+  assert.deepEqual(pauseChrome.promptLabels, ["Move", "Ripple", "Pause"]);
   assert.equal(pauseChrome.hint, profile.hint);
   assert.equal(pauseChrome.hintVisible, true);
   assert.match(pauseChrome.keys, /Keyboard:/);
@@ -2568,7 +2587,12 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   assert.equal(gravityHud.labelHidden, true, "#hud-label stays in a hidden wrapper");
   assert.equal(gravityHud.levelHidden, false, "level chip should show once playing");
   assert.equal(gravityHud.levelVisible, true);
-  assert.equal(gravityHud.levelText, `${gravityState.level}/${gravityState.levels}`);
+  assert.equal(
+    gravityHud.levelText,
+    gravityState.world != null && gravityState.stage != null
+      ? `${gravityState.world}-${gravityState.stage}`
+      : `${gravityState.level}/${gravityState.levels}`,
+  );
   assert.equal(gravityHud.livesHidden, false, "lives chip should show when the game exposes lives");
   assert.equal(gravityHud.livesText, String(Math.max(0, Math.floor(gravityState.lives))));
   assert.equal(gravityHud.timeHidden, false, "present time chip should show");
@@ -2581,7 +2605,7 @@ test("arcade result lifecycle: Gravity Foundry hard-drop game over, result overl
   const promptLabels = (await page.locator("#game-prompts .prompt-label").allTextContents()).map((v) =>
     v.trim(),
   );
-  assert.deepEqual(promptLabels, ["Move", "Rotate", "Drop", "Pause"]);
+  assert.deepEqual(promptLabels, ["Move", "Rotate", "Drop", "Swap", "Pause"]);
 
   // D-pad move + A rotate are applied before hard-dropping pieces.
   await quickTapButton(controller, cdp, "LEFT");
@@ -3229,9 +3253,13 @@ test("arcade wave 2 title reconnect gate: disconnect on title does not pause, A 
   assert.equal(started.gameState, "playing");
   assert.equal(await page.locator("#pause-overlay").isVisible(), false);
   assert.equal(await page.locator("#result-overlay").isVisible(), false);
+  const startedChip =
+    started.world != null && started.stage != null
+      ? `${started.world}-${started.stage}`
+      : `${started.level}/${started.levels}`;
   await page.waitForFunction(
     (expected) => document.getElementById("hud-level")?.textContent?.trim() === expected,
-    `${started.level}/${started.levels}`,
+    startedChip,
     { timeout: 3000 },
   );
   assert.equal(await page.locator("#game-pause-btn").isVisible(), true, "pause visible while playing");
@@ -3282,7 +3310,7 @@ test("arcade wave 2 title pairing gate: pairing overlay on title does not pause,
   assertNoErrors(errors);
 });
 
-test("arcade wave 2 level chip: hidden on title, shows LEVEL 1/3 while playing, and updates to 2/3 on a real level advance", { timeout: 50_000 }, async (t) => {
+test("arcade wave 2 level chip: hidden on title, shows WORLD 1-1 while playing, and updates with a real stage advance", { timeout: 50_000 }, async (t) => {
   const display = await openArcadeDisplay(t, browser, { game: "ldl-003", seed: 1 });
   const { page, errors } = display;
   await waitGameTitle(page, "ldl-003");
@@ -3291,7 +3319,7 @@ test("arcade wave 2 level chip: hidden on title, shows LEVEL 1/3 while playing, 
   await page.keyboard.press("Enter");
   await waitGamePlaying(page, "ldl-003");
   await page.waitForFunction(
-    () => document.getElementById("hud-level")?.textContent?.trim() === "1/3",
+    () => document.getElementById("hud-level")?.textContent?.trim() === "1-1",
     null,
     { timeout: 3000 },
   );
@@ -3314,9 +3342,13 @@ test("arcade wave 2 level chip: hidden on title, shows LEVEL 1/3 while playing, 
   }
   const advanced = await arcadeState(page);
   assert.ok(advanced.level >= 2, `expected level advance (got level ${advanced.level})`);
+  const expectedChip =
+    advanced.world != null && advanced.stage != null
+      ? `${advanced.world}-${advanced.stage}`
+      : `${advanced.level}/${advanced.levels}`;
   await page.waitForFunction(
     (expected) => document.getElementById("hud-level")?.textContent?.trim() === expected,
-    `${advanced.level}/${advanced.levels}`,
+    expectedChip,
     { timeout: 4000 },
   );
   assert.equal(await page.locator("#hud-level-slot").isVisible(), true);
@@ -3732,7 +3764,9 @@ test("arcade all 20 games: each cartridge launches with profile sync, canvas 320
     assert.equal(hud.levelVisible, true, `${id} level chip visibility`);
     assert.equal(
       hud.levelText,
-      `${before.level}/${before.levels}`,
+      before.world != null && before.stage != null
+        ? `${before.world}-${before.stage}`
+        : `${before.level}/${before.levels}`,
       `${id} level chip text`,
     );
     assert.equal(hud.livesHidden, !hasLives, `${id} lives chip hidden match`);
@@ -3958,7 +3992,7 @@ test("arcade native touch detection and override: desktop fine pointer stays off
   assert.equal(d.nativeGamepad.pressedMask, 0);
   assert.equal(d.nativeGamepad.held, 0);
   assert.equal(d.nativeGamepad.profileId, "ldl-001");
-  assert.deepEqual(d.nativeGamepad.buttons, MOBILE_PAD_SUPPORTED);
+  assert.deepEqual(d.nativeGamepad.buttons, expectedMobilePadButtons(GAMES["ldl-001"].controller));
   assert.deepEqual(d.nativeGamepad.labels, { ...GAMES["ldl-001"].controller.labels });
   const stateShape = await desktop.page.evaluate(() => {
     const s = window.__ARCADE_TEST__.getState();
@@ -4026,7 +4060,7 @@ test("arcade native touch detection and override: desktop fine pointer stays off
   assert.equal(op.nativeGamepad.enabled, true);
   assert.equal(op.nativeGamepad.visible, true);
   assert.equal(op.nativeGamepad.profileId, "ldl-001");
-  assert.deepEqual(op.nativeGamepad.buttons, MOBILE_PAD_SUPPORTED);
+  assert.deepEqual(op.nativeGamepad.buttons, expectedMobilePadButtons(GAMES["ldl-001"].controller));
   assert.equal(await page.locator("#mobile-gamepad").isVisible(), true);
   const overrideChrome = await page.evaluate(() => {
     const app = document.getElementById("arcade-app");
@@ -4049,7 +4083,7 @@ test("arcade native touch detection and override: desktop fine pointer stays off
     bodyTouchNative: true,
     bodyTouchMode: "true",
   });
-  for (const name of MOBILE_PAD_SUPPORTED) {
+  for (const name of expectedMobilePadButtons(GAMES["ldl-001"].controller)) {
     const box = await page.locator(padButtonSelector(name)).boundingBox();
     assert.ok(box && box.width > 0 && box.height > 0, `?touch=1 should show ${name}`);
   }
@@ -4330,16 +4364,15 @@ test("arcade native mobile library and profiles: touch tabs/stars/tiles, pad hid
 
     const allowedA = profile.buttons.includes("A");
     const allowedB = profile.buttons.includes("B");
-    for (const name of ["A", "B"]) {
+    for (const name of ["A", "B", "X", "Y"]) {
       const allowed = profile.buttons.includes(name);
       const control = info.controls[name];
       assert.ok(control, `${id} renders ${name}`);
       assert.equal(control.hiddenAttr, !allowed, `${id} ${name} hidden attr`);
       assert.equal(control.visible, allowed, `${id} ${name} visibility`);
       if (allowed) {
-        const expectedLabel = String(
-          profile.labels[name] ?? (name === "A" ? "Action" : "Back"),
-        );
+        const fallback = name === "A" ? "Action" : name === "B" ? "Back" : "Extra";
+        const expectedLabel = String(profile.labels[name] ?? fallback);
         assert.equal(control.labelText, expectedLabel, `${id} ${name} label`);
         assert.equal(control.ariaLabel, `${name} — ${expectedLabel}`, `${id} ${name} aria`);
         assert.equal(control.keyText, name, `${id} ${name} key`);
@@ -4359,7 +4392,7 @@ test("arcade native mobile library and profiles: touch tabs/stars/tiles, pad hid
     assert.equal(startControl.keyText, "START", `${id} START key`);
     assert.equal(startControl.ariaLabel, `START — ${startLabel}`, `${id} START aria`);
 
-    if (id === "ldl-006" || id === "ldl-013") {
+    if (id === "ldl-013") {
       assert.deepEqual(
         info.state.buttons,
         ["UP", "DOWN", "LEFT", "RIGHT", "START"],
@@ -5241,7 +5274,8 @@ test("arcade native mobile layout: 390x844, 320x568, 844x390, 667x375 canvas/pad
         actions: rect(actions),
         buttons,
         canvasCenterHitInPad: Boolean(pad.contains(canvasCenterHit)),
-        actionRowHidden: Boolean(pad.querySelector(".mobile-action-row")?.hidden),
+        actionRowHidden: Boolean(pad.querySelector(".mobile-action-main")?.hidden),
+        extraActionRowHidden: Boolean(pad.querySelector(".mobile-action-row-extra")?.hidden),
       };
     });
 
@@ -5252,7 +5286,11 @@ test("arcade native mobile layout: 390x844, 320x568, 844x390, 667x375 canvas/pad
     assert.equal(info.state.native.visible, true, `${label} pad visible state`);
     assert.equal(info.state.native.profileId, "ldl-001", `${label} profile`);
     assert.equal(info.state.native.layout, vp.layout, `${label} state layout`);
-    assert.deepEqual(info.state.native.buttons, MOBILE_PAD_SUPPORTED, `${label} buttons`);
+    assert.deepEqual(
+      info.state.native.buttons,
+      expectedMobilePadButtons(GAMES["ldl-001"].controller),
+      `${label} buttons`,
+    );
     assert.equal(info.app.view, "game", `${label} game view`);
     assert.equal(info.app.touchMode, "true", `${label} app touchMode`);
     assert.equal(info.app.padVisible, "true", `${label} app padVisible`);
@@ -5471,4 +5509,71 @@ test("arcade native mobile touch targets: visible gamepad buttons and overlay ac
     [],
     `mobile gamepad and overlay touch targets should be >= 44px; below-minimum/invisible targets: ${JSON.stringify(violations)}`,
   );
+});
+
+test("arcade wave 3 campaign checkpoint: stage checkpoint persists and reload continues at the saved stage", { timeout: 60_000 }, async (t) => {
+  const display = await openArcadeDisplay(t, browser, { game: "ldl-003", seed: 1 });
+  const { page, errors } = display;
+  await waitGameTitle(page, "ldl-003");
+  await page.keyboard.press("Enter");
+  await waitGamePlaying(page, "ldl-003");
+  await page.waitForFunction(
+    () => {
+      const raw = localStorage.getItem("lodalite.arcade.v1.campaign");
+      if (!raw) return false;
+      const map = JSON.parse(raw);
+      return Boolean(map && map["ldl-003"] && map["ldl-003"].v === 1);
+    },
+    null,
+    { timeout: 4000 },
+  );
+  await page.keyboard.down("ArrowUp");
+  try {
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      const state = await arcadeState(page);
+      if (state.gameState !== "playing" || state.level >= 2) break;
+      await page.keyboard.press("a");
+      await page.waitForTimeout(70);
+    }
+  } finally {
+    await page.keyboard.up("ArrowUp");
+  }
+  const advanced = await arcadeState(page);
+  assert.ok(advanced.level >= 2, `expected campaign advance (got level ${advanced.level})`);
+  await page.waitForFunction(
+    () => {
+      const raw = localStorage.getItem("lodalite.arcade.v1.campaign");
+      if (!raw) return false;
+      const cp = JSON.parse(raw)?.["ldl-003"];
+      return Boolean(cp && cp.level >= 2);
+    },
+    null,
+    { timeout: 4000 },
+  );
+
+  await page.reload({ waitUntil: "load" });
+  await waitGameOpen(page, "ldl-003");
+  await waitArcade(
+    page,
+    (id) => {
+      const s = window.__ARCADE_TEST__?.getState?.();
+      return Boolean(s && s.view === "game" && s.currentGameId === id && s.gameState === "title");
+    },
+    "ldl-003",
+    6000,
+  );
+  await page.keyboard.press("Enter");
+  await waitArcade(
+    page,
+    (id) => {
+      const s = window.__ARCADE_TEST__?.getState?.();
+      return Boolean(s && s.view === "game" && s.currentGameId === id && s.gameState === "playing");
+    },
+    "ldl-003",
+    6000,
+  );
+  const continued = await arcadeState(page);
+  assert.ok(continued.level >= 2, `reload should continue at saved stage (got ${continued.level})`);
+  assertNoErrors(errors);
 });

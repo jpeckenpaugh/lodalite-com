@@ -4,7 +4,7 @@
 // two primary actions (A/B); START pauses and the universal Home control
 // returns to the library from any game.
 
-const game = (id, ldlId, title, genre, tagline, description, buttons, labels, hint) =>
+const game = (id, ldlId, title, genre, tagline, description, buttons, labels, hint, extra = {}) =>
   Object.freeze({
     id,
     ldlId,
@@ -19,6 +19,7 @@ const game = (id, ldlId, title, genre, tagline, description, buttons, labels, hi
       labels: Object.freeze(labels),
       hint,
     }),
+    ...extra,
   });
 
 const D = ["UP", "DOWN", "LEFT", "RIGHT", "START"];
@@ -27,10 +28,11 @@ export const ARCADE_GAMES = Object.freeze({
   "ldl-001": game(
     "ldl-001", "LDL-001", "Pulse Court", "Action",
     "Deflect the energy ball. Bend the gate.",
-    "Deflect an energy ball past a CPU paddle while a moving gate redirects shots. First to five wins.",
-    [...D, "A", "B"],
-    { A: "Pulse", B: "Gate", START: "Pause" },
-    "Up/Down moves your paddle. A pulses; B shifts the gate. First to five.",
+    "Deflect an energy ball past rival CPU paddles through a two-world circuit. Build Charge with X and bend the gate with B.",
+    [...D, "A", "B", "X"],
+    { A: "Pulse", B: "Gate", X: "Charge", START: "Pause" },
+    "D-pad moves your paddle. A pulses, B shifts the gate, X charges a return.",
+    { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-002": game(
     "ldl-002", "LDL-002", "Crystal Cascade", "Action",
@@ -43,10 +45,11 @@ export const ARCADE_GAMES = Object.freeze({
   "ldl-003": game(
     "ldl-003", "LDL-003", "Orbital Defense", "Action",
     "Hold the mining outpost against the descending formation.",
-    "Strafe and fire to protect a mining outpost. Destroy a descending formation before it reaches the base.",
-    [...D, "A"],
-    { A: "Fire", START: "Pause" },
-    "Left/Right strafes; Up/Down nudges. A fires.",
+    "Strafe and fire to protect Helios Outpost, then escort evacuation tenders through Kestrel Corridor. B raises a timed Ward that deflects hostile shots.",
+    [...D, "A", "B"],
+    { A: "Fire", B: "Ward", START: "Pause" },
+    "D-pad moves. A fires. B raises a timed Ward shield.",
+    { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-004": game(
     "ldl-004", "LDL-004", "Drift Sector", "Action",
@@ -67,34 +70,38 @@ export const ARCADE_GAMES = Object.freeze({
   "ldl-006": game(
     "ldl-006", "LDL-006", "Marsh Crossing", "Action",
     "Hop the drifting leaves before the daylight fades.",
-    "Guide a creature across drifting leaves and changing currents. Reach the far bank before daylight fades.",
-    D,
-    { START: "Pause" },
-    "D-pad hops across leaves and currents. Reach the far bank before dark.",
+    "Guide a creature across Sunmarsh and storm-lashed Thundermarsh. B Ripple parries nearby hazards while you reach the far bank before dark.",
+    [...D, "B"],
+    { B: "Ripple", START: "Pause" },
+    "D-pad hops across leaves and currents. B Ripple parries nearby hazards; reach the far bank before dark.",
+    { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-007": game(
     "ldl-007", "LDL-007", "Gravity Foundry", "Puzzle",
     "Rotate and fuse the falling alloy clusters.",
-    "Rotate and drop metal fragments. Matching alloy clusters fuse and clear at four connected cells. Stop when the feed chute jams.",
-    [...D, "A", "B"],
-    { A: "Rotate", B: "Drop", START: "Pause" },
-    "Left/Right moves, Down softens. A rotates; B hard-drops.",
+    "Rotate and drop metal fragments through two foundry chapters. Matching alloy clusters fuse and clear at four connected cells. X swaps the active piece with the next one.",
+    [...D, "A", "B", "X"],
+    { A: "Rotate", B: "Drop", X: "Swap", START: "Pause" },
+    "Left/Right moves, Down softens. A rotates, B hard-drops, X swaps with next.",
+    { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-008": game(
     "ldl-008", "LDL-008", "Lantern Labyrinth", "Puzzle",
     "Light every beacon while the shadows hunt the halls.",
-    "Light a network of beacons while avoiding shadows. Each beacon changes a passage. Light them all to win.",
-    [...D, "A"],
-    { A: "Flare", START: "Pause" },
-    "D-pad moves through passages. A flares to scatter nearby shadows.",
+    "Light the Hollow Library and the Gloam Undercroft. A Flare scatters shadows; B Douse slips past them unseen while you relight every beacon.",
+    [...D, "A", "B"],
+    { A: "Flare", B: "Douse", START: "Pause" },
+    "D-pad moves. A flares to scatter shadows. B douses to slip past them unseen.",
+    { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-009": game(
     "ldl-009", "LDL-009", "Star Swarm", "Action",
     "Cut through the dive and survive three waves.",
-    "Dodge diving mechanical insects and fire through openings. Score bonuses for interrupting a dive. Survive three waves.",
-    [...D, "A"],
-    { A: "Fire", START: "Pause" },
-    "D-pad moves across the line. A fires. Interrupt dives for bonuses.",
+    "Cut through the Hive and shatter the Cryo Matriarch across six stages. B Sting Burst shatters nearby shots and swarm.",
+    [...D, "A", "B"],
+    { A: "Fire", B: "Sting", START: "Pause" },
+    "D-pad moves. A fires. B Sting Burst clears nearby shots and swarm. Interrupt dives for bonuses.",
+    { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-010": game(
     "ldl-010", "LDL-010", "Skyshield", "Action",
@@ -171,10 +178,11 @@ export const ARCADE_GAMES = Object.freeze({
   "ldl-019": game(
     "ldl-019", "LDL-019", "Dust Circuit", "Racing",
     "Balance speed, heat, and landing on one dirt course.",
-    "Race one dirt course. Balance acceleration, engine heat, and landing angle to beat a target time.",
-    [...D, "A"],
-    { A: "Boost", START: "Pause" },
-    "D-pad accelerates, brakes, and leans. A boosts—watch engine heat.",
+    "Race the Cinder Dirt Circuit and Copper Mesa Grand Prix. Balance acceleration, engine heat, and landing angle, and hold B to Clutch through sand, mud, and oil.",
+    [...D, "A", "B"],
+    { A: "Boost", B: "Clutch", START: "Pause" },
+    "D-pad accelerates, brakes, and leans. A boosts; hold B to Clutch for grip and air control.",
+    { presentation: Object.freeze({ renderHz: 30 }) },
   ),
   "ldl-020": game(
     "ldl-020", "LDL-020", "Iron Outpost", "Action",

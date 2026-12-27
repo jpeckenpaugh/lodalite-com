@@ -1,16 +1,23 @@
 // LDL-007 Gravity Foundry
-// Shift 1: Scrap Line      - classic 10x16 alloy bay, clear 4 clusters/rows
-// Shift 2: Crucible Deck   - 6 clears, slag garbage rows + crusher stamp hazard
-// Shift 3: Core Mold       - 8 clears + 3 gold ingots, fast gravity, furnace heat
-// Identity: alloy smith on Foundry Station.
-// Controls: D-pad move + soft drop (Down), A rotate, B hard drop.
+// World 1 (Foundry Station):
+//   1-1 Scrap Line     - classic 10x16 alloy bay, clear 4 clusters/rows
+//   1-2 Crucible Deck  - 6 clears, slag garbage rows + crusher stamp hazard
+//   1-3 Core Mold      - 8 clears + 3 gold ingots, fast gravity, furnace heat
+// World 2 (The Underforge):
+//   2-1 Deep Vein      - 5 clears, prism alloy (wildcard) + X swap taught safely
+//   2-2 Foreman's Duel - 7 clears, pressure seam + rival Foreman Hest quota
+//   2-3 Heart Forge    - 8 clears + 2 gold ingots, warden pressure test + reward
+// Identity: alloy smith on Foundry Station, smithing down into the Underforge.
+// Controls: D-pad move + soft drop (Down), A rotate, B hard drop,
+//           X swap current fragment with next (World 2; optional mastery verb).
 //
 // Bonus cells embedded in falling fragments:
-//   $ gold ingot  - counts toward Core Mold relic, bonus score, own alloy color
+//   $ gold ingot  - counts toward gold goals, bonus score, own alloy color
 //   * clear orb   - detonates a 3x3 blast on lock (hard slag resists)
 //   m multiplier  - x2 score for 16 seconds
 //   r recycle     - clears and collapses the bottom row
 //   s shield      - absorbs one feed-chute jam
+//   p prism alloy - wildcard alloy cell that joins any color's cluster
 //
 // All mechanics, art, story and names are original.
 
@@ -25,6 +32,7 @@ const LEFT = BUTTON_BITS.LEFT;
 const RIGHT = BUTTON_BITS.RIGHT;
 const A = BUTTON_BITS.A;
 const B = BUTTON_BITS.B;
+const X = BUTTON_BITS.X;
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
@@ -33,7 +41,8 @@ const ROWS = 16;
 const CELL = 12;
 const BX = 100;
 const BY = 28;
-const LEVELS_TOTAL = 3;
+const LEVELS_TOTAL = 6;
+const CHECKPOINT_VERSION = 1;
 const SOFT_DROP = 0.055;
 const DAS_DELAY = 0.16;
 const DAS_REPEAT = 0.055;
@@ -70,6 +79,9 @@ const SHAPES = [
   { name: "crank", color: "#ff9bd2", rows: ["X..", "XX.", "..X"] },
   // Core Mold special relic piece (contains a gold ingot in its heart).
   { name: "relic", color: "#ffb347", rows: [".X.", "X$X", ".X."] },
+  // Underforge fragments introduced in World 2.
+  { name: "spire", color: "#b9f2d0", rows: [".X.", ".X.", "oX."] },
+  { name: "coil", color: "#ffa6c9", rows: ["XX.", ".X.", ".XX"] },
 ];
 
 const GOLD_CI = SHAPES.length;
@@ -85,12 +97,29 @@ const SPECIAL_PALETTES = {
   mult: makePalette("#ff6ad5"),
   recycle: makePalette("#6ee27a"),
   shield: makePalette("#9db4ff"),
+  prism: makePalette("#e8fbff"),
 };
+
+const STAGE_SEED_MIX = 0x9e3779b9;
+
+function stageSeed(runSeed, lvl) {
+  let s = Number(runSeed);
+  if (!Number.isFinite(s)) s = 1;
+  let h = (Math.floor(s) >>> 0) ^ Math.imul(lvl | 0, STAGE_SEED_MIX);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 0) || 1;
+}
 
 const LEVELS = [
   {
     name: "SCRAP LINE",
     subtitle: "INTAKE YARD",
+    world: 1,
+    stage: 1,
+    worldName: "FOUNDRY STATION",
+    stageName: "SCRAP LINE",
     target: 4,
     goldGoal: 0,
     gravity: 0.72,
@@ -132,6 +161,10 @@ const LEVELS = [
   {
     name: "CRUCIBLE DECK",
     subtitle: "MOLTEN CASTING",
+    world: 1,
+    stage: 2,
+    worldName: "FOUNDRY STATION",
+    stageName: "CRUCIBLE DECK",
     target: 6,
     goldGoal: 0,
     gravity: 0.56,
@@ -173,6 +206,10 @@ const LEVELS = [
   {
     name: "CORE MOLD",
     subtitle: "RELIC CORE",
+    world: 1,
+    stage: 3,
+    worldName: "FOUNDRY STATION",
+    stageName: "CORE MOLD",
     target: 8,
     goldGoal: 3,
     gravity: 0.38,
@@ -211,6 +248,165 @@ const LEVELS = [
       floor: "#0d0a22",
       floorGlow: "#7b4dff",
       hot: "#a06bff",
+    },
+  },
+  {
+    name: "DEEP VEIN",
+    subtitle: "PRISM SEAM",
+    world: 2,
+    stage: 1,
+    worldName: "THE UNDERFORGE",
+    stageName: "DEEP VEIN",
+    target: 5,
+    goldGoal: 0,
+    gravity: 0.5,
+    pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12],
+    inject: { gold: 0.1, bomb: 0.11, mult: 0.08, recycle: 0.06, shield: 0.06, prism: 0.14 },
+    goldPity: 7,
+    garbageEveryPieces: 0,
+    garbageGaps: 2,
+    garbageHardChance: 0,
+    crusherEvery: 0,
+    heatRate: 0,
+    heatClear: 0,
+    allowSwap: true,
+    pressureRate: 0,
+    pressurePerLock: 0,
+    pressureVent: 0,
+    pressureClear: 0,
+    pressureBurstRows: 0,
+    objectiveText: "TARGET: 5 CLEARS  |  PRISM ALLOY + X SWAP",
+    desc: "New prism alloy matches any color. X swaps with NEXT.",
+    palette: {
+      bg: "#06161a",
+      fieldBg: "#082026",
+      boardBg: "#051217",
+      grid: "#0c2b33",
+      frame: "#2f7b83",
+      frameDark: "#031013",
+      field: "#0a262d",
+      panel: "#082028",
+      panelEdge: "#2f7b83",
+      panelInner: "#12414b",
+      hud: "#06171d",
+      hudLine: "#2f7b83",
+      accent: "#7ff0e0",
+      accent2: "#bfe9ff",
+      gold: "#ffe98a",
+      dim: "#7fa8b0",
+      girder: "#0b2f38",
+      bolt: "#15505c",
+      floor: "#041318",
+      floorGlow: "#2fd4c4",
+      hot: "#5ff5e0",
+      prism: "#e8fbff",
+    },
+  },
+  {
+    name: "FOREMAN'S DUEL",
+    subtitle: "HEST'S TRIAL",
+    world: 2,
+    stage: 2,
+    worldName: "THE UNDERFORGE",
+    stageName: "FOREMAN'S DUEL",
+    target: 7,
+    goldGoal: 0,
+    gravity: 0.44,
+    pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12],
+    inject: { gold: 0.1, bomb: 0.13, mult: 0.09, recycle: 0.08, shield: 0.06, prism: 0.12 },
+    goldPity: 7,
+    garbageEveryPieces: 0,
+    garbageGaps: 2,
+    garbageHardChance: 0.45,
+    crusherEvery: 0,
+    heatRate: 0,
+    heatClear: 0,
+    allowSwap: true,
+    pressureRate: 2.2,
+    pressurePerLock: 2.4,
+    pressureVent: 26,
+    pressureClear: 3,
+    pressureBurstRows: 1,
+    rivalEach: "Foreman Hest",
+    rivalQuota: 8,
+    rivalEveryLocks: 4,
+    objectiveText: "TARGET: 7 CLEARS  |  OUT-FORGE FOREMAN HEST",
+    desc: "Vent pressure with clears. Beat Hest's quota to the mold.",
+    palette: {
+      bg: "#1b1206",
+      fieldBg: "#261908",
+      boardBg: "#170e05",
+      grid: "#36240d",
+      frame: "#a8752f",
+      frameDark: "#120b04",
+      field: "#2e1e0a",
+      panel: "#231607",
+      panelEdge: "#a8752f",
+      panelInner: "#4d3314",
+      hud: "#1e1305",
+      hudLine: "#a8752f",
+      accent: "#ffc45c",
+      accent2: "#ffe6a8",
+      gold: "#ffe27a",
+      dim: "#bf9a64",
+      girder: "#33210b",
+      bolt: "#5c3c16",
+      floor: "#1c1105",
+      floorGlow: "#ff9a3c",
+      hot: "#ffb347",
+      prism: "#e8fbff",
+    },
+  },
+  {
+    name: "HEART FORGE",
+    subtitle: "WARDEN'S TRIAL",
+    world: 2,
+    stage: 3,
+    worldName: "THE UNDERFORGE",
+    stageName: "HEART FORGE",
+    target: 8,
+    goldGoal: 2,
+    gravity: 0.38,
+    pool: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12],
+    inject: { gold: 0.1, bomb: 0.15, mult: 0.1, recycle: 0.09, shield: 0.08, prism: 0.12 },
+    goldPity: 5,
+    garbageEveryPieces: 0,
+    garbageGaps: 2,
+    garbageHardChance: 0.62,
+    crusherEvery: 0,
+    heatRate: 0,
+    heatClear: 0,
+    allowSwap: true,
+    pressureRate: 3.2,
+    pressurePerLock: 3.0,
+    pressureVent: 28,
+    pressureClear: 4,
+    pressureBurstRows: 1,
+    objectiveText: "TARGET: 8 CLEARS + 2 GOLD  |  HOLD THE HEART",
+    desc: "Warden's pressure test: clear fast to vent the Heart Forge.",
+    palette: {
+      bg: "#1c0810",
+      fieldBg: "#280b16",
+      boardBg: "#170610",
+      grid: "#3a1120",
+      frame: "#a83b57",
+      frameDark: "#12040a",
+      field: "#31101d",
+      panel: "#240914",
+      panelEdge: "#a83b57",
+      panelInner: "#541b2e",
+      hud: "#1f0711",
+      hudLine: "#a83b57",
+      accent: "#ff8fa6",
+      accent2: "#ffd0dc",
+      gold: "#ffe27a",
+      dim: "#c08699",
+      girder: "#300d1a",
+      bolt: "#5c1c31",
+      floor: "#1a060d",
+      floorGlow: "#ff4f7d",
+      hot: "#ff6a8c",
+      prism: "#e8fbff",
     },
   },
 ];
@@ -257,7 +453,9 @@ function parseShape(index) {
                     ? 6
                     : ch === "s"
                       ? 7
-                      : 0
+                      : ch === "p"
+                        ? 8
+                        : 0
       );
     }
     matrix.push(row);
@@ -286,7 +484,35 @@ function matrixCell(v, shapeIndex) {
   if (v === 5) return { ci: shapeIndex, slag: false, hard: false, hot: false, special: "mult" };
   if (v === 6) return { ci: shapeIndex, slag: false, hard: false, hot: false, special: "recycle" };
   if (v === 7) return { ci: shapeIndex, slag: false, hard: false, hot: false, special: "shield" };
+  if (v === 8) return { ci: shapeIndex, slag: false, hard: false, hot: false, special: "prism" };
   return { ci: shapeIndex, slag: false, hard: false, hot: false, special: null };
+}
+
+function sanitizeCheckpoint(cp) {
+  if (!cp || typeof cp !== "object" || Array.isArray(cp)) return null;
+  if (cp.v !== CHECKPOINT_VERSION) return null;
+  const lvl = cp.level;
+  if (!Number.isInteger(lvl) || lvl < 1 || lvl > LEVELS_TOTAL) return null;
+  const seedNum = Number(cp.seed);
+  if (!Number.isFinite(seedNum)) return null;
+  const scoreNum = Number(cp.score);
+  if (!Number.isFinite(scoreNum) || scoreNum < 0) return null;
+  const livesNum = Number(cp.lives);
+  if (!Number.isFinite(livesNum) || livesNum < 1) return null;
+  const shieldNum = Number(cp.shield);
+  const elapsedNum = Number(cp.elapsed);
+  const cfg = LEVELS[lvl - 1];
+  return {
+    v: CHECKPOINT_VERSION,
+    seed: Math.floor(seedNum) >>> 0,
+    level: lvl,
+    world: cfg.world,
+    stage: cfg.stage,
+    score: Math.floor(scoreNum),
+    lives: Math.max(1, Math.min(9, Math.floor(livesNum))),
+    shield: Number.isFinite(shieldNum) ? Math.max(0, Math.min(2, Math.floor(shieldNum))) : 0,
+    elapsed: Number.isFinite(elapsedNum) ? Math.max(0, Math.round(elapsedNum * 100) / 100) : 0,
+  };
 }
 
 function isDown(input, bit) {
@@ -301,8 +527,9 @@ function isHit(input, bit) {
   return !!((input.active ?? ((input.held || 0) | (input.pressed || 0))) & bit);
 }
 
-export function createGame({ seed = 1 } = {}) {
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   let currentSeed = seed;
+  let baseSeed = seed;
   let rng;
   let state;
   let level;
@@ -336,6 +563,13 @@ export function createGame({ seed = 1 } = {}) {
   let crusher;
   let crusherTimer;
   let heat;
+  let pressure;
+  let rival;
+  let rivalLocks;
+  let swapUsed;
+  let titleCheckpoint;
+  let titleChoice;
+  let stageCheckpoint;
 
   const emptyRow = () => new Array(COLS).fill(null);
 
@@ -501,6 +735,7 @@ export function createGame({ seed = 1 } = {}) {
       else if ((roll -= inj.bomb) < inj.mult) forcedSpecial = 5;
       else if ((roll -= inj.mult) < inj.recycle) forcedSpecial = 6;
       else if ((roll -= inj.recycle) < inj.shield) forcedSpecial = 7;
+      else if ((roll -= inj.shield) < (inj.prism || 0)) forcedSpecial = 8;
     }
 
     if (forcedSpecial && setSpecialCell(matrix, forcedSpecial)) {
@@ -549,10 +784,7 @@ export function createGame({ seed = 1 } = {}) {
     spawnPiece();
   };
 
-  function spawnPiece() {
-    if (state !== "playing") return;
-    if (!nextPiece) nextPiece = makeBlueprint();
-    const bp = nextPiece;
+  const blueprintSpawn = (bp) => {
     const matrix = cloneMatrix(bp.matrix);
     const n = matrix.length;
     let minC = n;
@@ -570,15 +802,43 @@ export function createGame({ seed = 1 } = {}) {
     const width = maxC - minC + 1;
     const startX = Math.floor((COLS - width) / 2) - minC;
     const startY = -minR;
-    if (collides(matrix, startX, startY)) {
+    if (collides(matrix, startX, startY)) return null;
+    return { shapeIndex: bp.shapeIndex, matrix, x: startX, y: startY };
+  };
+
+  function spawnPiece() {
+    if (state !== "playing") return;
+    if (!nextPiece) nextPiece = makeBlueprint();
+    const bp = nextPiece;
+    const placed = blueprintSpawn(bp);
+    if (!placed) {
       piece = null;
       handleChuteJam();
       return;
     }
-    piece = { shapeIndex: bp.shapeIndex, matrix, x: startX, y: startY };
+    piece = placed;
     nextPiece = makeBlueprint();
     dropTimer = 0;
+    swapUsed = false;
   }
+
+  const trySwap = () => {
+    if (!levelCfg.allowSwap || !piece || !nextPiece || swapUsed) return false;
+    const placed = blueprintSpawn(nextPiece);
+    if (!placed) {
+      flash("NO ROOM TO SWAP", "#ff8a7a", 1.0);
+      return false;
+    }
+    const held = { shapeIndex: piece.shapeIndex, matrix: cloneMatrix(piece.matrix) };
+    const oldShape = nextPiece.shapeIndex;
+    nextPiece = held;
+    piece = placed;
+    swapUsed = true;
+    dropTimer = 0;
+    addFloater(BX + 60, BY + 12, "SWAPPED", "#bfe9ff");
+    pushBurst(BX + 60, BY + 8, PALETTE[oldShape] ? PALETTE[oldShape].base : "#bfe9ff", 8, (level | 0) + 51);
+    return true;
+  };
 
   const canMove = (dx, dy, matrix = null) => {
     if (!piece) return false;
@@ -691,6 +951,17 @@ export function createGame({ seed = 1 } = {}) {
     }
   };
 
+  const triggerPressureBurst = () => {
+    const cfg = levelCfg;
+    const rows = Math.max(1, cfg.pressureBurstRows || 1);
+    for (let i = 0; i < rows; i++) {
+      pushGarbageRow(cfg.garbageGaps || 2, cfg.garbageHardChance || 0.4, false);
+    }
+    pressure = 44;
+    flash("SEAM BURST! VENT WITH CLEARS!", "#ff7a96", 1.8);
+    pushBurst(BX + 60, BY + ROWS * CELL - 8, "#ff7a96", 20, 27);
+  };
+
   const maybeHazardAfterLock = () => {
     const cfg = levelCfg;
     if (cfg.garbageEveryPieces > 0) {
@@ -702,6 +973,27 @@ export function createGame({ seed = 1 } = {}) {
         pushBurst(BX + 60, BY + ROWS * CELL - 6, "#b9876a", 14, 17);
       }
     }
+    if (cfg.pressurePerLock > 0 && state === "playing" && !banner) {
+      pressure += cfg.pressurePerLock;
+      if (pressure >= 100) triggerPressureBurst();
+    }
+    if (cfg.rivalQuota > 0 && state === "playing" && !banner) {
+      rivalLocks++;
+      const every = cfg.rivalEveryLocks || 4;
+      if (rivalLocks >= every) {
+        rivalLocks = 0;
+        rival++;
+        const rivalName = cfg.rivalEach || "RIVAL";
+        if (rival >= cfg.rivalQuota) {
+          rival = 0;
+          pushGarbageRow(cfg.garbageGaps || 2, Math.max(0.35, cfg.garbageHardChance || 0), false);
+          flash(`${rivalName.toUpperCase()} STAMPS THE MOLD!`, "#ffc45c", 1.5);
+          pushBurst(BX + 60, BY + ROWS * CELL - 6, "#ffc45c", 12, 19);
+        } else {
+          flash(`${rivalName.toUpperCase()} FORGES ${rival}/${cfg.rivalQuota}`, "#ffc45c", 0.85);
+        }
+      }
+    }
   };
 
   const checkLevelComplete = () => {
@@ -709,28 +1001,53 @@ export function createGame({ seed = 1 } = {}) {
     const target = levelCfg.target;
     const goldGoal = levelCfg.goldGoal || 0;
     if (clears < target || goldCollected < goldGoal) return;
-    const clearBonus = 500 * level + lives * 100;
+    let clearBonus = 500 * level + lives * 100;
+    if (level === 6) {
+      // Heart Forge reward: Warden's Temper (extra life, shield, big bonus).
+      clearBonus += 2000;
+      shield = Math.min(2, shield + 1);
+      lives = Math.min(5, lives + 1);
+    }
     addScore(clearBonus);
     if (level >= LEVELS_TOTAL) {
       state = "won";
       message =
-        "Core relic forged! Foundry Station's furnaces roar back to life. Smith Vera's shift is complete.";
+        "Underforge Warden yields! Heart Forge tempered and Smith Vera claims the Warden's Temper. A signal rises from the Sky Crucible... Chapter complete!";
+      stageCheckpoint = null;
       pushBurst(BX + 60, BY + 96, "#ffe27a", 30, 41);
       return;
     }
     pendingLevel = level + 1;
     const nextCfg = LEVELS[level];
-    banner = {
-      kind: "clear",
-      title: "SHIFT CLEAR",
-      subtitle: levelCfg.name,
-      lines: [
-        `+${clearBonus} BONUS`,
-        `NEXT: ${nextCfg.name} - ${nextCfg.subtitle}`,
-      ],
-      timer: 2.2,
-      duration: 2.2,
-    };
+    if (level === 3) {
+      banner = {
+        kind: "clear",
+        title: "WORLD 1 CLEAR",
+        subtitle: "CORE FORGED!",
+        lines: [
+          `+${clearBonus} BONUS  |  FOUNDRY STATION LIVES`,
+          "The Underforge wakes below. Descend to 2-1 DEEP VEIN.",
+        ],
+        timer: 3.0,
+        duration: 3.0,
+        skippable: true,
+        age: 0,
+      };
+    } else {
+      banner = {
+        kind: "clear",
+        title: "STAGE CLEAR",
+        subtitle: `${levelCfg.world}-${levelCfg.stage} ${levelCfg.name}`,
+        lines: [
+          `+${clearBonus} BONUS`,
+          `NEXT: ${nextCfg.world}-${nextCfg.stage} ${nextCfg.name} - ${nextCfg.subtitle}`,
+        ],
+        timer: 2.2,
+        duration: 2.2,
+        skippable: true,
+        age: 0,
+      };
+    }
     pushBurst(BX + 60, BY + 96, "#ffe27a", 24, 23);
   };
 
@@ -755,7 +1072,6 @@ export function createGame({ seed = 1 } = {}) {
       }
     }
 
-    const visited = new Set();
     const clusterCells = new Set();
     let clusters = 0;
     let clusterBonus = 0;
@@ -765,36 +1081,52 @@ export function createGame({ seed = 1 } = {}) {
       [0, 1],
       [0, -1],
     ];
+    // Prism cells are wildcards: they join a cluster of any single alloy color.
+    const colorsPresent = new Set();
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
         const cell = board[r][c];
-        if (!cell || cell.slag) continue;
-        const startKey = r * COLS + c;
-        if (visited.has(startKey)) continue;
-        const stack = [[r, c]];
-        const comp = [];
-        visited.add(startKey);
-        while (stack.length) {
-          const cur = stack.pop();
-          const cr = cur[0];
-          const cc = cur[1];
-          comp.push([cr, cc]);
-          for (const d of dirs) {
-            const nr = cr + d[0];
-            const nc = cc + d[1];
-            if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
-            const nk = nr * COLS + nc;
-            if (visited.has(nk)) continue;
-            const other = board[nr][nc];
-            if (!other || other.slag || other.ci !== cell.ci) continue;
-            visited.add(nk);
-            stack.push([nr, nc]);
+        if (!cell || cell.slag || cell.hard) continue;
+        if (cell.special === "prism") continue;
+        colorsPresent.add(cell.ci);
+      }
+    }
+    for (const color of colorsPresent) {
+      const visited = new Set();
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const seedCell = board[r][c];
+          if (!seedCell || seedCell.slag || seedCell.hard) continue;
+          if (seedCell.special === "prism" || seedCell.ci !== color) continue;
+          const startKey = r * COLS + c;
+          if (visited.has(startKey)) continue;
+          const stack = [[r, c]];
+          const comp = [];
+          visited.add(startKey);
+          while (stack.length) {
+            const cur = stack.pop();
+            const cr = cur[0];
+            const cc = cur[1];
+            comp.push([cr, cc]);
+            for (const d of dirs) {
+              const nr = cr + d[0];
+              const nc = cc + d[1];
+              if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
+              const nk = nr * COLS + nc;
+              if (visited.has(nk)) continue;
+              const other = board[nr][nc];
+              if (!other || other.slag || other.hard) continue;
+              const isPrism = other.special === "prism";
+              if (!isPrism && other.ci !== color) continue;
+              visited.add(nk);
+              stack.push([nr, nc]);
+            }
           }
-        }
-        if (comp.length >= 4) {
-          clusters++;
-          clusterBonus += comp.length * 15;
-          for (const pos of comp) clusterCells.add(pos[0] * COLS + pos[1]);
+          if (comp.length >= 4) {
+            clusters++;
+            clusterBonus += comp.length * 15;
+            for (const pos of comp) clusterCells.add(pos[0] * COLS + pos[1]);
+          }
         }
       }
     }
@@ -848,6 +1180,12 @@ export function createGame({ seed = 1 } = {}) {
     if (levelCfg.heatRate > 0) {
       heat = Math.max(0, heat - (levelCfg.heatClear + total * 4));
     }
+    if (levelCfg.pressureRate > 0 || levelCfg.pressurePerLock > 0) {
+      pressure = Math.max(0, pressure - (levelCfg.pressureVent || 0) - total * (levelCfg.pressureClear || 0));
+    }
+    if (levelCfg.rivalQuota > 0 && rival > 0 && (fullRows > 0 || clusters > 0)) {
+      rival = Math.max(0, rival - 1);
+    }
     return true;
   };
 
@@ -893,6 +1231,9 @@ export function createGame({ seed = 1 } = {}) {
           shield = Math.min(2, shield + 1);
           baseBonus += 100;
           addCellFloater(gx, gy, "SHIELD+1", "#b7c8ff");
+        } else if (v === 8) {
+          board[gy][gx] = { ci: shapeIndex, slag: false, hard: false, hot: false, special: "prism" };
+          baseBonus += 30;
         } else {
           board[gy][gx] = {
             ci: shapeIndex,
@@ -987,9 +1328,22 @@ export function createGame({ seed = 1 } = {}) {
     }
   };
 
+  const captureCheckpoint = () => ({
+    v: CHECKPOINT_VERSION,
+    seed: currentSeed,
+    level,
+    world: levelCfg.world,
+    stage: levelCfg.stage,
+    score,
+    lives,
+    shield,
+    elapsed: Math.round(elapsed * 100) / 100,
+  });
+
   function enterLevel(n, showIntro) {
     level = Math.max(1, Math.min(LEVELS_TOTAL, n));
     levelCfg = LEVELS[level - 1];
+    rng = createRng(stageSeed(currentSeed, level));
     board = makeBoard();
     piece = null;
     nextPiece = null;
@@ -997,6 +1351,10 @@ export function createGame({ seed = 1 } = {}) {
     goldCollected = 0;
     chain = 0;
     heat = levelCfg.heatStart || 0;
+    pressure = 0;
+    rival = 0;
+    rivalLocks = 0;
+    swapUsed = false;
     levelElapsed = 0;
     dropTimer = 0;
     dasDir = 0;
@@ -1011,6 +1369,8 @@ export function createGame({ seed = 1 } = {}) {
     floaters = [];
     flashMsg = null;
     multTimer = 0;
+    banner = null;
+    pendingLevel = 0;
     message = "";
     nextPiece = makeBlueprint();
     spawnPiece();
@@ -1021,16 +1381,38 @@ export function createGame({ seed = 1 } = {}) {
           : levelCfg.objectiveText;
       banner = {
         kind: "intro",
-        title: `SHIFT ${level}`,
-        subtitle: levelCfg.name,
+        title: `${levelCfg.world}-${levelCfg.stage} ${levelCfg.name}`,
+        subtitle: levelCfg.subtitle,
         lines: [levelCfg.desc, targetLine],
-        timer: 1.8,
-        duration: 1.8,
+        timer: 2.0,
+        duration: 2.0,
+        skippable: true,
+        age: 0,
       };
     }
+    stageCheckpoint = captureCheckpoint();
   }
 
-  const beginRun = (showIntro) => {
+  const restoreCheckpoint = (cp, showIntro) => {
+    currentSeed = cp.seed;
+    score = cp.score;
+    lives = cp.lives;
+    shield = cp.shield;
+    chain = 0;
+    multTimer = 0;
+    elapsed = cp.elapsed;
+    particles = [];
+    floaters = [];
+    banner = null;
+    pendingLevel = 0;
+    message = "";
+    flashMsg = null;
+    state = "playing";
+    enterLevel(cp.level, showIntro);
+  };
+
+  const beginRun = (showIntro, runSeed = baseSeed) => {
+    currentSeed = runSeed;
     rng = createRng(currentSeed);
     score = 0;
     lives = 3;
@@ -1049,16 +1431,30 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const startRun = () => {
-    beginRun(true);
+    if (titleCheckpoint && titleChoice === "continue") {
+      restoreCheckpoint(titleCheckpoint, true);
+    } else {
+      beginRun(true, baseSeed);
+    }
+    titleCheckpoint = null;
   };
 
   const reset = (newSeed = 1, options = {}) => {
-    currentSeed = newSeed;
+    const opts = options && typeof options === "object" ? options : {};
+    const parsedSeed = Number(newSeed);
+    baseSeed = Number.isFinite(parsedSeed) ? Math.floor(parsedSeed) : 1;
+    let cp = null;
+    if (Object.prototype.hasOwnProperty.call(opts, "checkpoint")) {
+      cp = sanitizeCheckpoint(opts.checkpoint);
+    } else if (opts.skipTitle === true) {
+      cp = sanitizeCheckpoint(stageCheckpoint);
+    }
+    currentSeed = cp ? cp.seed : baseSeed;
     titleTime = 0;
-    rng = createRng(newSeed);
+    rng = createRng(currentSeed);
     state = "title";
-    level = 1;
-    levelCfg = LEVELS[0];
+    level = cp ? cp.level : 1;
+    levelCfg = LEVELS[level - 1] || LEVELS[0];
     board = makeBoard();
     piece = null;
     nextPiece = null;
@@ -1087,13 +1483,29 @@ export function createGame({ seed = 1 } = {}) {
     crusher = null;
     crusherTimer = 0;
     heat = 0;
-    if (options && options.skipTitle === true) beginRun(false);
+    pressure = 0;
+    rival = 0;
+    rivalLocks = 0;
+    swapUsed = false;
+    titleCheckpoint = cp;
+    titleChoice = cp ? "continue" : "new";
+    stageCheckpoint = cp;
+    if (opts.skipTitle === true) {
+      if (cp) restoreCheckpoint(cp, false);
+      else beginRun(false, baseSeed);
+    }
   };
 
   const update = (input, dtRaw) => {
     const dt = Math.min(Math.max(Number(dtRaw) || 1 / 60, 0), 0.05);
     if (state === "title") {
       titleTime += dt;
+      if (
+        titleCheckpoint &&
+        (isHit(input, LEFT) || isHit(input, RIGHT) || isHit(input, UP) || isHit(input, DOWN) || isHit(input, X))
+      ) {
+        titleChoice = titleChoice === "continue" ? "new" : "continue";
+      }
       return;
     }
     if (state !== "playing") return;
@@ -1103,7 +1515,16 @@ export function createGame({ seed = 1 } = {}) {
     updateEffects(dt);
 
     if (banner) {
-      banner.timer -= dt;
+      banner.age = (banner.age || 0) + dt;
+      if (
+        banner.skippable &&
+        banner.age > 0.35 &&
+        (isHit(input, A) || isHit(input, B) || isHit(input, X))
+      ) {
+        banner.timer = 0;
+      } else {
+        banner.timer -= dt;
+      }
       if (banner.timer <= 0) {
         const ended = banner;
         banner = null;
@@ -1123,6 +1544,10 @@ export function createGame({ seed = 1 } = {}) {
     if (levelCfg.heatRate > 0) {
       heat += levelCfg.heatRate * dt;
       if (heat >= 100) triggerHeatSurge();
+    }
+    if (levelCfg.pressureRate > 0) {
+      pressure += levelCfg.pressureRate * dt;
+      if (pressure >= 100) triggerPressureBurst();
     }
     updateCrusher(dt);
     if (state !== "playing" || banner) return;
@@ -1159,6 +1584,7 @@ export function createGame({ seed = 1 } = {}) {
     if (!piece) return;
 
     if (isHit(input, A)) tryRotate();
+    if (isHit(input, X)) trySwap();
 
     if (isHit(input, B)) {
       hardDrop();
@@ -1227,6 +1653,12 @@ export function createGame({ seed = 1 } = {}) {
     } else if (cell.special === "shield") {
       rect(ctx, px + Math.floor(size / 2) - 1, py + 3, 2, size - 6, "#f2f6ff");
       rect(ctx, px + 3, py + Math.floor(size / 2) - 1, size - 6, 2, "#f2f6ff");
+    } else if (cell.special === "prism") {
+      // Faceted prism ore: bright core with cool diagonal glints.
+      rect(ctx, px + Math.floor(size / 2) - 1, py + 2, 2, size - 4, "#ffffff");
+      rect(ctx, px + 2, py + Math.floor(size / 2) - 1, size - 4, 2, "#7ff0e0");
+      rect(ctx, px + 3, py + 3, 2, 2, "#ffffff");
+      rect(ctx, px + size - 5, py + size - 5, 2, 2, "#8ab8ff");
     } else if (size >= 12) {
       rect(ctx, px + Math.floor(size / 2) - 1, py + Math.floor(size / 2) - 1, 2, 2, p.light);
     }
@@ -1319,7 +1751,7 @@ export function createGame({ seed = 1 } = {}) {
         const by = 238 - ((Math.floor(elapsed * 14) + i * 11) % 14);
         rect(ctx, bx, by, 2, 2, p.hot);
       }
-    } else {
+    } else if (level === 3) {
       // Core Mold: violet relic chamber with a pulsing core halo.
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.2);
       rect(ctx, 0, 24, W, H - 24, p.fieldBg);
@@ -1340,6 +1772,68 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, 0, 234, W, 2, p.floorGlow);
       rect(ctx, 20, 228, 60, 2, p.accent);
       rect(ctx, 240, 228, 60, 2, p.accent);
+    } else if (level === 4) {
+      // Deep Vein: crystal strata, mine struts and prismatic glints.
+      for (let i = 0; i < 5; i++) {
+        const px = 10 + i * 72;
+        rect(ctx, px, 24, 4, H - 24, p.girder);
+        rect(ctx, px + 1, 24, 1, H - 24, p.bolt);
+        for (let ry = 44; ry < 218; ry += 36) rect(ctx, px - 2, ry, 8, 3, p.bolt);
+      }
+      const shimmer = Math.floor(elapsed * 3) % 4;
+      for (let i = 0; i < 9; i++) {
+        const cx = 16 + ((i * 61) % 288);
+        const cy = 38 + ((i * 43) % 170);
+        const len = 6 + (i % 3) * 4;
+        rect(ctx, cx, cy, 2, len, i % 2 === 0 ? p.accent : p.accent2);
+        rect(ctx, cx - 1, cy + (shimmer + i) % len, 4, 2, i % 3 === 0 ? p.prism : p.accent);
+      }
+      rect(ctx, 0, 224, W, 16, p.floor);
+      rect(ctx, 0, 226, W, 2, p.floorGlow);
+      rect(ctx, 18, 232, 90, 2, p.accent2);
+      rect(ctx, 212, 232, 90, 2, p.accent2);
+    } else if (level === 5) {
+      // Foreman's Duel: brass riveted trial floor with rival banners.
+      for (let i = 0; i < 4; i++) {
+        const px = 22 + i * 86;
+        rect(ctx, px, 24, 6, 170, p.girder);
+        rect(ctx, px + 1, 24, 1, 170, p.bolt);
+        rect(ctx, px - 3, 54, 12, 4, p.panelEdge);
+        rect(ctx, px - 3, 150, 12, 4, p.panelEdge);
+      }
+      for (let i = 0; i < 3; i++) {
+        const bx = 30 + i * 104;
+        rect(ctx, bx, 196, 32, 20, p.panel);
+        rect(ctx, bx, 196, 32, 2, p.accent);
+        rect(ctx, bx + 14, 200, 4, 12, p.accent2);
+      }
+      rect(ctx, 0, 224, W, 16, p.floor);
+      rect(ctx, 0, 228, W, 2, p.floorGlow);
+      const beat = Math.floor(elapsed * 4) % 2;
+      rect(ctx, 120 + beat * 6, 232, 20, 3, p.accent);
+      rect(ctx, 180 - beat * 6, 232, 20, 3, p.hot);
+    } else {
+      // Heart Forge: pulsing red core chamber with pressure pipes.
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.8);
+      for (let i = 0; i < 6; i++) {
+        const px = 12 + i * 58;
+        rect(ctx, px, 24, 3, H - 24, p.girder);
+        for (let ry = 40; ry < 218; ry += 30) rect(ctx, px - 2, ry, 7, 4, p.bolt);
+      }
+      const haloR = 26 + Math.floor(pulse * 10);
+      rect(ctx, 160 - haloR, 122 - haloR, haloR * 2, haloR * 2, "rgba(255,90,140,0.13)");
+      rect(ctx, 160 - haloR + 10, 122 - haloR + 10, haloR * 2 - 20, haloR * 2 - 20, "rgba(255,170,190,0.12)");
+      rect(ctx, 156, 118, 8, 8, p.hot);
+      rect(ctx, 158, 120, 4, 4, "#ffe0e8");
+      for (let i = 0; i < 4; i++) {
+        const py = 46 + i * 42;
+        rect(ctx, 6, py, 88, 2, p.panelEdge);
+        rect(ctx, 226, py, 88, 2, p.panelEdge);
+      }
+      rect(ctx, 0, 224, W, 16, p.floor);
+      rect(ctx, 0, 231, W, 3, p.floorGlow);
+      rect(ctx, 30, 227, 60, 2, p.hot);
+      rect(ctx, 230, 227, 60, 2, p.hot);
     }
   };
 
@@ -1357,7 +1851,7 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, 0, 0, W, 23, p.hud);
     rect(ctx, 0, 22, W, 1, p.hudLine);
     text(ctx, `SCORE ${score}`, 6, 8, { color: "#f2ecd2", size: 8, align: "left" });
-    text(ctx, `SHIFT ${level}/${LEVELS_TOTAL}`, W / 2, 8, {
+    text(ctx, `STAGE ${levelCfg.world}-${levelCfg.stage}  ${level}/${LEVELS_TOTAL}`, W / 2, 8, {
       color: p.accent2,
       size: 8,
       align: "center",
@@ -1442,13 +1936,38 @@ export function createGame({ seed = 1 } = {}) {
           align: "center",
         });
       }
-    } else {
+    } else if (level === 3) {
       text(ctx, "HEAT", 48, 190, { color: heat > 70 ? "#ff9a3c" : p.accent2, size: 7, align: "center" });
       rect(ctx, 14, 200, 68, 9, "#0e0b20");
       const heatW = Math.round((Math.min(100, heat) / 100) * 64);
       const heatColor = heat > 70 ? "#ff6a2a" : heat > 40 ? "#ffb047" : p.accent2;
       rect(ctx, 16, 202, heatW, 5, heatColor);
       rect(ctx, 16, 202, heatW, 1, "#fff0c0");
+    } else {
+      const hasPressure = levelCfg.pressureRate > 0 || levelCfg.pressurePerLock > 0;
+      if (hasPressure) {
+        text(ctx, "PRESSURE", 48, 188, {
+          color: pressure > 70 ? "#ff7a96" : p.accent2,
+          size: 7,
+          align: "center",
+        });
+        rect(ctx, 14, 197, 68, 9, "#120810");
+        const pressW = Math.round((Math.min(100, pressure) / 100) * 64);
+        const pressColor = pressure > 70 ? "#ff4f7d" : pressure > 40 ? "#ffb347" : p.accent;
+        rect(ctx, 16, 199, pressW, 5, pressColor);
+        rect(ctx, 16, 199, pressW, 1, "#fff0f4");
+        if (levelCfg.rivalQuota > 0) {
+          const rivalName = (levelCfg.rivalEach || "RIVAL").split(" ")[0].toUpperCase();
+          text(ctx, `${rivalName} ${rival}/${levelCfg.rivalQuota}`, 48, 209, {
+            color: "#ffc45c",
+            size: 6,
+            align: "center",
+          });
+        }
+      } else {
+        text(ctx, "X = SWAP", 48, 192, { color: p.accent2, size: 7, align: "center" });
+        text(ctx, "PRISM MATCH", 48, 204, { color: p.dim, size: 7, align: "center" });
+      }
     }
   };
 
@@ -1472,8 +1991,14 @@ export function createGame({ seed = 1 } = {}) {
       { color: SPECIAL_PALETTES.mult.base, label: "x2 MULT" },
       { color: SPECIAL_PALETTES.recycle.base, label: "RECYCLE" },
       { color: SPECIAL_PALETTES.shield.base, label: "SHIELD" },
+      { color: SPECIAL_PALETTES.prism.base, label: "PRISM ALLOY" },
     ];
-    const showLegend = level === 1 ? [legend[0], legend[2]] : legend;
+    const showLegend =
+      level === 1
+        ? [legend[0], legend[2]]
+        : level >= 4
+          ? [legend[5], legend[0], legend[1], legend[3], legend[4]]
+          : legend.slice(0, 5);
     for (let i = 0; i < showLegend.length; i++) {
       const row = showLegend[i];
       const ly = 124 + i * 11;
@@ -1482,9 +2007,16 @@ export function createGame({ seed = 1 } = {}) {
       text(ctx, row.label, 251, ly, { color: "#d7e0e8", size: 7, align: "left" });
     }
 
-    text(ctx, "D-PAD MOVE", 272, 182, { color: p.dim, size: 7, align: "center" });
-    text(ctx, "A ROTATE", 272, 194, { color: "#c8d3de", size: 7, align: "center" });
-    text(ctx, "B DROP", 272, 206, { color: "#c8d3de", size: 7, align: "center" });
+    if (levelCfg.allowSwap) {
+      text(ctx, "D-PAD MOVE", 272, 178, { color: p.dim, size: 7, align: "center" });
+      text(ctx, "A ROTATE", 272, 188, { color: "#c8d3de", size: 7, align: "center" });
+      text(ctx, "B DROP", 272, 198, { color: "#c8d3de", size: 7, align: "center" });
+      text(ctx, "X SWAP", 272, 208, { color: p.accent2, size: 7, align: "center" });
+    } else {
+      text(ctx, "D-PAD MOVE", 272, 182, { color: p.dim, size: 7, align: "center" });
+      text(ctx, "A ROTATE", 272, 194, { color: "#c8d3de", size: 7, align: "center" });
+      text(ctx, "B DROP", 272, 206, { color: "#c8d3de", size: 7, align: "center" });
+    }
   };
 
   const drawBoardFrame = (ctx) => {
@@ -1603,7 +2135,15 @@ export function createGame({ seed = 1 } = {}) {
         align: "center",
       });
     } else {
-      text(ctx, level === 1 ? "ALLOY 4-FUSE OR FULL ROW" : level === 2 ? "WATCH SLAG + CRUSHER" : "FORGE 3 INGOTS / VENT HEAT", W / 2, 229, {
+      const hints = [
+        "ALLOY 4-FUSE OR FULL ROW",
+        "WATCH SLAG + CRUSHER",
+        "FORGE 3 INGOTS / VENT HEAT",
+        "X SWAPS NEXT / PRISM MATCHES ANY",
+        "BEAT HEST'S QUOTA / VENT PRESSURE",
+        "WARDEN TRIAL / CLEAR TO VENT HEART",
+      ];
+      text(ctx, hints[Math.max(0, Math.min(hints.length - 1, level - 1))], W / 2, 229, {
         color: p.dim,
         size: 7,
         align: "center",
@@ -1633,6 +2173,9 @@ export function createGame({ seed = 1 } = {}) {
     const progress = Math.max(0, Math.min(1, banner.timer / banner.duration));
     rect(ctx, 78, 164, 164, 5, "#1c2430");
     rect(ctx, 78, 164, Math.round(164 * progress), 5, p.accent);
+    if (banner.skippable) {
+      text(ctx, "A / B / X SKIP", W / 2, 171, { color: p.dim, size: 6, align: "center" });
+    }
   };
 
   const drawTitle = (ctx) => {
@@ -1698,37 +2241,61 @@ export function createGame({ seed = 1 } = {}) {
       align: "center",
     });
 
-    text(ctx, "Foundry Station's furnaces have gone cold.", W / 2, 150, {
+    text(ctx, "Foundry Station's furnaces have gone cold.", W / 2, 149, {
       color: "#e8eef5",
       size: 7,
       align: "center",
     });
-    text(ctx, "As station smith, fuse falling alloy fragments,", W / 2, 162, {
+    text(ctx, "As station smith, fuse falling alloy fragments,", W / 2, 160, {
       color: "#c9d5e0",
       size: 7,
       align: "center",
     });
-    text(ctx, "gather gold ingots and relight the Core before the chute jams.", W / 2, 174, {
+    text(ctx, "relight the Core, then follow the Underforge seam below.", W / 2, 171, {
       color: "#c9d5e0",
       size: 7,
       align: "center",
     });
-    text(ctx, "3 SHIFTS  |  SCRAP LINE  -  CRUCIBLE DECK  -  CORE MOLD", W / 2, 190, {
+    text(ctx, "6 STAGES  |  FOUNDRY STATION  -  THE UNDERFORGE", W / 2, 183, {
       color: "#ffd06a",
       size: 7,
       align: "center",
     });
-    text(ctx, "D-PAD MOVE / SOFT DROP    A ROTATE    B DROP", W / 2, 204, {
+    text(ctx, "D-PAD MOVE  A ROTATE  B DROP  X SWAP (WORLD 2)", W / 2, 195, {
       color: "#9fb0c0",
       size: 7,
       align: "center",
     });
     const blink = Math.floor(t * 2.5) % 2 === 0;
-    text(ctx, "PRESS A / START", W / 2, 219, {
-      color: blink ? "#ffe27a" : "#ffb066",
-      size: 11,
-      align: "center",
-    });
+    if (titleCheckpoint) {
+      const cpCfg = LEVELS[titleCheckpoint.level - 1];
+      const contSel = titleChoice === "continue";
+      rect(ctx, 24, 203, 134, 14, contSel ? "#382a12" : "#101820");
+      rect(ctx, 24, 203, 134, 1, contSel ? "#ffe27a" : "#2f4254");
+      rect(ctx, 164, 203, 132, 14, !contSel ? "#382a12" : "#101820");
+      rect(ctx, 164, 203, 132, 1, !contSel ? "#ffe27a" : "#2f4254");
+      text(ctx, `CONTINUE ${cpCfg.world}-${cpCfg.stage}`, 91, 207, {
+        color: contSel ? "#ffe27a" : "#7f96aa",
+        size: 7,
+        align: "center",
+      });
+      text(ctx, "NEW RUN", 230, 207, {
+        color: !contSel ? "#ffe27a" : "#7f96aa",
+        size: 7,
+        align: "center",
+      });
+      text(ctx, "A / START CONFIRM  |  D-PAD / X TOGGLE", W / 2, 222, {
+        color: blink ? "#ffe27a" : "#ffb066",
+        size: 7,
+        align: "center",
+      });
+    } else {
+      text(ctx, "PRESS A / START", W / 2, 219, {
+        color: blink ? "#ffe27a" : "#ffb066",
+        size: 11,
+        align: "center",
+      });
+    }
     text(ctx, "GRAVITY FOUNDRY", 6, 6, { color: "#5f7488", size: 7, align: "left" });
     text(ctx, "FOUNDRY STATION", W - 6, 6, { color: "#5f7488", size: 7, align: "right" });
   };
@@ -1740,25 +2307,30 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, 34, 52, 252, 2, won ? p.accent : "#ff8a7a");
     rect(ctx, 34, 194, 252, 2, won ? p.accent : "#ff8a7a");
     if (won) {
-      text(ctx, "CORE FORGED!", W / 2, 68, { color: p.gold, size: 16, align: "center" });
-      text(ctx, "SHIFT COMPLETE - FOUNDRY STATION LIVES", W / 2, 92, {
+      text(ctx, "UNDERFORGE CALMED!", W / 2, 64, { color: p.gold, size: 14, align: "center" });
+      text(ctx, "CHAPTER COMPLETE - HEART FORGE TEMPERED", W / 2, 86, {
         color: p.accent2,
         size: 7,
         align: "center",
       });
-      text(ctx, "The relic core burns bright in its mold.", W / 2, 112, {
+      text(ctx, "The Warden yields and Smith Vera earns the Warden's Temper.", W / 2, 104, {
         color: "#e8eef5",
-        size: 8,
+        size: 7,
         align: "center",
       });
-      text(ctx, "Smith Vera's alloy cast holds and the furnaces", W / 2, 128, {
+      text(ctx, "Foreman Hest salutes the cooled Heart Forge. Deep below,", W / 2, 118, {
         color: "#c9d5e0",
-        size: 8,
+        size: 7,
         align: "center",
       });
-      text(ctx, "roar back to life across Foundry Station.", W / 2, 144, {
+      text(ctx, "a warmer signal rises from the Sky Crucible... next chapter.", W / 2, 132, {
         color: "#c9d5e0",
-        size: 8,
+        size: 7,
+        align: "center",
+      });
+      text(ctx, `BONUS +2000  |  WARDEN'S TEMPER: +1 LIFE +1 SHIELD`, W / 2, 150, {
+        color: p.accent,
+        size: 7,
         align: "center",
       });
       text(ctx, `FINAL SCORE ${score}`, W / 2, 168, {
@@ -1768,7 +2340,7 @@ export function createGame({ seed = 1 } = {}) {
       });
     } else {
       text(ctx, "CHUTE JAMMED", W / 2, 72, { color: "#ff8a7a", size: 16, align: "center" });
-      text(ctx, `SHIFT ${level}/${LEVELS_TOTAL} - ${levelCfg.name}`, W / 2, 98, {
+      text(ctx, `STAGE ${levelCfg.world}-${levelCfg.stage} - ${levelCfg.name}`, W / 2, 98, {
         color: "#e8eef5",
         size: 8,
         align: "center",
@@ -1778,7 +2350,7 @@ export function createGame({ seed = 1 } = {}) {
         size: 8,
         align: "center",
       });
-      text(ctx, "Refit the foundry and try the shift again.", W / 2, 136, {
+      text(ctx, "Refit the foundry and try the stage again.", W / 2, 136, {
         color: "#c9d5e0",
         size: 8,
         align: "center",
@@ -1791,7 +2363,7 @@ export function createGame({ seed = 1 } = {}) {
     }
   };
 
-  const render = (ctx) => {
+  const render = (ctx, alpha) => {
     if (!ctx) return;
     if (state === "title") {
       drawTitle(ctx);
@@ -1809,22 +2381,35 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const getState = () => {
+    let displayLevel = level;
+    if (state === "title") {
+      displayLevel = titleCheckpoint && titleChoice === "continue" ? titleCheckpoint.level : 1;
+    }
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, displayLevel - 1))] || LEVELS[0];
     let label = "";
     if (state === "title") {
-      label = `SHIFT 1/${LEVELS_TOTAL}`;
+      label = titleCheckpoint && titleChoice === "continue"
+        ? `CONTINUE ${cfg.world}-${cfg.stage}`
+        : `STAGE 1-1/${LEVELS_TOTAL}`;
     } else {
-      const cfg = currentCfg();
       if (cfg.goldGoal > 0) {
         label = `CLEARS ${Math.min(clears, cfg.target)}/${cfg.target} GOLD ${Math.min(goldCollected, cfg.goldGoal)}/${cfg.goldGoal}`;
       } else {
         label = `CLEARS ${Math.min(clears, cfg.target)}/${cfg.target}`;
       }
+      if (cfg.rivalQuota > 0) {
+        label += ` HEST ${rival}/${cfg.rivalQuota}`;
+      }
     }
     return {
       state,
       score,
-      level,
+      level: displayLevel,
       levels: LEVELS_TOTAL,
+      world: cfg.world,
+      stage: cfg.stage,
+      worldName: cfg.worldName,
+      stageName: cfg.stageName,
       lives,
       time: Math.floor(elapsed),
       label,
@@ -1832,7 +2417,16 @@ export function createGame({ seed = 1 } = {}) {
     };
   };
 
-  reset(seed);
+  const getCheckpoint = () => {
+    if (state === "title") {
+      return titleCheckpoint ? { ...titleCheckpoint } : null;
+    }
+    if (state === "won") return null;
+    if (!stageCheckpoint) return null;
+    return { ...stageCheckpoint };
+  };
 
-  return { reset, startRun, update, render, getState };
+  reset(seed, { checkpoint });
+
+  return { reset, startRun, update, render, getState, getCheckpoint };
 }

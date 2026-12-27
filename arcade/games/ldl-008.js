@@ -1,8 +1,12 @@
 // LDL-008 Lantern Labyrinth
 // Identity: lamplighter Wisp in the Hollow Library.
-// Three wings, five/six/seven beacons, patrolling shades, stalkers, blinking
-// shades, shifting doors, a Shadow Warden boss, and collectible bonuses.
-// Controls: D-pad move, A Flare. START/Home are owned by the console shell.
+// Wave 3 campaign slice: World 1 (Hollow Library) preserves the three
+// original wings as 1-1/1-2/1-3; World 2 (The Gloam Undercroft) adds
+//   2-1 Dusk Landing   - safe B Douse tutorial + Dusk Veil pickup
+//   2-2 Quill's Toll   - rival Morrow Quill, the Wick Thief, who snuffs lit beacons
+//   2-3 Eclipse Lectern - the Gloam Curator guardian + Dawn Ember reward + story hook
+// Controls: D-pad move, A Flare, B Douse (World 2 mastery verb, optional).
+// START/Home are owned by the console shell.
 
 import { BUTTON_BITS } from "../../shared/protocol.js";
 import { VIRTUAL_WIDTH, VIRTUAL_HEIGHT } from "../engine/constants.js";
@@ -15,6 +19,8 @@ const DOWN = BUTTON_BITS.DOWN;
 const LEFT = BUTTON_BITS.LEFT;
 const RIGHT = BUTTON_BITS.RIGHT;
 const A = BUTTON_BITS.A;
+const B = BUTTON_BITS.B;
+const X = BUTTON_BITS.X;
 
 const W = VIRTUAL_WIDTH;
 const H = VIRTUAL_HEIGHT;
@@ -24,6 +30,10 @@ const ROWS = 13;
 const TILE = 16;
 const OX = Math.floor((W - COLS * TILE) / 2); // 8
 const OY = 16;
+
+const LEVELS_TOTAL = 6;
+const CHECKPOINT_VERSION = 1;
+const STAGE_SEED_MIX = 0x9e3779b9;
 
 const START_LIVES = 3;
 const MAX_LIVES = 5;
@@ -39,16 +49,27 @@ const AURA_FLARE_MULT = 1.32;
 const FLARE_STUN = 3.0;
 const FLARE_FX_TIME = 0.42;
 
+// B Douse: snuff the lantern briefly to slip past shadows unseen.
+const DOUSE_TIME = 2.4;
+const DOUSE_COOLDOWN = 4.2;
+const DOUSE_FX_TIME = 0.42;
+const DOUSE_VEIL_TIME = 1.4;
+const RIVAL_STUN = 3.6;
+
 const AURA_TIME = 7.0;
 const AURA_RADIUS = 46;
 const SLOW_TIME = 6.0;
 const MULT_TIME = 8.0;
 
-const BANNER_TIME = 2.0;
+const BANNER_TIME = 2.2;
 const CLEAR_TIME = 1.8;
+const WORLD_CLEAR_TIME = 3.2;
+const FINAL_CLEAR_TIME = 2.8;
 const OVER_MESSAGE = "Wisp's lantern gutters out, and the Hollow Library falls dark... for now.";
-const WIN_MESSAGE =
+const WORLD1_CLEAR_MESSAGE =
   "The Heart Lantern blazes atop the Midnight Spire. Wisp's light wakes the Hollow Library, and the shadows melt back between the shelves.";
+const WIN_MESSAGE =
+  "The Gloam Curator bows into the dark! Wisp claims the Dawn Ember, Morrow Quill returns the stolen wicks, and the Gloam Undercroft glows. Beyond the shelves, the Cinder Scriptorium turns its first page... Chapter complete!";
 
 const tileCenterX = (c) => OX + c * TILE + TILE / 2;
 const tileCenterY = (r) => OY + r * TILE + TILE / 2;
@@ -67,9 +88,24 @@ const GLYPHS = {
   H: ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
 };
 
+function stageSeed(runSeed, lvl) {
+  let s = Number(runSeed);
+  if (!Number.isFinite(s)) s = 1;
+  let h = (Math.floor(s) >>> 0) ^ Math.imul(lvl | 0, STAGE_SEED_MIX);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 0) || 1;
+}
+
 const LEVELS = [
   {
     id: "lantern-halls",
+    world: 1,
+    stage: 1,
+    worldName: "HOLLOW LIBRARY",
+    stageName: "LANTERN HALLS",
+    tip: "A FLARE · LIGHT EVERY BEACON",
     name: "Lantern Halls",
     short: "HALLS",
     intro: "Relight the five study beacons before the shelved shadows wake.",
@@ -143,6 +179,11 @@ const LEVELS = [
   },
   {
     id: "whisper-vault",
+    world: 1,
+    stage: 2,
+    worldName: "HOLLOW LIBRARY",
+    stageName: "WHISPER VAULT",
+    tip: "A FLARE · LIGHT EVERY BEACON",
     name: "Whisper Vault",
     short: "VAULT",
     intro: "Six beacons hum behind paired seals. Stalkers and blinking shades guard the stacks.",
@@ -225,6 +266,11 @@ const LEVELS = [
   },
   {
     id: "midnight-spire",
+    world: 1,
+    stage: 3,
+    worldName: "HOLLOW LIBRARY",
+    stageName: "MIDNIGHT SPIRE",
+    tip: "A FLARE · BEWARE THE SHADOW WARDEN",
     name: "Midnight Spire",
     short: "SPIRE",
     intro: "Seven beacons crown the Spire. Count-seals open with light while shifting doors blink. The Shadow Warden waits in the Hub.",
@@ -309,6 +355,288 @@ const LEVELS = [
       { type: "blinker", spawn: [17, 3], speed: 32, blinkPeriod: 4.4, blinkActiveFor: 1.7 },
     ],
     boss: { spawn: [9, 6], hp: 4, speed: 22 },
+    rival: null,
+  },
+  {
+    id: "dusk-landing",
+    world: 2,
+    stage: 1,
+    worldName: "THE GLOAM UNDERCROFT",
+    stageName: "DUSK LANDING",
+    tip: "B DOUSE HIDES YOU · A FLARE SCATTERS SHADOWS",
+    name: "Dusk Landing",
+    short: "DUSK",
+    intro: "New verb: B Douse snuffs your lantern to slip past shadows unseen. Relight five dusk beacons to open the undercroft way.",
+    clearLine: "The landing glows. A sly figure slips ahead toward the toll bridge - Morrow Quill, the Wick Thief.",
+    palette: {
+      bg: "#080b19",
+      floorA: "#111630",
+      floorB: "#151b3a",
+      floorLine: "#1e274f",
+      floorAccent: "#35689a",
+      floorAccent2: "#8f7ae0",
+      wallTop: "#2b3363",
+      wallFace: "#20284e",
+      wallSide: "#151b3a",
+      wallEdge: "#5b6ec2",
+      wallShadow: "#0c1026",
+      wallAccent: "#8ef0e0",
+      hudBg: "#0a0e20",
+      hudLine: "#3d4a86",
+      hudText: "#e6ecff",
+      hudDim: "#9aa8dc",
+      accent: "#9ff0e8",
+      accent2: "#c4a8ff",
+      accentSoft: "#e4fffb",
+      logoTop: "#f0fffb",
+      logoBottom: "#79d8e8",
+      logoShadow: "#18305a",
+    },
+    map: [
+      "###################",
+      "#.....#.....#.....#",
+      "#.###.#.###.#.###.#",
+      "#.#...........#...#",
+      "#.#.#########.#.#.#",
+      "#...#.......#.#.#.#",
+      "###.#.#####.#.#.#.#",
+      "#...#.#...#.#...#.#",
+      "#.#####.#.#.#####.#",
+      "#.......#.#.......#",
+      "#.#####.#.#######.#",
+      "#.......#.........#",
+      "###################",
+    ],
+    start: [9, 11],
+    beacons: [
+      [9, 1],
+      [1, 3],
+      [17, 3],
+      [1, 11],
+      [17, 11],
+    ],
+    gates: [
+      { c: 6, r: 1, requires: [0] },
+      { c: 8, r: 2, requires: [0, 1] },
+      { c: 12, r: 1, requires: [2] },
+      { c: 2, r: 4, requires: [1, 3] },
+      { c: 16, r: 4, requires: [2, 4] },
+    ],
+    pickups: [
+      { type: "mote", c: 3, r: 1 },
+      { type: "mote", c: 15, r: 1 },
+      { type: "oil", c: 9, r: 5 },
+      { type: "ward", c: 15, r: 7 },
+      { type: "hush", c: 1, r: 9 },
+      { type: "veil", c: 9, r: 9 },
+      { type: "gild", c: 15, r: 11 },
+    ],
+    shadows: [
+      { type: "patrol", spawn: [3, 7], speed: 20, patrol: [[3, 7], [7, 7], [7, 5], [3, 5]] },
+      { type: "patrol", spawn: [15, 9], speed: 21, patrol: [[15, 9], [17, 9], [17, 11], [13, 11]] },
+      { type: "blinker", spawn: [9, 3], speed: 25, blinkPeriod: 5.2, blinkActiveFor: 1.6 },
+    ],
+    boss: null,
+    rival: null,
+  },
+  {
+    id: "quills-toll",
+    world: 2,
+    stage: 2,
+    worldName: "THE GLOAM UNDERCROFT",
+    stageName: "QUILL'S TOLL",
+    tip: "A FLARE REPELS MORROW QUILL · B DOUSE HIDES",
+    name: "Quill's Toll",
+    short: "TOLL",
+    intro: "Morrow Quill, the Wick Thief, hunts lit beacons and snuffs them. Flare to repel him and keep all six burning together.",
+    clearLine: "Morrow Quill drops his snuffer and flees. Ahead, the Eclipse Lectern waits.",
+    palette: {
+      bg: "#1a0f16",
+      floorA: "#2a1824",
+      floorB: "#301c2a",
+      floorLine: "#402637",
+      floorAccent: "#7a4c68",
+      floorAccent2: "#d89a5a",
+      wallTop: "#5a3650",
+      wallFace: "#42263a",
+      wallSide: "#2c1828",
+      wallEdge: "#a36a8e",
+      wallShadow: "#1c0f1a",
+      wallAccent: "#ffcf8a",
+      hudBg: "#190e16",
+      hudLine: "#5c3650",
+      hudText: "#ffe9dc",
+      hudDim: "#c9a3b8",
+      accent: "#ffd08a",
+      accent2: "#d8a0ff",
+      accentSoft: "#fff0cc",
+      logoTop: "#fff0d4",
+      logoBottom: "#ff9a7a",
+      logoShadow: "#4a1c28",
+    },
+    map: [
+      "###################",
+      "#.......#.........#",
+      "#.#####.#.#######.#",
+      "#.#.....#.......#.#",
+      "#.#.#####.#####.#.#",
+      "#.#.......#...#.#.#",
+      "#.#######.#.#.#.#.#",
+      "#.......#.#.#...#.#",
+      "#######.#.#.#####.#",
+      "#.......#.#.......#",
+      "#.#######.#######.#",
+      "#.................#",
+      "###################",
+    ],
+    start: [1, 11],
+    beacons: [
+      [1, 1],
+      [9, 1],
+      [17, 1],
+      [1, 9],
+      [17, 9],
+      [9, 10],
+    ],
+    gates: [
+      { c: 8, r: 1, phase: true, period: 5.4, openFor: 2.6, offset: 0 },
+      { c: 8, r: 3, phase: true, period: 4.8, openFor: 2.2, offset: 1.5 },
+      { c: 16, r: 3, phase: true, period: 5.0, openFor: 2.3, offset: 2.6 },
+    ],
+    pickups: [
+      { type: "mote", c: 3, r: 1 },
+      { type: "mote", c: 15, r: 1 },
+      { type: "mote", c: 3, r: 9 },
+      { type: "mote", c: 15, r: 9 },
+      { type: "oil", c: 9, r: 5 },
+      { type: "ward", c: 15, r: 5 },
+      { type: "hush", c: 9, r: 7 },
+      { type: "gild", c: 9, r: 11 },
+      { type: "veil", c: 15, r: 11 },
+    ],
+    shadows: [
+      {
+        type: "patrol",
+        spawn: [5, 5],
+        speed: 23,
+        patrol: [[5, 5], [9, 5], [9, 3], [3, 3], [3, 5]],
+      },
+      {
+        type: "patrol",
+        spawn: [3, 7],
+        speed: 24,
+        patrol: [[3, 7], [7, 7], [7, 5], [1, 5], [1, 7]],
+      },
+      { type: "stalker", spawn: [11, 3], speed: 32 },
+      { type: "stalker", spawn: [17, 5], speed: 33 },
+      { type: "blinker", spawn: [15, 3], speed: 27, blinkPeriod: 4.8, blinkActiveFor: 1.7 },
+    ],
+    boss: null,
+    rival: { name: "Morrow Quill", short: "QUILL", spawn: [17, 11], speed: 31, snuffTime: 2.6 },
+  },
+  {
+    id: "eclipse-lectern",
+    world: 2,
+    stage: 3,
+    worldName: "THE GLOAM UNDERCROFT",
+    stageName: "ECLIPSE LECTERN",
+    tip: "A FLARE STUNS THE CURATOR · B DOUSE BREAKS ITS GAZE",
+    name: "Eclipse Lectern",
+    short: "LECT",
+    intro: "The Gloam Curator eclipses lit beacons. Flare to stun it; B Douse hides from its gaze. Relight all six and banish the Curator.",
+    clearLine: "The Gloam Curator bows into the dark. Wisp claims the Dawn Ember, and the way to the Cinder Scriptorium opens...",
+    palette: {
+      bg: "#130914",
+      floorA: "#251226",
+      floorB: "#2c162e",
+      floorLine: "#3b1d3f",
+      floorAccent: "#743477",
+      floorAccent2: "#c27a4e",
+      wallTop: "#552a58",
+      wallFace: "#3e1f42",
+      wallSide: "#29132c",
+      wallEdge: "#a45aa6",
+      wallShadow: "#180b1a",
+      wallAccent: "#ffc47a",
+      hudBg: "#160a18",
+      hudLine: "#5c2f60",
+      hudText: "#ffe7ed",
+      hudDim: "#cfa6cb",
+      accent: "#ffbe7a",
+      accent2: "#ff7fae",
+      accentSoft: "#ffe4c6",
+      logoTop: "#ffe6c4",
+      logoBottom: "#ff7f8e",
+      logoShadow: "#4a1834",
+    },
+    map: [
+      "###################",
+      "#.......#.........#",
+      "#.###.#.#.#.#####.#",
+      "#...#.#...#.....#.#",
+      "###.#.#####.###.#.#",
+      "#...#.......#...#.#",
+      "#.#####.###.#.###.#",
+      "#.......#...#.#...#",
+      "#.#####.#.###.#.#.#",
+      "#.#...#.#.....#.#.#",
+      "#.#.#.#.#####.#.#.#",
+      "#...#...........#.#",
+      "###################",
+    ],
+    start: [9, 11],
+    beacons: [
+      [1, 1],
+      [17, 1],
+      [1, 5],
+      [17, 5],
+      [1, 11],
+      [17, 11],
+    ],
+    gates: [
+      { c: 8, r: 1, phase: true, period: 5.6, openFor: 2.6, offset: 0 },
+      { c: 10, r: 2, phase: true, period: 5.0, openFor: 2.4, offset: 1.7 },
+      { c: 16, r: 3, phase: true, period: 4.8, openFor: 2.2, offset: 3.0 },
+    ],
+    pickups: [
+      { type: "mote", c: 3, r: 3 },
+      { type: "mote", c: 15, r: 3 },
+      { type: "mote", c: 3, r: 9 },
+      { type: "mote", c: 15, r: 9 },
+      { type: "oil", c: 9, r: 5 },
+      { type: "ward", c: 9, r: 3 },
+      { type: "hush", c: 9, r: 9 },
+      { type: "gild", c: 9, r: 1 },
+      { type: "veil", c: 5, r: 11 },
+      { type: "ember", c: 17, r: 7 },
+    ],
+    shadows: [
+      {
+        type: "patrol",
+        spawn: [5, 1],
+        speed: 24,
+        patrol: [[3, 1], [7, 1], [7, 3], [3, 3]],
+      },
+      {
+        type: "patrol",
+        spawn: [13, 1],
+        speed: 25,
+        patrol: [[11, 1], [15, 1], [15, 5], [11, 5]],
+      },
+      {
+        type: "patrol",
+        spawn: [3, 7],
+        speed: 25,
+        patrol: [[3, 7], [7, 7], [7, 9], [3, 9]],
+      },
+      { type: "stalker", spawn: [9, 3], speed: 34 },
+      { type: "stalker", spawn: [13, 9], speed: 35 },
+      { type: "blinker", spawn: [1, 7], speed: 30, blinkPeriod: 4.8, blinkActiveFor: 1.8 },
+      { type: "blinker", spawn: [17, 9], speed: 31, blinkPeriod: 4.4, blinkActiveFor: 1.7 },
+    ],
+    boss: { name: "GLOAM CURATOR", spawn: [9, 7], hp: 5, speed: 25, eclipse: true, eclipsePeriod: 7.0 },
+    rival: null,
+    requireBoss: true,
   },
 ];
 
@@ -414,9 +742,34 @@ function wrapText(str, maxChars) {
   return lines.length ? lines : [""];
 }
 
-export function createGame({ seed = 1 } = {}) {
+function sanitizeCheckpoint(cp) {
+  if (!cp || typeof cp !== "object" || Array.isArray(cp)) return null;
+  if (cp.v !== CHECKPOINT_VERSION) return null;
+  const lvl = cp.level;
+  if (!Number.isInteger(lvl) || lvl < 1 || lvl > LEVELS_TOTAL) return null;
+  const seedNum = Number(cp.seed);
+  if (!Number.isFinite(seedNum)) return null;
+  const scoreNum = Number(cp.score);
+  if (!Number.isFinite(scoreNum) || scoreNum < 0) return null;
+  const livesNum = Number(cp.lives);
+  if (!Number.isFinite(livesNum) || livesNum < 1) return null;
+  const cfg = LEVELS[lvl - 1];
+  return {
+    v: CHECKPOINT_VERSION,
+    seed: Math.floor(seedNum) >>> 0,
+    level: lvl,
+    world: cfg.world,
+    stage: cfg.stage,
+    score: Math.floor(scoreNum),
+    lives: Math.max(1, Math.min(MAX_LIVES, Math.floor(livesNum))),
+  };
+}
+
+export function createGame({ seed = 1, checkpoint = null } = {}) {
   let rng;
   let runSeed = seed;
+  let baseSeed = seed;
+  let currentSeed = seed;
   let state = "title";
   let score = 0;
   let lives = START_LIVES;
@@ -436,6 +789,8 @@ export function createGame({ seed = 1 } = {}) {
   let shadows = [];
   let boss = null;
   let bossCfg = null;
+  let rival = null;
+  let rivalCfg = null;
 
   let player = { x: 0, y: 0, facingX: 0, facingY: 1 };
   let litCount = 0;
@@ -448,11 +803,18 @@ export function createGame({ seed = 1 } = {}) {
   let flareFxR = FLARE_RADIUS;
   let respawnFlash = 0;
   let gateFlash = 0;
+  let douse = 0;
+  let douseCd = 0;
+  let douseFx = 0;
 
   let shield = false;
   let aura = 0;
   let slow = 0;
   let multTimer = 0;
+
+  let titleCheckpoint = null;
+  let titleChoice = "new";
+  let stageCheckpoint = null;
 
   let floats = [];
   let bursts = [];
@@ -629,12 +991,32 @@ export function createGame({ seed = 1 } = {}) {
     boss.patternTimer = 2.6;
     boss.hitFlash = 0;
     boss.teleportFx = 0;
+    boss.eclipseTimer = boss.eclipsePeriod;
+    boss.eclipsing = false;
+  };
+
+  const resetRivalPos = () => {
+    if (!rival) return;
+    const [rc, rr] = rival.spawn;
+    rival.x = tileCenterX(rc);
+    rival.y = tileCenterY(rr);
+    rival.tileC = rc;
+    rival.tileR = rr;
+    rival.path = [];
+    rival.moving = null;
+    rival.repath = 0;
+    rival.stun = 0;
+    rival.flash = 0;
+    rival.snuffTimer = 0;
+    rival.target = null;
   };
 
   // --- Level loading ---------------------------------------------------------
-  const loadLevel = (index) => {
-    const level = LEVELS[index] || LEVELS[0];
-    levelIndex = index;
+  const loadLevel = (index, showBanner = true) => {
+    const idx = Math.max(0, Math.min(LEVELS_TOTAL - 1, Number.isFinite(index) ? Math.floor(index) : 0));
+    const level = LEVELS[idx];
+    levelIndex = idx;
+    rng = createRng(stageSeed(currentSeed, idx + 1));
     grid = level.map;
     startTile = level.start;
     levelTime = 0;
@@ -648,6 +1030,9 @@ export function createGame({ seed = 1 } = {}) {
     flareCd = 0;
     flareCdMax = FLARE_COOLDOWN;
     flareFx = 0;
+    douse = 0;
+    douseCd = 0;
+    douseFx = 0;
     floats = [];
     bursts = [];
 
@@ -714,6 +1099,7 @@ export function createGame({ seed = 1 } = {}) {
     if (bossCfg) {
       const [bc, br] = bossCfg.spawn;
       boss = {
+        name: bossCfg.name || "SHADOW WARDEN",
         hp: bossCfg.hp,
         maxHp: bossCfg.hp,
         speed: bossCfg.speed,
@@ -732,9 +1118,38 @@ export function createGame({ seed = 1 } = {}) {
         defeated: false,
         hitFlash: 0,
         teleportFx: 0,
+        eclipse: !!bossCfg.eclipse,
+        eclipsePeriod: bossCfg.eclipsePeriod || 7,
+        eclipseTimer: bossCfg.eclipsePeriod || 7,
+        eclipsing: false,
       };
     } else {
       boss = null;
+    }
+
+    rivalCfg = level.rival || null;
+    if (rivalCfg) {
+      const [rc, rr] = rivalCfg.spawn;
+      rival = {
+        name: rivalCfg.name || "RIVAL",
+        short: rivalCfg.short || (rivalCfg.name || "RIVAL").split(" ")[0],
+        speed: rivalCfg.speed || 30,
+        snuffTime: rivalCfg.snuffTime || 2.6,
+        spawn: [rc, rr],
+        x: tileCenterX(rc),
+        y: tileCenterY(rr),
+        tileC: rc,
+        tileR: rr,
+        path: [],
+        moving: null,
+        repath: 0,
+        stun: 0,
+        flash: 0,
+        snuffTimer: 0,
+        target: null,
+      };
+    } else {
+      rival = null;
     }
 
     player.x = tileCenterX(startTile[0]);
@@ -742,18 +1157,35 @@ export function createGame({ seed = 1 } = {}) {
     player.facingX = 0;
     player.facingY = 1;
 
-    banner = {
-      kind: "intro",
-      title: level.name.toUpperCase(),
-      subtitle: `WING ${index + 1} / ${LEVELS.length}  ·  ${level.beacons.length} BEACONS`,
-      line: level.intro,
-      timer: BANNER_TIME,
-      max: BANNER_TIME,
+    if (showBanner) {
+      banner = {
+        kind: "intro",
+        title: `${level.world}-${level.stage}  ${level.name.toUpperCase()}`,
+        subtitle: `${level.worldName}  ·  ${level.beacons.length} BEACONS`,
+        line: level.intro,
+        footer: level.tip || "A FLARE · LIGHT EVERY BEACON",
+        timer: BANNER_TIME,
+        max: BANNER_TIME,
+        age: 0,
+        skippable: true,
+      };
+    } else {
+      banner = null;
+    }
+
+    stageCheckpoint = {
+      v: CHECKPOINT_VERSION,
+      seed: currentSeed,
+      level: idx + 1,
+      world: level.world,
+      stage: level.stage,
+      score: Math.max(0, Math.floor(score)),
+      lives: Math.max(1, Math.min(MAX_LIVES, Math.floor(lives))),
     };
   };
 
   const makeTitleMotes = () => {
-    const gen = createRng(`${runSeed}:title`);
+    const gen = createRng(`${baseSeed}:title`);
     const out = [];
     for (let i = 0; i < 26; i++) {
       out.push({
@@ -770,8 +1202,32 @@ export function createGame({ seed = 1 } = {}) {
     return out;
   };
 
-  const startRunInternal = () => {
-    rng = createRng(runSeed);
+  const restoreCheckpoint = (cp, showIntro) => {
+    currentSeed = cp.seed;
+    rng = createRng(stageSeed(currentSeed, cp.level));
+    score = cp.score;
+    lives = cp.lives;
+    elapsed = 0;
+    message = "";
+    shield = false;
+    aura = 0;
+    slow = 0;
+    multTimer = 0;
+    douse = 0;
+    douseCd = 0;
+    douseFx = 0;
+    floats = [];
+    bursts = [];
+    banner = null;
+    clearing = false;
+    clearTimer = 0;
+    state = "playing";
+    loadLevel(cp.level - 1, showIntro !== false);
+  };
+
+  const beginRun = (showIntro = true, seedValue = baseSeed) => {
+    currentSeed = seedValue;
+    rng = createRng(currentSeed);
     score = 0;
     lives = START_LIVES;
     elapsed = 0;
@@ -780,34 +1236,68 @@ export function createGame({ seed = 1 } = {}) {
     aura = 0;
     slow = 0;
     multTimer = 0;
-    loadLevel(0);
+    douse = 0;
+    douseCd = 0;
+    douseFx = 0;
+    floats = [];
+    bursts = [];
+    banner = null;
+    clearing = false;
+    clearTimer = 0;
     state = "playing";
+    loadLevel(0, showIntro !== false);
   };
 
   const reset = (newSeed = 1, options = {}) => {
-    runSeed = newSeed;
-    rng = createRng(runSeed);
+    const opts = options && typeof options === "object" ? options : {};
+    const parsedSeed = Number(newSeed);
+    baseSeed = Number.isFinite(parsedSeed) ? Math.floor(parsedSeed) : 1;
+    runSeed = baseSeed;
+    let cp = null;
+    if (Object.prototype.hasOwnProperty.call(opts, "checkpoint")) {
+      cp = sanitizeCheckpoint(opts.checkpoint);
+    }
+    currentSeed = cp ? cp.seed : baseSeed;
     titleTime = 0;
     titleMotes = makeTitleMotes();
-    score = 0;
-    lives = START_LIVES;
+    score = cp ? cp.score : 0;
+    lives = cp ? cp.lives : START_LIVES;
     elapsed = 0;
     message = "";
     shield = false;
     aura = 0;
     slow = 0;
     multTimer = 0;
-    levelIndex = 0;
-    loadLevel(0);
-    if (options && options.skipTitle === true) {
-      state = "playing";
-    } else {
-      state = "title";
+    douse = 0;
+    douseCd = 0;
+    douseFx = 0;
+    floats = [];
+    bursts = [];
+    banner = null;
+    clearing = false;
+    clearTimer = 0;
+    rival = null;
+    rivalCfg = null;
+    boss = null;
+    bossCfg = null;
+    state = "title";
+    titleCheckpoint = cp;
+    titleChoice = cp ? "continue" : "new";
+    stageCheckpoint = cp;
+    loadLevel(cp ? cp.level - 1 : 0, false);
+    if (opts.skipTitle === true) {
+      if (cp) restoreCheckpoint(cp, false);
+      else beginRun(false, baseSeed);
     }
   };
 
   const startRun = () => {
-    startRunInternal();
+    if (titleCheckpoint && titleChoice === "continue") {
+      restoreCheckpoint(titleCheckpoint, true);
+    } else {
+      beginRun(true, baseSeed);
+    }
+    titleCheckpoint = null;
   };
 
   // --- Player actions / damage ----------------------------------------------
@@ -879,27 +1369,48 @@ export function createGame({ seed = 1 } = {}) {
     boss.teleportFx = 0.5;
   };
 
+  const socketName = () => {
+    const name = boss && boss.name ? boss.name : "WARDEN";
+    const parts = String(name).trim().split(/\s+/);
+    return (parts[parts.length - 1] || "WARDEN").toUpperCase();
+  };
+
+  const maybeClear = () => {
+    if (clearing) return;
+    if (litCount < beacons.length) return;
+    const level = currentLevel();
+    if (level.requireBoss && boss && !boss.defeated) {
+      addFloat(player.x, player.y - 22, "BANISH THE CURATOR!", "#ffd67a", 8);
+      return;
+    }
+    startClear();
+  };
+
   const hitBoss = () => {
     if (!boss || boss.defeated) return;
     const pal = currentLevel().palette;
+    const label = socketName();
     boss.hp -= 1;
     boss.hitFlash = 0.35;
     boss.stun = 1.0;
     boss.path = [];
     boss.moving = null;
     boss.repath = 0;
+    boss.eclipseTimer = boss.eclipsePeriod;
+    boss.eclipsing = false;
     const bonus = 200 * activeMult();
     score += bonus;
-    addFloat(boss.x, boss.y - 22, `WARDEN HIT +${bonus}`, "#ffb0d0", 8);
+    addFloat(boss.x, boss.y - 22, `${label} HIT +${bonus}`, "#ffb0d0", 8);
     addBurst(boss.x, boss.y - 4, "#c8b4ff");
     beep(240, 0.08, { slide: 140 });
     if (boss.hp <= 0) {
       boss.hp = 0;
       boss.defeated = true;
       boss.stun = 0;
+      boss.eclipsing = false;
       const b = 1000 * activeMult();
       score += b;
-      addFloat(boss.x, boss.y - 26, `WARDEN BANISHED +${b}`, pal.accentSoft, 9);
+      addFloat(boss.x, boss.y - 26, `${label} BANISHED +${b}`, pal.accentSoft, 9);
       addBurst(boss.x, boss.y - 4, pal.accent);
       addBurst(boss.x + 4, boss.y - 8, "#c8b4ff");
       for (const s of shadows) {
@@ -908,18 +1419,20 @@ export function createGame({ seed = 1 } = {}) {
         s.moving = null;
       }
       beep(880, 0.16, { slide: 1320 });
+      maybeClear();
     } else if (boss.hp <= 2 && !boss.enraged) {
       boss.enraged = true;
       teleportBossAway();
       boss.patternTimer = 1.6;
       boss.mode = "sweep";
-      addFloat(boss.x, boss.y - 24, "WARDEN ENRAGED!", "#ff8a8a", 9);
+      addFloat(boss.x, boss.y - 24, `${label} ENRAGED!`, "#ff8a8a", 9);
       beep(160, 0.16, { slide: 90 });
     }
   };
 
   const tryFlare = () => {
     if (flareCd > 0) return;
+    douse = 0;
     const auraOn = aura > 0;
     flareCdMax = auraOn ? FLARE_COOLDOWN_AURA : FLARE_COOLDOWN;
     flareCd = flareCdMax;
@@ -941,23 +1454,61 @@ export function createGame({ seed = 1 } = {}) {
     if (boss && !boss.defeated) {
       if (Math.hypot(boss.x - player.x, boss.y - player.y) <= radius) hitBoss();
     }
+    if (rival && rival.stun <= 0) {
+      if (Math.hypot(rival.x - player.x, rival.y - player.y) <= radius) {
+        rival.stun = Math.max(rival.stun, RIVAL_STUN);
+        rival.flash = 0.35;
+        rival.snuffTimer = 0;
+        rival.target = null;
+        rival.path = [];
+        rival.moving = null;
+        rival.repath = 0;
+        const rb = 150 * activeMult();
+        score += rb;
+        addFloat(rival.x, rival.y - 18, `WICK THIEF REPELLED +${rb}`, "#ffd67a", 8);
+        addBurst(rival.x, rival.y, "#ffd67a");
+        beep(700, 0.08, { slide: 1000 });
+      }
+    }
+  };
+
+  const tryDouse = () => {
+    if (douse > 0 || douseCd > 0) return;
+    douse = DOUSE_TIME;
+    douseCd = DOUSE_COOLDOWN;
+    douseFx = DOUSE_FX_TIME;
+    addFloat(player.x, player.y - 14, "DOUSED", "#b8a8ff", 7);
+    addBurst(player.x, player.y, "#b8a8ff");
+    beep(260, 0.08, { slide: 180, gain: 0.025 });
   };
 
   const startClear = () => {
     if (clearing) return;
-    clearing = true;
-    clearTimer = CLEAR_TIME;
     const level = currentLevel();
+    const isWorld1Final = level.world === 1 && level.stage === 3;
+    const isFinal = levelIndex >= LEVELS_TOTAL - 1;
+    const duration = isWorld1Final ? WORLD_CLEAR_TIME : isFinal ? FINAL_CLEAR_TIME : CLEAR_TIME;
+    clearing = true;
+    clearTimer = duration;
     const bonus = 200 * (levelIndex + 1);
     score += bonus;
     addFloat(player.x, player.y - 16, `CLEAR BONUS +${bonus}`, level.palette.accent, 9);
     banner = {
       kind: "clear",
-      title: `${level.name.toUpperCase()} RELIT`,
-      subtitle: `WING ${levelIndex + 1} CLEARED  ·  +${bonus}`,
-      line: level.clearLine,
-      timer: CLEAR_TIME,
-      max: CLEAR_TIME,
+      title: isWorld1Final
+        ? "THE HOLLOW LIBRARY WAKES"
+        : isFinal
+          ? "THE GLOAM UNDERCROFT GLOWS"
+          : `${level.name.toUpperCase()} RELIT`,
+      subtitle: isWorld1Final
+        ? "WORLD 1 CLEAR  ·  THE GLOAM UNDERCROFT OPENS"
+        : `WORLD ${level.world}-${level.stage} CLEAR  ·  +${bonus}`,
+      line: isWorld1Final ? WORLD1_CLEAR_MESSAGE : level.clearLine,
+      footer: isWorld1Final ? "THE HEART LANTERN BURNS  ·  A / B TO SKIP" : "A / B TO SKIP",
+      timer: duration,
+      max: duration,
+      age: 0,
+      skippable: true,
     };
     beep(880, 0.12, { slide: 1180 });
   };
@@ -965,20 +1516,25 @@ export function createGame({ seed = 1 } = {}) {
   const finishClear = () => {
     clearing = false;
     clearTimer = 0;
-    if (levelIndex >= LEVELS.length - 1) {
+    if (levelIndex >= LEVELS_TOTAL - 1) {
+      // Eclipse Lectern reward: the Dawn Ember.
+      score += 2000;
+      lives = Math.min(MAX_LIVES, lives + 1);
+      shield = true;
       state = "won";
+      stageCheckpoint = null;
       message = WIN_MESSAGE;
       beep(523, 0.14, { slide: 784 });
       beep(659, 0.18, { slide: 1046 });
       return;
     }
-    levelIndex += 1;
-    loadLevel(levelIndex);
+    loadLevel(levelIndex + 1, true);
   };
 
   const igniteBeacon = (b) => {
     if (b.lit) return;
     const pal = currentLevel().palette;
+    douse = 0;
     b.lit = true;
     b.pulse = 0.6;
     litCount += 1;
@@ -988,7 +1544,7 @@ export function createGame({ seed = 1 } = {}) {
     addBurst(b.x, b.y - 2, pal.accent);
     beep(660, 0.08, { slide: 880 });
     syncGates(true);
-    if (litCount >= beacons.length) startClear();
+    maybeClear();
   };
 
   const collectPickup = (p) => {
@@ -1052,6 +1608,17 @@ export function createGame({ seed = 1 } = {}) {
       }
       color = "#ff9b8a";
       beep(880, 0.12, { slide: 1180 });
+    } else if (p.type === "veil") {
+      pts = 25 * m;
+      score += pts;
+      douseCd = 0;
+      if (douse <= 0) {
+        douse = DOUSE_VEIL_TIME;
+        douseFx = DOUSE_FX_TIME;
+      }
+      label = "DUSK VEIL · HIDDEN!";
+      color = "#c4a8ff";
+      beep(420, 0.1, { slide: 640 });
     }
     addFloat(p.x, p.y - 14, label, color, 8);
     addBurst(p.x, p.y, color);
@@ -1077,8 +1644,12 @@ export function createGame({ seed = 1 } = {}) {
     respawnFlash = 0.3;
     flareCd = 0;
     flareFx = 0;
+    douse = 0;
+    douseCd = 0;
+    douseFx = 0;
     resetShadows();
     resetBossPos();
+    resetRivalPos();
   };
 
   const onPlayerHit = (attacker) => {
@@ -1182,6 +1753,12 @@ export function createGame({ seed = 1 } = {}) {
         s.path = [];
         continue;
       }
+      if (douse > 0) {
+        s.moving = null;
+        s.path = [];
+        s.repath = 0;
+        continue;
+      }
       if (s.type === "blinker") {
         const cyc = (((levelTime + s.blinkOffset) % s.blinkPeriod) + s.blinkPeriod) % s.blinkPeriod;
         const active = cyc < s.blinkActiveFor;
@@ -1208,6 +1785,143 @@ export function createGame({ seed = 1 } = {}) {
     }
   };
 
+  const snuffBeacon = (b) => {
+    if (!b || !b.lit) return;
+    b.lit = false;
+    b.pulse = 0.6;
+    litCount = Math.max(0, litCount - 1);
+    addFloat(b.x, b.y - 16, "SNUFFED!", "#ff8a9c", 8);
+    addBurst(b.x, b.y - 2, "#b47aff");
+    beep(220, 0.12, { slide: 120 });
+    syncGates(true);
+  };
+
+  const triggerEclipse = () => {
+    if (!boss || boss.defeated) return;
+    const pal = currentLevel().palette;
+    let target = null;
+    let best = Infinity;
+    for (const b of beacons) {
+      if (!b.lit) continue;
+      const d = Math.hypot(b.x - boss.x, b.y - boss.y);
+      if (d < best) {
+        best = d;
+        target = b;
+      }
+    }
+    if (!target) {
+      addFloat(boss.x, boss.y - 28, "ECLIPSE FIZZLES", pal.hudDim, 7);
+      return;
+    }
+    target.lit = false;
+    target.pulse = 0.6;
+    litCount = Math.max(0, litCount - 1);
+    addFloat(target.x, target.y - 16, "ECLIPSED!", "#ff8ac8", 8);
+    addBurst(target.x, target.y - 2, "#b47aff");
+    beep(180, 0.12, { slide: 110 });
+    syncGates(true);
+  };
+
+  const updateRival = (dt) => {
+    if (!rival) return;
+    if (rival.flash > 0) rival.flash = Math.max(0, rival.flash - dt);
+    if (rival.stun > 0) {
+      rival.stun = Math.max(0, rival.stun - dt);
+      rival.moving = null;
+      rival.path = [];
+      rival.snuffTimer = 0;
+      rival.target = null;
+      return;
+    }
+    if (rival.repath > 0) rival.repath -= dt;
+    let target = null;
+    let best = Infinity;
+    for (let i = 0; i < beacons.length; i++) {
+      const b = beacons[i];
+      if (!b.lit) continue;
+      const d = Math.hypot(b.x - rival.x, b.y - rival.y);
+      if (d < best) {
+        best = d;
+        target = i;
+      }
+    }
+    if (target === null) {
+      rival.snuffTimer = 0;
+      rival.target = null;
+      const [sc, sr] = rival.spawn;
+      const sx = tileCenterX(sc);
+      const sy = tileCenterY(sr);
+      if (!rival.moving && rival.path.length === 0 && Math.hypot(sx - rival.x, sy - rival.y) <= 1) return;
+      if (!rival.moving && (rival.path.length === 0 || rival.repath <= 0)) {
+        rival.path = bfsPath(rival.tileC, rival.tileR, sc, sr);
+        rival.repath = 0.4;
+      }
+      if (!rival.moving && rival.path.length === 0) {
+        const dx = sx - rival.x;
+        const dy = sy - rival.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.001) {
+          const step = Math.min(d, rival.speed * 0.6 * dt);
+          rival.x += (dx / d) * step;
+          rival.y += (dy / d) * step;
+          if (step >= d) {
+            rival.x = sx;
+            rival.y = sy;
+            rival.tileC = sc;
+            rival.tileR = sr;
+          }
+        }
+        return;
+      }
+      moveAlongPath(rival, rival.speed * 0.6, dt);
+      return;
+    }
+    if (rival.target !== target) {
+      rival.target = target;
+      rival.snuffTimer = 0;
+      rival.repath = 0;
+    }
+    const b = beacons[target];
+    const distB = Math.hypot(b.x - rival.x, b.y - rival.y);
+    if (distB <= 10) {
+      rival.moving = null;
+      rival.path = [];
+      rival.snuffTimer += dt;
+      if (rival.snuffTimer >= rival.snuffTime) {
+        snuffBeacon(b);
+        rival.snuffTimer = 0;
+        rival.target = null;
+        rival.repath = 0;
+      }
+      return;
+    }
+    let speed = rival.speed;
+    if (slow > 0) speed *= 0.6;
+    if (!rival.moving && (rival.path.length === 0 || rival.repath <= 0)) {
+      rival.path = bfsPath(rival.tileC, rival.tileR, b.c, b.r);
+      rival.repath = 0.3;
+    }
+    if (!rival.moving && rival.path.length === 0) {
+      const dx = b.x - rival.x;
+      const dy = b.y - rival.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.001 && d < 20) {
+        const step = Math.min(d, speed * dt);
+        rival.x += (dx / d) * step;
+        rival.y += (dy / d) * step;
+        if (step >= d) {
+          rival.x = b.x;
+          rival.y = b.y;
+          rival.tileC = b.c;
+          rival.tileR = b.r;
+        }
+      }
+      return;
+    }
+    if (!rival.moving && rival.path.length === 0) return;
+    moveAlongPath(rival, speed, dt);
+  };
+
   const updateBoss = (dt) => {
     if (!boss || boss.defeated) return;
     if (boss.hitFlash > 0) boss.hitFlash = Math.max(0, boss.hitFlash - dt);
@@ -1216,7 +1930,29 @@ export function createGame({ seed = 1 } = {}) {
       boss.stun = Math.max(0, boss.stun - dt);
       boss.moving = null;
       boss.path = [];
+      boss.eclipsing = false;
       return;
+    }
+    if (douse > 0) {
+      boss.moving = null;
+      boss.path = [];
+      boss.repath = 0;
+      boss.eclipsing = false;
+      return;
+    }
+    if (boss.eclipse) {
+      const wasEclipsing = boss.eclipsing;
+      boss.eclipseTimer -= dt;
+      boss.eclipsing = boss.eclipseTimer <= 1.2 && boss.eclipseTimer > 0;
+      if (boss.eclipsing && !wasEclipsing) {
+        addFloat(boss.x, boss.y - 30, "ECLIPSE!", "#ff8ac8", 8);
+        beep(220, 0.1, { slide: 130 });
+      }
+      if (boss.eclipseTimer <= 0) {
+        triggerEclipse();
+        boss.eclipseTimer = boss.eclipsePeriod;
+        boss.eclipsing = false;
+      }
     }
     if (boss.repath > 0) boss.repath -= dt;
     boss.patternTimer -= dt;
@@ -1245,7 +1981,7 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const checkCollisions = () => {
-    if (invuln > 0) return;
+    if (invuln > 0 || douse > 0) return;
     for (const s of shadows) {
       if (s.stun > 0) continue;
       if (s.type === "blinker" && !s.blinkActive) continue;
@@ -1262,14 +1998,24 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   // --- Update loop -----------------------------------------------------------
-  const updateTitle = (dt) => {
+  const updateTitle = (dt, input) => {
     titleTime += dt;
+    if (
+      titleCheckpoint &&
+      (isHit(input, LEFT) ||
+        isHit(input, RIGHT) ||
+        isHit(input, UP) ||
+        isHit(input, DOWN) ||
+        isHit(input, X))
+    ) {
+      titleChoice = titleChoice === "continue" ? "new" : "continue";
+    }
   };
 
   const update = (input, dtRaw) => {
     const dt = Math.min(Math.max(Number(dtRaw) || 1 / 60, 0), 0.05);
     if (state === "title") {
-      updateTitle(dt);
+      updateTitle(dt, input);
       return;
     }
     if (state !== "playing") return;
@@ -1282,6 +2028,9 @@ export function createGame({ seed = 1 } = {}) {
     if (gateFlash > 0) gateFlash = Math.max(0, gateFlash - dt);
     if (flareCd > 0) flareCd = Math.max(0, flareCd - dt);
     if (flareFx > 0) flareFx = Math.max(0, flareFx - dt);
+    if (douse > 0) douse = Math.max(0, douse - dt);
+    if (douseCd > 0) douseCd = Math.max(0, douseCd - dt);
+    if (douseFx > 0) douseFx = Math.max(0, douseFx - dt);
     if (aura > 0) aura = Math.max(0, aura - dt);
     if (slow > 0) slow = Math.max(0, slow - dt);
     if (multTimer > 0) multTimer = Math.max(0, multTimer - dt);
@@ -1302,9 +2051,20 @@ export function createGame({ seed = 1 } = {}) {
       b.timer -= dt;
       if (b.timer <= 0) bursts.splice(i, 1);
     }
+    let skipBanner = false;
     if (banner) {
-      banner.timer -= dt;
-      if (banner.timer <= 0) banner = null;
+      banner.age = (banner.age || 0) + dt;
+      if (
+        banner.skippable &&
+        banner.age > 0.3 &&
+        (isHit(input, A) || isHit(input, B) || isHit(input, X))
+      ) {
+        banner.timer = 0;
+        skipBanner = true;
+      } else {
+        banner.timer -= dt;
+      }
+      if (banner && banner.timer <= 0) banner = null;
     }
 
     syncGates(false);
@@ -1315,7 +2075,10 @@ export function createGame({ seed = 1 } = {}) {
       return;
     }
 
-    if (isHit(input, A) || (isDown(input, A) && flareCd <= 0)) tryFlare();
+    if (!skipBanner) {
+      if (isHit(input, A) || (isDown(input, A) && flareCd <= 0)) tryFlare();
+      if (isHit(input, B)) tryDouse();
+    }
 
     const ax = axisX(input);
     const ay = axisY(input);
@@ -1346,6 +2109,7 @@ export function createGame({ seed = 1 } = {}) {
     }
 
     updateShadows(dt);
+    updateRival(dt);
     if (boss && !boss.defeated) updateBoss(dt);
     checkCollisions();
   };
@@ -1383,7 +2147,7 @@ export function createGame({ seed = 1 } = {}) {
       }
       if ((c * 13 + r * 7) % 9 === 0) rect(ctx, x + 4, y + 11, 5, 1, pal.floorLine);
       if ((c * 5 + r * 11) % 13 === 0) rect(ctx, x + 11, y + 4, 1, 1, pal.floorAccent2);
-    } else {
+    } else if (lvl === 2) {
       if ((c * 7 + r * 5) % 8 === 0) {
         rect(ctx, x + 6, y + 6, 1, 1, pal.floorAccent);
         rect(ctx, x + 9, y + 9, 1, 1, pal.floorAccent);
@@ -1391,6 +2155,25 @@ export function createGame({ seed = 1 } = {}) {
       }
       if ((c * 3 + r * 7) % 11 === 0) rect(ctx, x + 11, y + 4, 2, 1, pal.floorAccent2);
       if ((c + r) % 3 === 0) rect(ctx, x + 3, y + 12, 7, 1, pal.floorLine);
+    } else if (lvl === 3) {
+      if ((c + r * 3) % 6 === 0) {
+        rect(ctx, x + 7, y + 5, 2, 2, pal.floorAccent);
+        rect(ctx, x + 5, y + 6, 1, 1, pal.floorAccent2);
+      }
+      if ((c * 5 + r * 11) % 9 === 0) rect(ctx, x + 12, y + 3, 1, 4, pal.floorLine);
+      if ((c + r) % 4 === 0) rect(ctx, x + 3, y + 12, 5, 1, pal.floorLine);
+    } else if (lvl === 4) {
+      rect(ctx, x, y + 7, TILE, 1, pal.floorLine);
+      rect(ctx, x + ((c * 5 + r * 3) % 12), y + 7, 1, 2, pal.floorAccent2);
+      if ((c + r * 2) % 5 === 0) rect(ctx, x + 4, y + 3, 2, 1, pal.floorAccent);
+      if ((c * 7 + r) % 11 === 0) rect(ctx, x + 11, y + 11, 2, 2, pal.floorAccent2);
+    } else {
+      if ((c * 3 + r * 5) % 10 === 0) {
+        rect(ctx, x + 5, y + 5, 1, 5, pal.floorAccent);
+        rect(ctx, x + 4, y + 6, 3, 1, pal.floorAccent);
+      }
+      if ((c + r * 2) % 7 === 0) rect(ctx, x + 9, y + 9, 3, 1, pal.floorAccent2);
+      if ((c * 11 + r * 7) % 13 === 0) rect(ctx, x + 3, y + 12, 6, 1, pal.floorLine);
     }
     rect(ctx, x, y, TILE, 1, "rgba(0,0,0,0.12)");
     rect(ctx, x, y, 1, TILE, "rgba(0,0,0,0.10)");
@@ -1419,13 +2202,39 @@ export function createGame({ seed = 1 } = {}) {
         rect(ctx, x + 6, y + 9, 1, 1, pal.wallAccent);
         rect(ctx, x + 9, y + 6, 1, 1, pal.floorAccent2);
       }
-    } else {
+    } else if (lvl === 2) {
       if (hash === 0) {
         rect(ctx, x + 4, y + 6, 5, 1, pal.wallAccent);
         rect(ctx, x + 8, y + 7, 1, 4, pal.wallAccent);
       } else if (hash === 1) rect(ctx, x + 9, y + 5, 1, 5, pal.wallEdge);
       else if (hash === 2) rect(ctx, x + 5, y + 9, 4, 1, pal.accent2);
       else if (hash === 3) rect(ctx, x + 11, y + 6, 2, 2, pal.wallEdge);
+    } else if (lvl === 3) {
+      if (hash === 0) {
+        rect(ctx, x + 5, y + 5, 5, 1, pal.wallAccent);
+        rect(ctx, x + 7, y + 6, 1, 3, pal.wallAccent);
+        rect(ctx, x + 6, y + 9, 3, 1, pal.wallAccent);
+      } else if (hash === 1) rect(ctx, x + 4, y + 9, 6, 1, pal.wallEdge);
+      else if (hash === 2) rect(ctx, x + 10, y + 5, 1, 1, pal.wallAccent);
+      else if (hash === 3) rect(ctx, x + 5, y + 6, 1, 4, pal.floorAccent);
+    } else if (lvl === 4) {
+      if (hash === 0) {
+        rect(ctx, x + 3, y + 6, 2, 6, pal.wallEdge);
+        rect(ctx, x + 11, y + 6, 2, 6, pal.wallEdge);
+      } else if (hash === 1) {
+        rect(ctx, x + 5, y + 5, 6, 1, pal.wallAccent);
+        rect(ctx, x + 7, y + 4, 2, 2, pal.accent2);
+      } else if (hash === 2) rect(ctx, x + 5, y + 9, 5, 1, pal.wallShadow);
+      else if (hash === 3) rect(ctx, x + 6, y + 6, 2, 2, pal.wallAccent);
+    } else {
+      if (hash === 0) {
+        rect(ctx, x + 5, y + 6, 6, 1, pal.wallAccent);
+        rect(ctx, x + 7, y + 8, 2, 3, pal.accent2);
+      } else if (hash === 1) {
+        rect(ctx, x + 10, y + 5, 1, 6, pal.wallEdge);
+        rect(ctx, x + 9, y + 7, 3, 1, pal.wallEdge);
+      } else if (hash === 2) rect(ctx, x + 4, y + 9, 3, 2, pal.wallAccent);
+      else if (hash === 3) rect(ctx, x + 6, y + 6, 4, 1, pal.accent2);
     }
   };
 
@@ -1467,8 +2276,10 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, gx - 7, gy - 7, 14, 14, "#191a2a");
     rect(ctx, gx - 7, gy - 7, 14, 2, lvl === 0 ? "#5b4a3a" : lvl === 1 ? pal.wallEdge : pal.wallAccent);
     rect(ctx, gx - 7, gy + 5, 14, 2, lvl === 0 ? "#5b4a3a" : lvl === 1 ? pal.wallEdge : pal.wallAccent);
-    if (lvl === 1 && g.requires) {
-      // Pair-resonance gems above the lock bars.
+    if (g.requires) {
+      // Resonance gems above the lock bars.
+      const barCol = lvl >= 3 ? pal.wallEdge : "#b98a4a";
+      const barHi = lvl >= 3 ? pal.accentSoft : "#ffe0a0";
       for (let k = 0; k < g.requires.length; k++) {
         const req = g.requires[k];
         const lit = beacons[req] && beacons[req].lit;
@@ -1477,11 +2288,11 @@ export function createGame({ seed = 1 } = {}) {
         if (lit) rect(ctx, gemX, gy - 5, 1, 1, pal.accentSoft);
       }
       for (let i = -1; i <= 1; i++) {
-        rect(ctx, gx + i * 4 - 1, gy - 1, 2, 6, "#b98a4a");
-        rect(ctx, gx + i * 4 - 1, gy - 1, 2, 1, "#ffe0a0");
+        rect(ctx, gx + i * 4 - 1, gy - 1, 2, 6, barCol);
+        rect(ctx, gx + i * 4 - 1, gy - 1, 2, 1, barHi);
       }
-      rect(ctx, gx - 5, gy + 1, 10, 2, "#6b4a2a");
-    } else if (lvl === 2 && g.minLit != null) {
+      rect(ctx, gx - 5, gy + 1, 10, 2, lvl >= 3 ? pal.wallSide : "#6b4a2a");
+    } else if (g.minLit != null) {
       rect(ctx, gx - 6, gy - 6, 12, 12, "#2a1530");
       for (let i = -1; i <= 1; i++) {
         rect(ctx, gx + i * 4 - 1, gy - 5, 1, 10, pal.accent2);
@@ -1517,6 +2328,7 @@ export function createGame({ seed = 1 } = {}) {
     else if (p.type === "ward") glowCol = `rgba(143,232,255,${0.14 + pulse * 0.08})`;
     else if (p.type === "hush") glowCol = `rgba(184,168,255,${0.14 + pulse * 0.08})`;
     else if (p.type === "ember") glowCol = `rgba(255,140,130,${0.14 + pulse * 0.08})`;
+    else if (p.type === "veil") glowCol = `rgba(160,130,255,${0.16 + pulse * 0.1})`;
     fillCircle(ctx, x, y, 10 + pulse * 1.5, glowCol);
     if (p.type === "mote") {
       rect(ctx, x - 1, y - 5, 2, 10, "#ffe27a");
@@ -1556,6 +2368,12 @@ export function createGame({ seed = 1 } = {}) {
       rect(ctx, x - 3, y + 2, 6, 2, "#ff6b6b");
       rect(ctx, x - 1, y + 4, 2, 1, "#ffd67a");
       rect(ctx, x - 1, y - 2, 2, 2, "#ffe9a6");
+    } else if (p.type === "veil") {
+      rect(ctx, x - 5, y - 4, 6, 8, "#6b58c8");
+      rect(ctx, x - 2, y - 5, 7, 8, "#a48cff");
+      rect(ctx, x + 1, y - 3, 4, 4, "#d8ccff");
+      rect(ctx, x - 3, y - 2, 2, 1, "#f4f0ff");
+      rect(ctx, x + 2, y + 3, 2, 2, "#ffe27a");
     }
     if (Math.floor(elapsed * 6 + idx) % 3 === 0) {
       rect(ctx, x + 6, y - 6, 1, 1, "#ffffff");
@@ -1700,6 +2518,22 @@ export function createGame({ seed = 1 } = {}) {
     if (boss.mode === "sweep" && boss.stun <= 0) {
       drawGlow(ctx, bx, by, 28, "rgba(255,90,120,0.12)");
     }
+    if (boss.eclipsing && boss.stun <= 0) {
+      const rad = 20 + Math.sin(elapsed * 9) * 2;
+      fillCircle(ctx, bx, by - 6, 22, "rgba(255,120,200,0.12)");
+      strokeCircle(ctx, bx, by - 6, rad, "rgba(255,140,210,0.7)", 2);
+      for (let k = 0; k < 6; k++) {
+        const ang = elapsed * 4 + (k * Math.PI) / 3;
+        rect(
+          ctx,
+          bx + Math.round(Math.cos(ang) * (rad + 3)),
+          by - 6 + Math.round(Math.sin(ang) * (rad + 3) * 0.55),
+          2,
+          2,
+          "#ff9ed6"
+        );
+      }
+    }
     rect(ctx, bx - 10, by - 8, 20, 18, "#170d22");
     rect(ctx, bx - 12, by - 3, 24, 11, "#2a1438");
     rect(ctx, bx - 13, by + 5, 7, 10, "#120a1a");
@@ -1745,6 +2579,63 @@ export function createGame({ seed = 1 } = {}) {
     }
   };
 
+  const drawRival = (ctx) => {
+    if (!rival) return;
+    const rx = Math.round(rival.x);
+    const ry = Math.round(rival.y) + (rival.stun > 0 ? 0 : Math.round(Math.sin(elapsed * 5) * 1));
+    drawGlow(ctx, rx, ry, 14, "rgba(255,180,110,0.14)");
+    // Long snuffer pole and bell jar.
+    rect(ctx, rx + 4, ry - 13, 2, 19, "#8a6a48");
+    rect(ctx, rx + 1, ry - 16, 8, 4, "#5a3a3a");
+    rect(ctx, rx + 2, ry - 15, 6, 2, "#d8a060");
+    rect(ctx, rx + 3, ry - 19, 4, 3, "#402830");
+    // Cloak and hood.
+    rect(ctx, rx - 4, ry - 2, 8, 10, "#4a2840");
+    rect(ctx, rx - 6, ry + 2, 12, 5, "#3a1e34");
+    rect(ctx, rx - 5, ry - 7, 10, 6, "#6a3a52");
+    rect(ctx, rx - 3, ry - 9, 6, 3, "#8a5068");
+    rect(ctx, rx - 2, ry - 4, 4, 3, "#f0cfa8");
+    rect(ctx, rx - 1, ry - 3, 1, 1, "#2a1420");
+    rect(ctx, rx + 1, ry - 3, 1, 1, "#2a1420");
+    rect(ctx, rx - 3, ry + 7, 2, 2, "#1c0f1c");
+    rect(ctx, rx + 1, ry + 7, 2, 2, "#1c0f1c");
+    if (rival.stun > 0) {
+      strokeCircle(ctx, rx, ry, 13, "rgba(190,230,255,0.75)", 2);
+      for (let k = 0; k < 3; k++) {
+        const ang = elapsed * 7 + k * 2.1;
+        rect(
+          ctx,
+          rx + Math.round(Math.cos(ang) * 10),
+          ry - 12 + Math.round(Math.sin(ang) * 3),
+          2,
+          2,
+          "#ffe27a"
+        );
+      }
+    }
+    if (
+      rival.stun <= 0 &&
+      rival.target != null &&
+      rival.snuffTimer > 0 &&
+      beacons[rival.target] &&
+      beacons[rival.target].lit
+    ) {
+      const b = beacons[rival.target];
+      const frac = Math.min(1, rival.snuffTimer / rival.snuffTime);
+      strokeCircle(ctx, b.x, b.y - 2, 13 + frac * 4, "rgba(255,130,160,0.68)", 2);
+      rect(ctx, b.x - 12, b.y - 21, 24, 3, "#2a1420");
+      rect(ctx, b.x - 11, b.y - 20, Math.max(1, Math.round(22 * frac)), 1, "#ff8a9c");
+      drawText(ctx, "SNUFFING", b.x, b.y - 28, {
+        size: 6,
+        align: "center",
+        color: "#ffc0cc",
+      });
+    }
+    if (rival.flash > 0) {
+      rect(ctx, rx - 8, ry - 16, 20, 26, "rgba(255,255,255,0.36)");
+    }
+  };
+
   const drawPlayer = (ctx, pal) => {
     if (!player) return;
     const px = Math.round(player.x);
@@ -1785,9 +2676,19 @@ export function createGame({ seed = 1 } = {}) {
     rect(ctx, lx - side * 2, ly - 5, 1, 4, "#8a7355");
     rect(ctx, lx - 2, ly - 3, 5, 1, "#8a6a3a");
     rect(ctx, lx - 2, ly - 2, 5, 6, "#3a2c20");
-    rect(ctx, lx - 1, ly - 1, 3, 4, "#ffd66b");
-    rect(ctx, lx - 1, ly - 1, 3, 1, "#fff3c0");
-    fillCircle(ctx, lx, ly + 1, 8 + Math.sin(elapsed * 6), "rgba(255,214,110,0.16)");
+    rect(ctx, lx - 1, ly - 1, 3, 4, douse > 0 ? "#6a5aa8" : "#ffd66b");
+    rect(ctx, lx - 1, ly - 1, 3, 1, douse > 0 ? "#b8a8ff" : "#fff3c0");
+    if (douse > 0) {
+      fillCircle(ctx, px, py, 12, "rgba(120,100,220,0.14)");
+      strokeCircle(ctx, px, py, 11 + Math.sin(elapsed * 6), "rgba(180,160,255,0.65)", 1);
+      fillCircle(ctx, lx, ly + 1, 4, "rgba(160,140,255,0.14)");
+    } else {
+      fillCircle(ctx, lx, ly + 1, 8 + Math.sin(elapsed * 6), "rgba(255,214,110,0.16)");
+    }
+    if (douseFx > 0) {
+      const k = 1 - douseFx / DOUSE_FX_TIME;
+      strokeCircle(ctx, px, py, 10 + k * 18, rgba("#b8a8ff", 0.7 * (1 - k)), 2);
+    }
     if (shield) {
       fillCircle(ctx, px, py, 11, "rgba(120,220,255,0.08)");
       strokeCircle(ctx, px, py, 12 + Math.sin(elapsed * 6), "rgba(143,232,255,0.75)", 2);
@@ -1805,7 +2706,7 @@ export function createGame({ seed = 1 } = {}) {
     drawText(ctx, `SCORE ${score}`, 6, 4, { color: pal.hudText, size: 8, align: "left" });
     drawText(
       ctx,
-      `WING ${levelIndex + 1}/${LEVELS.length}  ${level.short}  ${litCount}/${beacons.length}`,
+      `W${level.world}-${level.stage} ${level.short} ${litCount}/${beacons.length}`,
       W / 2,
       4,
       { color: pal.accent, size: 8, align: "center" }
@@ -1813,69 +2714,97 @@ export function createGame({ seed = 1 } = {}) {
     drawText(ctx, `TIME ${Math.floor(elapsed)}`, W - 6, 4, { color: pal.hudDim, size: 8, align: "right" });
 
     if (boss && !boss.defeated) {
-      const bw = 104;
+      const bw = 116;
       const bx0 = Math.round((W - bw) / 2);
       const by0 = 18;
       rect(ctx, bx0 - 2, by0 - 1, bw + 4, 11, "rgba(8,10,20,0.82)");
       rect(ctx, bx0, by0, bw, 3, "#2a172a");
       const fill = Math.max(0, Math.min(bw, Math.round((bw * boss.hp) / boss.maxHp)));
-      if (fill > 0) rect(ctx, bx0, by0, fill, 3, boss.enraged ? "#ff6b8a" : "#c98cff");
-      drawText(ctx, "SHADOW WARDEN", W / 2, by0 + 4, {
+      const barCol = boss.eclipsing ? "#ff7fbe" : boss.enraged ? "#ff6b8a" : "#c98cff";
+      if (fill > 0) rect(ctx, bx0, by0, fill, 3, barCol);
+      drawText(ctx, boss.eclipsing ? `${boss.name} · ECLIPSE` : boss.name, W / 2, by0 + 4, {
         size: 6,
         align: "center",
-        color: boss.enraged ? "#ffb0b0" : "#e0c8ff",
+        color: boss.enraged || boss.eclipsing ? "#ffb8c8" : "#e0c8ff",
+      });
+    } else if (rival) {
+      const status = rival.stun > 0 ? "STUNNED" : rival.snuffTimer > 0 ? "SNUFFING" : "HUNTING";
+      rect(ctx, 6, 18, 94, 10, "rgba(8,10,20,0.78)");
+      rect(ctx, 6, 18, 94, 1, "#7a4a5a");
+      drawText(ctx, `${rival.short.toUpperCase()} · ${status}`, 10, 20, {
+        size: 6,
+        align: "left",
+        color: rival.stun > 0 ? "#9ff2ff" : "#ffcf9a",
       });
     }
 
     // Bottom strip.
     rect(ctx, 0, 224, W, 16, pal.hudBg);
     rect(ctx, 0, 224, W, 1, pal.hudLine);
-    drawText(ctx, "FLARE", 6, 228, { color: pal.hudDim, size: 8, align: "left" });
+    drawText(ctx, "FLARE", 4, 228, { color: pal.hudDim, size: 7, align: "left" });
     const ready = flareCd <= 0;
-    rect(ctx, 40, 228, 78, 8, pal.hudLine);
-    rect(ctx, 41, 229, 76, 6, pal.wallShadow);
+    rect(ctx, 27, 228, 42, 8, pal.hudLine);
+    rect(ctx, 28, 229, 40, 6, pal.wallShadow);
     const ratio = ready ? 1 : 1 - flareCd / Math.max(0.01, flareCdMax);
-    const fillW = Math.round(76 * Math.max(0, Math.min(1, ratio)));
+    const fillW = Math.round(40 * Math.max(0, Math.min(1, ratio)));
     if (fillW > 0) {
       const pulse = ready && Math.floor(elapsed * 5) % 2 === 0;
-      rect(ctx, 41, 229, fillW, 6, ready ? (pulse ? pal.accentSoft : pal.accent) : pal.wallEdge);
-      rect(ctx, 41, 229, fillW, 2, ready ? rgba("#ffffff", 0.4) : pal.wallEdge);
+      rect(ctx, 28, 229, fillW, 6, ready ? (pulse ? pal.accentSoft : pal.accent) : pal.wallEdge);
+      rect(ctx, 28, 229, fillW, 2, ready ? rgba("#ffffff", 0.4) : pal.wallEdge);
     }
-    if (ready) {
-      drawText(ctx, "READY", 122, 228, { color: pal.accentSoft, size: 7, align: "left" });
+
+    const douseLabel = douse > 0 ? "HIDDEN" : "DOUSE";
+    const douseLabelCol = douse > 0 ? "#d8ccff" : douseCd <= 0 ? pal.accent2 : pal.hudDim;
+    drawText(ctx, douseLabel, 74, 228, { color: douseLabelCol, size: 7, align: "left" });
+    rect(ctx, 104, 228, 34, 8, pal.hudLine);
+    rect(ctx, 105, 229, 32, 6, pal.wallShadow);
+    let douseRatio = 0;
+    let douseFillCol = pal.wallEdge;
+    if (douse > 0) {
+      douseRatio = douse / DOUSE_TIME;
+      douseFillCol = "#c4a8ff";
+    } else if (douseCd > 0) {
+      douseRatio = 1 - douseCd / DOUSE_COOLDOWN;
+      douseFillCol = "#6a62b8";
     } else {
-      drawText(ctx, `${flareCd.toFixed(1)}s`, 122, 228, { color: pal.hudDim, size: 7, align: "left" });
+      douseRatio = 1;
+      douseFillCol = Math.floor(elapsed * 5) % 2 === 0 ? "#e4dcff" : "#b8a8ff";
+    }
+    const douseFillW = Math.round(32 * Math.max(0, Math.min(1, douseRatio)));
+    if (douseFillW > 0) {
+      rect(ctx, 105, 229, douseFillW, 6, douseFillCol);
+      rect(ctx, 105, 229, douseFillW, 2, rgba("#ffffff", 0.35));
     }
 
     // Buff icons / bars.
-    let buffX = 158;
+    let buffX = 142;
     if (shield) {
       rect(ctx, buffX + 1, 228, 6, 2, "#8fe8ff");
       rect(ctx, buffX, 230, 8, 3, "#5cc8e8");
       rect(ctx, buffX + 2, 233, 4, 2, "#3a8fb8");
-      buffX += 15;
+      buffX += 12;
     }
     if (aura > 0) {
       rect(ctx, buffX + 3, 227, 2, 8, "#ffd67a");
       rect(ctx, buffX, 230, 8, 2, "#ffd67a");
       rect(ctx, buffX + 3, 229, 2, 2, "#fff7cc");
-      rect(ctx, buffX + 10, 230, 14, 4, pal.hudLine);
-      rect(ctx, buffX + 10, 230, Math.max(1, Math.round(14 * (aura / AURA_TIME))), 4, "#ffd67a");
-      buffX += 29;
+      rect(ctx, buffX + 10, 230, 12, 4, pal.hudLine);
+      rect(ctx, buffX + 10, 230, Math.max(1, Math.round(12 * (aura / AURA_TIME))), 4, "#ffd67a");
+      buffX += 25;
     }
     if (slow > 0) {
       rect(ctx, buffX + 1, 228, 6, 2, "#d8d0ff");
       rect(ctx, buffX, 230, 8, 3, "#b8a8e8");
       rect(ctx, buffX + 3, 233, 2, 2, "#ffe27a");
-      rect(ctx, buffX + 10, 230, 14, 4, pal.hudLine);
-      rect(ctx, buffX + 10, 230, Math.max(1, Math.round(14 * (slow / SLOW_TIME))), 4, "#b8a8ff");
-      buffX += 29;
+      rect(ctx, buffX + 10, 230, 12, 4, pal.hudLine);
+      rect(ctx, buffX + 10, 230, Math.max(1, Math.round(12 * (slow / SLOW_TIME))), 4, "#b8a8ff");
+      buffX += 25;
     }
     if (multTimer > 0) {
       drawText(ctx, "x2", buffX, 227, { color: "#ffe27a", size: 8, align: "left" });
-      rect(ctx, buffX + 11, 230, 14, 4, pal.hudLine);
-      rect(ctx, buffX + 11, 230, Math.max(1, Math.round(14 * (multTimer / MULT_TIME))), 4, "#ffe27a");
-      buffX += 29;
+      rect(ctx, buffX + 11, 230, 12, 4, pal.hudLine);
+      rect(ctx, buffX + 11, 230, Math.max(1, Math.round(12 * (multTimer / MULT_TIME))), 4, "#ffe27a");
+      buffX += 25;
     }
 
     // Hearts (right aligned).
@@ -1889,9 +2818,9 @@ export function createGame({ seed = 1 } = {}) {
   const drawBanner = (ctx, pal) => {
     if (!banner) return;
     const alpha = Math.max(0, Math.min(1, Math.min(banner.timer / 0.3, (banner.max - banner.timer) / 0.2 + 0.35)));
-    const lines = wrapText(banner.line, 46).slice(0, 3);
-    const px = 30;
-    const pw = W - 60;
+    const lines = wrapText(banner.line, 48).slice(0, 4);
+    const px = 26;
+    const pw = W - 52;
     const lineStartY = 40;
     const footerOffset = lineStartY + lines.length * 10 + 1;
     const ph = footerOffset + 10;
@@ -1918,7 +2847,9 @@ export function createGame({ seed = 1 } = {}) {
         color: rgba(pal.hudText, alpha * 0.92),
       });
     }
-    drawText(ctx, banner.kind === "clear" ? "PRESS ON, LAMPLIGHTER" : "A  FLARE  ·  LIGHT EVERY BEACON", W / 2, py + footerOffset, {
+    const footer =
+      banner.footer || (banner.kind === "clear" ? "PRESS ON, LAMPLIGHTER" : "A FLARE · B DOUSE");
+    drawText(ctx, footer, W / 2, py + footerOffset, {
       size: 7,
       align: "center",
       color: rgba(pal.hudDim, alpha),
@@ -2073,109 +3004,145 @@ export function createGame({ seed = 1 } = {}) {
       color: "#ffd67a",
     });
 
-    drawText(ctx, "Wisp, the last lamplighter of the Hollow Library, must", W / 2, 134, {
+    drawText(ctx, "Wisp must relight six stages across the Hollow Library", W / 2, 134, {
       size: 8,
       align: "center",
       color: "#d7e2ff",
     });
-    drawText(ctx, "relight three beacon wings before the Shadow Warden", W / 2, 145, {
+    drawText(ctx, "and the Gloam Undercroft before the last story fades.", W / 2, 145, {
       size: 8,
       align: "center",
       color: "#d7e2ff",
     });
-    drawText(ctx, "snuffs out every story.", W / 2, 156, {
+    drawText(ctx, "In World 2, B Douse slips you unseen past the shadows.", W / 2, 156, {
       size: 8,
       align: "center",
-      color: "#d7e2ff",
+      color: "#c4a8ff",
     });
 
-    rect(ctx, 74, 170, 172, 12, "#101a30");
-    rect(ctx, 74, 170, 172, 1, "#2e4a72");
-    rect(ctx, 74, 181, 172, 1, "#2e4a72");
-    drawText(ctx, "D-PAD  MOVE     A  FLARE", W / 2, 172, {
+    rect(ctx, 54, 169, 212, 12, "#101a30");
+    rect(ctx, 54, 169, 212, 1, "#2e4a72");
+    rect(ctx, 54, 180, 212, 1, "#2e4a72");
+    drawText(ctx, "D-PAD MOVE   A FLARE   B DOUSE", W / 2, 171, {
       size: 8,
       align: "center",
       color: "#9ff2ff",
     });
-    drawText(ctx, "3 WINGS · 3 LIVES · 5/6/7 BEACONS", W / 2, 187, {
+    drawText(ctx, "6 STAGES · 3 LIVES · HOLLOW LIBRARY / GLOAM UNDERCROFT", W / 2, 185, {
       size: 7,
       align: "center",
       color: "#8fa8cc",
     });
 
     const pulse = Math.floor(t * 2.4) % 2 === 0;
-    drawText(ctx, "PRESS A / START", W / 2 + 1, 204, {
-      size: 13,
-      align: "center",
-      color: "#3a2a12",
-    });
-    drawText(ctx, "PRESS A / START", W / 2, 203, {
-      size: 13,
-      align: "center",
-      color: pulse ? "#ffe9a6" : "#ffcf5c",
-    });
-
-    drawText(ctx, "HOLLOW LIBRARY ARCHIVE", W / 2, 224, {
-      size: 7,
-      align: "center",
-      color: "#6d82a8",
-    });
+    if (titleCheckpoint) {
+      const cp = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, titleCheckpoint.level - 1))];
+      const contSel = titleChoice === "continue";
+      rect(ctx, 16, 196, 140, 14, contSel ? "#2e244e" : "#101a30");
+      rect(ctx, 16, 196, 140, 1, contSel ? "#c4a8ff" : "#2e4a72");
+      rect(ctx, 16, 209, 140, 1, contSel ? "#c4a8ff" : "#2e4a72");
+      rect(ctx, 164, 196, 140, 14, !contSel ? "#2e244e" : "#101a30");
+      rect(ctx, 164, 196, 140, 1, !contSel ? "#c4a8ff" : "#2e4a72");
+      rect(ctx, 164, 209, 140, 1, !contSel ? "#c4a8ff" : "#2e4a72");
+      drawText(ctx, `CONTINUE ${cp.world}-${cp.stage}`, 86, 200, {
+        size: 8,
+        align: "center",
+        color: contSel ? "#e4dcff" : "#7f8fb8",
+      });
+      drawText(ctx, "NEW RUN", 234, 200, {
+        size: 8,
+        align: "center",
+        color: !contSel ? "#e4dcff" : "#7f8fb8",
+      });
+      drawText(ctx, "A / START CONFIRM  ·  D-PAD / X TOGGLE", W / 2, 214, {
+        size: 7,
+        align: "center",
+        color: pulse ? "#ffe9a6" : "#c4a8ff",
+      });
+      drawText(ctx, "HOLLOW LIBRARY ARCHIVE", W / 2, 228, {
+        size: 7,
+        align: "center",
+        color: "#6d82a8",
+      });
+    } else {
+      drawText(ctx, "PRESS A / START", W / 2 + 1, 204, {
+        size: 13,
+        align: "center",
+        color: "#3a2a12",
+      });
+      drawText(ctx, "PRESS A / START", W / 2, 203, {
+        size: 13,
+        align: "center",
+        color: pulse ? "#ffe9a6" : "#ffcf5c",
+      });
+      drawText(ctx, "HOLLOW LIBRARY ARCHIVE", W / 2, 224, {
+        size: 7,
+        align: "center",
+        color: "#6d82a8",
+      });
+    }
   };
 
   const renderEnding = (ctx) => {
     const t = elapsed;
-    rect(ctx, 0, 0, W, H, "#130d1c");
-    rect(ctx, 0, 0, W, 80, "#1d1430");
-    rect(ctx, 0, 80, W, 80, "#2a1a34");
-    rect(ctx, 0, 160, W, 80, "#3a1f30");
-    fillCircle(ctx, W / 2, 150, 120, "rgba(255,200,110,0.08)");
+    rect(ctx, 0, 0, W, H, "#130a18");
+    rect(ctx, 0, 0, W, 80, "#1e1030");
+    rect(ctx, 0, 80, W, 80, "#2d1838");
+    rect(ctx, 0, 160, W, 80, "#3d1e38");
+    fillCircle(ctx, W / 2, 138, 130, "rgba(255,194,120,0.10)");
     for (let i = 0; i < 7; i++) {
       const bx = 40 + i * 40;
       const by = 86 + (i % 2) * 4 + Math.round(Math.sin(t * 3 + i) * 1);
-      fillCircle(ctx, bx, by, 8, "rgba(255,214,110,0.16)");
+      fillCircle(ctx, bx, by, 8, "rgba(255,214,140,0.18)");
       rect(ctx, bx - 3, by - 4, 6, 8, "#3a2c20");
       rect(ctx, bx - 2, by - 3, 4, 6, "#ffd267");
       rect(ctx, bx - 1, by - 1, 2, 3, "#fff3b0");
     }
     drawTitleWisp(ctx, 136, 106, t);
-    drawText(ctx, "THE HOLLOW LIBRARY WAKES", W / 2, 16, {
-      size: 14,
+    drawText(ctx, "THE GLOAM UNDERCROFT GLOWS", W / 2, 14, {
+      size: 13,
       align: "center",
-      color: "#ffe9a6",
+      color: "#ffe9b8",
     });
-    drawText(ctx, "The Heart Lantern blazes atop the Midnight Spire.", W / 2, 42, {
+    drawText(ctx, "The Gloam Curator bows. Wisp claims the Dawn Ember,", W / 2, 40, {
       size: 8,
       align: "center",
-      color: "#ffe0c0",
+      color: "#ffe0c8",
     });
-    drawText(ctx, "Wisp's light wakes every wing, and the shadows", W / 2, 53, {
+    drawText(ctx, "and Morrow Quill returns the stolen wicks.", W / 2, 51, {
       size: 8,
       align: "center",
-      color: "#ffe0c0",
+      color: "#ffe0c8",
     });
-    drawText(ctx, "melt back between the shelves.", W / 2, 64, {
+    drawText(ctx, "Beyond the shelves, the Cinder Scriptorium stirs...", W / 2, 62, {
       size: 8,
       align: "center",
-      color: "#ffe0c0",
+      color: "#ffbfd8",
+    });
+    drawText(ctx, "DAWN EMBER REWARD · +1 LIFE · SHIELD · +2000", W / 2, 73, {
+      size: 7,
+      align: "center",
+      color: "#ffd67a",
     });
     drawText(ctx, `FINAL SCORE ${score}`, W / 2, 182, {
       size: 12,
       align: "center",
       color: "#ffd67a",
     });
-    drawText(ctx, "Lamplighter Wisp · Keeper of the Last Flame", W / 2, 203, {
+    drawText(ctx, "Lamplighter Wisp · Keeper of the Last Flame", W / 2, 202, {
       size: 8,
       align: "center",
       color: "#c8fbff",
     });
-    drawText(ctx, "The Hollow Library is yours to read again.", W / 2, 218, {
+    drawText(ctx, "Chapter complete · World 2 cleared", W / 2, 217, {
       size: 8,
       align: "center",
-      color: "#9fb4d8",
+      color: "#c9a6cc",
     });
   };
 
   const renderOver = (ctx) => {
+    const level = currentLevel();
     rect(ctx, 0, 0, W, H, "#08070c");
     rect(ctx, 0, 0, W, 90, "#0d0a14");
     rect(ctx, 0, 150, W, 90, "#0a0710");
@@ -2196,7 +3163,7 @@ export function createGame({ seed = 1 } = {}) {
       align: "center",
       color: "#8fa8cc",
     });
-    drawText(ctx, `SCORE ${score}  ·  WING ${levelIndex + 1}/${LEVELS.length}`, W / 2, 182, {
+    drawText(ctx, `SCORE ${score}  ·  WORLD ${level.world}-${level.stage} ${level.short}`, W / 2, 182, {
       size: 10,
       align: "center",
       color: "#d7c2e8",
@@ -2213,7 +3180,8 @@ export function createGame({ seed = 1 } = {}) {
     });
   };
 
-  const render = (ctx) => {
+  const render = (ctx, alpha) => {
+    void alpha;
     if (!ctx) return;
     if (state === "title") {
       renderTitle(ctx);
@@ -2296,8 +3264,9 @@ export function createGame({ seed = 1 } = {}) {
       }
     }
 
-    // Boss.
+    // Boss and rival.
     drawBoss(ctx);
+    drawRival(ctx);
 
     // Player.
     drawPlayer(ctx, pal);
@@ -2316,31 +3285,70 @@ export function createGame({ seed = 1 } = {}) {
   };
 
   const getState = () => {
-    const level = currentLevel();
+    let displayLevel = levelIndex + 1;
+    if (state === "title") {
+      displayLevel = titleCheckpoint && titleChoice === "continue" ? titleCheckpoint.level : 1;
+    }
+    const cfg = LEVELS[Math.max(0, Math.min(LEVELS_TOTAL - 1, displayLevel - 1))] || LEVELS[0];
+    let label = "";
+    if (state === "title") {
+      label =
+        titleCheckpoint && titleChoice === "continue"
+          ? `CONTINUE ${cfg.world}-${cfg.stage}`
+          : `STAGE 1-1/${LEVELS_TOTAL}`;
+    } else {
+      label = `BEACONS ${litCount}/${beacons.length}`;
+      if (rival) {
+        const rLabel = rival.stun > 0 ? "STUNNED" : rival.snuffTimer > 0 ? "SNUFFING" : "HUNTING";
+        label += ` · ${rival.short.toUpperCase()} ${rLabel}`;
+      }
+    }
     const out = {
       state,
       score,
-      level: levelIndex + 1,
-      levels: LEVELS.length,
+      level: displayLevel,
+      levels: LEVELS_TOTAL,
+      world: cfg.world,
+      stage: cfg.stage,
+      worldName: cfg.worldName,
+      stageName: cfg.stageName,
       lives,
       time: Math.round(elapsed),
-      label: `BEACONS ${litCount}/${beacons.length}`,
+      label,
       message: message || "",
-      levelName: state === "title" ? LEVELS[0].name : level.name,
+      levelName: cfg.name,
       beacons: litCount,
       shield: !!shield,
       aura: Number(aura.toFixed(2)),
       slow: Number(slow.toFixed(2)),
       multiplier: activeMult(),
+      douse: Number(douse.toFixed(2)),
+      douseCd: Number(douseCd.toFixed(2)),
       playerX: Math.round(player.x),
       playerY: Math.round(player.y),
     };
     if (state !== "title") {
       out.bossHp = boss && !boss.defeated ? boss.hp : boss ? 0 : undefined;
       if (out.bossHp === undefined) delete out.bossHp;
-      if (boss && !boss.defeated) out.bossMode = boss.mode;
+      if (boss && !boss.defeated) {
+        out.bossMode = boss.mode;
+        out.bossName = boss.name;
+        if (boss.eclipse) out.eclipseIn = Number(Math.max(0, boss.eclipseTimer).toFixed(2));
+      }
+      if (rival) {
+        out.rival = rival.short;
+        out.rivalStun = Number(rival.stun.toFixed(2));
+        out.rivalSnuff = Number(rival.snuffTimer.toFixed(2));
+      }
     }
     return out;
+  };
+
+  const getCheckpoint = () => {
+    if (state === "title") return titleCheckpoint ? { ...titleCheckpoint } : null;
+    if (state === "won") return null;
+    if (!stageCheckpoint) return null;
+    return { ...stageCheckpoint };
   };
 
   const getDebugState = () => ({
@@ -2348,10 +3356,13 @@ export function createGame({ seed = 1 } = {}) {
     playerY: player.y,
     invuln,
     flareCd,
+    douse,
+    douseCd,
     aura,
     slow,
     multTimer,
     shield,
+    beacons: beacons.map((b) => ({ c: b.c, r: b.r, x: b.x, y: b.y, lit: b.lit })),
     shadows: shadows.map((s) => ({
       x: s.x,
       y: s.y,
@@ -2370,12 +3381,23 @@ export function createGame({ seed = 1 } = {}) {
           stun: boss.stun,
           enraged: boss.enraged,
           defeated: boss.defeated,
+          eclipseTimer: boss.eclipseTimer,
+          eclipsing: boss.eclipsing,
+        }
+      : null,
+    rival: rival
+      ? {
+          x: rival.x,
+          y: rival.y,
+          stun: rival.stun,
+          snuffTimer: rival.snuffTimer,
+          target: rival.target,
         }
       : null,
     gates: gates.map((g) => ({ c: g.c, r: g.r, open: g.open, phase: g.phase })),
   });
 
-  reset(seed);
+  reset(seed, { checkpoint });
 
-  return { reset, startRun, update, render, getState, getDebugState };
+  return { reset, startRun, update, render, getState, getCheckpoint, getDebugState };
 }

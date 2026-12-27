@@ -38,15 +38,25 @@ Factory, Midnight Courier, Dust Circuit, and Iron Outpost.
 - Pair the phone once in the Arcade shell; pairing persists while browsing,
   launching, pausing, retrying, returning Home, and switching cartridges.
 - Every cartridge opens on its own illustrated **title screen** with story,
-  controls, and a start prompt, then runs **3+ themed levels** with new enemies,
+  controls, and a start prompt, then runs themed levels with new enemies,
   hazards, bonus pickups/power-ups, escalating objectives, and an ending. The
-  game HUD tracks score, best, level, and optional lives/time.
+  game HUD tracks score, best, world/stage (or level), and optional lives/time.
+- **Wave 3 campaign slices** now cover seven cartridges: Orbital Defense
+  (Kestrel Corridor, B Ward), Pulse Court (Prism Circuit, X Charge), Gravity
+  Foundry (The Underforge, X Swap), Dust Circuit (Copper Mesa Grand Prix, B
+  Clutch), Lantern Labyrinth (The Gloam Undercroft, B Douse), Marsh Crossing
+  (Thundermarsh, B Ripple), and Star Swarm (Cryo Comb, B Sting). Each currently
+  has 6 stages across two worlds, stage-start checkpoints with title
+  Continue/New Run, and a supersampled 4:3 canvas with optional 30 Hz render
+  cadence. D-pad + A (or the game's original movement baseline) remains the
+  guaranteed path; extra face buttons are progressive, optional mastery tools.
 - Browse **All Games**, **Favorites**, and **Recently Played** with the D-pad;
   A launches, B goes back, X favorites, Y/Start cycles views. Each tile shows a
   gameplay screenshot from the beginning of level 1.
 - The phone keeps a universal **Home** button to return to the library from any
-  game. Each game maps to the D-pad plus at most two actions (A/B), START
-  pauses/resumes, and labels/prompts update with the active cartridge.
+  game. Profiles drive visible buttons and labels (up to D-pad + A/B/X/Y),
+  START pauses/resumes, and the profile-aware touch pad mirrors the phone
+  controller.
 - On a phone or touch-first mobile device, the arcade shell automatically shows
   an on-screen gamepad with the same profile-aware controls (D-pad, A/B when the
   game uses them, START), so games can also be played natively without a second

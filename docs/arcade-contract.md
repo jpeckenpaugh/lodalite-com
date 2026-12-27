@@ -277,3 +277,96 @@ hints are the single source of truth in `shared/arcade-games.js` /
   prefix if useful).
 - **PM:** `shared/arcade-games.js`, `shared/games.js`, `docs/**`, `README.md`,
   `tests/**`, configs. Do not edit another agent's files; no commits/deploys.
+
+## Wave 3 upgrade: campaign slices, 4 face buttons, 720p cadence, checkpoints
+
+The third content pass grows cartridges from three-stage demos into campaign
+slices (and, when complete, 4 worlds x 3 stages = 12 stages). It relaxes the
+old 2-button / 320x240 crisp-only presentation while preserving cartridge
+purity and shell ownership.
+
+### Controls
+
+- **Universal baseline:** D-pad + A must be sufficient to clear every stage of
+  every cartridge. B is the first additional face button; X and Y may be used
+  when the design earns them.
+- **No L/R / six-button requirement** in Wave 3. `shared/protocol.js` already
+  defines A, B, X, Y, START, SELECT; do not add protocol bits.
+- **Progressive teaching:** a world's new verb is introduced in a safe beat in
+  its first stage. Extra buttons must not be required to clear a stage or boss;
+  they are economy/mastery tools with a slower baseline path.
+- Profiles in `shared/arcade-games.js` declare the buttons/labels the game
+  actually uses; the shell prompt strip and touch pad render from the profile.
+  `arcade/mobile-pad.js` supports X/Y when listed in the profile.
+- START remains shell-owned pause/resume; Home remains the universal return to
+  library. Cartridges never listen for START/Home.
+
+### Campaign state and progression
+
+- `getState()` returns `state: "title" | "playing" | "won" | "over"`, plus:
+  - `level` (1..`levels`, global campaign stage number) and `levels` (total
+    stages in this cartridge; 6 for a two-world slice, 12 for a full campaign);
+  - optional `world` (1-based), `stage` (1..3), `worldName`, `stageName`;
+  - existing optional `score`, `lives`, `time`, `label`, `message`.
+- The shell HUD chip shows `WORLD n-s` when world/stage metadata is present,
+  otherwise `LEVEL n/N`.
+- World 1 is the existing three levels (Dock Ring / etc.) preserved as stages
+  1-1, 1-2, 1-3; its previous win screen becomes the World 1 clear beat, not
+  the end of the cartridge. Further worlds follow establish / complicate
+  (mini-boss or rival) / climax + reward + story transition.
+- Story stays in-canvas, short, skippable, and never blocks live play for more
+  than a short card/banner. Original names/art only.
+
+### Checkpoint API (optional cartridge methods)
+
+Cartridges that support campaign progress expose:
+
+```js
+getCheckpoint()
+// -> plain JSON-serializable object (small, < 4 KB) or null when nothing to
+//    save (e.g. on title before any run). Called by the shell when a stage is
+//    reached, on Home, and on page hide.
+```
+
+`createGame({ seed, checkpoint })` and `reset(seed, options)` accept an optional
+`options.checkpoint` (the previously returned object). Invalid/version-mismatched
+checkpoints must be ignored safely. Cartridges remain storage-free; the shell
+persists one checkpoint per game under `localStorage` key
+`lodalite.arcade.v1.campaign` and passes it back on launch/retry.
+
+Title-screen behavior with a restored checkpoint: the default A/START still
+starts via `startRun()`; the cartridge may expose a title menu to choose
+Continue vs New Run using D-pad/X/Y (those inputs reach the title update).
+`reset(seed, { skipTitle: true, checkpoint })` restarts at the current stage
+from the supplied checkpoint (or level 1 if none); result-overlay Retry uses
+this path.
+
+### Presentation, 720p, and render cadence
+
+- Visual target: 4:3, 960x720 (3x logical 320x240) at the 720p class, preserving
+  integer-scaled pixel art and crisp text. The shell keeps its existing 4:3
+  canvas scaling; cartridges continue to draw in 320x240 logical coordinates
+  unless a future contract says otherwise.
+- Simulation remains deterministic fixed 60 Hz. Cartridges may opt into 30 Hz
+  rendering through `shared/arcade-games.js` profile metadata
+  `presentation: { renderHz: 30 }`; the shell calls `render(ctx, alpha)` at
+  roughly 30 Hz with `alpha = accumulator / FIXED_DT` in [0,1). Cartridges that
+  ignore `alpha` keep working unchanged. Collision/timers/RNG must never depend
+  on render cadence or mutate state in `render`.
+- 10 Hz is not a default gameplay cadence for action cartridges. It may be used
+  for non-interactive cards/interludes or as a deliberate per-world mechanic
+  (e.g. a 10 Hz enemy-world beat against a fluid player) with telegraphed
+  fairness and deterministic 60 Hz collision.
+
+### Campaign slice acceptance (Wave 3 rollout)
+
+For each campaign cartridge in the first rollout:
+
+- 6 stages (World 1 existing 3 + World 2 new 3), `levels: 6`, `world`/`stage`
+  metadata, title/continue behavior, checkpoint round-trip, B verb introduced
+  in 2-1, mini-boss/rival encounter in 2-2, boss/climax + reward + story in
+  2-3, A-only clearability, deterministic seeded replay, and no DOM/timer/storage
+  access in the cartridge.
+- Existing Wave 2 checks still pass: starts on `title`, pure module, seeded RNG,
+  valid level/score/state, renders title and playfield.
+- Later waves extend the same cartridge to Worlds 3-4 (12 stages) with X/Y.

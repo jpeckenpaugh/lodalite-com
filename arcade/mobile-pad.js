@@ -12,6 +12,8 @@ const SUPPORTED_ORDER = Object.freeze([
   "RIGHT",
   "A",
   "B",
+  "X",
+  "Y",
   "START",
 ]);
 const DIRECTION_BITS = Object.freeze({
@@ -145,7 +147,25 @@ export function createMobilePad({
     </div>
     <div class="mobile-pad-side mobile-pad-side-right">
       <div class="mobile-actions" role="group" aria-label="Action buttons">
-        <div class="mobile-action-row">
+        <div class="mobile-action-row mobile-action-row-extra">
+          ${padButtonMarkup({
+            button: "X",
+            className: "mobile-action-btn mobile-action-x",
+            kind: "action",
+            key: "X",
+            label: "Extra",
+            ariaLabel: "X",
+          })}
+          ${padButtonMarkup({
+            button: "Y",
+            className: "mobile-action-btn mobile-action-y",
+            kind: "action",
+            key: "Y",
+            label: "Extra",
+            ariaLabel: "Y",
+          })}
+        </div>
+        <div class="mobile-action-row mobile-action-main">
           ${padButtonMarkup({
             button: "B",
             className: "mobile-action-btn mobile-action-b",
@@ -176,7 +196,7 @@ export function createMobilePad({
   host.appendChild(root);
 
   const dpadEl = root.querySelector("#mobile-dpad");
-  const actionRowEl = root.querySelector(".mobile-action-row");
+  const actionRowEl = root.querySelector(".mobile-action-main");
   const actionEls = new Map();
   for (const button of root.querySelectorAll("[data-button]")) {
     actionEls.set(button.dataset.button, button);
@@ -216,10 +236,8 @@ export function createMobilePad({
       mask |= dirMask & (D_UP | D_DOWN | D_LEFT | D_RIGHT);
     }
     for (const name of buttonPointers.values()) {
-      if (name === "A" || name === "B" || name === "START") {
-        if (allowedButtons.has(name)) {
-          mask |= BUTTON_BITS[name] || 0;
-        }
+      if (allowedButtons.has(name)) {
+        mask |= BUTTON_BITS[name] || 0;
       }
     }
     return mask & BUTTON_MASK;
@@ -478,6 +496,8 @@ export function createMobilePad({
     allowedButtons = new Set(["UP", "DOWN", "LEFT", "RIGHT", "START"]);
     if (has("A")) allowedButtons.add("A");
     if (has("B")) allowedButtons.add("B");
+    if (has("X")) allowedButtons.add("X");
+    if (has("Y")) allowedButtons.add("Y");
     labels = profile?.labels && typeof profile.labels === "object" ? { ...profile.labels } : {};
     buttonsList = SUPPORTED_ORDER.filter((name) => allowedButtons.has(name));
 
@@ -489,19 +509,24 @@ export function createMobilePad({
     }
 
     let hasAction = false;
-    for (const name of ["A", "B"]) {
+    let hasExtra = false;
+    for (const name of ["A", "B", "X", "Y"]) {
       const el = actionEls.get(name);
       if (!el) continue;
       const show = allowedButtons.has(name);
       hasAction ||= show;
+      if (name === "X" || name === "Y") hasExtra ||= show;
       el.hidden = !show;
-      const actionLabel = String(labels[name] || (name === "A" ? "Action" : "Back"));
+      const defaultLabel = name === "A" ? "Action" : name === "B" ? "Back" : "Extra";
+      const actionLabel = String(labels[name] || defaultLabel);
       const labelEl = el.querySelector(".mobile-pad-label");
       if (labelEl) labelEl.textContent = actionLabel;
       el.setAttribute("aria-label", `${name} — ${actionLabel}`);
       el.title = `${name}: ${actionLabel}`;
     }
     if (actionRowEl) actionRowEl.hidden = !hasAction;
+    const extraRowEl = root.querySelector(".mobile-action-row-extra");
+    if (extraRowEl) extraRowEl.hidden = !hasExtra;
 
     const startEl = actionEls.get("START");
     if (startEl) {
@@ -573,7 +598,7 @@ export function createMobilePad({
   dpadEl.addEventListener("pointercancel", onDpadPointerEnd);
   dpadEl.addEventListener("lostpointercapture", onDpadPointerEnd);
 
-  for (const name of ["A", "B", "START"]) {
+  for (const name of ["A", "B", "X", "Y", "START"]) {
     const el = actionEls.get(name);
     if (!el) continue;
     el.addEventListener("pointerdown", onActionPointerDown);

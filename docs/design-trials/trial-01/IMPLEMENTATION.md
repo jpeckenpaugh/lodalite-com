@@ -1,0 +1,123 @@
+# Trial 01 Implementation Progress — Wave 3 Fan-Out
+
+**Date:** 2026-12-26
+
+## What shipped in this pass
+
+### Platform foundation (PM/shell)
+
+- **Wave 3 contract** added to `docs/arcade-contract.md`: 6-stage campaign
+  slices aiming at 4x3 worlds, A/B baseline + progressive X/Y, optional
+  checkpoints, 720p-class 4:3 rendering, 30 Hz render cadence via
+  `render(ctx, alpha)`, and 10 Hz restrictions.
+- **Campaign checkpoints**:
+  - `arcade/storage.js`: versioned per-game checkpoint map under
+    `lodalite.arcade.v1.campaign` (guarded, size-capped, sanitized).
+  - `arcade/console.js`: passes saved checkpoints into
+    `createGame({ seed, checkpoint })` and `reset(seed, { skipTitle, checkpoint })`;
+    persists at stage changes, Home, page hide, and finish; clears on completed
+    runs when the cartridge returns no checkpoint; result Retry restarts the
+    saved stage.
+  - Test hook snapshot exposes `world`, `stage`, `worldName`, `stageName`.
+- **HUD**: displays `WORLD n-s` when world/stage metadata is present, otherwise
+  the existing `LEVEL n/N`; stat label switches accordingly.
+- **Render cadence**: profiles can opt into `presentation: { renderHz: 30 }`;
+  shell gates `render()` to that cadence and passes interpolation alpha
+  (`accumulator / FIXED_DT`). Existing 60 Hz cartridges are unchanged.
+- **Mobile on-screen pad**: supports X/Y buttons when declared by a profile
+  (labels, visibility, pointer bitmask, pressed state), alongside D-pad/A/B/START.
+- **Profiles** (`shared/arcade-games.js`):
+  - `ldl-001` Pulse Court: adds `X: Charge`, 30 Hz presentation.
+  - `ldl-003` Orbital Defense: adds `B: Ward`, 30 Hz presentation.
+  - `ldl-006` Marsh Crossing: adds `B: Ripple`, 30 Hz presentation.
+  - `ldl-007` Gravity Foundry: adds `X: Swap`, 30 Hz presentation.
+  - `ldl-008` Lantern Labyrinth: adds `B: Douse`, 30 Hz presentation.
+  - `ldl-009` Star Swarm: adds `B: Sting`, 30 Hz presentation.
+  - `ldl-019` Dust Circuit: adds `B: Clutch`, 30 Hz presentation.
+
+### Campaign slice implementations (parallel agents)
+
+Seven slices now ship in the first two fan-out batches. Each slice has 6
+stages: World 1 (existing 3 levels preserved) + World 2 (3 new stages), with
+checkpoint API, title Continue/New Run, and deterministic per-stage seeds.
+
+**Batch 1 (four games):**
+
+- **LDL-003 Orbital Defense — Kestrel Corridor**
+  - 2-1 Kestrel Drift: escort tenders, Siphon latchers, safe B Ward tutorial.
+  - 2-2 Tender Run: gate pillars, crossfire, rival the Assayer.
+  - 2-3 Lockjaw: Cinder Breaker 3-phase boss (clamp, fan, overheat) + story
+    transition.
+  - B = Ward (0.22 s deflect, 1.4 s cooldown, buffered input). A-only clearable.
+
+- **LDL-001 Pulse Court — Prism Circuit**
+  - 2-1 Prism Gate vs Halo (safe X tutorial + prism pickup).
+  - 2-2 Prism Rival vs Vesper (first-to-8, phase 2 at 5).
+  - 2-3 Prism Crown vs Aurora (first-to-9, shield/overdrive phases, crown reward).
+  - X = Charge (hold to fill; next return gets speed, gate aim assist, bonus).
+
+- **LDL-007 Gravity Foundry — The Underforge**
+  - 2-1 Deep Vein: X Swap, Prism Alloy wildcards, new piece shapes, seam
+    pressure.
+  - 2-2 Foreman's Duel: rival quota gauge / pressure duel vs Foreman Hest.
+  - 2-3 Heart Forge: guardian quota trial + Warden's Temper reward + story.
+  - X = Swap current piece with next (once per piece).
+
+- **LDL-019 Dust Circuit — Copper Mesa Grand Prix**
+  - 2-1 Mirage Mile: mesa theme, sand/puddles/oil/mud, B Clutch tutorial.
+  - 2-2 Vulture Pass: rival duel vs Vulture.
+  - 2-3 Copper Crown: championship vs Baron Slag, Vulture, Rasp + storm hazard.
+  - B = Clutch (grip/air control/heat tradeoff; A-only viable).
+
+**Batch 2 (three more games):**
+
+- **LDL-008 Lantern Labyrinth — The Gloam Undercroft**
+  - 2-1 Dusk Landing (safe B Douse tutorial, Dusk Veil pickup).
+  - 2-2 Quill's Toll (rival Morrow Quill steals/snuffs beacons; Flare
+    stuns/repels him).
+  - 2-3 Eclipse Lectern (Gloam Curator guardian + beacon trial; Dawn Ember
+    reward).
+  - B = Douse (snuff lantern to slip past shadows; A Flare remains baseline).
+
+- **LDL-006 Marsh Crossing — Thundermarsh**
+  - 2-1 Tidebreak Landing (storm-tide shallows, surge/herons/pikes, B Ripple).
+  - 2-2 Blackwing Toll (rival Old Blackwing heron mini-boss + storm bolts).
+  - 2-3 Stormcrown Deep (Tidewarden Mireclaw 3-phase storm boss; Storm Lotus
+    reward).
+  - B = Ripple (parries nearby active hazard phases; D-pad-only path remains).
+
+- **LDL-009 Star Swarm — Cryo Comb**
+  - 2-1 Frost Drift (shard wasps, crystal orb-weavers, B Sting Burst tutorial).
+  - 2-2 Shard Gallery (rival Rime Wing with aimed fans, shard rings, dives).
+  - 2-3 Glass Queen (3-phase Cryo Matriarch boss; Cryo Crown reward).
+  - B = Sting Burst (radial nearby shot/swarm clear; A-only remains).
+
+### Tests & verification
+
+- Updated Wave 2 node contract test to allow X/Y gameplay reads (still forbids
+  shell-owned START/SELECT/Home).
+- Added `tests/e2e/arcade-wave3.test.mjs` (Node): profiles/metadata, 6-stage
+  structure, checkpoint round-trip/restore/invalid safety, determinism, render
+  purity.
+- Updated `tests/e2e/arcade.test.mjs` for world-stage HUD chips, new profile
+  labels/prompt counts, mobile pad X/Y, and added a real checkpoint persistence
+  e2e test (advance -> localStorage -> reload -> Continue at saved stage).
+- Verified targeted e2e tests: wave2 level chip, native touch detection, all-20
+  mobile profiles, Gravity Foundry result lifecycle, Dust Circuit reconnect,
+  launch tip, native mobile lifecycle, and wave3 checkpoint persistence.
+- Batch 1 full `e2e/arcade.test.mjs` passed 26/26. Batch 2 integration reruns
+  the full suite after profile/test updates for the three new slices.
+
+## Follow-ups
+
+- Art/interpolation: campaign slices accept `alpha` but still render discrete
+  positions; add per-entity interpolation where 30 Hz judder is noticeable.
+- Timeboxed **Clockglass 10 Hz enemy beat + B Wind** prototype (Trial 01
+  left-lens signature) still not implemented.
+- Worlds 3-4 (to reach 12 stages) and X/Y progressive verbs for Orbital Defense,
+  Pulse Court, Gravity Foundry, Dust Circuit remain future work.
+- Remaining 13 original 3-stage demos: Crystal Cascade, Drift Sector, Circuit
+  Crawler, Skyshield, Garden Siege, Deep Excavation, Prism Hopper, Clocktower
+  Climb, Sky Lancers, Frontier Patrol, Fuse Factory, Midnight Courier, Iron
+  Outpost.
+- Update Retro Arcade screenshots once the slices are accepted.

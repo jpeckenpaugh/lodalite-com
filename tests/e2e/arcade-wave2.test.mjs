@@ -222,9 +222,9 @@ test("wave 2 cartridge contract: all 20 modules are pure, start on title, draw o
     assert.equal(/\bperformance\s*\./.test(source), false, `${id} must not use wall time`);
     assert.equal(/\bnew\s+Date\b/.test(source), false, `${id} must not use Date`);
     assert.equal(
-      /\bBUTTON_BITS\.(START|X|Y|SELECT|HOME)\b/.test(source),
+      /\bBUTTON_BITS\.(START|SELECT|HOME)\b/.test(source),
       false,
-      `${id} must only read profile gameplay buttons (no START/Home/X/Y/SELECT)`,
+      `${id} must not read shell-owned buttons (no START/Home/SELECT)`,
     );
     assert.match(source, /\bcreateRng\b/, `${id} should use the seeded RNG helper`);
     assert.equal(
